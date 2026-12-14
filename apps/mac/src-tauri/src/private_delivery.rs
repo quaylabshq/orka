@@ -644,10 +644,20 @@ fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
 /// Whether delivery placed a copy of an item on this machine, for any account.
 /// Such a copy reaches the team only when someone shares it.
 pub(crate) fn delivered(id: &str) -> Result<bool> {
-    Ok(read_ledger()?.get(id).is_some_and(|entry| {
-        entry["paths"]
+    delivered_copy(id, &Value::Null)
+}
+
+/// Whether the item `id`, or a folder in `paths`, is a copy delivery placed on
+/// this machine, for any account. Another account's project can give the same
+/// folder another item ID, so the folders count too.
+pub(crate) fn delivered_copy(id: &str, paths: &Value) -> Result<bool> {
+    let paths = paths.as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(read_ledger()?.iter().any(|(item, entry)| {
+        let copies = entry["paths"]
             .as_array()
-            .is_some_and(|paths| !paths.is_empty())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        (item == id && !copies.is_empty()) || copies.iter().any(|copy| paths.contains(copy))
     }))
 }
 

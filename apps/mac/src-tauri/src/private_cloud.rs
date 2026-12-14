@@ -22,6 +22,10 @@ const FILED_LIMIT: usize = 500;
 const PREFERENCES: &str = "/v2/cloud/session-preferences";
 const SNAPSHOT_CHANGED: &str = "This item changed. Review the updated copy before saving.";
 const TEAM_ITEM: &str = "The team already has this item.";
+/// A skill Orka installed from Only me items stays theirs: saving it here would
+/// copy it into whichever account is signed in.
+const DELIVERED: &str =
+    "Orka installed this skill from Only me items saved on another Mac, so it isn’t saved again from here.";
 /// The next sync publishes the item for the first time, and the team's copy
 /// then replaces an Only me copy saved now.
 const WAITING: &str =
@@ -182,6 +186,9 @@ fn snapshot(input: &Value, mode: SnapshotMode) -> Result<Value> {
         || (mode == SnapshotMode::Automatic && team_has(&db, &project, &resource)?)
     {
         return Err(TEAM_ITEM.into());
+    }
+    if resource["kind"] == "skill" && delivery::delivered_copy(&id, &resource["paths"])? {
+        return Err(DELIVERED.into());
     }
     if resource["projectId"] != project["id"]
         || resource["owner"] != input["accountId"]

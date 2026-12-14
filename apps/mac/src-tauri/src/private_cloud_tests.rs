@@ -1934,3 +1934,64 @@ async fn a_folder_connected_since_the_last_listing_gets_its_skills_at_the_next_s
     finished(server).await;
     assert_eq!(copies(), [false, false]);
 }
+
+/// Signs another account in on this Mac, with `project` in its own database.
+fn sign_in_another(project: &Value) -> (String, rusqlite::Connection) {
+    let other = uuid::Uuid::new_v4().to_string();
+    crate::auth::test_session(
+        &json!({"user":{"id":other},"access_token":"fixture","refresh_token":"fixture"}),
+    )
+    .unwrap();
+    let theirs = db::open().unwrap();
+    db::set(&theirs, "user", &json!(other)).unwrap();
+    db::upsert(
+        &theirs,
+        "projects",
+        project["id"].as_str().unwrap(),
+        "",
+        project,
+    )
+    .unwrap();
+    (other, theirs)
+}
+
+#[tokio::test]
+async fn another_accounts_capture_leaves_a_delivered_copy_on_this_mac() {
+    let f = local_only();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes]),
+        reads_allowed(true),
+        read_notes,
+        // Another account signs in with capture on, and lists its own items.
+        listed(vec![]),
+        automatic_capabilities(),
+        automatic_settings(true, true),
+        listed(vec![]),
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    let changed = f.root.join(".claude/skills/notes/SKILL.md");
+    fs::write(
+        &changed,
+        "---\nname: notes\ndescription: Changed here.\n---\n",
+    )
+    .unwrap();
+
+    let (other, theirs) = sign_in_another(&f.project);
+    private_cloud::reconcile(&theirs, &one_space, &other, &origin)
+        .await
+        .unwrap();
+    assert!(changed.exists());
+    indexer::scan(&theirs, &f.project).unwrap();
+    private_cloud::capture::save_due(&other, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(private_cloud::saved(&theirs).unwrap(), json!([]));
+}
