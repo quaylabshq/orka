@@ -18,9 +18,10 @@ and an item already waiting to be shared can't be saved as Only me. Inbox messag
 Your Only me memories and skills now follow you to your other Macs. A memory
 joins the context that hooks add to prompts in its project, marked **Only me**.
 A skill installs into the repository you saved it from, unless it has scripts,
-which wait for an approval step that isn't available yet. The team's items
-win over yours, and pausing **Allow read-only access via MCP** takes your
-delivered items off your Macs again. See
+which wait for an approval step that isn't available yet; the Sync panel lists
+such a skill under **Needs you**. The team's items win over yours. Pausing
+**Allow read-only access via MCP** takes your delivered items off your Macs,
+and signing out or switching accounts takes them off that Mac. See
 [Only me items](usage.md#only-me-items).
 
 ### Project sharing

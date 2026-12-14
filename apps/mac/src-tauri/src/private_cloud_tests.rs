@@ -1703,6 +1703,27 @@ async fn only_me_skills_install_on_the_authors_machines_under_the_script_rule() 
         // Its scripts haven't run on this machine before.
         assert!(!skills.join("deploy").exists());
     }
+    // The held skill says why it isn't here.
+    let rows = || {
+        db::rows(
+            &db,
+            "SELECT json_array(source, error) FROM errors WHERE source LIKE '%:only-me-skill:%'",
+            &[],
+        )
+        .unwrap()
+    };
+    let held = format!(
+        "{}:only-me-skill:{}:deploy",
+        f.project["id"].as_str().unwrap(),
+        deploy["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        rows(),
+        [json!([
+            held,
+            "Scripts in this Only me skill wait for approval on this Mac. Orka can’t approve them yet."
+        ])]
+    );
     // Git leaves the copy out, so it isn't committed by accident.
     assert_eq!(git(&f.root, &["status", "--porcelain"]), "");
     // A delivered skill stays Only me.
@@ -1732,6 +1753,7 @@ async fn only_me_skills_install_on_the_authors_machines_under_the_script_rule() 
         .await
         .unwrap();
     finished(server).await;
+    assert_eq!(rows(), Vec::<Value>::new());
     for folder in [".agents", ".claude"] {
         let run = f.root.join(folder).join("skills/deploy/scripts/run.sh");
         assert_eq!(fs::read_to_string(&run).unwrap(), script);

@@ -4,6 +4,7 @@ import { projectLabel } from "../workspace/project-navigation.js";
 import { homeRelativePath } from "../projects/project-sources.js";
 import { recoveryEpisodes, type RecoveryEpisode } from "./session-recovery.js";
 import {
+  isOnlyMeSkillIssue,
   isSkillConflictMessage,
   scanTarget,
   workspaceAttention,
@@ -253,6 +254,7 @@ interface Subjects {
   unsupported: { projectId: string; item: AttentionItem };
   linkedFile: { projectId: string; item: AttentionItem };
   issue: { projectId: string; item: AttentionItem; error: string };
+  onlyMeSkill: { heading: string; error: string };
   projectIssue: { projectId: string; heading: string; error: string };
   unindexedFile: { heading: string; reason: string; path?: string };
   setupPaused: { synced: number; total: number };
@@ -372,6 +374,11 @@ const rowKinds: {
     label: "Open",
     copy: ({ item, error }) => [item.title, error],
     action: open,
+  },
+  onlyMeSkill: {
+    label: "",
+    copy: ({ heading, error }) => [heading, error],
+    action: () => null,
   },
   projectIssue: {
     label: "Retry",
@@ -591,6 +598,16 @@ function itemRow(
         (!sourceId || action.sourceId === sourceId),
     );
   });
+  const [onlyMe] = issues;
+  if (
+    !item.resourceId &&
+    onlyMe &&
+    isOnlyMeSkillIssue(projectId, onlyMe.source)
+  )
+    return row(key, "onlyMeSkill", {
+      heading: item.title,
+      error: onlyMe.error,
+    });
   for (const issue of issues) {
     const reason = localOnlyReason(issue.error);
     if (!reason) continue;

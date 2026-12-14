@@ -1134,6 +1134,32 @@ describe("Needs you", () => {
     });
   });
 
+  test("an Only me skill that didn't arrive says why without offering a retry", () => {
+    const held =
+      "Scripts in this Only me skill wait for approval on this Mac. Orka can’t approve them yet.";
+    const failed = "This Only me skill didn’t arrive: Package contains symlink";
+    const result = panel({
+      projects: [base.projects[0]],
+      errors: [
+        { source: "one:only-me-skill:deploy-id:deploy", error: held },
+        { source: "one:only-me-skill:tools-id:team:tools", error: failed },
+        { source: "one:only-me-skill:notes-id:", error: failed },
+      ],
+    });
+    expect(
+      rows(result).map((row) => [
+        row.kind,
+        row.heading,
+        row.reason,
+        row.action,
+      ]),
+    ).toEqual([
+      ["onlyMeSkill", "deploy", held, null],
+      ["onlyMeSkill", "team:tools", failed, null],
+      ["onlyMeSkill", "Only me skill", failed, null],
+    ]);
+  });
+
   test("scan recovery works before the item has a resource ID", () => {
     const errors = [
       {

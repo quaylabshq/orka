@@ -41,8 +41,13 @@ const MEMORY_BYTES: usize = 64 * 1024;
 /// the profile, so a sync of another account removes them too.
 const SKILLS: &str = "only-me-skills.json";
 const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
-/// A skill that failed to arrive, as `{project}:{FAILED}:{item}` in errors.
+/// A skill that failed to arrive, or whose scripts wait for approval, as
+/// `{project}:{FAILED}:{item}:{title}` in errors. The Sync panel heads the
+/// row with the title.
 const FAILED: &str = "only-me-skill";
+/// Why a version of an Only me skill doesn't install on this machine yet.
+const HELD: &str =
+    "Scripts in this Only me skill wait for approval on this Mac. Orka can’t approve them yet.";
 /// How Hosted MCP labels an Only me block in project context.
 pub(crate) const LABEL: &str = "Only me: visible only to you. Don't quote it into Team items.";
 
@@ -317,8 +322,9 @@ fn clear_failures(db: &Connection) -> Result<()> {
 }
 
 /// Installs the listed skills, and removes the copies delivery installed that
-/// the account no longer keeps here. A skill that fails to arrive keeps what
-/// it had and shows the failure until a later listing delivers it.
+/// the account no longer keeps here. A skill that fails to arrive, or whose
+/// scripts wait for approval, keeps what it had and says so until a later
+/// listing delivers it.
 async fn deliver_skills(
     owner: &str,
     origin: &str,
@@ -336,9 +342,20 @@ async fn deliver_skills(
         ) else {
             continue;
         };
+        let source = format!(
+            "{}:{FAILED}:{id}:{}",
+            project["id"].as_str().unwrap_or_default(),
+            item["title"].as_str().unwrap_or_default()
+        );
         match deliver_skill(owner, origin, &scope, project, item, ledger).await {
             Ok(true) => {
                 kept.insert(id.to_owned());
+                if ledger
+                    .get(id)
+                    .is_some_and(|entry| entry["held"].is_object())
+                {
+                    failures.push((source, HELD.to_owned()));
+                }
             }
             Ok(false) => {}
             Err(error)
@@ -354,13 +371,7 @@ async fn deliver_skills(
                 if ledger.contains_key(id) {
                     kept.insert(id.to_owned());
                 }
-                failures.push((
-                    format!(
-                        "{}:{FAILED}:{id}",
-                        project["id"].as_str().unwrap_or_default()
-                    ),
-                    error,
-                ));
+                failures.push((source, format!("This Only me skill didn’t arrive: {error}")));
             }
         }
     }
