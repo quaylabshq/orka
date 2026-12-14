@@ -254,8 +254,8 @@ fn finish(
     Output::new(text, json)
 }
 
-/// The copy of thencee that prompt hooks and background sync run, and
-/// whether `thencee install` would update or repair it.
+/// The copy of thencee that prompt hooks and background sync run, whether
+/// it is whole, and whether this thencee is newer.
 fn pinned() -> (String, Value) {
     let status = match pin::status() {
         Ok(Some(status)) => status,
@@ -265,7 +265,12 @@ fn pinned() -> (String, Value) {
                 Value::Null,
             )
         }
-        Err(error) => return (format!("Pinned copy: {}", error.message), Value::Null),
+        Err(error) => {
+            return (
+                format!("Pinned copy: {}", error.message),
+                json!({"error":error.message}),
+            )
+        }
     };
     let path = display(&status.binary);
     let version = status
@@ -278,27 +283,38 @@ fn pinned() -> (String, Value) {
         .as_ref()
         .and_then(|record| record.engine.as_ref())
         .map(|engine| engine.version.as_str());
-    let with_engine = engine.map_or_else(String::new, |engine| format!(", with engine {engine}"));
-    let line = match (version, status.intact, status.pending) {
-        (Some(version), true, false) => {
-            format!("Pinned copy: thencee {version} at {path}{with_engine}")
+    let with_engine = engine.map_or_else(String::new, |engine| {
+        format!(", with the engine from thencee {engine}")
+    });
+    let at_least = |version: &str| pin::compare(running, version) != Some(std::cmp::Ordering::Less);
+    let line = match (version, status.intact, engine) {
+        (None, ..) => {
+            format!("Pinned copy: at {path}, with no record of its version. Run thencee install.")
         }
-        (Some(version), true, true) => format!(
+        (Some(version), false, _) if at_least(version) => {
+            format!("Pinned copy: thencee {version} at {path}, damaged. Run thencee install.")
+        }
+        (Some(version), false, _) => format!(
+            "Pinned copy: thencee {version} at {path}, damaged. Run thencee install with thencee {version} or later, or thencee install --force."
+        ),
+        // Only `@thencee/full` brings an engine.
+        (Some(version), true, Some(engine)) if !status.engine_intact => format!(
+            "Pinned copy: thencee {version} at {path}, with a damaged engine. Run thencee-full install with thencee {engine} or later, or thencee-full install --force."
+        ),
+        (Some(version), true, _) if status.outdated => format!(
             "Pinned copy: thencee {version} at {path}{with_engine}. Run thencee install to update it to {running}."
         ),
-        (_, _, true) => format!("Pinned copy: damaged, at {path}. Run thencee install."),
-        (_, _, false) => format!(
-            "Pinned copy: damaged, at {path}. Run thencee install with thencee {} or later, or thencee install --force.",
-            version.unwrap_or(running)
-        ),
+        (Some(version), true, _) => {
+            format!("Pinned copy: thencee {version} at {path}{with_engine}")
+        }
     };
     let json = json!({
         "path":path,
         "version":version,
         "engine":engine,
-        "intact":status.intact,
+        "intact":status.intact && status.engine_intact,
         "running":running,
-        "updatePending":status.pending,
+        "outdated":status.outdated,
     });
     (line, json)
 }

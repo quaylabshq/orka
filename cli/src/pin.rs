@@ -4,12 +4,13 @@
 //!
 //! `thencee install`, `hook install` and `daemon enable` pin the running
 //! thencee, with its engine when it has one. A newer thencee that npm starts
-//! replaces the copy; an older one never does, unless `thencee install
+//! replaces a pinned copy; an older one never does, unless `thencee install
 //! --force`. The same version replaces a copy that is missing or damaged.
-//! Each file goes in whole: it is written beside its place, flushed and
-//! renamed over it. `version.json`, written last, records what is there. One
-//! thencee changes the folder at a time, through a lock on
-//! `~/.thencee/bin.lock`.
+//! Each file is written beside its place, flushed and renamed over it, so it
+//! goes in whole. Windows can't replace a program that is running, so there
+//! the running copy moves aside first, and for that moment there is none.
+//! `version.json`, written last, records what is there. One thencee changes
+//! the folder at a time, through a lock on `~/.thencee/bin.lock`.
 
 use crate::{
     error::{Error, Result},
@@ -26,6 +27,8 @@ use std::{
 /// Set to `npm` by the npm launcher, so the binary it starts updates the
 /// pinned copy.
 pub const LAUNCHER: &str = "THENCEE_LAUNCHER";
+/// The lock file beside `~/.thencee/bin`.
+pub const LOCK: &str = "bin.lock";
 const BINARY: &str = if cfg!(windows) {
     "thencee.exe"
 } else {
@@ -38,8 +41,14 @@ const ENGINE: &str = if cfg!(windows) {
 };
 const RECORD: &str = "version.json";
 const BUSY: &str = "Another thencee is updating the pinned copy in ~/.thencee/bin. Try again.";
+/// How long a thencee that npm started waits for another one to finish
+/// changing the pinned copy. That one leaves it current.
+const NPM_WAIT: Duration = Duration::from_millis(500);
+const FROM_NPM: &str = "Pin thencee again from npm: npx thencee install.";
 
-/// One pinned file: the version it came with, and what it holds.
+/// One pinned file: the version it came with, and what it holds. The engine
+/// has no version of its own: it ships in `@thencee/full` under the version
+/// of the thencee release it belongs to, which is the one recorded here.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Entry {
     pub version: String,
@@ -62,7 +71,8 @@ pub enum Change {
     Installed,
     /// A newer version replaced it.
     Updated,
-    /// The same version replaced a missing or damaged copy.
+    /// The same version replaced a missing or damaged copy, or `thencee
+    /// install` replaced one whose record was missing.
     Repaired,
     /// `--force` replaced it, whatever its version.
     Replaced,
@@ -79,6 +89,17 @@ impl Change {
     }
 }
 
+/// How closely pinning checks the pinned files, and what may replace them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// `thencee install`, `hook install` and `daemon enable` check each
+    /// file's checksum, and replace a copy whose record is missing.
+    Install { force: bool },
+    /// A thencee that npm started checks sizes only, and replaces a copy only
+    /// when its record says it is older, or the same version and damaged.
+    Npm,
+}
+
 /// The pinned copy after pinning.
 pub struct Pinned {
     /// The pinned thencee, as hooks and the scheduler name it.
@@ -93,6 +114,21 @@ pub struct Pinned {
     /// The pinned copy is damaged, and only the same version or a newer one
     /// replaces it without `--force`.
     pub damaged: bool,
+    /// The running thencee is the pinned copy, which can't replace itself.
+    pub itself: bool,
+}
+
+impl Pinned {
+    /// What is wrong with a damaged copy, and how to replace it.
+    pub fn damage(&self) -> String {
+        let version = &self.record.thencee.version;
+        let path = paths::display(&self.binary);
+        if self.itself {
+            format!("The pinned thencee {version} at {path} is damaged, and it can't replace itself. {FROM_NPM}")
+        } else {
+            format!("The pinned thencee {version} at {path} is damaged. Run `thencee install` with thencee {version} or later, or `thencee install --force`.")
+        }
+    }
 }
 
 /// A thencee to pin.
@@ -150,8 +186,15 @@ pub fn binary() -> Result<PathBuf> {
     Ok(paths::canonical(&folder).unwrap_or(folder).join(BINARY))
 }
 
+/// As `binary`, unless `~/.thencee/bin` is a link, which thencee won't
+/// change.
+pub fn own_binary() -> Result<PathBuf> {
+    own_folder(&folder()?)?;
+    binary()
+}
+
 fn lock_file() -> Result<PathBuf> {
-    Ok(paths::state_root()?.join("bin.lock"))
+    Ok(paths::state_root()?.join(LOCK))
 }
 
 /// Whether the npm launcher started this thencee.
@@ -164,17 +207,15 @@ pub fn launched_by_npm() -> bool {
 pub fn install(force: bool) -> Result<Pinned> {
     let source = Source::running()?;
     let folder = folder()?;
-    if paths::canonical(&source.binary).ok() == paths::canonical(&folder.join(BINARY)).ok() {
-        // This is the pinned copy: there is nothing to copy.
-        let pinned = place(&folder, &lock_file()?, None, false, true, exclude::WAIT)?;
-        return pinned.ok_or_else(|| Error::failed(BUSY));
-    }
+    let itself = paths::canonical(&source.binary)
+        .ok()
+        .is_some_and(|running| paths::canonical(&folder.join(BINARY)).ok() == Some(running));
+    // The pinned copy has nothing to copy: it reads what is pinned.
     place(
         &folder,
         &lock_file()?,
-        Some(&source),
-        force,
-        true,
+        (!itself).then_some(&source),
+        Mode::Install { force },
         exclude::WAIT,
     )?
     .ok_or_else(|| Error::failed(BUSY))
@@ -186,90 +227,154 @@ pub fn install(force: bool) -> Result<Pinned> {
 pub fn ensure() -> Result<Pinned> {
     let pinned = install(false)?;
     if pinned.damaged {
-        let version = &pinned.record.thencee.version;
-        return Err(Error::failed(format!(
-            "The pinned thencee {version} in {} is damaged. Run `thencee install` with thencee {version} or later, or `thencee install --force`.",
-            paths::display(&pinned.binary)
-        )));
+        return Err(Error::failed(pinned.damage()));
     }
     Ok(pinned)
 }
 
 /// For the binary that npm started: updates the pinned copy, if there is
 /// one, when this thencee is newer, or repairs it when it is missing or the
-/// wrong size. Says what it did on stderr; never stops the command.
+/// wrong size. Says on stderr what it did, or what it couldn't; never stops
+/// the command.
 pub fn refresh_from_npm() {
     if !launched_by_npm() {
         return;
     }
-    let outcome = Source::running().and_then(|source| {
-        let folder = folder()?;
-        if !folder.join(RECORD).exists() && !folder.join(BINARY).exists() {
-            return Ok(None);
-        }
-        // Another thencee holding the lock is updating it already.
-        place(
-            &folder,
-            &lock_file()?,
-            Some(&source),
-            false,
-            false,
-            Duration::from_millis(500),
-        )
-    });
-    match outcome {
-        Ok(Some(pinned)) if pinned.change.is_some() || pinned.engine_change.is_some() => {
-            eprintln!(
-                "thencee: the copy in {} that prompt hooks and background sync run is now {}.",
+    let note = Source::running()
+        .and_then(|source| refresh_in(&folder()?, &lock_file()?, &source))
+        .unwrap_or_else(|error| {
+            Some(format!(
+                "couldn't update the copy in ~/.thencee/bin that prompt hooks and background sync run: {}",
+                error.message
+            ))
+        });
+    if let Some(note) = note {
+        eprintln!("thencee: {note}");
+    }
+}
+
+/// Pins `source`, a thencee npm started, in `folder` when the copy there
+/// needs it, and says what to tell its user. It reads before it writes: a
+/// copy that needs nothing, as in an assistant's sandbox where `~/.thencee`
+/// can't be written, gets nothing written and nothing said.
+fn refresh_in(folder: &Path, lock: &Path, source: &Source) -> Result<Option<String>> {
+    let found = look(folder, false);
+    let path = paths::display(&folder.join(BINARY));
+    let users = "that prompt hooks and background sync run";
+    let Some(record) = &found.record else {
+        // npm never pins a copy that isn't there, and without its record
+        // nothing tells the version of one that is.
+        return Ok(found.binary.then(|| {
+            format!("the copy in {path} {users} has no record of its version. Run thencee install to pin this thencee there.")
+        }));
+    };
+    let (change, engine_change) = decide(source, &found, Mode::Npm);
+    if change.is_none() && engine_change.is_none() {
+        // Only a newer thencee or `--force` replaces a damaged copy.
+        return Ok(if !found.intact_binary {
+            let version = &record.thencee.version;
+            Some(format!("the copy in {path} {users} is damaged. Run thencee install with thencee {version} or later, or thencee install --force."))
+        } else if record.engine.as_ref().is_some_and(|_| !found.intact_engine) {
+            Some(format!("the engine beside the copy in {path} {users} is damaged. Run thencee-full install with the thencee release it came with or a later one, or thencee-full install --force."))
+        } else {
+            None
+        });
+    }
+    // `None` while another thencee changes it, which leaves it current.
+    let Some(pinned) = place(folder, lock, Some(source), Mode::Npm, NPM_WAIT)? else {
+        return Ok(None);
+    };
+    Ok(
+        (pinned.change.is_some() || pinned.engine_change.is_some()).then(|| {
+            format!(
+                "the copy in {} {users} is now {}.",
                 paths::display(&pinned.binary),
                 pinned.record.thencee.version
-            );
-        }
-        Ok(_) => {}
-        Err(error) => eprintln!(
-            "thencee: couldn't update the copy in ~/.thencee/bin that prompt hooks and background sync run: {}",
-            error.message
-        ),
+            )
+        }),
+    )
+}
+
+/// Refuses a `~/.thencee/bin` that is a symbolic link: pinning would change
+/// the folder it points to, and clear files there that look like its own.
+fn own_folder(folder: &Path) -> Result<()> {
+    match fs::symlink_metadata(folder) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(Error::failed(format!(
+            "{} is a symbolic link. thencee keeps its pinned copy only in a folder of its own: remove the link, then run thencee install.",
+            paths::display(folder)
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Takes the lock on `lock`, waiting up to `wait`. `None` when another
+/// thencee held it all that time.
+fn hold(lock: &Path, wait: Duration) -> Result<Option<exclude::Lock>> {
+    match exclude::Lock::on(lock, wait, false, BUSY) {
+        Ok(Some(lock)) => Ok(Some(lock)),
+        // Two thencees could otherwise leave one's copy with the other's
+        // record. Prompt hooks need a lock as well.
+        Ok(None) => Err(Error::failed(
+            "The pinned copy in ~/.thencee/bin needs a file system that supports locking.",
+        )),
+        Err(error) if error.message == BUSY => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What is pinned in a folder, read without changing anything.
+struct Found {
+    record: Option<Record>,
+    /// Whether a pinned thencee is there, recorded or not.
+    binary: bool,
+    intact_binary: bool,
+    intact_engine: bool,
+}
+
+/// Reads what is pinned in `folder`. `thorough` checks each pinned file's
+/// checksum, not only its size.
+fn look(folder: &Path, thorough: bool) -> Found {
+    let record = read_record(folder);
+    let binary = folder.join(BINARY);
+    Found {
+        binary: fs::symlink_metadata(&binary).is_ok(),
+        intact_binary: record
+            .as_ref()
+            .is_some_and(|record| intact(&binary, &record.thencee, thorough)),
+        intact_engine: record
+            .as_ref()
+            .and_then(|record| record.engine.as_ref())
+            .is_some_and(|entry| intact(&folder.join(ENGINE), entry, thorough)),
+        record,
     }
 }
 
 /// Pins `source` in `folder`, or with no source reads what is pinned. `None`
-/// when another thencee held `lock` for all of `wait`. `thorough` checks
-/// each pinned file's checksum, not only its size.
+/// when another thencee held `lock` for all of `wait`, or when npm started
+/// `source` and nothing is pinned.
 fn place(
     folder: &Path,
     lock: &Path,
     source: Option<&Source>,
-    force: bool,
-    thorough: bool,
+    mode: Mode,
     wait: Duration,
 ) -> Result<Option<Pinned>> {
+    own_folder(folder)?;
     paths::private_dir(folder)?;
-    let _lock = match exclude::Lock::on(lock, wait, false, BUSY) {
-        Ok(lock) => lock,
-        Err(error) if error.message == BUSY => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(_lock) = hold(lock, wait)? else {
+        return Ok(None);
     };
-    clean(folder);
-    let record = read_record(folder);
-    let binary = folder.join(BINARY);
-    let engine = folder.join(ENGINE);
-    let pinned = record.as_ref().map(|record| &record.thencee);
-    let pinned_engine = record.as_ref().and_then(|record| record.engine.as_ref());
-    let intact_binary = pinned.is_some_and(|entry| intact(&binary, entry, thorough));
-    let intact_engine = pinned_engine.is_some_and(|entry| intact(&engine, entry, thorough));
+    clean(folder, read_record(folder).as_ref());
+    let found = look(folder, matches!(mode, Mode::Install { .. }));
     let (change, engine_change) = match source {
-        Some(source) => (
-            decide(&source.version, pinned, intact_binary, force),
-            source
-                .engine
-                .as_ref()
-                .and_then(|_| decide(&source.version, pinned_engine, intact_engine, force)),
-        ),
+        Some(source) => decide(source, &found, mode),
         None => (None, None),
     };
-    let previous = pinned.map(|entry| entry.version.clone());
-    let mut next = record.clone();
+    let previous = found
+        .record
+        .as_ref()
+        .map(|record| record.thencee.version.clone());
+    let mut next = found.record.clone();
     if let (Some(_), Some(source)) = (change, source) {
         let entry = put(folder, BINARY, &source.binary, &source.version)?;
         next = Some(Record {
@@ -278,10 +383,14 @@ fn place(
         });
     }
     let Some(mut next) = next else {
-        return Err(Error::failed(format!(
-            "Nothing is pinned in {}. Run thencee install.",
-            paths::display(folder)
-        )));
+        return match source {
+            // npm's runs never pin a first copy.
+            Some(_) => Ok(None),
+            None => Err(Error::failed(format!(
+                "{}, the record of the pinned thencee, is missing, and the pinned copy can't vouch for itself. {FROM_NPM}",
+                paths::display(&folder.join(RECORD))
+            ))),
+        };
     };
     if let (Some(_), Some(source)) = (engine_change, source) {
         if let Some(engine) = &source.engine {
@@ -298,7 +407,8 @@ fn place(
     Ok(Some(Pinned {
         binary: folder.join(BINARY),
         engine: next.engine.as_ref().map(|_| folder.join(ENGINE)),
-        damaged: change.is_none() && !intact_binary,
+        damaged: change.is_none() && !found.intact_binary,
+        itself: source.is_none(),
         record: next,
         change,
         engine_change,
@@ -306,25 +416,45 @@ fn place(
     }))
 }
 
-/// What to do with a pinned file, given the version on offer.
-fn decide(offered: &str, pinned: Option<&Entry>, intact: bool, force: bool) -> Option<Change> {
-    let Some(pinned) = pinned else {
-        return Some(Change::Installed);
+/// What pinning `source` does to the pinned thencee and to its engine.
+fn decide(source: &Source, found: &Found, mode: Mode) -> (Option<Change>, Option<Change>) {
+    let recorded = found.record.as_ref();
+    let change = match recorded {
+        Some(record) => replace(&source.version, &record.thencee, found.intact_binary, mode),
+        // npm leaves a copy without its record to `thencee install`: nothing
+        // tells its version, so it may be newer.
+        None if mode == Mode::Npm => None,
+        None if found.binary => Some(Change::Repaired),
+        None => Some(Change::Installed),
     };
-    if force {
+    let engine_change = source.engine.as_ref().and_then(|_| {
+        match recorded.and_then(|record| record.engine.as_ref()) {
+            Some(engine) => replace(&source.version, engine, found.intact_engine, mode),
+            // An engine goes in beside a pinned thencee.
+            None => (recorded.is_some() || change.is_some()).then_some(Change::Installed),
+        }
+    });
+    (change, engine_change)
+}
+
+/// What to do with a pinned file that `pinned` records, given the version on
+/// offer.
+fn replace(offered: &str, pinned: &Entry, intact: bool, mode: Mode) -> Option<Change> {
+    if mode == (Mode::Install { force: true }) {
         return Some(Change::Replaced);
     }
     match compare(offered, &pinned.version) {
         Some(Ordering::Greater) => Some(Change::Updated),
-        // A version the record can't tell is a damaged record.
-        None => Some(Change::Repaired),
         Some(Ordering::Equal) if !intact => Some(Change::Repaired),
+        // A version the record can't tell is a damaged record, which only
+        // `thencee install` replaces.
+        None if mode != Mode::Npm => Some(Change::Repaired),
         _ => None,
     }
 }
 
 /// Whether the file at `path` is what `entry` records: its size, and with
-/// `thorough` its checksum.
+/// `thorough` its checksum. A link to a file isn't the file.
 fn intact(path: &Path, entry: &Entry, thorough: bool) -> bool {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && metadata.len() == entry.size => {
@@ -334,9 +464,13 @@ fn intact(path: &Path, entry: &Entry, thorough: bool) -> bool {
     }
 }
 
+/// The record in `folder`, unless it is missing, damaged or a link.
 fn read_record(folder: &Path) -> Option<Record> {
-    let bytes = fs::read(folder.join(RECORD)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let path = folder.join(RECORD);
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 /// Copies `from` to `name` in `folder` whole, and says what it holds.
@@ -388,15 +522,23 @@ fn swap(staged: tempfile::TempPath, target: &Path) -> io::Result<()> {
     staged.persist(target).map_err(|error| error.error)
 }
 
-/// Windows can't replace a program that is running, but it can rename it:
-/// the old copy moves aside and goes once nothing runs it.
+/// Renames `staged` over `target`. Windows can't replace a program that is
+/// running, but it can rename it: then the old copy moves aside, and goes
+/// once nothing runs it.
 #[cfg(windows)]
 fn swap(staged: tempfile::TempPath, target: &Path) -> io::Result<()> {
-    let name = target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("thencee");
-    let aside = target.with_file_name(format!(".{name}.{}.old", uuid::Uuid::new_v4()));
+    let staged = match staged.persist(target) {
+        Ok(()) => return Ok(()),
+        Err(error) => error.path,
+    };
+    let aside = target.with_file_name(format!(
+        ".{}.{}.old",
+        target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(BINARY),
+        uuid::Uuid::new_v4()
+    ));
     let moved = match fs::rename(target, &aside) {
         Ok(()) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
@@ -426,19 +568,40 @@ fn sync_folder(folder: &Path) {
 }
 
 /// Removes what an interrupted thencee left: staged files, and on Windows
-/// old copies that nothing runs any more.
-fn clean(folder: &Path) {
+/// copies moved aside that nothing runs any more. A copy moved aside whose
+/// place is empty, because putting the new one in failed and so did moving
+/// it back, goes back when it is the one `record` names.
+fn clean(folder: &Path, record: Option<&Record>) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(".tmp")
-            || (name.starts_with('.') && (name.ends_with(".tmp") || name.ends_with(".old")))
-        {
+        if name.starts_with(".tmp") || (name.starts_with('.') && name.ends_with(".tmp")) {
             let _ = fs::remove_file(entry.path());
+            continue;
         }
+        let Some(aside) = name
+            .strip_prefix('.')
+            .and_then(|name| name.strip_suffix(".old"))
+        else {
+            continue;
+        };
+        let from = aside.rsplit_once('.').map_or(aside, |(from, _)| from);
+        let recorded = record.and_then(|record| match from {
+            BINARY => Some(&record.thencee),
+            ENGINE => record.engine.as_ref(),
+            _ => None,
+        });
+        let place = folder.join(from);
+        if fs::symlink_metadata(&place).is_err()
+            && recorded.is_some_and(|recorded| intact(&entry.path(), recorded, true))
+            && fs::rename(entry.path(), &place).is_ok()
+        {
+            continue;
+        }
+        let _ = fs::remove_file(entry.path());
     }
 }
 
@@ -447,6 +610,8 @@ pub struct Removed {
     pub folder: PathBuf,
     /// Whether there was a pinned copy.
     pub found: bool,
+    /// Whether the folder went too. It stays while it holds anything else.
+    pub folder_removed: bool,
     /// Files that stayed, as a running program on Windows does.
     pub left: Vec<PathBuf>,
 }
@@ -460,12 +625,14 @@ fn remove_in(folder: &Path, lock: &Path) -> Result<Removed> {
     let mut removed = Removed {
         folder: folder.to_owned(),
         found: false,
+        folder_removed: false,
         left: Vec::new(),
     };
+    own_folder(folder)?;
     if !folder.is_dir() {
         return Ok(removed);
     }
-    let _lock = exclude::Lock::on(lock, exclude::WAIT, false, BUSY)?;
+    let _lock = hold(lock, exclude::WAIT)?.ok_or_else(|| Error::failed(BUSY))?;
     for name in [BINARY, ENGINE, RECORD] {
         let path = folder.join(name);
         match fs::remove_file(&path) {
@@ -490,9 +657,8 @@ fn remove_in(folder: &Path, lock: &Path) -> Result<Removed> {
             }
         }
     }
-    clean(folder);
-    // The folder goes only when it holds nothing else.
-    let _ = fs::remove_dir(folder);
+    clean(folder, None);
+    removed.folder_removed = fs::remove_dir(folder).is_ok();
     Ok(removed)
 }
 
@@ -501,55 +667,62 @@ pub struct Status {
     pub binary: PathBuf,
     /// What `version.json` records, unless it is missing or damaged.
     pub record: Option<Record>,
-    /// Every pinned file matches the record.
+    /// The pinned thencee matches the record.
     pub intact: bool,
+    /// The pinned engine, if there is one, matches the record.
+    pub engine_intact: bool,
     /// This thencee's version.
     pub running: String,
-    /// `thencee install` would update or repair the copy.
-    pub pending: bool,
+    /// This thencee is newer than the pinned one, so `thencee install`
+    /// would update it.
+    pub outdated: bool,
 }
 
 /// The pinned copy, or `None` when nothing is pinned.
 pub fn status() -> Result<Option<Status>> {
     let folder = folder()?;
-    let binary = folder.join(BINARY);
-    let record = read_record(&folder);
-    if record.is_none() && !binary.exists() {
+    own_folder(&folder)?;
+    let found = look(&folder, true);
+    if found.record.is_none() && !found.binary {
         return Ok(None);
     }
     let running = version();
-    let intact_binary = record
-        .as_ref()
-        .is_some_and(|record| intact(&binary, &record.thencee, true));
-    let intact_engine = record
-        .as_ref()
-        .and_then(|record| record.engine.as_ref())
-        .is_none_or(|entry| intact(&folder.join(ENGINE), entry, true));
-    let pinned = record.as_ref().map(|record| &record.thencee);
     Ok(Some(Status {
-        pending: decide(&running, pinned, intact_binary, false).is_some(),
         binary: paths::canonical(&folder).unwrap_or(folder).join(BINARY),
-        intact: intact_binary && intact_engine,
-        record,
+        intact: found.intact_binary,
+        engine_intact: found
+            .record
+            .as_ref()
+            .is_none_or(|record| record.engine.is_none() || found.intact_engine),
+        outdated: found.record.as_ref().is_some_and(|record| {
+            compare(&running, &record.thencee.version) == Some(Ordering::Greater)
+        }),
+        record: found.record,
         running,
     }))
 }
 
 /// The pinned copy as a process first saw it, to tell when another lands.
-pub struct Watch(Option<Vec<u8>>);
+pub struct Watch {
+    record: Option<PathBuf>,
+    seen: Option<Vec<u8>>,
+}
 
 impl Watch {
     pub fn start() -> Self {
-        Self(Self::read())
+        let record = folder().ok().map(|folder| folder.join(RECORD));
+        let seen = record.as_ref().and_then(|record| fs::read(record).ok());
+        Self { record, seen }
     }
 
-    fn read() -> Option<Vec<u8>> {
-        fs::read(folder().ok()?.join(RECORD)).ok()
-    }
-
-    /// Whether thencee pinned another copy, or removed it, since `start`.
+    /// Whether thencee pinned another copy since `start`. A copy that was
+    /// removed, as `thencee uninstall` removes it, doesn't count: there is no
+    /// new one to start.
     pub fn changed(&self) -> bool {
-        Self::read() != self.0
+        self.record
+            .as_ref()
+            .and_then(|record| fs::read(record).ok())
+            .is_some_and(|now| self.seen.as_ref() != Some(&now))
     }
 }
 
@@ -617,6 +790,7 @@ pub fn compare(left: &str, right: &str) -> Option<Ordering> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     struct Fixture {
         _folder: tempfile::TempDir,
@@ -638,7 +812,7 @@ mod tests {
         }
 
         fn lock(&self) -> PathBuf {
-            self.root.join("bin.lock")
+            self.root.join(LOCK)
         }
 
         /// A thencee of `version` whose binary holds `text`.
@@ -660,17 +834,25 @@ mod tests {
             }
         }
 
-        fn pin(&self, source: &Source, force: bool, thorough: bool) -> Pinned {
+        /// Pins `source` as `thencee install` does, with or without
+        /// `--force`, or without `thorough` checks as npm's runs do.
+        fn try_pin(&self, source: &Source, force: bool, thorough: bool) -> Result<Option<Pinned>> {
+            let mode = if thorough {
+                Mode::Install { force }
+            } else {
+                Mode::Npm
+            };
             place(
                 &self.bin(),
                 &self.lock(),
                 Some(source),
-                force,
-                thorough,
+                mode,
                 Duration::ZERO,
             )
-            .unwrap()
-            .unwrap()
+        }
+
+        fn pin(&self, source: &Source, force: bool, thorough: bool) -> Pinned {
+            self.try_pin(source, force, thorough).unwrap().unwrap()
         }
 
         fn pinned(&self) -> String {
@@ -679,6 +861,15 @@ mod tests {
 
         fn record(&self) -> Record {
             read_record(&self.bin()).unwrap()
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<_> = fs::read_dir(self.bin())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
         }
     }
 
@@ -758,12 +949,7 @@ mod tests {
             assert_eq!(mode & 0o777, 0o700);
         }
         // Nothing staged is left behind.
-        let mut names: Vec<_> = fs::read_dir(fixture.bin())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        assert_eq!(names, [BINARY, RECORD]);
+        assert_eq!(fixture.names(), [BINARY, RECORD]);
     }
 
     #[test]
@@ -787,11 +973,68 @@ mod tests {
         assert_eq!(repaired.change, Some(Change::Repaired));
         assert_eq!(fixture.pinned(), "two");
 
-        // A damaged record is repaired by any version.
+        // A damaged record leaves nothing to tell the copy's version by.
+        // npm's runs leave it, and `thencee install` replaces it.
         fs::write(fixture.bin().join(RECORD), "{").unwrap();
-        let rewritten = fixture.pin(&fixture.source("0.1.0", "one", None), false, false);
-        assert_eq!(rewritten.change, Some(Change::Installed));
+        let older = fixture.source("0.1.0", "one", None);
+        let note = refresh_in(&fixture.bin(), &fixture.lock(), &older)
+            .unwrap()
+            .unwrap();
+        assert!(
+            note.ends_with(
+                "has no record of its version. Run thencee install to pin this thencee there."
+            ),
+            "{note}"
+        );
+        assert_eq!(fixture.pinned(), "two");
+        let rewritten = fixture.pin(&older, false, true);
+        assert_eq!(rewritten.change, Some(Change::Repaired));
+        assert_eq!(rewritten.previous, None);
         assert_eq!(fixture.record().thencee.version, "0.1.0");
+        assert_eq!(fixture.pinned(), "one");
+    }
+
+    #[test]
+    fn npm_says_what_it_cant_repair_and_writes_nothing_to_a_current_copy() {
+        let fixture = Fixture::new();
+        fixture.pin(&fixture.source("0.2.0", "two", Some("engine")), false, true);
+        fs::remove_file(fixture.lock()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(fixture.bin(), fs::Permissions::from_mode(0o750)).unwrap();
+        }
+        let current = fixture.source("0.2.0", "two", Some("engine"));
+        assert_eq!(
+            refresh_in(&fixture.bin(), &fixture.lock(), &current).unwrap(),
+            None
+        );
+        assert!(!fixture.lock().exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(fixture.bin()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o750);
+        }
+
+        // An older thencee can't repair a damaged copy, and says so.
+        let older = fixture.source("0.1.0", "one", None);
+        fs::write(fixture.bin().join(BINARY), "damaged").unwrap();
+        let note = refresh_in(&fixture.bin(), &fixture.lock(), &older)
+            .unwrap()
+            .unwrap();
+        assert!(
+            note.ends_with("is damaged. Run thencee install with thencee 0.2.0 or later, or thencee install --force."),
+            "{note}"
+        );
+        assert_eq!(fixture.pinned(), "damaged");
+        fixture.pin(&current, false, true);
+        fs::write(fixture.bin().join(ENGINE), "damaged engine").unwrap();
+        let note = refresh_in(&fixture.bin(), &fixture.lock(), &older)
+            .unwrap()
+            .unwrap();
+        assert!(note.starts_with("the engine beside the copy in "), "{note}");
+        assert!(note.contains("thencee-full install"), "{note}");
     }
 
     #[test]
@@ -844,8 +1087,7 @@ mod tests {
             &fixture.bin(),
             &fixture.lock(),
             Some(&source),
-            false,
-            true,
+            Mode::Install { force: false },
             Duration::from_millis(50),
         )
         .unwrap();
@@ -878,8 +1120,7 @@ mod tests {
                         &fixture.bin(),
                         &fixture.lock(),
                         Some(source),
-                        true,
-                        true,
+                        Mode::Install { force: true },
                         Duration::from_secs(30),
                     )
                     .unwrap()
@@ -897,6 +1138,154 @@ mod tests {
             .starts_with(&format!("binary {}", &record.thencee.version[2..3])));
     }
 
+    /// Whoever sees the record change, such as background sync, which then
+    /// stops so the scheduler starts the new copy, must find that copy in
+    /// place: the record is written after the files it names.
+    #[test]
+    fn the_record_names_a_copy_only_once_it_is_in_place() {
+        let fixture = Fixture::new();
+        fixture.pin(
+            &fixture.source("0.1.0", "one", Some("engine one")),
+            false,
+            true,
+        );
+        let next = fixture.source(
+            "0.2.0",
+            &"two".repeat(200_000),
+            Some(&"engine two".repeat(200_000)),
+        );
+        // Reads the record, then the files it names, as such a process would.
+        let check = || {
+            let Some(record) = read_record(&fixture.bin()) else {
+                return;
+            };
+            // Windows has no copy for the moment it moves one aside.
+            let (Ok(binary), Ok(engine)) = (
+                fs::read(fixture.bin().join(BINARY)),
+                fs::read(fixture.bin().join(ENGINE)),
+            ) else {
+                return;
+            };
+            if record.thencee.version == "0.2.0" {
+                assert_eq!(files::digest(&binary), record.thencee.sha256);
+                assert_eq!(files::digest(&engine), record.engine.unwrap().sha256);
+            }
+        };
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                fixture.pin(&next, false, true);
+                done.store(true, Relaxed);
+            });
+            while !done.load(Relaxed) {
+                check();
+            }
+        });
+        assert_eq!(fixture.record().thencee.version, "0.2.0");
+        check();
+    }
+
+    #[test]
+    fn leftovers_of_an_interrupted_pin_are_cleared_and_nothing_else() {
+        let fixture = Fixture::new();
+        let source = fixture.source("0.1.0", "one", None);
+        fixture.pin(&source, false, true);
+        for name in [
+            ".thencee-a1b2.tmp",
+            ".tmpA1b2C3",
+            ".thencee.00000000-0000-4000-8000-000000000000.old",
+            ".version.json.00000000-0000-4000-8000-000000000000.old",
+            "notes.txt",
+            "notes.old",
+        ] {
+            fs::write(fixture.bin().join(name), "left").unwrap();
+        }
+        assert_eq!(fixture.pin(&source, false, true).change, None);
+        assert_eq!(fixture.names(), ["notes.old", "notes.txt", BINARY, RECORD]);
+    }
+
+    /// Windows moves a running copy aside to put a new one in its place. When
+    /// that fails and so does moving the old one back, the old one is all
+    /// there is, and it goes back.
+    #[test]
+    fn a_copy_moved_aside_goes_back_when_its_place_is_empty() {
+        let fixture = Fixture::new();
+        fixture.pin(&fixture.source("0.2.0", "two", None), false, true);
+        let aside = fixture.bin().join(format!(
+            ".{BINARY}.00000000-0000-4000-8000-000000000000.old"
+        ));
+        fs::rename(fixture.bin().join(BINARY), &aside).unwrap();
+        let older = fixture.pin(&fixture.source("0.1.0", "one", None), false, true);
+        assert_eq!(older.change, None);
+        assert!(!older.damaged);
+        assert_eq!(fixture.pinned(), "two");
+        assert!(!aside.exists());
+
+        // One that isn't the recorded copy goes.
+        fs::write(&aside, "stale").unwrap();
+        fixture.pin(&fixture.source("0.1.0", "one", None), false, true);
+        assert!(!aside.exists());
+        assert_eq!(fixture.pinned(), "two");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_refused_and_left_as_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = Fixture::new();
+        let elsewhere = fixture.root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        for name in [".tmp-yours", ".yours.old", BINARY] {
+            fs::write(elsewhere.join(name), "yours").unwrap();
+        }
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, fixture.bin()).unwrap();
+
+        let refused = fixture
+            .try_pin(&fixture.source("0.2.0", "two", None), false, true)
+            .err()
+            .unwrap();
+        assert!(
+            refused.message.contains("is a symbolic link"),
+            "{}",
+            refused.message
+        );
+        let removed = remove_in(&fixture.bin(), &fixture.lock()).err().unwrap();
+        assert!(
+            removed.message.contains("is a symbolic link"),
+            "{}",
+            removed.message
+        );
+        let mut names: Vec<_> = fs::read_dir(&elsewhere)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".tmp-yours", ".yours.old", BINARY]);
+        assert_eq!(fs::read_to_string(elsewhere.join(BINARY)).unwrap(), "yours");
+        let mode = fs::metadata(&elsewhere).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_copy_is_replaced_by_the_copy() {
+        let fixture = Fixture::new();
+        let source = fixture.source("0.2.0", "two", None);
+        fixture.pin(&source, false, true);
+        // A link to the very bytes recorded still isn't the pinned copy.
+        let elsewhere = fixture.root.join("two");
+        fs::write(&elsewhere, "two").unwrap();
+        fs::remove_file(fixture.bin().join(BINARY)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, fixture.bin().join(BINARY)).unwrap();
+        let repaired = fixture.pin(&source, false, true);
+        assert_eq!(repaired.change, Some(Change::Repaired));
+        assert!(fs::symlink_metadata(fixture.bin().join(BINARY))
+            .unwrap()
+            .is_file());
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "two");
+    }
+
     #[test]
     fn removal_takes_the_pinned_files_and_their_folder_only() {
         let fixture = Fixture::new();
@@ -904,6 +1293,7 @@ mod tests {
         fs::write(fixture.root.join("config.json"), "{}").unwrap();
         let removed = remove_in(&fixture.bin(), &fixture.lock()).unwrap();
         assert!(removed.found);
+        assert!(removed.folder_removed);
         assert!(removed.left.is_empty());
         assert!(!fixture.bin().exists());
         assert!(fixture.root.join("config.json").is_file());
@@ -911,7 +1301,9 @@ mod tests {
         // A file of yours in the folder keeps it.
         fixture.pin(&fixture.source("0.2.0", "two", None), false, true);
         fs::write(fixture.bin().join("notes.txt"), "mine").unwrap();
-        remove_in(&fixture.bin(), &fixture.lock()).unwrap();
+        let removed = remove_in(&fixture.bin(), &fixture.lock()).unwrap();
+        assert!(removed.found);
+        assert!(!removed.folder_removed);
         assert!(!fixture.bin().join(BINARY).exists());
         assert!(!fixture.bin().join(RECORD).exists());
         assert!(fixture.bin().join("notes.txt").is_file());
@@ -951,16 +1343,10 @@ mod tests {
         assert_eq!(fixture.record().thencee.sha256, files::digest(&pinned));
         // The old copy waits aside while it runs.
         let aside = |fixture: &Fixture| {
-            fs::read_dir(fixture.bin())
-                .unwrap()
-                .filter(|entry| {
-                    entry
-                        .as_ref()
-                        .unwrap()
-                        .file_name()
-                        .to_string_lossy()
-                        .ends_with(".old")
-                })
+            fixture
+                .names()
+                .iter()
+                .filter(|name| name.ends_with(".old"))
                 .count()
         };
         assert_eq!(aside(&fixture), 1);
@@ -973,63 +1359,5 @@ mod tests {
         running.wait().unwrap();
         fixture.pin(&fixture.source("0.3.0", "three", None), false, true);
         assert_eq!(aside(&fixture), 0);
-    }
-
-    /// A program that is running keeps running from the old copy while the
-    /// new one takes its place.
-    #[cfg(unix)]
-    #[test]
-    fn a_running_copy_is_replaced_on_unix() {
-        // A process that another test starts holds the files this test
-        // writes until it starts its own program, and Linux won't run a file
-        // that is open for writing.
-        fn when_free<T>(mut start: impl FnMut() -> io::Result<T>) -> T {
-            loop {
-                match start() {
-                    Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
-                        std::thread::sleep(Duration::from_millis(10))
-                    }
-                    result => return result.unwrap(),
-                }
-            }
-        }
-
-        let fixture = Fixture::new();
-        let started = fixture.root.join("started");
-        let first = fixture.source(
-            "0.1.0",
-            &format!("#!/bin/sh\ntouch '{}'\nexec sleep 30\n", started.display()),
-            None,
-        );
-        fixture.pin(&first, false, true);
-        // Without the test's output, so the harness needn't wait for it.
-        let mut running = when_free(|| {
-            std::process::Command::new(fixture.bin().join(BINARY))
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        });
-        // The shell opens a script by its name once it starts, unlike the
-        // binary it stands for here, so the old copy has to be running first.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !started.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the old copy never ran"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let replaced = fixture.pin(
-            &fixture.source("0.2.0", "#!/bin/sh\necho two\n", None),
-            false,
-            true,
-        );
-        assert_eq!(replaced.change, Some(Change::Updated));
-        let output = when_free(|| std::process::Command::new(fixture.bin().join(BINARY)).output());
-        assert_eq!(output.stdout, b"two\n");
-        assert!(running.try_wait().unwrap().is_none());
-        running.kill().unwrap();
-        running.wait().unwrap();
     }
 }

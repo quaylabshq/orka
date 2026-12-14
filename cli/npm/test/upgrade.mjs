@@ -245,7 +245,7 @@ void test(
     assert.equal(record().thencee.sha256, sha("sha256", second.bytes, "hex"));
     const status = JSON.parse(upgraded.stdout).pinned;
     assert.equal(status.version, "1.1.0");
-    assert.equal(status.updatePending, false);
+    assert.equal(status.outdated, false);
     assert.equal(status.path, pinned);
     const npxFolders = readdirSync(join(work, "npm-cache", "_npx"));
     assert.equal(npxFolders.length, 2);

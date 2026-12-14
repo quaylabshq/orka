@@ -88,11 +88,40 @@ impl Scheduler {
         Ok(result.status.success())
     }
 
+    /// Whether the job is registered and still on. A job the user removed
+    /// isn't registered; systemd counts a disabled timer as unregistered,
+    /// and launchd and Task Scheduler each note one they turned off.
+    pub fn active(&self) -> Result<bool> {
+        if !self.registered()? {
+            return Ok(false);
+        }
+        match self {
+            Self::Launchd { domain, .. } => {
+                let listing = launchctl(["print-disabled", domain.as_str()])?;
+                Ok(!launch_disabled(&String::from_utf8_lossy(&listing.stdout)))
+            }
+            Self::Windows => {
+                let task = windows_tool("schtasks", ["/Query", "/TN", TASK, "/XML"])?;
+                Ok(task.status.success()
+                    && !task_text(&task.stdout).contains("<Enabled>false</Enabled>"))
+            }
+            _ => Ok(true),
+        }
+    }
+
     pub fn install(&self, binary: &Path) -> Result<()> {
         let binary = configured_path(binary)?;
         match self {
             #[cfg(any(debug_assertions, test))]
-            Self::Recorded { file } => paths::write_private(file, format!("{binary}\n").as_bytes()),
+            Self::Recorded { file } => {
+                // Tests kill a change of the job here, where they can't time
+                // a kill: reading the named pipe in `THENCEE_TEST_HOLD_JOB`
+                // waits until they write to it, or for good.
+                if let Some(hold) = std::env::var_os("THENCEE_TEST_HOLD_JOB") {
+                    let _ = fs::read(hold);
+                }
+                paths::write_private(file, format!("{binary}\n").as_bytes())
+            }
             Self::Launchd { domain, plist } => {
                 if self.registered()? {
                     if !managed_file(plist)? {
@@ -318,10 +347,15 @@ fn windows_user() -> Result<String> {
 }
 
 fn task_description(bytes: &[u8]) -> bool {
+    task_text(bytes).contains(&format!("<Description>{MARKER}</Description>"))
+}
+
+/// A task definition as `schtasks /Query /XML` prints it, in UTF-16 or not.
+fn task_text(bytes: &[u8]) -> String {
     let utf16 = bytes
         .strip_prefix(&[0xff, 0xfe])
         .or_else(|| bytes.get(1).is_some_and(|byte| *byte == 0).then_some(bytes));
-    let text = match utf16 {
+    match utf16 {
         Some(bytes) => String::from_utf16_lossy(
             &bytes
                 .as_chunks::<2>()
@@ -332,8 +366,17 @@ fn task_description(bytes: &[u8]) -> bool {
                 .collect::<Vec<_>>(),
         ),
         None => String::from_utf8_lossy(bytes).into_owned(),
-    };
-    text.contains(&format!("<Description>{MARKER}</Description>"))
+    }
+}
+
+/// Whether `launchctl print-disabled` lists the job as turned off: as
+/// `disabled`, or `true` before macOS 13.
+fn launch_disabled(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        line.trim()
+            .strip_prefix(&format!("\"{LABEL}\" =>"))
+            .is_some_and(|state| matches!(state.trim(), "disabled" | "true"))
+    })
 }
 
 fn managed_file(path: &Path) -> Result<bool> {
@@ -459,6 +502,16 @@ mod tests {
         assert!(task.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(task.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
         assert!(task_description(task.as_bytes()));
+        // A job the user turned off stays off.
+        assert!(!task.contains("<Enabled>false</Enabled>"));
+        let listing = format!(
+            "disabled services = {{\n\t\"{LABEL}.other\" => disabled\n\t\"{LABEL}\" => enabled\n}}\n"
+        );
+        assert!(!launch_disabled(&listing));
+        for state in ["disabled", "true"] {
+            let listing = format!("disabled services = {{\n\t\"{LABEL}\" => {state}\n}}\n");
+            assert!(launch_disabled(&listing), "{listing}");
+        }
     }
 
     #[test]

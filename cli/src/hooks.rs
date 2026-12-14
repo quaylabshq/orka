@@ -232,9 +232,6 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
     let (scope, _) = Scope::current(link)?.ok_or_else(|| {
         Error::failed("Sign in with a stored account that can read memory in the linked project.")
     })?;
-    // The hook runs the pinned copy, which stays where it is when npm moves
-    // or removes the copy it ran.
-    let executable = crate::pin::ensure()?.binary;
     let base = hook_context::checkout_state(root)?;
     let _lock = hold(&base)?;
     protect(root, provider)?;
@@ -249,6 +246,9 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
             "Orka already manages the prompt hook in this checkout.",
         ));
     }
+    // The hook runs the pinned copy, which stays where it is when npm moves
+    // or removes the copy it ran.
+    let executable = crate::pin::ensure()?.binary;
 
     let earlier = registration(&base, provider)?;
     let id = earlier
@@ -329,22 +329,26 @@ fn put(
 
     // Record the old and new command before changing the provider file so a
     // retry after any interruption can still identify exactly what it owns.
-    let created_file = earlier.map_or(previous.is_none(), |old| old.created_file);
-    let recorded = paths::write_json(
-        &record(base, provider),
-        &Registration {
-            id: hook.id,
-            scope: hook.scope,
-            executable: hook.executable,
-            commands: owned,
-            created_file,
-        },
-    );
+    // The record names the new executable only once the provider file runs
+    // it: until then the hook still runs the old one, and answers as it.
+    let mut registration = Registration {
+        id: hook.id,
+        scope: hook.scope,
+        executable: earlier.map_or_else(|| hook.executable.clone(), |old| old.executable.clone()),
+        commands: owned,
+        created_file: earlier.map_or(previous.is_none(), |old| old.created_file),
+    };
+    let recorded = paths::write_json(&record(base, provider), &registration);
     if recorded.is_err() && previous.is_none() {
         let _ = crate::exclude::protect_prompt_hook(root, provider.config(), false);
     }
     recorded?;
-    write_config(root, provider, previous, &config)
+    write_config(root, provider, previous, &config)?;
+    if registration.executable != hook.executable {
+        registration.executable = hook.executable;
+        paths::write_json(&record(base, provider), &registration)?;
+    }
+    Ok(())
 }
 
 /// Every recorded prompt hook: the folder that holds its record, its
@@ -373,12 +377,18 @@ fn registrations() -> Result<Vec<(PathBuf, Provider, Registration)>> {
     Ok(found)
 }
 
-/// The checkouts whose prompt hooks run `executable`.
+/// The checkouts whose prompt hooks run `executable`, as their provider
+/// files say. A checkout that is gone runs none.
 pub(crate) fn running(executable: &Path) -> Result<Vec<(PathBuf, Provider)>> {
     Ok(registrations()?
         .into_iter()
-        .filter(|(_, _, registration)| registration.executable == executable)
-        .map(|(_, provider, registration)| (PathBuf::from(registration.scope.root()), provider))
+        .filter_map(|(_, provider, registration)| {
+            let root = PathBuf::from(registration.scope.root());
+            let command = command(executable, &root, provider, &registration.id).ok()?;
+            let config = read_config(existing(&root, provider).ok()?.as_deref()).ok()?;
+            let runs = command_hooks(&config).any(|existing| existing == command);
+            runs.then_some((root, provider))
+        })
         .collect())
 }
 
@@ -391,14 +401,11 @@ pub(crate) struct Moved {
 
 /// Points each prompt hook that runs another thencee, such as one an earlier
 /// thencee installed from npm's copy, at `executable`, the pinned copy. Each
-/// keeps its ID and scope. A hook removed from the provider's file stays
-/// removed.
+/// keeps its ID and scope. What the provider's file runs decides, so a move
+/// cut short is finished, and a hook removed from the file stays removed.
 pub(crate) fn retarget(executable: &Path) -> Result<Vec<Moved>> {
     let mut moved = Vec::new();
     for (base, provider, registration) in registrations()? {
-        if registration.executable == executable {
-            continue;
-        }
         let root = PathBuf::from(registration.scope.root());
         match move_hook(&base, &root, provider, executable) {
             Ok(false) => {}
@@ -434,14 +441,17 @@ fn move_hook(base: &Path, root: &Path, provider: Provider, executable: &Path) ->
     protect(root, provider)?;
     let previous = existing(root, provider)?;
     let config = read_config(previous.as_deref())?;
-    if earlier.executable == executable
-        || !command_hooks(&config)
-            .any(|existing| earlier.commands.iter().any(|own| own == existing))
-    {
+    let target = command(executable, root, provider, &earlier.id)?;
+    let runs: Vec<&str> = command_hooks(&config)
+        .filter(|existing| earlier.commands.iter().any(|own| own == existing))
+        .collect();
+    // Removed from the provider's file, or running the pinned copy already
+    // with a record that says so.
+    if runs.is_empty() || (runs == [target.as_str()] && earlier.executable == executable) {
         return Ok(false);
     }
     let hook = Hook {
-        command: command(executable, root, provider, &earlier.id)?,
+        command: target,
         id: earlier.id.clone(),
         scope: earlier.scope.clone(),
         executable: executable.to_owned(),

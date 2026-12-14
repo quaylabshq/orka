@@ -156,8 +156,8 @@ fn a_pass_stops_when_a_newer_thencee_is_pinned_so_the_scheduler_starts_that_one(
     setup_for(&home, &server.origin, &home.pinned());
 
     // The scheduler runs the pinned copy. It stops before the next checkout
-    // with the code that systemd restarts it on; launchd and Task Scheduler
-    // start it on their interval whatever the code.
+    // with code 7, which systemd counts as a success; each scheduler starts
+    // it again at its next interval, on the new copy.
     let stopped = home.run_program(&home.pinned(), &["daemon", "run", "--json"], &[]);
     assert_eq!(stopped.code, 7, "{}{}", stopped.stdout, stopped.stderr);
     let json = stopped.json();
@@ -181,6 +181,170 @@ fn a_pass_stops_when_a_newer_thencee_is_pinned_so_the_scheduler_starts_that_one(
     assert_eq!(next.code, 0, "{}{}", next.stdout, next.stderr);
     assert_eq!(next.json()["projects"].as_array().unwrap().len(), 2);
     assert!(synced(&first) && synced(&second));
+}
+
+/// A pinned engine that waits for another sync stops waiting once another
+/// copy lands, as the desktop app's engine does for an update, and the pass
+/// stops with it, so the scheduler starts the new copy.
+#[cfg(unix)]
+#[test]
+fn a_pass_stops_when_the_pinned_engine_makes_way_for_a_newer_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = Server::start(|request| match request.path() {
+        "/v2/projects" => reply(
+            200,
+            json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[]}]),
+        ),
+        // What a full sync needs.
+        "/v2/cli/credential" => reply(
+            200,
+            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT],"connectionId":CONNECTION,
+                "write":true,"personal":true,"kinds":["memory","skill","session","plan"]}}),
+        ),
+        "/v2/instance" => reply(200, json!({})),
+        _ => reply(404, json!({"error":"Unexpected request"})),
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    let checkout = Checkout::new("full", None);
+    link_checkout(&home, &checkout.root);
+    let pinned = home.run(&home.path, &["install"]);
+    assert_eq!(pinned.code, 0, "{}{}", pinned.stdout, pinned.stderr);
+    // The engine beside the pinned copy: another copy lands while it waits.
+    let engine = home.state("bin/thencee-engine");
+    std::fs::write(
+        &engine,
+        r#"#!/bin/sh
+case "$1" in
+--thencee-engine-version) echo '{"standaloneSync":1,"checkoutLease":1}' ;;
+--thencee-engine)
+  cat >/dev/null
+  echo '{"thencee":{"version":"9.0.0","sha256":"","size":0}}' >"$THENCEE_TEST_HOME/.thencee/bin/version.json"
+  echo '{"ok":false,"error":"Orka is installing an update. Try again in a minute."}'
+  ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    setup_for(&home, &server.origin, &home.pinned());
+    let mut settings = home.read_state("daemon/setup.json");
+    settings["engine"] = json!(true);
+    settings["engineConnection"] = json!(CONNECTION);
+    std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
+    // The engine owns the checkout, for this sign-in and its credential.
+    let mut config = home.read_state("config.json");
+    config["session"]["credentialId"] = json!(DEVICE);
+    std::fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let binding = home.read_state("links.json")["links"][0]["checkoutBinding"].clone();
+    let owner = checkout.root.join(".git/thencee/engine.json");
+    std::fs::create_dir_all(owner.parent().unwrap()).unwrap();
+    std::fs::write(
+        &owner,
+        json!({"account":ACCOUNT,"origin":server.origin,"project":PROJECT,"source":null,
+            "binding":binding["fingerprint"],"primaryRemote":binding["primaryRemote"],"pending":false})
+        .to_string(),
+    )
+    .unwrap();
+
+    let stopped = home.run_program(&home.pinned(), &["daemon", "run", "--json"], &[]);
+    assert_eq!(stopped.code, 7, "{}{}", stopped.stdout, stopped.stderr);
+    assert_eq!(stopped.json()["outcome"], "updated");
+    assert_eq!(stopped.json()["projects"], json!([]));
+    assert_eq!(
+        home.read_state("bin/version.json")["thencee"]["version"],
+        "9.0.0"
+    );
+}
+
+/// Two linked checkouts in `home`, and a service that runs thencee with
+/// `args` and `version` once, while the first of them syncs.
+fn during_the_first_pull(
+    home: &Home,
+    args: &'static [&'static str],
+    version: &'static str,
+) -> (Server, [Checkout; 2]) {
+    let once = Arc::new(AtomicUsize::new(0));
+    let server = Server::start({
+        let home = home.path.clone();
+        move |request| match request.path() {
+            "/v2/projects" => reply(
+                200,
+                json!([
+                    {"id":PROJECT,"name":"Work","role":"owner","sources":[]},
+                    {"id":REMOVED,"name":"Other","role":"owner","sources":[]}
+                ]),
+            ),
+            "/v2/cli/credential" => reply(
+                200,
+                json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT,REMOVED]}}),
+            ),
+            "/v2/sync/pull" => {
+                if once.fetch_add(1, Ordering::Relaxed) == 0 {
+                    let run = std::process::Command::new(env!("CARGO_BIN_EXE_thencee"))
+                        .args(args)
+                        .env("THENCEE_TEST_HOME", &home)
+                        .env("HOME", &home)
+                        .env("THENCEE_TEST_VERSION", version)
+                        .env_remove("THENCEE_LAUNCHER")
+                        .output()
+                        .unwrap();
+                    assert!(run.status.success(), "{run:?}");
+                }
+                reply(200, json!({"events":[]}))
+            }
+            "/v2/instance" => reply(200, json!({})),
+            _ => reply(404, json!({"error":"Unexpected request"})),
+        }
+    });
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT,REMOVED]}));
+    let checkouts = [Checkout::new("first", None), Checkout::new("second", None)];
+    for (checkout, project) in checkouts.iter().zip([PROJECT, REMOVED]) {
+        let link = home.run(&checkout.root, &["link", "--project", project]);
+        assert_eq!(link.code, 0, "{}{}", link.stdout, link.stderr);
+    }
+    (server, checkouts)
+}
+
+/// A pass that another thencee runs, such as npm's copy that an earlier
+/// thencee scheduled, isn't the copy that was replaced, so it goes on.
+#[test]
+fn a_pass_of_another_thencee_goes_on_when_a_copy_is_pinned() {
+    let home = Home::new();
+    let (server, _checkouts) = during_the_first_pull(&home, &["install", "--force"], "9.0.0");
+    let pinned = home.run(&home.path, &["install"]);
+    assert_eq!(pinned.code, 0, "{}{}", pinned.stdout, pinned.stderr);
+    setup(&home, &server.origin);
+    let pass = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(pass.code, 0, "{}{}", pass.stdout, pass.stderr);
+    assert_eq!(pass.json()["outcome"], "finished");
+    assert_eq!(pass.json()["projects"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        home.read_state("bin/version.json")["thencee"]["version"],
+        "9.0.0"
+    );
+}
+
+/// `thencee uninstall` removes background sync and the pinned copy while a
+/// pass runs. No newer copy landed, so the pass doesn't say one did.
+#[test]
+fn a_pass_during_uninstall_doesnt_claim_an_update() {
+    let home = Home::new();
+    let (server, _checkouts) = during_the_first_pull(&home, &["uninstall"], "0.0.1");
+    let pinned = home.run(&home.path, &["install"]);
+    assert_eq!(pinned.code, 0, "{}{}", pinned.stdout, pinned.stderr);
+    setup_for(&home, &server.origin, &home.pinned());
+    let pass = home.run_program(&home.pinned(), &["daemon", "run", "--json"], &[]);
+    assert_ne!(pass.code, 7, "{}{}", pass.stdout, pass.stderr);
+    assert_ne!(pass.json()["outcome"], "updated", "{}", pass.stdout);
+    assert!(
+        !pass.stdout.contains("thencee was updated"),
+        "{}",
+        pass.stdout
+    );
+    assert!(!home.state("bin").exists());
+    assert!(!home.state("daemon/setup.json").exists());
+    assert!(!home.state("daemon/last-run.json").exists());
 }
 
 #[test]
