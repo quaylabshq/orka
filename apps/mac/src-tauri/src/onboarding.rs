@@ -377,7 +377,67 @@ fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
     Ok(draft)
 }
 
-async fn agents(scope: Option<(&str, &str)>) -> Result<Value> {
+const AGENT_SETUP_PATH: &str = "/v2/agents/activity/setup";
+const AGENT_SETUP_MINUTES: i64 = 15;
+
+async fn begin_agent_setup(scope: (&str, &str), input: &Value) -> Result<Value> {
+    static BEGIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _begin = BEGIN.lock().await;
+    let kind = input["kind"].as_str().ok_or("Missing prompt kind")?;
+    if !matches!(kind, "call" | "read" | "write") {
+        return Err("Unknown prompt kind".into());
+    }
+    let draft = scoped_draft(scope)?["draft"].clone();
+    let project = input["projectId"].as_str();
+    if kind == "write"
+        && !draft["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| {
+                project.is_some()
+                    && row["projectId"].as_str() == project
+                    && draft["selected"]
+                        .as_array()
+                        .is_some_and(|p| p.contains(&row["path"]))
+            })
+    {
+        return Ok(Value::Null);
+    }
+    let prior = &draft["agentSetup"];
+    let current = prior["kind"] == kind && prior["projectId"].as_str() == project;
+    let expired = prior["startedAt"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_none_or(|start| {
+            chrono::Utc::now().signed_duration_since(start)
+                >= chrono::Duration::minutes(AGENT_SETUP_MINUTES)
+        });
+    if current && (prior["worked"] == true || !expired) {
+        return Ok(Value::Null);
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let started = db::now();
+    let instance = crate::auth::capabilities(scope.1.into()).await?;
+    let hosted = instance["agentActivity"]["setup"] == 1;
+    if hosted {
+        let mut request = json!({"id":id});
+        if let Some(project) = project {
+            request["projectId"] = json!(project);
+        }
+        sync::api_at(scope.0, scope.1, "POST", AGENT_SETUP_PATH, Some(&request)).await?;
+    }
+    patch_job(
+        scope,
+        &json!({"agentSetup":{
+            "id":id,"projectId":project,"kind":kind,"startedAt":started,"hosted":hosted
+        }}),
+    )?;
+    Ok(Value::Null)
+}
+
+async fn agents(scope: Option<(&str, &str)>, expected: &Value) -> Result<Value> {
     let store = db::open()?;
     let config = db::get(&store, "config")?;
     let service = config["apiUrl"]
@@ -415,28 +475,52 @@ async fn agents(scope: Option<(&str, &str)>) -> Result<Value> {
         .into_iter()
         .filter(|kind| !connected.contains(kind))
         .collect();
-    let since = match scope {
-        Some(scope) => match scoped_draft(scope)?["draft"]["agentsSince"].as_str() {
-            Some(since) => since.to_string(),
-            None => {
-                let now = db::now();
-                patch_job(scope, &json!({"agentsSince": now}))?;
-                now
+    let mut activity = json!({"call":false,"read":false,"write":false});
+    if let Some(scope) = scope.filter(|_| expected["kind"].is_string()) {
+        let setup = scoped_draft(scope)?["draft"]["agentSetup"].clone();
+        let since = setup["startedAt"].as_str().filter(|_| {
+            expected["kind"] == setup["kind"] && expected["projectId"] == setup["projectId"]
+        });
+        if let (Some(since), Some(kind)) = (since, setup["kind"].as_str()) {
+            if setup["worked"] == true {
+                activity[kind] = json!(true);
+            } else {
+                let mut remote = Value::Null;
+                if setup["hosted"] == true {
+                    if let Some(id) = setup["id"].as_str() {
+                        let path = format!("{AGENT_SETUP_PATH}?id={id}");
+                        remote = sync::api_at(scope.0, scope.1, "GET", &path, None)
+                            .await
+                            .unwrap_or(Value::Null);
+                    }
+                }
+                let local = db::get(&store, AGENT_CALLS)?;
+                let active = chrono::DateTime::parse_from_rfc3339(since).is_ok_and(|at| {
+                    chrono::Utc::now().signed_duration_since(at)
+                        < chrono::Duration::minutes(AGENT_SETUP_MINUTES)
+                });
+                let local_seen =
+                    |key: &str| active && local[key].as_str().is_some_and(|at| at >= since);
+                activity = json!({
+                    "call":local_seen("call") || remote["call"] == true,
+                    "read":local_seen("read") || remote["read"] == true,
+                    "write":setup["projectId"].is_string()
+                        && remote["projectId"] == setup["projectId"] && remote["write"] == true
+                });
+                if activity[kind] == true {
+                    let _lock = state_lock()?;
+                    let mut saved = scoped_draft(scope)?;
+                    if saved["draft"]["agentSetup"]["id"] == setup["id"] {
+                        saved["draft"]["agentSetup"]["worked"] = json!(true);
+                        write_draft(&saved)?;
+                    }
+                }
             }
-        },
-        None => db::now(),
-    };
-    let local = db::get(&store, AGENT_CALLS)?;
-    let seen = |key: &str, hosted: &str| {
-        local[key].as_str().is_some_and(|at| at >= since.as_str()) || found[hosted].is_string()
-    };
+        }
+    }
     Ok(json!({
         "hosted":{"offered":offered,"address":address,"connected":connected,"expired":expired},
-        "activity":{
-            "call":seen("call", "firstCallAt"),
-            "read":seen("read", "firstReadAt"),
-            "write":seen("write", "firstWriteAt"),
-        },
+        "activity":activity,
     }))
 }
 
@@ -1385,7 +1469,11 @@ async fn run_onboarding_command(
                 runtime.block_on(batch_sync(input["retry"] == true, false, scope, completion))
             }
             "progress" => Ok(read_draft()?["draft"].clone()),
-            "agents" => runtime.block_on(agents(scope)),
+            "begin-agent-setup" => runtime.block_on(begin_agent_setup(
+                scope.ok_or("Account or service changed. Reopen onboarding.")?,
+                &input,
+            )),
+            "agents" => runtime.block_on(agents(scope, &input)),
             "invites" => runtime.block_on(invites::status(&input)),
             "invite-send" => runtime.block_on(invites::send(&input)),
             "invite-link" => runtime.block_on(invites::link(&input)),

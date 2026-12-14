@@ -3626,7 +3626,7 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 }
 
 #[test]
-fn an_agent_call_counts_only_after_connect_agents_opened_and_by_what_it_did() {
+fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
     let f = Fixture::new();
     let service = "http://127.0.0.1:1";
     let user = db::get(&f.db, "user").unwrap();
@@ -3649,7 +3649,13 @@ fn an_agent_call_counts_only_after_connect_agents_opened_and_by_what_it_did() {
     crate::onboarding::agent_called("create_memory", true);
     std::thread::sleep(std::time::Duration::from_millis(5));
 
-    let before = call("agents", json!({})).unwrap();
+    let file = db::root().unwrap().join("onboarding.json");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    saved["draft"]["agentSetup"] = json!({
+        "id":uuid::Uuid::new_v4().to_string(),"kind":"read","startedAt":db::now(),"hosted":false
+    });
+    fs::write(&file, saved.to_string()).unwrap();
+    let before = call("agents", json!({"kind":"read"})).unwrap();
     assert_eq!(
         before["activity"],
         json!({"call":false,"read":false,"write":false})
@@ -3659,18 +3665,18 @@ fn an_agent_call_counts_only_after_connect_agents_opened_and_by_what_it_did() {
 
     crate::onboarding::agent_called("get_profile", false);
     assert_eq!(
-        call("agents", json!({})).unwrap()["activity"],
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
         json!({"call":true,"read":false,"write":false})
     );
     crate::onboarding::agent_called("list_projects", false);
     assert_eq!(
-        call("agents", json!({})).unwrap()["activity"],
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
         json!({"call":true,"read":true,"write":false})
     );
     crate::onboarding::agent_called("create_memory", true);
     assert_eq!(
-        call("agents", json!({})).unwrap()["activity"],
-        json!({"call":true,"read":true,"write":true})
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":false,"read":true,"write":false})
     );
 
     let none = json!({});
