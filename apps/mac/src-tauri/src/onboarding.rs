@@ -843,7 +843,12 @@ async fn batch_sync(
         let path = project["path"].as_str().ok_or("Missing project folder")?;
         if let Some(id) = project["projectId"].as_str().filter(|_| retry) {
             let change = if folder_bound(&db::open()?, id, &project["path"])? {
-                json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                match apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                    Ok(()) => {
+                        json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                    }
+                    Err(error) => json!({"status":"error","error":error,"issues":[]}),
+                }
             } else {
                 json!({"projectId":null,"status":"error","error":DESTINATION_CHANGED,"issues":[]})
             };
@@ -891,7 +896,10 @@ async fn batch_sync(
                     json!({"projectId":result["id"],"status":"scanning"}),
                 )?;
                 if let Some(id) = result["id"].as_str() {
-                    let _ = apply_share(&scoped_draft(scope)?["draft"], path, id);
+                    if let Err(error) = apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                        patch_project(scope, path, json!({"status":"error","error":error}))?;
+                        continue;
+                    }
                 }
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
@@ -1151,7 +1159,9 @@ pub fn resume_sync() {
     let draft = &saved["draft"];
     let step = draft["step"].as_str().unwrap_or("");
     if draft["reviewed"] != true
-        || (draft["completedAt"].is_string() && step == "offline")
+        || (draft["completedAt"].is_string()
+            && step == "offline"
+            && draft["privateCopyPending"] != true)
         || !["syncing", "retrying", "offline"].contains(&step)
         || RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
