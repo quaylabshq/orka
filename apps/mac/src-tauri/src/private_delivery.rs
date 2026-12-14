@@ -255,6 +255,9 @@ async fn deliver_memories(
             delivered.insert(project.clone(), items);
         }
     }
+    // An account change waits until the memories are stored and then clears
+    // them, or goes first, and they aren't stored.
+    let _held = hold()?;
     let db = check_account(owner, origin)?;
     let tx = db
         .unchecked_transaction()
