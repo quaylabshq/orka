@@ -1148,6 +1148,33 @@ fn a_pass_says_a_project_waits_for_its_first_pull() {
     });
 }
 
+/// A pass lists the local edits of team items that it holds for someone to
+/// review: an edited copy of a team skill, and edited team instructions.
+#[test]
+fn a_pass_lists_the_local_edits_of_team_items_it_holds() {
+    governed_passes(|f, service, request| {
+        let project = f.project["id"].as_str().unwrap();
+        let (_, lint) = copies_of_team_skills(f, service);
+        let text = "Run the tests first.\n";
+        let instructions = json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": "memory", "source": "shared", "logicalPath": "instructions/AGENTS.md", "title": "AGENTS.md", "revision": 1, "deleted": false, "access": {"mode": "publish"}, "files": [{"path": "content.md", "hash": db::blob(text.as_bytes()).unwrap(), "size": text.len(), "executable": false}]});
+        service.team_has(&instructions);
+        fs::write(
+            f.root.join("AGENTS.md"),
+            "Run the tests first, then lint.\n",
+        )
+        .unwrap();
+
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        let held = |item: &Value| json!({"resourceId": item["resourceId"], "kind": item["kind"], "logicalPath": item["logicalPath"]});
+        assert_eq!(
+            output["projects"][0]["heldEdits"],
+            json!([held(&instructions), held(&lint)]),
+            "{output}"
+        );
+    });
+}
+
 /// A fresh cache's first pass takes a checkout's copies of the team's skills
 /// for those skills: it leaves an identical copy as it is, holds an edited one
 /// for review as an edit of the team's skill, and publishes only the new one.
