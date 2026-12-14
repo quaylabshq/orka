@@ -81,13 +81,21 @@ type Hook = (&'static str, Box<dyn FnMut() + Send>);
 /// every upload into its first project, serves blobs back, takes sync reports,
 /// and records each request. A teammate's edit of the last upload arrives with
 /// the next pull.
+///
+/// Like the service, it keeps one item at each kind, path and source, and
+/// refuses to create another there. It takes an edit of a skill, and of a plan
+/// or instructions in a governed project, only at the item's current
+/// revision. A governed project's first pull, which names no permission
+/// revision, resets the cache to the items the team has.
 pub(crate) struct Service {
     pub(crate) origin: String,
     received: Arc<Mutex<Vec<Received>>>,
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
-    /// Items the team has already, which a first pull brings. Like the
-    /// service, the fake one keeps one item at each of their paths.
+    /// The items the team has, the ones this Mac created too, which a first
+    /// pull brings.
     team: Arc<Mutex<Vec<Value>>>,
+    /// Items a teammate published since, which the next pull brings.
+    published: Arc<Mutex<Vec<Value>>>,
     /// Routes that fail: a path prefix and the status it answers with.
     failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
@@ -106,21 +114,26 @@ impl Service {
         let received = Arc::new(Mutex::new(Vec::new()));
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
         let team = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let published = Arc::new(Mutex::new(Vec::<Value>::new()));
         let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
         let answers = Arc::new(Mutex::new(Vec::<Answer>::new()));
         let hooks = Arc::new(Mutex::new(Vec::<Hook>::new()));
         let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, edit, items, fails, set, hooked, beats, stopped) = (
+        let (log, edit, items, news, fails, set, hooked, beats, stopped) = (
             Arc::clone(&received),
             Arc::clone(&teammate),
             Arc::clone(&team),
+            Arc::clone(&published),
             Arc::clone(&failing),
             Arc::clone(&answers),
             Arc::clone(&hooks),
             Arc::clone(&heartbeat),
             Arc::clone(&stop),
         );
+        let governed = catalog
+            .first()
+            .is_some_and(|project| project["governed"] == true);
         let thread = std::thread::spawn(move || {
             let mut blobs = HashMap::<String, Vec<u8>>::new();
             let mut uploaded = Value::Null;
@@ -199,15 +212,24 @@ impl Service {
                     }
                     ("POST", "/v2/sync/report") => json!({"ok": true}),
                     ("GET", p) if p.starts_with("/v2/sync/pull") => {
-                        let cursor: u64 = p
-                            .split(['?', '&'])
-                            .find_map(|pair| pair.strip_prefix("cursor="))
+                        let query = |name: &str| {
+                            p.split(['?', '&'])
+                                .find_map(|pair| pair.strip_prefix(name))
+                                .map(str::to_owned)
+                        };
+                        let cursor: u64 = query("cursor=")
                             .and_then(|cursor| cursor.parse().ok())
                             .unwrap_or(0);
-                        let first = (cursor == 0).then(|| items.lock().unwrap().clone());
+                        // A permission revision other than the project's
+                        // resets the cache to the team's items, as a first
+                        // pull of a governed project does.
+                        let reset = governed && query("policyRevision=").as_deref() != Some("1");
+                        let first = (cursor == 0 || reset).then(|| items.lock().unwrap().clone());
+                        let later = std::mem::take(&mut *news.lock().unwrap());
                         let mut events: Vec<_> = first
                             .into_iter()
                             .flatten()
+                            .chain(later.into_iter().filter(|_| !reset && cursor != 0))
                             .map(|resource| json!({"resource": resource, "conflicts": [], "related": [], "activity": null}))
                             .collect();
                         if let Some(bytes) = edit.lock().unwrap().take() {
@@ -217,9 +239,14 @@ impl Service {
                             uploaded["files"][0]["hash"] = json!(hash);
                             uploaded["files"][0]["size"] = json!(bytes.len());
                             blobs.insert(hash, bytes);
+                            for item in items.lock().unwrap().iter_mut() {
+                                if item["resourceId"] == uploaded["resourceId"] {
+                                    *item = uploaded.clone();
+                                }
+                            }
                             events.push(json!({"resource": uploaded, "conflicts": [], "related": [], "activity": null}));
                         }
-                        json!({"events": events, "cursor": cursor + events.len() as u64, "hasMore": false, "policyRevision": 1, "requests": [], "presence": []})
+                        json!({"events": events, "cursor": cursor + events.len() as u64, "hasMore": false, "reset": reset, "policyRevision": 1, "requests": [], "presence": []})
                     }
                     ("POST", "/v2/sync/push") => {
                         let mut resource = json_body["resource"].clone();
@@ -227,9 +254,10 @@ impl Service {
                         resource["projectId"] = catalog[0]["id"].clone();
                         let mut team = items.lock().unwrap();
                         let at_path = team.iter_mut().find(|item| {
-                            ["kind", "logicalPath", "sourceId"]
-                                .iter()
-                                .all(|key| item[key] == resource[key])
+                            item["kind"] == resource["kind"]
+                                && item["logicalPath"] == resource["logicalPath"]
+                                && item["sourceId"].as_str().unwrap_or("")
+                                    == resource["sourceId"].as_str().unwrap_or("")
                         });
                         if let Some(item) = at_path {
                             if item["resourceId"] != resource["resourceId"] {
@@ -240,8 +268,25 @@ impl Service {
                                 );
                                 continue;
                             }
+                            let instructions = item["kind"] == "memory"
+                                && item["source"] == "shared"
+                                && item["logicalPath"]
+                                    .as_str()
+                                    .is_some_and(|path| path.starts_with("instructions/"));
+                            let exact = item["kind"] == "skill"
+                                || (governed && (item["kind"] == "plan" || instructions));
+                            if exact && json_body["baseRevision"] != item["revision"] {
+                                reply(
+                                    &mut stream,
+                                    409,
+                                    br#"{"error":"Resource changed; refresh and review the exact version again"}"#,
+                                );
+                                continue;
+                            }
                             resource["revision"] = json!(item["revision"].as_u64().unwrap() + 1);
                             *item = resource.clone();
+                        } else {
+                            team.push(resource.clone());
                         }
                         uploaded = resource;
                         json!({"conflict": false, "event": {"resource": uploaded, "conflicts": [], "related": [], "activity": null}})
@@ -256,6 +301,7 @@ impl Service {
             received,
             teammate,
             team,
+            published,
             failing,
             answers,
             hooks,
@@ -313,6 +359,12 @@ impl Service {
     /// The team has `resource` already.
     fn team_has(&self, resource: &Value) {
         self.team.lock().unwrap().push(resource.clone());
+    }
+
+    /// A teammate publishes `resource`, which the next pull brings.
+    fn teammate_publishes(&self, resource: &Value) {
+        self.team_has(resource);
+        self.published.lock().unwrap().push(resource.clone());
     }
 
     pub(crate) fn routes(&self) -> Vec<String> {
@@ -978,6 +1030,51 @@ fn a_fresh_cache_publishes_a_new_skill_and_memory_on_its_first_pass() {
         assert_eq!(output["projects"][0]["pushed"], 2, "{output}");
         assert_eq!(uploaded_kinds(service), ["memory", "skill"]);
     });
+}
+
+/// A consumer reads the team's items and shares nothing of its own: neither a
+/// new skill or memory, nor a checkout's edited copy of a team skill.
+#[test]
+fn a_consumer_publishes_nothing() {
+    for project_only in [false, true] {
+        let mut f = Fixture::new();
+        f.project["governed"] = json!(true);
+        f.project["sharing"] =
+            json!({"memory": true, "skill": true, "plan": true, "session": true});
+        f.project["role"] = json!("member");
+        f.project["knowledgeRoles"] = json!(true);
+        f.project["knowledgeRole"] = json!("consumer");
+        let service = Service::start(vec![f.project.clone()]);
+        let read = json!({"mode": "read", "create": "hidden"});
+        let access: serde_json::Map<String, Value> =
+            ["instructions", "memory", "skill", "session", "plan"]
+                .into_iter()
+                .map(|category| (category.to_owned(), read.clone()))
+                .collect();
+        service.answer(
+            "POST /v2/governance/action",
+            json!({"owner": false, "role": "member", "governed": true, "knowledgeRoles": true, "knowledgeRole": "consumer", "policyRevision": 1, "requests": [], "access": access}),
+        );
+        let owner = sign_in(&mut f, &service.origin);
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        let mut lint = team_skill(&project, "lint", "# Lint\nRun the linter.\n");
+        lint["access"] = read.clone();
+        service.team_has(&lint);
+        checkout_skill(&f, "lint", "# Lint\nRun the linter, then fix it.\n");
+        add_skill_and_memory(&f);
+        let mut flags = vec!["--json", "--expect-account", &owner];
+        if project_only {
+            flags.extend(["--project", &project]);
+        }
+        let request = parse(&flags).unwrap();
+        for _ in 0..2 {
+            let (code, output) = exit(&request.execute(proceed));
+            assert_eq!(code, 0, "{output}");
+            assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+            assert_eq!(output["projects"][0]["pushed"], 0, "{output}");
+        }
+        assert!(uploaded_kinds(&service).is_empty());
+    }
 }
 
 /// A skill called `name` that the team has, published from elsewhere with an
