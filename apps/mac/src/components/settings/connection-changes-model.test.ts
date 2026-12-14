@@ -3,6 +3,7 @@ import {
   applyBatch,
   applyFailure,
   changeDetail,
+  CHECK_LIMIT,
   listConnections,
   listOwnConnections,
   loadReview,
@@ -10,6 +11,7 @@ import {
   revertBatches,
   revertEffects,
   REVIEW_LIMIT,
+  skipGroups,
   type RevertCall,
   type RevertConnection,
   type RevertItem,
@@ -48,10 +50,10 @@ function service(answer: (input: Record<string, unknown>) => unknown) {
   return { call, requests };
 }
 
-/** Preview pages of 100 for each connection, from these items. */
-function pages(byConnection: Record<string, RevertItem[]>) {
+/** Preview pages of 100 for each connection, from the items it has when asked. */
+function livePages(itemsOf: (connectionId: string) => RevertItem[]) {
   return service((input) => {
-    const items = byConnection[input.connectionId as string] ?? [];
+    const items = itemsOf(input.connectionId as string);
     const start = input.afterResourceId
       ? items.findIndex((item) => item.resourceId === input.afterResourceId) + 1
       : 0;
@@ -63,6 +65,10 @@ function pages(byConnection: Record<string, RevertItem[]>) {
     };
   });
 }
+const pages = (byConnection: Record<string, RevertItem[]>) =>
+  livePages((connectionId) => byConnection[connectionId] ?? []);
+const eligibleIn = <T extends { status: string }>(changes: T[]) =>
+  changes.filter((change) => change.status === "eligible");
 
 describe("connection changes", () => {
   it("reads every page of a project's connections", async () => {
@@ -146,7 +152,7 @@ describe("connection changes", () => {
     ).rejects.toBe("Service unavailable");
   });
 
-  it("reviews each connection's changes in order, eligible and skipped", async () => {
+  it("reviews each connection's changes in order, a page of each connection in turn", async () => {
     const { call, requests } = pages({
       cursor: Array.from({ length: 120 }, (_, n) =>
         n % 3 ? eligible(n) : skipped(n),
@@ -165,13 +171,13 @@ describe("connection changes", () => {
     });
     expect(requests).toEqual([
       { action: "preview", projectId: "one", connectionId: "cursor" },
+      { action: "preview", projectId: "one", connectionId: "cli" },
       {
         action: "preview",
         projectId: "one",
         connectionId: "cursor",
         afterResourceId: resource(99),
       },
-      { action: "preview", projectId: "one", connectionId: "cli" },
     ]);
   });
 
@@ -201,16 +207,96 @@ describe("connection changes", () => {
     expect(exact.more).toBe(false);
   });
 
-  it("reads at most 20 pages in one review", async () => {
-    const { call, requests } = pages({
-      cursor: Array.from({ length: 2500 }, (_, n) => skipped(n)),
+  it("keeps reaching the rest of a connection's changes, round after round", async () => {
+    const reverted = new Set<string>();
+    // A reverted change's revert is now its latest edit, so the service skips it.
+    const { call } = livePages(() =>
+      Array.from({ length: 2_600 }, (_, n) =>
+        reverted.has(resource(n)) ? skipped(n) : eligible(n),
+      ),
+    );
+    const offered: number[] = [];
+    let more = true;
+    for (let round = 0; round < 8 && offered.at(-1) !== 0; round++) {
+      const review = await loadReview(call, [
+        { projectId: "one", connectionId: "cursor" },
+      ]);
+      const ready = eligibleIn(review.changes);
+      offered.push(ready.length);
+      more = review.more;
+      for (const change of ready) reverted.add(change.resourceId);
+    }
+    expect(offered).toEqual([500, 500, 500, 500, 500, 100, 0]);
+    expect(more).toBe(false);
+  });
+
+  it("reviews every connection, however many skips another one has", async () => {
+    const { call } = pages({
+      cursor: [
+        ...Array.from({ length: 2_000 }, (_, n) => skipped(n)),
+        ...Array.from({ length: 600 }, (_, n) => eligible(10_000 + n)),
+      ],
+      cli: Array.from({ length: 10 }, (_, n) => eligible(20_000 + n)),
     });
     const review = await loadReview(call, [
       { projectId: "one", connectionId: "cursor" },
+      { projectId: "one", connectionId: "cli" },
     ]);
-    expect(requests).toHaveLength(20);
-    expect(review).toMatchObject({ more: true });
-    expect(review.changes).toHaveLength(2000);
+    const ready = eligibleIn(review.changes);
+    expect(ready).toHaveLength(REVIEW_LIMIT);
+    expect(
+      ready.filter((change) => change.connectionId === "cli"),
+    ).toHaveLength(10);
+    expect(review.more).toBe(true);
+  });
+
+  it("checks at most 10,000 changes of each connection, and says when it stopped", async () => {
+    const { call, requests } = pages({
+      cursor: [
+        ...Array.from({ length: CHECK_LIMIT + 50 }, (_, n) => skipped(n)),
+        eligible(99_999),
+      ],
+      cli: [eligible(5)],
+    });
+    const review = await loadReview(call, [
+      { projectId: "one", connectionId: "cursor" },
+      { projectId: "one", connectionId: "cli" },
+    ]);
+    expect(CHECK_LIMIT).toBe(10_000);
+    expect(
+      requests.filter((request) => request.connectionId === "cursor"),
+    ).toHaveLength(CHECK_LIMIT / 100);
+    expect(review).toMatchObject({ more: false, unchecked: true });
+    expect(
+      eligibleIn(review.changes).map((change) => change.connectionId),
+    ).toEqual(["cli"]);
+  });
+
+  it("lists the first few skipped changes of each reason and counts the rest", () => {
+    const changes = [
+      ...Array.from({ length: 2_000 }, (_, n) => skipped(n)),
+      { ...skipped(5_000), reason: "open_conflict" as const },
+      eligible(6_000),
+    ].map((item) => ({
+      ...item,
+      projectId: "one",
+      connectionId: "cursor",
+      key: item.resourceId,
+    }));
+    expect(
+      skipGroups(changes).map(({ detail, listed, more }) => [
+        detail,
+        listed.map((change) => change.title),
+        more,
+      ]),
+    ).toEqual([
+      [
+        "Edited since this change.",
+        ["Change 0", "Change 1", "Change 2"],
+        1_997,
+      ],
+      ["Resolve the open conflict before reverting.", ["Change 5000"], 0],
+    ]);
   });
 
   it("reverts at most 100 changes per request, one connection and project at a time", async () => {

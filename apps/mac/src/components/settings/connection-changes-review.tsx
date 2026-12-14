@@ -10,17 +10,21 @@ import {
   changeDetail,
   changeKey,
   changeTitle,
+  CHECK_LIMIT,
   countLabel,
+  formatCount,
   kindNames,
   loadReview,
   outcomeSummary,
   revertBatches,
   revertEffects,
   revertProblem,
+  skipGroups,
   type RevertBatch,
   type RevertCall,
   type RevertItem,
   type RevertTarget,
+  type Review,
   type ReviewChange,
 } from "./connection-changes-model.js";
 
@@ -28,8 +32,6 @@ export interface ReviewSource {
   label: string;
   targets: RevertTarget[];
 }
-
-type Review = Awaited<ReturnType<typeof loadReview>>;
 
 const sampleChange = (n: number): ReviewChange => ({
   key: `sample-${n}`,
@@ -46,6 +48,7 @@ const sampleChange = (n: number): ReviewChange => ({
 const sampleReview: Review = {
   changes: [sampleChange(1), sampleChange(2), sampleChange(3)],
   more: false,
+  unchecked: false,
 };
 
 const listFormat = new Intl.ListFormat("en", {
@@ -298,12 +301,19 @@ export function ConnectionChangesReview({
               <>
                 <p role="status">
                   {countLabel(ready.length, "change", "changes")} can be
-                  reverted · {shown.length - ready.length} skipped
+                  reverted · {formatCount(shown.length - ready.length)} skipped
                 </p>
                 {loaded.more && (
                   <p>
                     There are more changes than one review shows. Revert these,
                     then review again for the rest.
+                  </p>
+                )}
+                {loaded.unchecked && (
+                  <p>
+                    This review checked only the first{" "}
+                    {formatCount(CHECK_LIMIT)} recorded changes of each
+                    connection.
                   </p>
                 )}
                 {ready.length > 0 && (
@@ -364,16 +374,29 @@ export function ConnectionChangesReview({
                       className="connection-changes-list"
                       aria-labelledby={skippedId}
                     >
-                      {shown
-                        .filter((change) => change.status !== "eligible")
-                        .map((change) => (
+                      {skipGroups(shown).flatMap(({ detail, listed, more }) => [
+                        ...listed.map((change) => (
                           <li key={change.key} className="connection-change">
                             <ChangeText
                               title={changeTitle(change)}
-                              meta={meta(change, changeDetail(change))}
+                              meta={meta(change, detail)}
                             />
                           </li>
-                        ))}
+                        )),
+                        ...(more
+                          ? [
+                              <li
+                                key={`more:${detail}`}
+                                className="connection-change"
+                              >
+                                <ChangeText
+                                  title={`And ${formatCount(more)} more`}
+                                  meta={detail}
+                                />
+                              </li>,
+                            ]
+                          : []),
+                      ])}
                     </ul>
                   </div>
                 )}

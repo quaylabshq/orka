@@ -168,6 +168,18 @@ export function manyChanges(count: number): RevertChange[] {
   );
 }
 
+/** `count` changes the service skips because they were edited since. */
+export function manySkips(count: number): RevertChange[] {
+  return Array.from({ length: count }, (_, n) =>
+    change(5_000 + n, `Edited memory ${n + 1}`, {
+      status: "skipped",
+      reason: "edited_since",
+      operation: undefined,
+      targetRevision: undefined,
+    }),
+  );
+}
+
 /** Installs the service before the settings fixture loads the app. */
 export async function connectionRevertFixture(
   page: Page,

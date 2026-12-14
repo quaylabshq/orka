@@ -8,6 +8,7 @@ import {
   deleted,
   jamieCursor,
   manyChanges,
+  manySkips,
   resourceId,
   revertRequests,
   revertScene,
@@ -278,6 +279,30 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
   await expect(review(page).getByRole("status")).toHaveText(
     "150 changes can be reverted · 500 skipped",
   );
+});
+
+test("a review reaches changes past thousands of skips and lists the first few of each reason", async ({
+  page,
+}) => {
+  const scene = revertScene();
+  // Earlier reverts left 2,100 skips ahead of the changes still to revert.
+  scene.changes[`one/${cursor}`] = [...manySkips(2_100), ...manyChanges(3)];
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "3 changes can be reverted · 2,100 skipped",
+  );
+  await expect(
+    dialog.getByRole("list", { name: "Skipped changes" }).getByRole("listitem"),
+  ).toHaveText([
+    /^Edited memory 1Memory · Edited since this change\./,
+    /^Edited memory 2Memory · Edited since this change\./,
+    /^Edited memory 3Memory · Edited since this change\./,
+    "And 2,097 moreEdited since this change.",
+  ]);
+  await capture(page, "dialog-skips");
 });
 
 for (const role of ["owner", "admin"] as const)

@@ -49,7 +49,8 @@ export type RevertCall = <T>(input: Record<string, unknown>) => Promise<T>;
 
 export const REVIEW_LIMIT = 500;
 export const APPLY_LIMIT = 100;
-const PREVIEW_PAGE_LIMIT = 20;
+export const CHECK_LIMIT = 10_000;
+const SKIPS_LISTED = 3;
 const LIST_PAGE_LIMIT = 10;
 const PROJECTS_LISTED_AT_ONCE = 4;
 
@@ -91,8 +92,11 @@ export const changeTitle = (item: RevertItem) =>
   item.title?.trim() ||
   (item.reason === "unavailable" ? "Unavailable item" : "Untitled item");
 
+const numbers = new Intl.NumberFormat("en");
+export const formatCount = (count: number) => numbers.format(count);
+
 export const countLabel = (count: number, singular: string, plural: string) =>
-  `${count} ${count === 1 ? singular : plural}`;
+  `${formatCount(count)} ${count === 1 ? singular : plural}`;
 
 export const changeKey = (target: RevertTarget, resourceId: string) =>
   `${target.projectId}/${target.connectionId}/${resourceId.toLowerCase()}`;
@@ -121,43 +125,85 @@ export async function listConnections(call: RevertCall, projectId: string) {
   return connections;
 }
 
-export async function loadReview(call: RevertCall, targets: RevertTarget[]) {
-  const changes: ReviewChange[] = [];
+export interface Review {
+  changes: ReviewChange[];
+  more: boolean;
+  unchecked: boolean;
+}
+
+export async function loadReview(
+  call: RevertCall,
+  targets: RevertTarget[],
+): Promise<Review> {
+  const reads = targets.map((target) => ({
+    target,
+    after: null as string | null,
+    checked: 0,
+    changes: [] as ReviewChange[],
+  }));
+  const changes = () => reads.flatMap((read) => read.changes);
+  let open = reads;
   let eligible = 0;
-  let pages = 0;
-  for (const [index, target] of targets.entries()) {
-    let after: string | null = null;
-    do {
-      if (pages === PREVIEW_PAGE_LIMIT) return { changes, more: true };
+  let unchecked = false;
+  while (open.length) {
+    const unfinished: typeof reads = [];
+    for (const [index, read] of open.entries()) {
+      if (read.checked >= CHECK_LIMIT) {
+        unchecked = true;
+        continue;
+      }
       const result: {
         items?: RevertItem[];
         nextAfterResourceId?: string | null;
       } = await call({
         action: "preview",
-        ...target,
-        ...(after && { afterResourceId: after }),
+        ...read.target,
+        ...(read.after && { afterResourceId: read.after }),
       });
       if (!Array.isArray(result?.items)) invalid("preview");
-      pages++;
-      after = result.nextAfterResourceId ?? null;
+      const after = result.nextAfterResourceId ?? null;
+      if (after !== null && (after === read.after || !result.items.length))
+        invalid("preview");
       for (const [position, item] of result.items.entries()) {
-        changes.push({
+        read.changes.push({
           ...item,
-          ...target,
-          key: changeKey(target, item.resourceId),
+          ...read.target,
+          key: changeKey(read.target, item.resourceId),
         });
         if (item.status === "eligible" && ++eligible === REVIEW_LIMIT)
           return {
-            changes,
+            changes: changes(),
             more:
               position < result.items.length - 1 ||
               after !== null ||
-              index < targets.length - 1,
+              unfinished.length > 0 ||
+              index < open.length - 1,
+            unchecked,
           };
       }
-    } while (after);
+      read.checked += result.items.length;
+      read.after = after;
+      if (after) unfinished.push(read);
+    }
+    open = unfinished;
   }
-  return { changes, more: false };
+  return { changes: changes(), more: false, unchecked };
+}
+
+export function skipGroups(changes: ReviewChange[]) {
+  const groups = new Map<string, ReviewChange[]>();
+  for (const change of changes) {
+    if (change.status === "eligible") continue;
+    const detail = changeDetail(change);
+    const group = groups.get(detail);
+    if (group) group.push(change);
+    else groups.set(detail, [change]);
+  }
+  return [...groups].map(([detail, skipped]) => ({
+    detail,
+    listed: skipped.slice(0, SKIPS_LISTED),
+    more: Math.max(0, skipped.length - SKIPS_LISTED),
+  }));
 }
 
 export function revertBatches(
