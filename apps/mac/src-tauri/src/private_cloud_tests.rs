@@ -1392,6 +1392,126 @@ async fn an_only_me_memory_reaches_prompts_on_its_authors_machines_only() {
     assert!(!prompt_context(&f, question).contains(RELEASE_NOTE));
 }
 
+/// A transcript as Claude Code or Codex keeps it after Orka's hook answered
+/// `prompt` with `output`, in each place they keep that context.
+fn hooked_transcript(
+    tool: &str,
+    f: &Fixture,
+    id: &str,
+    prompt: &str,
+    output: &Value,
+) -> Vec<Value> {
+    let context = output["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    let reply = "Tag it once notarization passes.";
+    if tool == "codex" {
+        let message = |role: &str, kind: &str, text: &str| json!({"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":kind,"text":text}]}});
+        return vec![
+            json!({"type":"session_meta","payload":{"id":id,"cwd":f.root,"history_mode":"legacy","cli_version":"0.159.2"}}),
+            message("user", "input_text", prompt),
+            message("developer", "input_text", context),
+            message("assistant", "output_text", reply),
+        ];
+    }
+    let wrapped = format!("UserPromptSubmit hook additional context: {context}");
+    let record = |kind: &str, fields: Value| {
+        let mut record =
+            json!({"type":kind,"sessionId":id,"cwd":f.root,"uuid":uuid::Uuid::new_v4()});
+        record
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        record
+    };
+    vec![
+        record("user", json!({"message":{"role":"user","content":prompt}})),
+        record(
+            "attachment",
+            json!({"attachment":{"type":"hook_success","hookEvent":"UserPromptSubmit","content":"","stdout":output.to_string(),"command":"portable-workspace-mac --orka-hook claude"}}),
+        ),
+        record(
+            "attachment",
+            json!({"attachment":{"type":"hook_additional_context","hookEvent":"UserPromptSubmit","content":[context]},
+                "rendered":[{"content":format!("<system-reminder>\n{wrapped}\n</system-reminder>")}],"renderedRole":"system"}),
+        ),
+        record(
+            "api-request-blob",
+            json!({"message":{"role":"system","content":[{"type":"text","text":format!("You are Claude Code.\n\n{wrapped}\n\nBe brief.")}]}}),
+        ),
+        record(
+            "assistant",
+            json!({"message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn orka_hook_context_never_leaves_with_a_claude_or_codex_session() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, read) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![memory]), reads_allowed(true), read]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let prompt = "When can I tag a release after notarization?";
+    for tool in ["claude", "codex"] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let output = native::hook(
+            tool,
+            json!({"cwd":f.root,"hook_event_name":"UserPromptSubmit","prompt":prompt,"session_id":id}),
+        )
+        .unwrap();
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(
+            context.contains(RELEASE_NOTE) && context.contains(private_cloud::delivery::LABEL),
+            "{context}"
+        );
+        let records = hooked_transcript(tool, &f, &id, prompt, &output);
+        let path = f.root.join(format!("{tool}-hooked.jsonl"));
+        let native_bytes = native::encode(&records);
+        fs::write(&path, &native_bytes).unwrap();
+        // What a share uploads: the snapshot taken when the session is
+        // scanned, and a queued snapshot redacted again before it's sent.
+        let captured = crate::history::session_files(tool, &path, Some(&f.root)).unwrap();
+        let raw = json!([{"path":"session.jsonl","hash":db::blob(&native_bytes).unwrap(),"size":native_bytes.len()}]);
+        let requeued = crate::history::redacted_files(&json!(tool), &raw).unwrap();
+        for files in [captured, requeued] {
+            let bytes = db::blob_read(files[0]["hash"].as_str().unwrap()).unwrap();
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            for held in [
+                RELEASE_NOTE,
+                private_cloud::delivery::LABEL,
+                "Orka project memory",
+            ] {
+                assert!(!text.contains(held), "{tool}: {held} in {text}");
+            }
+            assert!(text.contains(prompt) && text.contains("Tag it once notarization passes."));
+            assert_eq!(
+                native::complete_records(&bytes).unwrap().len(),
+                records.len()
+            );
+        }
+        assert_eq!(fs::read(&path).unwrap(), native_bytes);
+        // Handoffs and compact team sessions, with tool details, read only
+        // the conversation.
+        let turns = private_cloud::transcript(&records, tool, true)
+            .unwrap()
+            .to_string();
+        assert!(!turns.contains(RELEASE_NOTE) && !turns.contains(private_cloud::delivery::LABEL));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_memory_read_after_the_account_changed_is_not_delivered() {
     let f = Fixture::new();
