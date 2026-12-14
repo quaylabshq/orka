@@ -36,6 +36,7 @@ import { Modal } from "../ui/modal.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { SettingsHeading } from "./settings-shared.js";
+import { MemberIdentity } from "./member-identity.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
@@ -61,46 +62,6 @@ export const sampleMembers: ProjectMember[] = [
 ];
 export const roleName = (role: string) =>
   role === "owner" ? "Owner" : role === "admin" ? "Admin" : "Member";
-export function MemberIdentity({
-  member,
-  user,
-  userEmail,
-}: {
-  member: ProjectMember;
-  user: string | null;
-  userEmail?: string;
-}) {
-  const email =
-    member.email === undefined && member.id === user
-      ? userEmail?.trim()
-      : member.email?.trim();
-  const name =
-    member.displayName?.trim() ||
-    member.name?.trim() ||
-    email ||
-    `Member ${member.id.slice(0, 8)}`;
-  const photo = member.avatarData ?? member.avatarUrl;
-  return (
-    <>
-      <span className="settings-member-avatar">
-        {photo ? (
-          <img src={photo} alt="" width={40} height={40} loading="lazy" />
-        ) : (
-          name.slice(0, 1).toUpperCase()
-        )}
-      </span>
-      <div className="settings-member-identity">
-        <div className="settings-identity-name">
-          <strong title={name}>{name}</strong>
-          {member.id === user && (
-            <span className="settings-device-label">You</span>
-          )}
-        </div>
-        {email && <p title={email}>{email}</p>}
-      </div>
-    </>
-  );
-}
 export function MemberRows({
   members,
   user,
