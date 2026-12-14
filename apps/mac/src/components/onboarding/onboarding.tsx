@@ -350,7 +350,7 @@ function PromptScreen({
   const scope = { user: state.user, service: state.config?.apiUrl };
   const kind = promptActivity(set);
   const project = set === "c"
-    ? readableSelection(flow.draft).find((project) => project.projectId)
+    ? readableSelection(flow.draft).find((project) => project.status !== "skipped")
     : undefined;
   const activity = useAgentActivity(
     scope,

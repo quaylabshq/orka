@@ -233,7 +233,9 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
     let config = db::get(&db::open()?, "config")?;
-    let url = config["apiUrl"].as_str().ok_or("Configure a service first")?;
+    let url = config["apiUrl"]
+        .as_str()
+        .ok_or("Configure a service first")?;
     if config["mode"] != "self-hosted" {
         return Err("Password sign-in is available for password-only self-hosted servers".into());
     }
