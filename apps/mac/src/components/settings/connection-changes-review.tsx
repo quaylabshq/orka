@@ -1,8 +1,10 @@
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -74,6 +76,70 @@ function ChangeText({ title, meta }: { title: string; meta: string }) {
   );
 }
 
+const SKIPS_LISTED = 3;
+
+interface SkipGroupRows {
+  detail: string;
+  rows: { key: string; title: string; meta: string }[];
+}
+
+const SkipGroup = memo(function SkipGroup({ detail, rows }: SkipGroupRows) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <div className="connection-skip-head">
+        <p id={`${id}label`}>
+          {detail} · {formatCount(rows.length)}
+        </p>
+        {rows.length > SKIPS_LISTED && (
+          <Button
+            size="sm"
+            variant="tertiary"
+            aria-expanded={open}
+            aria-controls={id}
+            aria-describedby={`${id}label`}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? "Show fewer" : `Show all ${formatCount(rows.length)}`}
+          </Button>
+        )}
+      </div>
+      <ul
+        id={id}
+        className="connection-changes-list connection-skip-list"
+        aria-labelledby={`${id}label`}
+      >
+        {(open ? rows : rows.slice(0, SKIPS_LISTED)).map((row) => (
+          <li key={row.key} className="connection-change">
+            <ChangeText title={row.title} meta={row.meta} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+});
+
+function SkippedChanges({
+  label,
+  groups,
+}: {
+  label: string;
+  groups: SkipGroupRows[];
+}) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id} className="connection-changes-group">
+      <p id={id} className="connection-changes-label">
+        {label}
+      </p>
+      {groups.map((group) => (
+        <SkipGroup key={group.detail} {...group} />
+      ))}
+    </div>
+  );
+}
+
 export function ConnectionChangesReview({
   call,
   source,
@@ -105,7 +171,6 @@ export function ConnectionChangesReview({
   const heading = useRef<HTMLHeadingElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const focusAfterStep = useRef<"heading" | "primary" | null>(null);
-  const skippedId = useId();
   const { targets } = source;
 
   useEffect(() => {
@@ -152,17 +217,31 @@ export function ConnectionChangesReview({
   const chosen = changes.filter(
     (change) => change.status === "eligible" && selected.has(change.key),
   );
-  const projectIds = new Set(targets.map((target) => target.projectId));
-  const connectionIds = new Set(targets.map((target) => target.connectionId));
-  const meta = (change: RevertTarget & RevertItem, detail: string) =>
-    [
-      change.kind && kindNames[change.kind],
-      detail,
-      projectIds.size > 1 && projectName(change.projectId),
-      connectionIds.size > 1 && connectionLabel?.(change.connectionId),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  const meta = useMemo(() => {
+    const projects = new Set(targets.map((target) => target.projectId));
+    const connections = new Set(targets.map((target) => target.connectionId));
+    return (change: RevertTarget & RevertItem, detail?: string) =>
+      [
+        change.kind && kindNames[change.kind],
+        detail,
+        projects.size > 1 && projectName(change.projectId),
+        connections.size > 1 && connectionLabel?.(change.connectionId),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  }, [targets, projectName, connectionLabel]);
+  const skips = useMemo(
+    () =>
+      skipGroups(review?.changes ?? []).map(({ detail, skipped }) => ({
+        detail,
+        rows: skipped.map((change) => ({
+          key: change.key,
+          title: changeTitle(change),
+          meta: meta(change),
+        })),
+      })),
+    [review, meta],
+  );
 
   const goTo = (next: typeof step, focus: "heading" | "primary") => {
     focusAfterStep.current = focus;
@@ -407,40 +486,8 @@ export function ConnectionChangesReview({
                     </ul>
                   </div>
                 )}
-                {shown.length > ready.length && (
-                  <div className="connection-changes-group">
-                    <p id={skippedId} className="connection-changes-label">
-                      Skipped changes
-                    </p>
-                    <ul
-                      className="connection-changes-list"
-                      aria-labelledby={skippedId}
-                    >
-                      {skipGroups(shown).flatMap(({ detail, listed, more }) => [
-                        ...listed.map((change) => (
-                          <li key={change.key} className="connection-change">
-                            <ChangeText
-                              title={changeTitle(change)}
-                              meta={meta(change, detail)}
-                            />
-                          </li>
-                        )),
-                        ...(more
-                          ? [
-                              <li
-                                key={`more:${detail}`}
-                                className="connection-change"
-                              >
-                                <ChangeText
-                                  title={`And ${formatCount(more)} more`}
-                                  meta={detail}
-                                />
-                              </li>,
-                            ]
-                          : []),
-                      ])}
-                    </ul>
-                  </div>
+                {skips.length > 0 && (
+                  <SkippedChanges label="Skipped changes" groups={skips} />
                 )}
               </>
             );
@@ -482,6 +529,9 @@ export function ConnectionChangesReview({
               : "No changes were reverted."}
           </p>
           {outcomeList}
+          {skips.length > 0 && (
+            <SkippedChanges label="Skipped in the preview" groups={skips} />
+          )}
         </>
       )}
     </Modal>

@@ -1115,6 +1115,13 @@
   .connection-changes-group {
     @apply flex flex-col gap-2;
   }
+  .connection-skip-head {
+    @apply flex min-h-6 flex-row items-center justify-between gap-3;
+  }
+  .connection-skip-list > li {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
+  }
   .connection-changes-dialog .ui-modal-body .connection-changes-label {
     @apply text-label-xs;
   }

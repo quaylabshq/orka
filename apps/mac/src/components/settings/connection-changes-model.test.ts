@@ -342,7 +342,7 @@ describe("connection changes", () => {
     ).rejects.toBe("503: Service unavailable");
   });
 
-  it("lists the first few skipped changes of each reason and counts the rest", () => {
+  it("groups every skipped change by its reason", () => {
     const changes = [
       ...Array.from({ length: 2_000 }, (_, n) => skipped(n)),
       { ...skipped(5_000), reason: "open_conflict" as const },
@@ -354,14 +354,14 @@ describe("connection changes", () => {
       key: item.resourceId,
     }));
     expect(
-      skipGroups(changes).map(({ detail, listed, more }) => [
+      skipGroups(changes).map(({ detail, skipped }) => [
         detail,
-        listed.map((change) => change.title),
-        more,
+        skipped.length,
+        skipped.at(-1)?.title,
       ]),
     ).toEqual([
-      ["Edited since this change", ["Change 0", "Change 1", "Change 2"], 1_997],
-      ["Resolve the open conflict before reverting", ["Change 5000"], 0],
+      ["Edited since this change", 2_000, "Change 1999"],
+      ["Resolve the open conflict before reverting", 1, "Change 5000"],
     ]);
   });
 

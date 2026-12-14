@@ -157,11 +157,15 @@ test("Settings → Connections reverts this account's connection changes and lis
   await expect(
     ready.getByRole("listitem").filter({ hasText: "Onboarding plan" }),
   ).toContainText("Plan · Remove the created item · Orka");
-  const skipped = dialog.getByRole("list", { name: "Skipped changes" });
-  await expect(skipped.getByRole("listitem")).toHaveText([
-    "Team conventionsInstructions · Edited since this change · Orka",
-    "Launch retroMemory · Resolve the open conflict before reverting · Orka",
-  ]);
+  const skipped = dialog.getByRole("group", { name: "Skipped changes" });
+  await expect(
+    skipped.getByRole("list", { name: "Edited since this change · 1" }),
+  ).toHaveText("Team conventionsInstructions · Orka");
+  await expect(
+    skipped.getByRole("list", {
+      name: "Resolve the open conflict before reverting · 1",
+    }),
+  ).toHaveText("Launch retroMemory · Orka");
 
   await ready.getByRole("checkbox", { name: /Website copy/ }).uncheck();
   await capture(page, "dialog-preview");
@@ -193,6 +197,15 @@ test("Settings → Connections reverts this account's connection changes and lis
   await expect(
     outcomes.getByRole("listitem").filter({ hasText: "Deploy skill" }),
   ).toContainText("Skill · Reverted");
+  // What the preview skipped stays in view.
+  await expect(
+    dialog
+      .getByRole("group", { name: "Skipped in the preview" })
+      .getByRole("listitem"),
+  ).toHaveText([
+    "Team conventionsInstructions · Orka",
+    "Launch retroMemory · Orka",
+  ]);
   await capture(page, "dialog-results");
   expect(await applied(page)).toEqual([
     {
@@ -480,7 +493,7 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
   );
 });
 
-test("a review reaches changes past thousands of skips and lists the first few of each reason", async ({
+test("a review reaches changes past thousands of skips and can list every one", async ({
   page,
 }) => {
   const scene = revertScene();
@@ -493,17 +506,42 @@ test("a review reaches changes past thousands of skips and lists the first few o
   await expect(dialog.getByRole("status")).toHaveText(
     "3 changes can be reverted · 2,100 skipped",
   );
-  const skips = dialog
-    .getByRole("list", { name: "Skipped changes" })
+  const skipped = dialog.getByRole("group", { name: "Skipped changes" });
+  const edited = skipped
+    .getByRole("list", { name: "Edited since this change · 2,100" })
     .getByRole("listitem");
-  await expect(skips).toHaveText([
-    "Edited memory 1Memory · Edited since this change · Orka",
-    "Edited memory 2Memory · Edited since this change · Orka",
-    "Edited memory 3Memory · Edited since this change · Orka",
-    "And 2,097 moreEdited since this change",
+  await expect(edited).toHaveText([
+    "Edited memory 1Memory · Orka",
+    "Edited memory 2Memory · Orka",
+    "Edited memory 3Memory · Orka",
   ]);
-  await skips.last().scrollIntoViewIfNeeded();
+  const showAll = skipped.getByRole("button", { name: "Show all 2,100" });
+  await expect(showAll).toHaveAttribute("aria-expanded", "false");
+  await showAll.scrollIntoViewIfNeeded();
   await capture(page, "dialog-skips");
+  await showAll.focus();
+  await page.keyboard.press("Enter");
+  const showFewer = skipped.getByRole("button", { name: "Show fewer" });
+  await expect(showFewer).toBeFocused();
+  await expect(showFewer).toHaveAttribute("aria-expanded", "true");
+  await expect(edited).toHaveCount(2_100);
+  await expect(edited.last()).toHaveText("Edited memory 2100Memory · Orka");
+  await capture(page, "dialog-skips-all");
+  await page.keyboard.press("Enter");
+  await expect(edited).toHaveCount(3);
+  await expect(showAll).toBeFocused();
+
+  // The results list every skip too.
+  await dialog.getByRole("button", { name: "Revert 3 changes…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 3 changes", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("3 reverted · 0 skipped");
+  const afterwards = dialog.getByRole("group", {
+    name: "Skipped in the preview",
+  });
+  await afterwards.getByRole("button", { name: "Show all 2,100" }).click();
+  await expect(afterwards.getByRole("listitem")).toHaveCount(2_100);
 });
 
 for (const role of ["owner", "admin"] as const)
@@ -724,8 +762,10 @@ test("a deleted connection's changes stay revertible, and a review of only skips
     "1 change can be reverted · 1 skipped",
   );
   await expect(
-    dialog.getByRole("list", { name: "Skipped changes" }),
-  ).toContainText("Archived planPlan · The earlier version is unavailable");
+    dialog.getByRole("list", {
+      name: "The earlier version is unavailable · 1",
+    }),
+  ).toHaveText("Archived planPlan");
   await dialog.getByRole("button", { name: "Revert 1 change…" }).click();
   await dialog
     .getByRole("button", { name: "Revert 1 change", exact: true })

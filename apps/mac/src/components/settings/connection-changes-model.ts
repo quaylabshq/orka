@@ -54,7 +54,6 @@ export type RevertCall = <T>(input: Record<string, unknown>) => Promise<T>;
 export const REVIEW_LIMIT = 500;
 export const APPLY_LIMIT = 100;
 export const CHECK_LIMIT = 10_000;
-const SKIPS_LISTED = 3;
 const PROJECTS_LISTED_AT_ONCE = 4;
 
 export const kindNames: Record<RevertKind, string> = {
@@ -223,11 +222,7 @@ export function skipGroups(changes: ReviewChange[]) {
     if (group) group.push(change);
     else groups.set(detail, [change]);
   }
-  return [...groups].map(([detail, skipped]) => ({
-    detail,
-    listed: skipped.slice(0, SKIPS_LISTED),
-    more: Math.max(0, skipped.length - SKIPS_LISTED),
-  }));
+  return [...groups].map(([detail, skipped]) => ({ detail, skipped }));
 }
 
 export function revertBatches(
