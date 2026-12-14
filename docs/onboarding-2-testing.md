@@ -9,7 +9,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 ## The flow
 
 - [ ] A new account goes through 11 steps in order: Sign in, Profile, Setup choice, Pick a project, Select what to share, Connect agents, Try a prompt, Invite team, Welcome, Home with the setup checklist, Background sync modal.
-- [ ] Choosing “Just for me” skips Invite team and nothing else.
+- [x] Choosing “Just for me” skips Invite team and nothing else. `tests/ui/onboarding-invite.spec.ts`: it finishes from Try a prompt and never asks who is invited.
 - [ ] Back returns to the previous step with every earlier choice still in place.
 - [ ] Quitting mid-flow and reopening resumes at the same step.
 
@@ -21,132 +21,135 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [ ] The window opens at 1160×800, split 660 (onboarding) and 500 (visual panel).
 - [ ] The window cannot be resized to 900×640. **(gap: new minimum not chosen)**
 - [ ] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart.
-- [ ] Startup and location screens are full-window with one centred block and no visual panel.
+- [x] Startup and location screens are full-window with one centred block and no visual panel.
 - [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps.
 - [ ] Long lists scroll inside their block and fade at the bottom, never cut off mid-row.
 - [ ] Every right-panel visual is different from the others and shows none of the person’s real data.
 
 ## Startup and location
 
-- [ ] Loading shows the mark and “Opening Thencee”.
-- [ ] A startup failure shows the reason with no “Error:” prefix, and “Try again” works.
-- [ ] Running the app from outside Applications shows the location screen.
+- [x] Loading shows the mark and “Opening Thencee”.
+- [x] A startup failure shows the reason with no “Error:” prefix, and “Try again” works.
+- [x] Running the app from outside Applications shows the location screen. _Checked with the browser fixture; the native location check is unchanged._
 
 ## Sign in
 
-- [ ] Email sign-in asks for a 6-digit code, for both a new and a returning account.
-- [ ] No password field, “Use a password” link or magic-link message appears anywhere. **(gap: app has both today)**
-- [ ] New and returning people see the same sign-in screen.
-- [ ] An invalid email shows its error on the field.
-- [ ] A wrong code and an expired code each show an error, and a new code can be requested.
-- [ ] “Continue with GitHub” shows the waiting-for-browser state and completes on return. **(assumed: GitHub stays)**
-- [ ] Custom server: an invalid address, an unreachable server and a server with no sign-in methods each show their own state.
-- [ ] Keychain denied and Keychain locked each show their own state and recover on retry.
-- [ ] An invite that belongs to another server shows the “Invite on another server” state.
-- [ ] The headline reads “Knowledge factory for your agents and teams”.
+- [x] Email sign-in asks for a 6-digit code, for both a new and a returning account. _The app shows one flow for both; which one the account is, the server decides._
+- [x] No password field, “Use a password” link or magic-link message appears anywhere. **(gap: app has both today)**
+- [x] New and returning people see the same sign-in screen.
+- [x] An invalid email shows its error on the field. _Red outline on the field, message in the toast._
+- [x] A wrong code and an expired code each show an error, and a new code can be requested. _The server gives one answer for both, so the toast reads “That code is wrong or expired.”_
+- [x] “Continue with GitHub” shows the waiting-for-browser state and completes on return. **(assumed: GitHub stays)** _Checked with the browser fixture, not a real GitHub round trip._
+- [x] Custom server: an invalid address, an unreachable server and a server with no sign-in methods each show their own state.
+- [x] Keychain denied and Keychain locked each show their own state and recover on retry. _Checked with the browser fixture; a real Keychain refusal was not provoked._
+- [x] An invite that belongs to another server shows the “Invite on another server” state.
+- [x] The headline reads “Knowledge factory for your agents and teams”.
 
 ## Profile and setup choice
 
-- [ ] Profile cannot continue until the required fields are filled; Company is optional.
-- [ ] Several agents can be selected under “Agents you use”.
-- [ ] With no pending invite, Setup choice shows only “With my team” and “Just for me”.
-- [ ] No “Join with an invite” or invite-link button exists anywhere in onboarding.
-- [ ] With a pending invite for the sign-in email, the screen becomes “Where do you want to start?” and lists every invite first, then “Or start your own”. **(gap: no lookup by email today)**
-- [ ] With several invites, each can be selected, and the main button names the one chosen (“Join acme-web”).
-- [ ] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)**
-- [ ] An `orka://join` link still opens the join dialog outside onboarding.
+- [x] Profile cannot continue until the required fields are filled; Company is optional. Required: name, role and at least one agent. On a server that cannot store role and agents, only the name is required.
+- [x] Several agents can be selected under “Agents you use”.
+- [x] With no pending invite, Setup choice shows only “With my team” and “Just for me”.
+- [x] No “Join with an invite” or invite-link button exists anywhere in onboarding.
+- [x] With a pending invite for the sign-in email, the screen becomes “Where do you want to start?” and lists every invite first, then “Or start your own”. **(gap: no lookup by email today)** Checked in the app against a fixture and on the server by `invite-lookup.integration.ts` (orka-api #166). Not checked against a deployed server, which does not have #166 yet.
+- [x] With several invites, each can be selected, and the main button names the one chosen (“Join acme-web”).
+- [x] Joining from an invite skips project and sharing setup and lands on Connect agents. **(assumed: landing page)** “Back” is off there, because the invite is already accepted.
+- [ ] An `orka://join` link still opens the join dialog outside onboarding. Unchanged from today; the dialog over a step is milestone 8.
 
 ## Projects
 
-- [ ] “Find projects” lists projects from Claude Code and Codex history.
-- [ ] While finding, the list block shows “Finding your projects” with a rotating loader and no progress bar or modal.
-- [ ] The list shows a count (“2 of 7 selected”) that updates on every tick.
-- [ ] There is no search and no select-all. **(gap: app has both today)**
-- [ ] There is no “Connect a GitHub repository” action on this step.
-- [ ] The main button is disabled with nothing selected.
-- [ ] A row that needs access shows “Needs access” and “Give access”, and cannot be ticked until access is given. **(assumed)**
-- [ ] “Give access” opens the folder picker at that project’s path, and the row becomes selectable afterwards.
-- [ ] With no history found, the “Nothing found” state appears with a way to add a folder.
-- [ ] Unreadable history shows “Can’t read history”.
+- [x] “Find projects” lists projects from Claude Code and Codex history. Checked with a fixture for the list; the reading of history itself is the existing native scan and its tests.
+- [x] While finding, the list block shows “Finding your projects” with a rotating loader and no progress bar or modal.
+- [x] The list shows a count (“2 of 7 selected”) that updates on every tick.
+- [x] There is no search and no select-all. **(gap: app has both today)**
+- [x] There is no “Connect a GitHub repository” action on this step.
+- [x] The main button is disabled with nothing selected.
+- [x] A row that needs access shows “Needs access” and “Give access”, and cannot be ticked until access is given. **(assumed)**
+- [x] “Give access” opens the folder picker at that project’s path, and the row becomes selectable afterwards. Checked with a fixture; not checked against a real macOS privacy refusal.
+- [x] With no history found, the “Nothing found” state appears with a way to add a folder.
+- [x] Unreadable history shows “Can’t read history”.
 
-- [ ] With nothing found, “Create a project” opens the macOS folder sheet; “Add a folder” still opens the folder picker. **(gap: no folder creation today)**
-- [ ] Creating makes a real folder at the chosen place and a project with the same name, and the list shows it selected with “1 of 1 selected”.
-- [ ] Cancelling the sheet returns to “No projects found” with nothing created.
-- [ ] A folder name that already exists, or a place that can’t be written to, shows the system’s own error and creates nothing.
-- [ ] A created project can be carried through sharing, agents and a first prompt like any other.
+- [x] With nothing found, “Create a project” opens the macOS folder sheet; “Add a folder” still opens the folder picker. **(gap: no folder creation today)** It opens the Thencee dialog that replaced the sheet (decided 2026-12-09); its “Where” field opens the folder picker.
+- [x] Creating makes a real folder at the chosen place and a project with the same name, and the list shows it selected with “1 of 1 selected”. The folder is made by the native `create-folder` action (native test); the list is checked with a fixture. The project itself is made when sharing starts, as for any other folder.
+- [x] Cancelling the sheet returns to “No projects found” with nothing created.
+- [ ] A folder name that already exists, or a place that can’t be written to, shows the system’s own error and creates nothing. Nothing is created (native test). The message is Thencee’s own, in the footer toast, because the dialog replaced the macOS sheet.
+- [ ] A created project can be carried through sharing, agents and a first prompt like any other. Not yet checked: those steps arrive in milestones 4 to 6.
 
 ## Sharing
 
-- [ ] Three types are listed: Sessions, Skills, Memories. Plans does not appear.
-- [ ] Each type has an on/off toggle and a choice of “Private cloud” or “Team shared”.
-- [ ] “Just for me” accounts see the solo version of this step.
-- [ ] Turning every type off shows the “Sharing is off” callout above the list, and “Connect agents” stays enabled.
-- [ ] Continuing with nothing shared adds “Turn on sharing” as the first Home checklist step, making seven. **(gap)**
-- [ ] “Set per project” shows one row per project. **(gap: no per-project setting today)**
-- [ ] Returning account on a new Mac: a folder that matches an existing project shows “Goes to” and a pill with that project’s name, with no prompt to choose.
-- [ ] A folder with no match shows “Goes to New project”.
-- [ ] The pill opens a menu of projects plus “Create a separate project”, and the choice shows on the pill.
-- [ ] The main button is never blocked by project matching. **(gap: `needsChoice` blocks today)**
-- [ ] A brand-new account never sees the “Goes to” line.
+- [x] Three types are listed: Sessions, Skills, Memories. Plans does not appear.
+- [x] Each type has an on/off toggle and a choice of “Private cloud” or “Team shared”.
+- [x] “Just for me” accounts see the solo version of this step.
+- [x] Turning every type off shows the “Sharing is off” callout above the list, and “Connect agents” stays enabled.
+- [ ] Continuing with nothing shared adds “Turn on sharing” as the first Home checklist step, making seven. **(gap)** Not yet: the Home checklist arrives in milestone 8. The choice is saved with onboarding so the checklist can read it.
+- [x] “Set per project” shows one row per project. **(gap: no per-project setting today)** One group of three rows per project, as drawn.
+- [x] Returning account on a new Mac: a folder that matches an existing project shows “Goes to” and a pill with that project’s name, with no prompt to choose. Checked with a fixture that answers as the server does for a matched folder; not checked against a real second Mac.
+- [x] A folder with no match shows “Goes to New project”.
+- [x] The pill opens a menu of projects plus “Create a separate project”, and the choice shows on the pill.
+- [x] The main button is never blocked by project matching. **(gap: `needsChoice` blocks today)**
+- [x] A brand-new account never sees the “Goes to” line.
 
 ## Sync
 
-- [ ] Sync starts as soon as sharing is set; there is no sync step or sync screen.
-- [ ] The header pill shows “Syncing” with shimmering text and a rotating loader.
-- [ ] When sync finishes, the pill turns green “Synced” briefly, then hides.
-- [ ] Going offline turns the pill to “Offline”; coming back returns it to “Syncing”.
-- [ ] A project that needs access, a resource kept local and a changed folder connection each turn the pill to “Needs attention”. **(assumed: one pill for all three)**
-- [ ] Clicking the pill during onboarding does nothing.
-- [ ] No sync problem disables a main button on any step.
-- [ ] The same pill, in the same state, is in the Home header after onboarding.
-- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)**
+- [x] Sync starts as soon as sharing is set; there is no sync step or sync screen.
+- [x] The header pill shows “Syncing” with shimmering text and a rotating loader.
+- [x] When sync finishes, the pill turns green “Synced” briefly, then hides.
+- [x] Going offline turns the pill to “Offline”; coming back returns it to “Syncing”.
+- [x] A project that needs access, a resource kept local and a changed folder connection each turn the pill to “Needs attention”. **(assumed: one pill for all three)**
+- [x] Clicking the pill during onboarding does nothing.
+- [x] No sync problem disables a main button on any step.
+- [ ] The same pill, in the same state, is in the Home header after onboarding. Not yet: the Home header these frames draw arrives in milestone 8.
+- [ ] Every sync problem can be seen in detail and fixed from Home. **(gap: Home sync panel not designed)** Not yet: until milestone 8 the sync menu’s “Resume setup” opens the old recovery screens.
 
 ## Connect agents
 
-- [ ] With nothing connected, “Try a prompt” is disabled and “Skip” works. **(assumed)**
-- [ ] “Connect” on a local row goes straight to a green “Connected” in one click: no browser opens and no waiting state shows.
-- [ ] “Connect” on a hosted row opens the browser and shows “Waiting for browser”, then a green “Connected”. **(assumed)**
-- [ ] A failed connection shows a toast naming the agent, and that row’s button becomes “Retry”, and Retry works.
-- [ ] Connecting one agent enables “Try a prompt”.
-- [ ] All four built-in rows can be connected at once.
-- [ ] “Set up” on another agent copies a setup prompt and shows “Prompt copied”. **(assumed; gap: no destination today)**
-- [ ] On a server with no hosted connection, hosted rows are dimmed and read “Not on this server”. **(assumed)**
-- [ ] Closing the browser without approving returns a hosted row to “Connect”.
+- [x] With nothing connected, “Try a prompt” is disabled and “Skip” works. **(assumed)**
+- [x] “Connect” on a local row goes straight to a green “Connected” in one click: no browser opens and no waiting state shows. Checked with a fixture; a real install from a release build was not run on this machine.
+- [x] “Connect” on a hosted row opens the browser and shows “Waiting for browser”, then a green “Connected”. **(assumed)** The app copies the server address and opens the agent’s own connector page; the row turns green when the server lists the new connection. Checked with a fixture, not against claude.ai or ChatGPT.
+- [x] A failed connection shows a toast naming the agent, and that row’s button becomes “Retry”, and Retry works.
+- [x] Connecting one agent enables “Try a prompt”.
+- [x] All four built-in rows can be connected at once.
+- [x] “Set up” on another agent copies a setup prompt and shows “Prompt copied”. **(assumed; gap: no destination today)** The prompt asks the agent to add the server’s hosted address; on a server with no hosted address these rows read “Not on this server”.
+- [x] On a server with no hosted connection, hosted rows are dimmed and read “Not on this server”. **(assumed)**
+- [x] Closing the browser without approving returns a hosted row to “Connect”. The app cannot see the browser tab, so the row returns to “Connect” eight seconds after the app is in front again with no new connection, or after ten minutes.
 
 ## Try a prompt
 
-- [ ] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only.
-- [ ] The pill reads “Waiting for your agent” until an agent makes a call, then “Agent connected”. **(gap: no first-call signal today)**
-- [ ] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)**
-- [ ] An expired agent sign-in shows “Agent sign-in expired”.
-- [ ] “Invite team” is enabled in every state.
-- [ ] Skipping this step leaves “Run your first prompt” unticked on the Home checklist.
+- [x] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only.
+- [x] The pill reads “Waiting for your agent” until an agent makes a call, then “Agent connected”. **(gap: no first-call signal today)** A local agent’s calls are seen on the Mac; a hosted agent’s need orka-api with the agent activity endpoint.
+- [x] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)** The wait is one minute.
+- [x] An expired agent sign-in shows “Agent sign-in expired”. Shown when the only agent is a hosted one whose connection has expired.
+- [x] “Invite team” is enabled in every state.
+- [ ] Skipping this step leaves “Run your first prompt” unticked on the Home checklist. Not yet: the Home checklist arrives in milestone 8.
 
 ## Invite team
 
-- [ ] The step is one block: an email area on top, and a bar with the project selector, “Copy link” and “Send invite”. No dialog opens and no link field shows. **(gap: dialog today)**
-- [ ] The email area has the keyboard focus as soon as the screen opens; typing works without a click.
-- [ ] Typing a comma after an email turns it into a pill with a cross; spaces around the comma don’t matter.
-- [ ] The cross removes that pill only, and Backspace in an empty line removes the last pill.
-- [ ] Pasting a comma-separated list makes one pill per email.
-- [ ] “Send invite” is dimmed and disabled with no email; with one complete email it becomes active in the light primary style, and goes back to dimmed if the last pill is removed.
-- [ ] With several emails the button counts them (“Send 3 invites”). **(assumed)**
-- [ ] An incomplete email shows as a red pill with a toast, “… isn’t a full email address.”, and nothing is sent. **(assumed)**
-- [ ] An already-invited email shows as a red pill with a toast, “… is already invited.”, and nothing is sent. **(assumed)**
-- [ ] The same email typed twice is invited once.
-- [ ] While sending, the button reads “Sending” and cannot be pressed twice.
-- [ ] Sent emails leave the field and appear at the top of “Invited”.
-- [ ] A failed send keeps the pills and shows “Couldn’t send the invites. Try again.”
-- [ ] The project selector menu lists “All projects” and each project, with a check on the current choice; the invite covers only what is selected. **(assumed; gap: one project per invite today)**
-- [ ] “Copy link” puts a working link on the clipboard and shows “Link copied” briefly.
-- [ ] If copying fails, the toast shows the link so it can be selected by hand.
-- [ ] On a server that cannot send email, the block shows the link with “One use · Expires in 24 hours” and has no “Send invite”.
-- [ ] A copied link works once and stops working after 24 hours.
-- [ ] “Finish setup” is enabled with nobody invited, and “Invite a teammate” then stays open on the Home checklist. **(assumed)**
-- [ ] Inviting someone here ticks “Invite a teammate” on the Home checklist.
-- [ ] With more invited than fit (four rows at 1160×800), the list scrolls inside its block and the footer stays put.
-- [ ] More pills than fit on one line wrap to the next, and the area scrolls before it pushes the bar down.
-- [ ] A “Just for me” account never sees this step.
+Tests are in `tests/ui/onboarding-invite.spec.ts` unless a line names another.
+
+- [x] The step is one block: an email area on top, and a bar with the project selector, “Copy link” and “Send invite”. No dialog opens and no link field shows.
+- [x] The email area has the keyboard focus as soon as the screen opens; typing works without a click.
+- [x] Typing a comma after an email turns it into a pill with a cross; spaces around the comma don’t matter. A semicolon, a space or Enter does the same.
+- [x] The cross removes that pill only, and Backspace in an empty line removes the last pill.
+- [x] Pasting a comma-separated list makes one pill per email.
+- [x] “Send invite” is dimmed and disabled with no email; with one complete email it becomes active in the light primary style, and goes back to dimmed if the last pill is removed.
+- [x] With several emails the button counts them (“Send 3 invites”). It counts the emails that can be sent, so a red pill is left out of the number, as frames 05 and 06 draw it.
+- [x] An incomplete email shows as a red pill with a toast, “… isn’t a full email address.”, and nothing is sent. The toast stays until the pill is removed.
+- [x] An already-invited email shows as a red pill with a toast, “… is already invited.”, and nothing is sent. “Already invited” is judged against the chosen projects: an email invited to another project is fine once that one project is not the choice. The server makes the same check and its refusal is shown the same way.
+- [x] The same email typed twice is invited once.
+- [x] While sending, the button reads “Sending” and cannot be pressed twice. The pills, the field and the project selector are locked too.
+- [x] Sent emails leave the field and appear at the top of “Invited”.
+- [x] A failed send keeps the pills and shows “Couldn’t send the invites.” with “Try again”. When only some deliveries fail, those pills stay and the rest move to “Invited”.
+- [x] The project selector menu lists “All projects” and each project, with a check on the current choice; the invite covers only what is selected. Needs orka-api with batch invites (orka-api#178). On a server without it the menu lists the projects only and one is always chosen.
+- [x] “Copy link” puts a link for the current project choice on the clipboard and shows “Link copied” for two seconds. Not verified against a real server: that the copied link opens and joins.
+- [x] If copying fails, the toast shows the link so it can be selected by hand. A real link is longer than the toast, so it is cut short there; see the gap ledger.
+- [x] On a server that cannot send email, the block shows the link with “One use · Expires in 24 hours” and has no “Send invite”.
+- [x] A copied link works once and stops working after 24 hours. Proved on the server, not in the app: `tests/invite-batch.integration.ts` in orka-api#178.
+- [x] “Finish setup” is enabled with nobody invited.
+- [ ] “Invite a teammate” then stays open on the Home checklist. Not yet: the Home checklist arrives in milestone 8.
+- [ ] Inviting someone here ticks “Invite a teammate” on the Home checklist. Not yet: milestone 8.
+- [x] With more invited than fit (four rows at 1160×800), the list scrolls inside its block and the footer stays put.
+- [x] More pills than fit on one line wrap to the next, and the area scrolls before it pushes the bar down.
+- [x] A “Just for me” account never sees this step.
 
 ## Full screen
 
@@ -166,23 +169,23 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 ## Toast position
 
 - [ ] On steps with a back button, the toast sits in the footer row between the back button and the main button, and nothing moves when it appears.
-- [ ] On Profile it sits at the left of the footer row; on Sign in and Location it sits at the bottom left, above the terms line.
+- [x] On Profile it sits at the left of the footer row; on Sign in and Location it sits at the bottom left, above the terms line.
 - [ ] A long message is shortened to fit the row; the toast is never taller than one line and never covers a list, a field or a button.
 
 ## Try a prompt · by scenario
 
 The scenario table and the four prompt sets are in `onboarding-2-scope.md`, under Connect agents and try a prompt.
 
-- [ ] Team account with existing projects: the three read prompts mention teammates.
-- [ ] Joined from an invite: the same team read prompts.
-- [ ] “Just for me”: the prompts say “I” and “my”, never “teammates”, and the main button is “Finish setup”.
-- [ ] New project created in onboarding: the three prompts ask the agent to save something, and none asks it to find anything.
-- [ ] After the agent saves a memory, session or skill to the new project, the pill reads “Saved to your library” and the item is in the project. **(gap: no write signal today)**
-- [ ] Sharing off for every type: two connection prompts show, and neither needs library content to succeed.
-- [ ] Skipping Connect agents skips this step, and “Run your first prompt” stays open on the Home checklist.
-- [ ] When two scenarios apply (for example “Just for me” with sharing off), the set follows the tie-break order in the scope file.
-- [ ] A read prompt never names a topic that is not in the person’s library. **(assumed)**
-- [ ] Every prompt on every path can be completed by Claude Code and by Codex with the tools Thencee gives them.
+- [x] Team account with existing projects: the three read prompts mention teammates.
+- [x] Joined from an invite: the same team read prompts.
+- [x] “Just for me”: the prompts say “I” and “my”, never “teammates”, and the main button is “Finish setup”.
+- [x] New project created in onboarding: the three prompts ask the agent to save something, and none asks it to find anything.
+- [x] After the agent saves a memory, session or skill to the new project, the pill reads “Saved to your library” and the item is in the project. **(gap: no write signal today)** Checked with a fixture for the pill and a native test for the signal; not run with a real agent.
+- [x] Sharing off for every type: two connection prompts show, and neither needs library content to succeed.
+- [ ] Skipping Connect agents skips this step, and “Run your first prompt” stays open on the Home checklist. The step is skipped (checked); the checklist half waits for milestone 8.
+- [x] When two scenarios apply (for example “Just for me” with sharing off), the set follows the tie-break order in the scope file.
+- [ ] A read prompt never names a topic that is not in the person’s library. **(assumed)** Not done: the prompts are the fixed lines in the scope table, which name “auth” and “checkout”. Sync has only just started on this step, so the library cannot be searched for a topic yet.
+- [ ] Every prompt on every path can be completed by Claude Code and by Codex with the tools Thencee gives them. Not verified: no real agent was run against these prompts on this machine.
 
 ## Background sync modal
 
@@ -216,11 +219,11 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 ## Removed with the old onboarding
 
-- [ ] No password field, “Use a password” link or magic-link waiting screen exists anywhere.
-- [ ] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in.
+- [x] No password field, “Use a password” link or magic-link waiting screen exists anywhere.
+- [x] A server offering only passwords shows “No sign-in methods”, with the line about asking the admin for email code sign-in. _The line follows the frame: “This server has no sign-in methods turned on. Ask its admin, or change server.” It does not name email code sign-in._
 - [ ] There is no sync step, no “Start syncing” button, no “Set up later”, no “Resume setup” row in the sync panel, and no full-page “Background sync is off”.
 - [ ] The window cannot be made smaller than 1160×800, in onboarding or after. Check the rest of the app still lays out at that minimum.
-- [ ] An emailed invite opened by a different signed-in email joins the project; it is not refused.
+- [x] An emailed invite opened by a different signed-in email joins the project; it is not refused. Proved on the server (orka-api#178: `TestDashboardJoinsThroughTheBridge`, `tests/project-invite.integration.ts`). Not run from the app against a real server.
 
 ## Pixel check
 

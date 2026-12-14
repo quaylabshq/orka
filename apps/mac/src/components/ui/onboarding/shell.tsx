@@ -82,7 +82,7 @@ export function OnboardingShell({
           )}
         </header>
         <div
-          className={`ob-shell__content${centred ? " ob-shell__content--centred" : ""}`}
+          className={`ob-shell__content${centred ? " ob-shell__content--centred" : ""}${centred && footer ? " ob-shell__content--footed" : ""}`}
           data-tauri-drag-region
         >
           {title && (
@@ -91,8 +91,8 @@ export function OnboardingShell({
             </h1>
           )}
           {children}
-          {floatingToast && <OnboardingToastSlot floating />}
         </div>
+        {floatingToast && <OnboardingToastSlot floating />}
         {footer}
       </div>
       {split && (
@@ -123,10 +123,12 @@ export const OnboardingButton = React.forwardRef<
 export function OnboardingFooter({
   onBack,
   backDisabled,
+  note,
   children,
 }: {
   onBack?: () => void;
   backDisabled?: boolean;
+  note?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -143,19 +145,58 @@ export function OnboardingFooter({
         </button>
       )}
       <OnboardingToastSlot />
-      <span className="ob-shell__footer-spacer" />
+      {note ? (
+        <p className="ob-shell__footer-note" role="status">
+          {note}
+        </p>
+      ) : (
+        <span className="ob-shell__footer-spacer" />
+      )}
       {children}
     </footer>
   );
 }
+
+export function OnboardingTile({
+  icon: Glyph,
+  size = 22,
+}: {
+  icon: IconGlyph;
+  size?: number;
+}) {
+  return (
+    <span className="ob-tile" aria-hidden="true">
+      <Glyph size={size} strokeWidth={1.75} />
+    </span>
+  );
+}
+
+export const OnboardingGhost = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    small?: boolean;
+    strong?: boolean;
+  }
+>(function OnboardingGhost({ small, strong, className = "", ...props }, ref) {
+  return (
+    <button
+      type="button"
+      {...props}
+      ref={ref}
+      className={`ob-ghost${small ? " ob-ghost--small" : ""}${strong ? " ob-ghost--strong" : ""} ${className}`.trim()}
+    />
+  );
+});
 
 export function OnboardingCentred({
   mark,
   title,
   titleRef,
   lines,
+  centreActions,
   children,
 }: {
+  centreActions?: boolean;
   mark?: React.ReactNode;
   title: string;
   titleRef?: React.Ref<HTMLHeadingElement>;
@@ -173,7 +214,13 @@ export function OnboardingCentred({
           {lines}
         </div>
       </div>
-      {children && <div className="ob-centred__actions">{children}</div>}
+      {children && (
+        <div
+          className={`ob-centred__actions${centreActions ? " ob-centred__actions--centre" : ""}`}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -192,6 +239,8 @@ export function OnboardingStepModal({
   body,
   onClose,
   busy,
+  className = "",
+  fields,
   children,
 }: {
   icon: IconGlyph;
@@ -199,6 +248,8 @@ export function OnboardingStepModal({
   body?: React.ReactNode;
   onClose: () => void;
   busy?: boolean;
+  className?: string;
+  fields?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -206,7 +257,7 @@ export function OnboardingStepModal({
       legacyFrame
       title={title}
       onClose={onClose}
-      className="ob-modal"
+      className={`ob-modal ${className}`.trim()}
       backdropClassName="ob-scrim"
       onEscapeKeyDown={(event) => {
         if (busy) event.preventDefault();
@@ -221,7 +272,30 @@ export function OnboardingStepModal({
           {body && <p className="ob-modal__body">{body}</p>}
         </div>
       </div>
+      {fields}
       <div className="ob-modal__buttons">{children}</div>
     </Modal>
+  );
+}
+
+export function OnboardingWindow({
+  title,
+  className = "",
+  children,
+}: {
+  title: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`ob-window ${className}`.trim()}>
+      <div className="ob-window__bar">
+        <i />
+        <i />
+        <i />
+        <span>{title}</span>
+      </div>
+      {children}
+    </div>
   );
 }

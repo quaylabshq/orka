@@ -3922,6 +3922,137 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 }
 
 #[test]
+fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let f = Fixture::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let server = runtime.spawn(async move {
+        let response = r#"{"version":1,"auth":{"password":true}}"#;
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), "GET /v2/instance HTTP/1.1");
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            socket.get_mut().write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes(),
+            ).await.unwrap();
+        }
+    });
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let context = json!({"user":user,"service":service});
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    crate::onboarding::agent_called("create_memory", true);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    call("begin-agent-setup", json!({"kind":"read"})).unwrap();
+    let before = call("agents", json!({"kind":"read"})).unwrap();
+    assert_eq!(
+        before["activity"],
+        json!({"call":false,"read":false,"write":false})
+    );
+    assert_eq!(before["hosted"]["offered"], json!([]));
+    assert!(before["hosted"]["address"].is_null());
+
+    crate::onboarding::agent_called("get_profile", false);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":true,"read":false,"write":false})
+    );
+    crate::onboarding::agent_called("list_projects", false);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":true,"read":true,"write":false})
+    );
+    crate::onboarding::agent_called("create_memory", true);
+    assert_eq!(
+        call("agents", json!({"kind":"read"})).unwrap()["activity"],
+        json!({"call":false,"read":true,"write":false})
+    );
+
+    server.abort();
+
+    let none = json!({});
+    assert!(crate::plugin_mcp::writes("create_memory", &none));
+    assert!(crate::plugin_mcp::writes("share_selected", &none));
+    assert!(!crate::plugin_mcp::writes("list_projects", &none));
+    assert!(!crate::plugin_mcp::writes("search_resources", &none));
+}
+
+#[test]
+fn sharing_changed_after_sync_started_reaches_connected_projects_and_keeps_the_job_state() {
+    let f = Fixture::new();
+    let service = "http://127.0.0.1:1";
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let context = json!({"user":user,"service":service});
+    let id = f.project["id"].as_str().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    let on = |to: &str| json!({"on":true,"to":to});
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "share":{"session":on("team"),"skill":on("team"),"memory":on("team")},
+            "projects":[{"path":f.root,"name":"test","projectId":id,"status":"syncing"}]}),
+    )
+    .unwrap();
+
+    let moved = call("adjust", json!({"at":"prompt","step":"ready"})).unwrap();
+    assert_eq!(moved["at"], "prompt");
+    assert_eq!(moved["step"], "syncing");
+    assert_eq!(moved["projects"][0]["status"], "syncing");
+    assert!(call("adjust", json!({"at":"select"})).is_err());
+
+    let changed = call(
+        "adjust",
+        json!({"share":{"session":{"on":false,"to":"team"},"skill":on("private"),"memory":on("team")}}),
+    )
+    .unwrap();
+    assert_eq!(changed["at"], "prompt");
+    let project = db::rows(&f.db, "SELECT value FROM projects WHERE id=?", &[&id])
+        .unwrap()
+        .remove(0);
+    assert_eq!(project["sharing"]["session"], false);
+    assert_eq!(project["sharing"]["skill"], false);
+    assert_eq!(project["sharing"]["memory"], true);
+    assert_eq!(
+        db::get(&f.db, "privateKinds").unwrap()[id],
+        json!(["skill"])
+    );
+}
+
+#[test]
 fn deferred_setup_resumes_its_saved_selection_without_starting_sync() {
     let f = Fixture::new();
     let service = "http://127.0.0.1:1";
@@ -4259,4 +4390,235 @@ fn uninstalled_skill_keeps_its_frozen_request_through_restore() {
     db::upsert(&f.db, "projects", id, "", &f.project).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox(), submitted);
+}
+
+#[test]
+fn invites_go_out_in_one_action_and_fall_back_to_one_at_a_time_on_an_older_service() {
+    let f = Fixture::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    crate::test_support::install_memory_keychain();
+    crate::auth::test_session(
+        &json!({"user":{"id":user},"access_token":"fixture","refresh_token":"fixture"}),
+    )
+    .unwrap();
+    let context = json!({"user":user,"service":service});
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"invite","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    let current = json!({"email":true,"batch":1,"maxEmails":2,"maxProjects":20});
+    let instance = |invites: &Value| {
+        (
+            "GET /v2/instance",
+            Value::Null,
+            200,
+            json!({"version":1,"auth":{},"invites":invites}),
+        )
+    };
+    let server = runtime.spawn(crate::test_http::serve(
+        listener,
+        vec![
+            instance(&current),
+            (
+                "GET /v2/invites/sent?projectIds=web,api",
+                Value::Null,
+                200,
+                json!({"invites":[
+                    {"email":"kai@acme.com","status":"sent","projectIds":["web"]},
+                    {"email":"noor@acme.com","status":"failed","projectIds":["web","api"]},
+                ]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web","api"],"emails":["Maya@acme.com","sam@acme"]}),
+                422,
+                json!({"error":"refused","code":"invite_recipients_refused","recipients":[
+                    {"email":"sam@acme","reason":"invalid"},
+                    {"email":"maya@acme.com","reason":"already_member","projectIds":["api"]},
+                ]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web"],"emails":["Maya@acme.com","sam@acme.com"]}),
+                200,
+                json!({"invites":[
+                    {"email":"maya@acme.com","status":"sent"},
+                    {"email":"sam@acme.com","status":"failed"},
+                ]}),
+            ),
+            (
+                "POST /v2/invites/batch",
+                json!({"projectIds":["web"],"emails":["lee@acme.com"]}),
+                200,
+                json!({"invites":[{"email":"lee@acme.com","status":"sent"}]}),
+            ),
+            instance(&current),
+            (
+                "POST /v2/invites/link",
+                json!({"projectIds":["web","api"]}),
+                200,
+                json!({"token":"fixture","projectIds":["web","api"]}),
+            ),
+            instance(&json!({"email":true})),
+            instance(&json!({"email":true})),
+            (
+                "POST /v2/invites",
+                json!({"projectId":"web","email":"maya@acme.com"}),
+                200,
+                json!({"sent":true,"email":"maya@acme.com"}),
+            ),
+            (
+                "POST /v2/invites",
+                json!({"projectId":"api","email":"maya@acme.com"}),
+                200,
+                json!({"sent":true,"email":"maya@acme.com"}),
+            ),
+            instance(&json!({"email":false})),
+        ],
+    ));
+
+    assert_eq!(
+        call("invites", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"email":true,"batch":true,"invited":[{"email":"kai@acme.com","projectIds":["web"]}]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web","api"],"emails":["Maya@acme.com","sam@acme"]})
+        )
+        .unwrap(),
+        json!({"sent":[],"failed":[],"problems":[
+            {"email":"sam@acme","reason":"invalid"},
+            {"email":"Maya@acme.com","reason":"invited"},
+        ]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web"],"emails":["Maya@acme.com","sam@acme.com","lee@acme.com"]})
+        )
+        .unwrap(),
+        json!({"sent":["Maya@acme.com","lee@acme.com"],"problems":[],"failed":["sam@acme.com"]})
+    );
+    assert_eq!(
+        call("invite-link", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"url":format!("{service}/join/fixture")})
+    );
+    assert_eq!(
+        call("invites", json!({"projectIds":["web","api"]})).unwrap(),
+        json!({"email":true,"batch":false,"invited":[]})
+    );
+    assert_eq!(
+        call(
+            "invite-send",
+            json!({"projectIds":["web","api"],"emails":["Maya@acme.com"]})
+        )
+        .unwrap(),
+        json!({"sent":["Maya@acme.com"],"problems":[],"failed":[]})
+    );
+    assert!(call("invite-link", json!({"projectIds":["web","api"]})).is_err());
+    runtime.block_on(server).unwrap();
+}
+
+#[tokio::test]
+async fn sign_in_uses_advertised_self_hosted_password_and_stores_the_session() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let fixture = Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let user = uuid::Uuid::new_v4().to_string();
+    let account = user.clone();
+    let service = tokio::spawn(async move {
+        for (expected, response) in [
+            (
+                "GET /v2/instance HTTP/1.1",
+                json!({"version":1,"auth":{"password":true,"github":false,"emailCode":false}}),
+            ),
+            (
+                "POST /auth/token?grant_type=password HTTP/1.1",
+                json!({"user":{"id":account},"access_token":"fixture-access","refresh_token":"fixture-refresh"}),
+            ),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), expected);
+            let mut length = 0;
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            if length > 0 {
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({"email":"maya@example.test","password":"fixture-password"})
+                );
+            }
+            let body = response.to_string();
+            socket
+                .get_mut()
+                .write_all(
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                )
+                .await
+                .unwrap();
+        }
+    });
+    db::set(
+        &fixture.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"cloud"}),
+    )
+    .unwrap();
+    assert!(
+        crate::auth::sign_in("maya@example.test".into(), "fixture-password".into())
+            .await
+            .unwrap_err()
+            .contains("password-only self-hosted")
+    );
+    db::set(
+        &fixture.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"self-hosted"}),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::auth::sign_in(" maya@example.test ".into(), "fixture-password".into())
+            .await
+            .unwrap(),
+        json!({"signedIn":true})
+    );
+    service.await.unwrap();
+    assert_eq!(
+        crate::auth::session().unwrap()["access_token"],
+        "fixture-access"
+    );
+    assert_eq!(db::get(&db::open().unwrap(), "user").unwrap(), user);
 }

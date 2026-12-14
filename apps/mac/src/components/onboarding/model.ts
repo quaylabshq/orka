@@ -36,11 +36,21 @@ export interface AccountProfile {
   avatarUrl?: string | null;
   avatarData?: string | null;
   avatarPreview?: string | null;
+  agents?: string[] | null;
+  company?: string | null;
   supported?: boolean;
   detailsSupported?: boolean;
+  agentsSupported?: boolean;
   revision?: string;
   pending?: boolean;
   offline?: boolean;
+}
+export interface PendingInvite {
+  projectId: string;
+  projectName: string;
+  inviterName?: string | null;
+  members?: number;
+  expiresAt?: string;
 }
 export interface DiscoveredProject {
   path: string;
@@ -61,6 +71,7 @@ export interface DiscoveredProject {
   worktreePaths?: string[];
   linkedWorktreePaths?: string[];
   folderPick?: boolean;
+  created?: boolean;
   pendingChanges?: number;
   projectId?: string;
   status?:
@@ -86,6 +97,10 @@ export interface ProjectMatch {
   sourceId?: string | null;
   sources?: { id: string; name: string; removedAt?: string | null }[];
 }
+export type ShareKind = "session" | "skill" | "memory";
+export type ShareTo = "private" | "team";
+export type ShareChoice = Record<ShareKind, { on: boolean; to: ShareTo }>;
+export const shareKinds: ShareKind[] = ["session", "skill", "memory"];
 export interface OnboardingDraft {
   step: OnboardingStep;
   projects: DiscoveredProject[];
@@ -106,6 +121,11 @@ export interface OnboardingDraft {
       connectedName?: string | null;
     }
   >;
+  share?: ShareChoice;
+  shareEach?: Record<string, ShareChoice>;
+  perProject?: boolean;
+  privateCloud?: boolean;
+  at?: OnboardingPlace;
   reviewed?: boolean;
   completedAt?: string;
   deferred?: boolean;
@@ -120,6 +140,53 @@ export function activityTime(value?: number): number {
     value <= 8_640_000_000_000_000
     ? value
     : 0;
+}
+
+const day = 86_400_000;
+const shortDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+const datedYear = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+export function lastActive(value: number | undefined, now: Date) {
+  const time = activityTime(value);
+  if (!time) return "";
+  const minutes = Math.floor(Math.max(0, now.getTime() - time) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  const then = new Date(time);
+  const days = Math.round(
+    (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() -
+      new Date(then.getFullYear(), then.getMonth(), then.getDate()).getTime()) /
+      day,
+  );
+  if (days <= 1) return "Yesterday";
+  if (days < 7) return `${days}d ago`;
+  return (
+    then.getFullYear() === now.getFullYear() ? shortDate : datedYear
+  ).format(then);
+}
+
+export function projectLine(project: DiscoveredProject, now: Date) {
+  if (project.readable === false)
+    return `${project.displayPath} · Needs access`;
+  if (project.created) return `${project.displayPath} · New folder`;
+  const sessions = project.sessions ?? 0;
+  const exact = project.sessionsPartial === false;
+  return [
+    project.displayPath,
+    sessions > 0 &&
+      `${sessions}${exact ? "" : "+"} ${sessions === 1 && exact ? "session" : "sessions"}`,
+    lastActive(project.lastActiveAt, now),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function rankedProjects(projects: DiscoveredProject[]) {
@@ -147,6 +214,105 @@ export function destinationCandidates(
   return draft.matches?.[path]?.projects ?? draft.catalog ?? [];
 }
 
+export function defaultShare(
+  draft: Pick<OnboardingDraft, "setup" | "privateCloud">,
+): ShareChoice {
+  const everything = (to: ShareTo) => ({
+    session: { on: true, to },
+    skill: { on: true, to },
+    memory: { on: true, to },
+  });
+  if (draft.privateCloud === false) return everything("team");
+  if (draft.setup === "solo") return everything("private");
+  return { ...everything("team"), session: { on: true, to: "private" } };
+}
+
+export function sharingPaths(draft: OnboardingDraft, path: string): string[] {
+  const destination = (folder: string) => {
+    const choice = draft.choices?.[folder];
+    if (choice) return choice === "new" ? undefined : choice;
+    return draft.projects.find((project) => project.path === folder)?.projectId;
+  };
+  const project = destination(path);
+  if (!project) return [path];
+  return [path, ...draft.selected.filter((folder) =>
+    folder !== path && destination(folder) === project
+  )];
+}
+
+export function shareFor(draft: OnboardingDraft, path?: string): ShareChoice {
+  const defaults = draft.share ?? defaultShare(draft);
+  if (!draft.perProject || !path) return defaults;
+  const choices = sharingPaths(draft, path).map(
+    (folder) => draft.shareEach?.[folder] ?? defaults,
+  );
+  const choice = { ...choices[0] };
+  for (const kind of shareKinds) {
+    const all = choices.map((share) => share[kind]);
+    choice[kind] = {
+      on: all.every((share) => share.on),
+      to: all.every((share) => share.to === "team") ? "team" : "private",
+    };
+  }
+  return choice;
+}
+
+export function nothingShared(draft: OnboardingDraft, paths: string[]) {
+  const choices = draft.perProject
+    ? paths.map((path) => shareFor(draft, path))
+    : [shareFor(draft)];
+  return choices.every((choice) =>
+    shareKinds.every((kind) => !choice[kind].on),
+  );
+}
+
+export type PromptSet = "a" | "b" | "c" | "d";
+export const promptSets: Record<PromptSet, string[]> = {
+  a: [
+    "Use Thencee to find what my teammates decided about auth, then follow it in this change.",
+    "Use Thencee to run our team’s review skill on my diff.",
+    "Use Thencee to read the latest session on checkout and tell me what’s left to do.",
+  ],
+  b: [
+    "Use Thencee to find what I decided about auth, then follow it in this change.",
+    "Use Thencee to run my review skill on my diff.",
+    "Use Thencee to read my latest session on checkout and tell me what’s left to do.",
+  ],
+  c: [
+    "Use Thencee to save a memory about the tools and versions this project uses.",
+    "Use Thencee to save a memory about an important decision from this session.",
+    "Use Thencee to save a memory about a reusable practice we discovered.",
+  ],
+  d: [
+    "Use Thencee to list the projects I’m connected to.",
+    "Use Thencee to check that you can reach my library.",
+  ],
+};
+export function promptSet(draft: OnboardingDraft): PromptSet {
+  const chosen = readableSelection(draft);
+  if (
+    chosen.length > 0 &&
+    nothingShared(
+      draft,
+      chosen.map((project) => project.path),
+    )
+  )
+    return "d";
+  if (chosen.length > 0 && chosen.every((project) => project.created))
+    return "c";
+  return draft.setup === "solo" ? "b" : "a";
+}
+export type AgentActivity = { call: boolean; read: boolean; write: boolean };
+export function promptText(text: string, projectName?: string) {
+  return projectName ? `${text} Save it in the "${projectName}" project.` : text;
+}
+
+export function promptActivity(set: PromptSet): keyof AgentActivity {
+  return set === "c" ? "write" : set === "d" ? "call" : "read";
+}
+export const promptWorked = (set: PromptSet, seen: AgentActivity) =>
+  seen[promptActivity(set)];
+
 export function suggestedSource(
   project: ProjectMatch | undefined,
   folderName: string,
@@ -166,6 +332,25 @@ export interface OnboardingInfo {
   setup?: OnboardingDraft | null;
   location?: { ok: boolean; path: string; reason?: string };
 }
+export type OnboardingPlace =
+  "sharing" | "agents" | "prompt" | "invite" | "welcome";
+export type SyncState = "syncing" | "synced" | "offline" | "attention";
+export const syncState = (
+  draft: Pick<OnboardingDraft, "step" | "at" | "projects" | "selected">,
+): SyncState | null => {
+  if (!draft.at) return null;
+  if (draft.step === "offline") return "offline";
+  if (draft.step === "sync-error") return "attention";
+  if (draft.step === "syncing" || draft.step === "retrying") return "syncing";
+  if (draft.step !== "ready") return null;
+  return draft.projects.some(
+    (project) =>
+      draft.selected.includes(project.path) &&
+      (project.status === "error" || (project.issues?.length ?? 0) > 0),
+  )
+    ? "attention"
+    : "synced";
+};
 export const initialDraft: OnboardingDraft = {
   step: "profile",
   projects: [],

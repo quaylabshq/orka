@@ -110,9 +110,6 @@
     }
   },
   "apps/mac/src/components/onboarding/profile-step.tsx": {
-    "jsx-a11y/img-redundant-alt": {
-      "count": 1
-    },
     "typescript/no-base-to-string": {
       "count": 1
     },
@@ -421,11 +418,6 @@
   "tests/pierre-diffs-compat.test.ts": {
     "typescript/no-extraneous-class": {
       "count": 5
-    }
-  },
-  "tests/ui/auth.spec.ts": {
-    "unicorn/prefer-array-find": {
-      "count": 2
     }
   },
   "tests/ui/browser-handoff.spec.ts": {

@@ -1,5 +1,6 @@
 pub(crate) mod discovery;
 mod install;
+mod invites;
 use crate::{
     db::{self, Result},
     host::Completion,
@@ -131,6 +132,27 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
         json!({"active":active,"draft":if active && matches {draft.clone()} else {Value::Null},"setup":setup,"firstLaunchAt":first,"location":install::location()?,"auth":Value::Null}),
     )
 }
+/// Invites waiting for the signed-in address. A server that cannot look them up reports none.
+async fn pending_invites() -> Result<Value> {
+    let service = db::get(&db::open()?, "config")?["apiUrl"]
+        .as_str()
+        .ok_or("Sign in first")?
+        .to_string();
+    if crate::auth::capabilities(service).await?["invites"]["pending"] != 1 {
+        return Ok(json!({"supported":false,"invites":[]}));
+    }
+    let found = sync::api("GET", "/v2/invites/pending", None).await?;
+    let invites = found["invites"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| row["projectId"].is_string() && row["projectName"].is_string())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(json!({"supported":true,"invites":invites}))
+}
 fn checkpoint(mut input: Value) -> Result<Value> {
     let _state_lock = state_lock()?;
     let step = input["step"].as_str().ok_or("Missing onboarding step")?;
@@ -236,7 +258,8 @@ async fn review(input: Value) -> Result<Value> {
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let supported = crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
+    let capabilities = crate::host::get().capabilities(service.into()).await?;
+    let supported = capabilities["onboarding"] == 1;
     let catalog = sync::api_at(owner, service, "GET", crate::projects::CATALOG_PATH, None).await?;
     let _lock = crate::projects::wait_for_lock(std::time::Duration::from_secs(5))?;
     ensure_scope(&db, (owner, service))?;
@@ -249,12 +272,288 @@ async fn review(input: Value) -> Result<Value> {
         ),
         &[],
     )?;
-    project_review(
+    let mut review = project_review(
         paths,
         catalog.as_array().map(Vec::as_slice).unwrap_or_default(),
         &local,
         supported,
-    )
+    )?;
+    review["privateCloud"] = json!(capabilities["privateCloud"] == 1);
+    Ok(review)
+}
+
+/// What the Sharing step chose for one folder: what its project shares with
+/// the team, and the kinds it keeps in the private cloud instead.
+fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>)> {
+    let choice_for = |folder: &str| {
+        let each = &draft["shareEach"][folder];
+        if draft["perProject"] == true && each.is_object() {
+            each
+        } else {
+            &draft["share"]
+        }
+    };
+    let choice = choice_for(path);
+    if !choice.is_object() {
+        return None;
+    }
+    let destination = |folder: &str| {
+        if let Some(id) = draft["choices"][folder]
+            .as_str()
+            .filter(|id| !id.is_empty())
+        {
+            return (id != "new").then_some(id);
+        }
+        draft["projects"]
+            .as_array()?
+            .iter()
+            .find(|project| project["path"] == folder)?["projectId"]
+            .as_str()
+    };
+    let mut choices = vec![choice];
+    if draft["perProject"] == true {
+        if let Some(project) = destination(path) {
+            choices.extend(
+                draft["selected"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|folder| *folder != path && destination(folder) == Some(project))
+                    .map(choice_for),
+            );
+        }
+    }
+    let mut sharing = json!({"plan":false,"env":false});
+    let mut private = vec![];
+    for kind in ["session", "skill", "memory"] {
+        let on = choices.iter().all(|choice| choice[kind]["on"] == true);
+        let team = choices.iter().all(|choice| choice[kind]["to"] == "team");
+        sharing[kind] = json!(on && team);
+        if on && !team && draft["privateCloud"] != false {
+            private.push(kind);
+        }
+    }
+    Some((sharing, private))
+}
+
+fn apply_share(draft: &Value, path: &str, id: &str) -> Result<()> {
+    let Some((sharing, private)) = chosen_sharing(draft, path) else {
+        return Ok(());
+    };
+    let db = db::open()?;
+    if let Some(mut project) = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+        .into_iter()
+        .next()
+    {
+        let mut next = project["sharing"].clone();
+        for kind in ["session", "skill", "memory"] {
+            next[kind] = sharing[kind].clone();
+        }
+        if next != project["sharing"] {
+            project["sharing"] = next;
+            db::upsert(&db, "projects", id, id, &project)?;
+        }
+    }
+    crate::private_cloud::choose(&db, id, &private)
+}
+
+fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
+    let mut change = json!({});
+    if let Some(at) = input["at"].as_str() {
+        if !["sharing", "agents", "prompt", "invite", "welcome"].contains(&at) {
+            return Err("Invalid onboarding progress".into());
+        }
+        change["at"] = json!(at);
+    }
+    let mut shared = false;
+    for key in ["share", "shareEach"] {
+        if input[key].is_object() {
+            change[key] = input[key].clone();
+            shared = true;
+        }
+    }
+    if input["perProject"].is_boolean() {
+        change["perProject"] = input["perProject"].clone();
+        shared = true;
+    }
+    let draft = patch_job(scope, &change)?;
+    if shared {
+        for project in draft["projects"].as_array().into_iter().flatten() {
+            if let (Some(path), Some(id)) =
+                (project["path"].as_str(), project["projectId"].as_str())
+            {
+                apply_share(&draft, path, id)?;
+            }
+        }
+    }
+    Ok(draft)
+}
+
+const AGENT_SETUP_PATH: &str = "/v2/agents/activity/setup";
+const AGENT_SETUP_MINUTES: i64 = 15;
+
+async fn begin_agent_setup(scope: (&str, &str), input: &Value) -> Result<Value> {
+    static BEGIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _begin = BEGIN.lock().await;
+    let kind = input["kind"].as_str().ok_or("Missing prompt kind")?;
+    if !matches!(kind, "call" | "read" | "write") {
+        return Err("Unknown prompt kind".into());
+    }
+    let draft = scoped_draft(scope)?["draft"].clone();
+    let project = input["projectId"].as_str();
+    if kind == "write"
+        && !draft["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| {
+                project.is_some()
+                    && row["projectId"].as_str() == project
+                    && draft["selected"]
+                        .as_array()
+                        .is_some_and(|p| p.contains(&row["path"]))
+            })
+    {
+        return Ok(Value::Null);
+    }
+    let prior = &draft["agentSetup"];
+    let current = prior["kind"] == kind && prior["projectId"].as_str() == project;
+    let expired = prior["startedAt"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_none_or(|start| {
+            chrono::Utc::now().signed_duration_since(start)
+                >= chrono::Duration::minutes(AGENT_SETUP_MINUTES)
+        });
+    if current && (prior["worked"] == true || !expired) {
+        return Ok(Value::Null);
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let started = db::now();
+    let instance = crate::auth::capabilities(scope.1.into()).await?;
+    let hosted = instance["agentActivity"]["setup"] == 1;
+    if hosted {
+        let mut request = json!({"id":id});
+        if let Some(project) = project {
+            request["projectId"] = json!(project);
+        }
+        sync::api_at(scope.0, scope.1, "POST", AGENT_SETUP_PATH, Some(&request)).await?;
+    }
+    patch_job(
+        scope,
+        &json!({"agentSetup":{
+            "id":id,"projectId":project,"kind":kind,"startedAt":started,"hosted":hosted
+        }}),
+    )?;
+    Ok(Value::Null)
+}
+
+async fn agents(scope: Option<(&str, &str)>, expected: &Value) -> Result<Value> {
+    let store = db::open()?;
+    let config = db::get(&store, "config")?;
+    let service = config["apiUrl"]
+        .as_str()
+        .ok_or("Configure a service first")?;
+    let instance = crate::auth::capabilities(service.into())
+        .await
+        .unwrap_or(Value::Null);
+    let address = instance["hostedMcpServer"]["url"].as_str();
+    let offered: Vec<&str> = instance["agentActivity"]["hosted"]
+        .as_array()
+        .filter(|_| address.is_some())
+        .map(|kinds| kinds.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let found = if instance["agentActivity"]["version"] == 1 {
+        sync::api("GET", "/v2/agents/activity", None)
+            .await
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    let kinds = |expired: bool| -> Vec<&str> {
+        ["claude", "codex"]
+            .into_iter()
+            .filter(|kind| {
+                found["hosted"].as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| row["kind"] == *kind && (row["expired"] == true) == expired)
+                })
+            })
+            .collect()
+    };
+    let connected = kinds(false);
+    let expired: Vec<&str> = kinds(true)
+        .into_iter()
+        .filter(|kind| !connected.contains(kind))
+        .collect();
+    let mut activity = json!({"call":false,"read":false,"write":false});
+    if let Some(scope) = scope.filter(|_| expected["kind"].is_string()) {
+        let setup = scoped_draft(scope)?["draft"]["agentSetup"].clone();
+        let since = setup["startedAt"].as_str().filter(|_| {
+            expected["kind"] == setup["kind"] && expected["projectId"] == setup["projectId"]
+        });
+        if let (Some(since), Some(kind)) = (since, setup["kind"].as_str()) {
+            if setup["worked"] == true {
+                activity[kind] = json!(true);
+            } else {
+                let mut remote = Value::Null;
+                if setup["hosted"] == true {
+                    if let Some(id) = setup["id"].as_str() {
+                        let path = format!("{AGENT_SETUP_PATH}?id={id}");
+                        remote = sync::api_at(scope.0, scope.1, "GET", &path, None)
+                            .await
+                            .unwrap_or(Value::Null);
+                    }
+                }
+                let local = db::get(&store, AGENT_CALLS)?;
+                let active = chrono::DateTime::parse_from_rfc3339(since).is_ok_and(|at| {
+                    chrono::Utc::now().signed_duration_since(at)
+                        < chrono::Duration::minutes(AGENT_SETUP_MINUTES)
+                });
+                let local_seen =
+                    |key: &str| active && local[key].as_str().is_some_and(|at| at >= since);
+                activity = json!({
+                    "call":local_seen("call") || remote["call"] == true,
+                    "read":local_seen("read") || remote["read"] == true,
+                    "write":setup["projectId"].is_string()
+                        && remote["projectId"] == setup["projectId"] && remote["write"] == true
+                });
+                if activity[kind] == true {
+                    let _lock = state_lock()?;
+                    let mut saved = scoped_draft(scope)?;
+                    if saved["draft"]["agentSetup"]["id"] == setup["id"] {
+                        saved["draft"]["agentSetup"]["worked"] = json!(true);
+                        write_draft(&saved)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "hosted":{"offered":offered,"address":address,"connected":connected,"expired":expired},
+        "activity":activity,
+    }))
+}
+
+const AGENT_CALLS: &str = "agentCalls";
+
+pub(crate) fn agent_called(name: &str, write: bool) {
+    let record = || -> Result<()> {
+        let store = db::open()?;
+        let mut calls = db::get(&store, AGENT_CALLS)?;
+        if !calls.is_object() {
+            calls = json!({});
+        }
+        let now = db::now();
+        calls["call"] = json!(now);
+        if !matches!(name, "get_connection_status" | "get_profile") {
+            calls[if write { "write" } else { "read" }] = json!(now);
+        }
+        db::set(&store, AGENT_CALLS, &calls)
+    };
+    let _ = record();
 }
 
 fn project_review(
@@ -677,7 +976,18 @@ async fn batch_sync(
     if !db::daemon_running()? {
         db::set(&db::open()?, "syncProgress", &Value::Null)?;
     }
-    patch_job(scope, &json!({"step":if retry{"retrying"}else{"syncing"}}))?;
+    if connections_only {
+        patch_job(scope, &json!({"step":"retrying"}))?;
+    } else {
+        patch_job(
+            scope,
+            &json!({
+                "step":if retry{"retrying"}else{"syncing"},
+                "privateCopyPending":true,
+                "error":null
+            }),
+        )?;
+    }
     for project in projects.iter().filter(|p| {
         selected.contains(&p["path"])
             && (!connections_only
@@ -688,7 +998,12 @@ async fn batch_sync(
         let path = project["path"].as_str().ok_or("Missing project folder")?;
         if let Some(id) = project["projectId"].as_str().filter(|_| retry) {
             let change = if folder_bound(&db::open()?, id, &project["path"])? {
-                json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                match apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                    Ok(()) => {
+                        json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                    }
+                    Err(error) => json!({"status":"error","error":error,"issues":[]}),
+                }
             } else {
                 json!({"projectId":null,"status":"error","error":DESTINATION_CHANGED,"issues":[]})
             };
@@ -700,8 +1015,12 @@ async fn batch_sync(
             path,
             json!({"status":if project["projectId"].is_string(){"connecting"}else{"creating"},"error":null,"issues":[] ,"syncStartedAt":chrono::Utc::now().timestamp_millis()}),
         )?;
-        let d = &saved["draft"];
-        let sharing = if d["overrides"][path].is_object() {
+        let latest = scoped_draft(scope)?;
+        let d = &latest["draft"];
+        let chosen = chosen_sharing(d, path);
+        let sharing = if let Some((sharing, _)) = &chosen {
+            sharing.clone()
+        } else if d["overrides"][path].is_object() {
             d["overrides"][path].clone()
         } else if d["sharing"].is_object() {
             d["sharing"].clone()
@@ -731,6 +1050,12 @@ async fn batch_sync(
                     path,
                     json!({"projectId":result["id"],"status":"scanning"}),
                 )?;
+                if let Some(id) = result["id"].as_str() {
+                    if let Err(error) = apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                        patch_project(scope, path, json!({"status":"error","error":error}))?;
+                        continue;
+                    }
+                }
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
                         completion();
@@ -783,15 +1108,7 @@ async fn batch_sync(
             }
         }
         if ids.is_empty() {
-            let failed = d["projects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|p| selected.contains(&p["path"]) && p["status"] == "error");
-            return patch_job(
-                scope,
-                &json!({"step":if failed { failed_sync_step(&d) } else { "ready" }}),
-            );
+            return finish_first_sync(scope, &d).await;
         }
         let result = busy_retry(|| synchronize(json!({"projectIds":ids}), Some(scope))).await?;
         for row in result["projects"].as_array().into_iter().flatten() {
@@ -844,19 +1161,44 @@ async fn batch_sync(
             }
             continue;
         }
-        let d = scoped_draft(scope)?["draft"].clone();
-        let failed = d["projects"].as_array().into_iter().flatten().any(|p| {
-            d["selected"]
-                .as_array()
-                .is_some_and(|s| s.contains(&p["path"]))
-                && p["status"] == "error"
-        });
-        return patch_job(
-            scope,
-            &json!({"step":if failed{failed_sync_step(&d)}else{"ready"}}),
-        );
+        let draft = scoped_draft(scope)?["draft"].clone();
+        return finish_first_sync(scope, &draft).await;
     }
 }
+
+async fn finish_first_sync(scope: (&str, &str), draft: &Value) -> Result<Value> {
+    let selected = draft["selected"]
+        .as_array()
+        .ok_or("Missing project selection")?;
+    let projects: Vec<_> = draft["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| selected.contains(&p["path"]))
+        .collect();
+    if projects.iter().any(|p| p["status"] == "error") {
+        return patch_job(scope, &json!({"step":failed_sync_step(draft)}));
+    }
+    let ids: Vec<_> = projects
+        .iter()
+        .filter(|p| p["status"] != "skipped")
+        .filter_map(|p| p["projectId"].as_str())
+        .collect();
+    if let Err(error) = crate::private_cloud::save_onboarding_choices(scope.0, scope.1, &ids).await
+    {
+        let step = if offline_error(&error) {
+            "offline"
+        } else {
+            "sync-error"
+        };
+        return patch_job(scope, &json!({"step":step,"error":error}));
+    }
+    patch_job(
+        scope,
+        &json!({"step":"ready","privateCopyPending":false,"error":null}),
+    )
+}
+
 fn pending_connections(saved: &Value) -> bool {
     saved["draft"]["completedAt"].is_string()
         && saved["draft"]["reviewed"] == true
@@ -957,6 +1299,7 @@ pub(crate) fn reconcile_workspace_sync(
         Some(_) => "sync-error",
         None if pending => "syncing",
         None if failed => failed_sync_step(draft),
+        None if draft["privateCopyPending"] == true => "syncing",
         None => "ready",
     });
     draft["error"] = json!(sync_error);
@@ -971,7 +1314,9 @@ pub fn resume_sync() {
     let draft = &saved["draft"];
     let step = draft["step"].as_str().unwrap_or("");
     if draft["reviewed"] != true
-        || (draft["completedAt"].is_string() && step == "offline")
+        || (draft["completedAt"].is_string()
+            && step == "offline"
+            && draft["privateCopyPending"] != true)
         || !["syncing", "retrying", "offline"].contains(&step)
         || RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
@@ -1021,6 +1366,44 @@ fn check_discovered_folder(path: &Path) -> Option<bool> {
     }
 }
 
+fn default_folder() -> Result<Value> {
+    let home = db::home()?;
+    let developer = home.join("Developer");
+    let path = if developer.is_dir() { developer } else { home };
+    Ok(json!({"path": path}))
+}
+/// Makes one new folder for a project. A refusal is named, not described, so the
+/// screen never has to read an error message.
+fn create_folder(input: &Value) -> Result<Value> {
+    let problem = |kind: &str| Ok(json!({"problem": kind}));
+    let name = input["name"].as_str().unwrap_or("").trim();
+    if name.is_empty()
+        || name.len() > 255
+        || name.starts_with('.')
+        || name.contains(['/', ':', '\0'])
+    {
+        return problem("name");
+    }
+    let parent = Path::new(input["parent"].as_str().unwrap_or(""));
+    if !parent.is_absolute() || !parent.is_dir() {
+        return problem("place");
+    }
+    let path = parent.join(name);
+    match fs::create_dir(&path) {
+        Ok(()) => Ok(json!({"path": fs::canonicalize(&path).unwrap_or(path)})),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => problem("exists"),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            problem("place")
+        }
+        Err(_) => problem("other"),
+    }
+}
+
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn onboarding_command(
     action: String,
@@ -1063,6 +1446,8 @@ pub(crate) async fn run_onboarding_command(
                 checkpoint(input)
             }
             "discover" => discovery::discover(input["path"].as_str()),
+            "default-folder" => default_folder(),
+            "create-folder" => create_folder(&input),
             "check-discovered-folders" => {
                 let paths = input["paths"].as_array().ok_or("Choose a project folder")?;
                 let history_paths: Vec<&str> = input["historyPaths"]
@@ -1117,9 +1502,31 @@ pub(crate) async fn run_onboarding_command(
                 runtime.block_on(batch_sync(input["retry"] == true, false, scope, completion))
             }
             "progress" => Ok(read_draft()?["draft"].clone()),
+            "begin-agent-setup" => runtime.block_on(begin_agent_setup(
+                scope.ok_or("Account or service changed. Reopen onboarding.")?,
+                &input,
+            )),
+            "agents" => runtime.block_on(agents(scope, &input)),
+            "invites" => runtime.block_on(invites::status(&input)),
+            "invite-send" => runtime.block_on(invites::send(&input)),
+            "invite-link" => runtime.block_on(invites::link(&input)),
+            "adjust" => adjust(
+                scope.ok_or("Account or service changed. Reopen onboarding.")?,
+                &input,
+            ),
             "save-profile" => {
                 let _lock = crate::projects::lock()?;
                 runtime.block_on(crate::account_profile::save(input))
+            }
+            "pending-invites" => runtime.block_on(pending_invites()),
+            "accept-invite" => {
+                let project = input["projectId"].as_str().ok_or("Choose an invite")?;
+                runtime.block_on(projects::cloud_action_scoped(
+                    "accept-invite".into(),
+                    json!({"projectId": project}),
+                    scope,
+                    None,
+                ))
             }
             "save-settings-profile" => {
                 let _lock = crate::projects::lock()?;
@@ -1159,6 +1566,7 @@ pub(crate) async fn run_onboarding_command(
                 }
                 saved["draft"]["completedAt"] = Value::Null;
                 saved["draft"]["deferred"] = json!(false);
+                saved["draft"]["at"] = Value::Null;
                 saved["active"] = json!(true);
                 db::set(&db, "onboardingComplete", &json!(false))?;
                 write_draft_in(&db, &saved)?;
@@ -1304,6 +1712,65 @@ mod tests {
             "{connected}"
         );
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn the_sharing_step_decides_what_the_team_gets_and_what_stays_private() {
+        let on = |to: &str| json!({"on":true,"to":to});
+        let draft = json!({
+            "share":{"session":on("private"),"skill":on("team"),"memory":{"on":false,"to":"team"}},
+            "shareEach":{"/b":{"session":on("team"),"skill":on("private"),"memory":on("private")}},
+        });
+        let (sharing, private) = chosen_sharing(&draft, "/a").unwrap();
+        assert_eq!(
+            sharing,
+            json!({"session":false,"skill":true,"memory":false,"plan":false,"env":false})
+        );
+        assert_eq!(private, ["session"]);
+        assert_eq!(chosen_sharing(&draft, "/b").unwrap().1, ["session"]);
+        let mut each = draft.clone();
+        each["perProject"] = json!(true);
+        let (sharing, private) = chosen_sharing(&each, "/b").unwrap();
+        assert_eq!(sharing["session"], true);
+        assert_eq!(sharing["skill"], false);
+        assert_eq!(private, ["skill", "memory"]);
+        assert_eq!(chosen_sharing(&each, "/a").unwrap().1, ["session"]);
+        let mut unsupported = draft.clone();
+        unsupported["privateCloud"] = json!(false);
+        assert!(chosen_sharing(&unsupported, "/a").unwrap().1.is_empty());
+        assert!(chosen_sharing(&json!({"sharing":{"skill":true}}), "/a").is_none());
+    }
+
+    #[test]
+    fn creating_a_project_folder_names_each_refusal_and_never_replaces_a_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let parent = home.path().to_str().unwrap();
+        let make = |name: &str, parent: &str| {
+            create_folder(&json!({"name": name, "parent": parent})).unwrap()
+        };
+        let made = make(" my-project ", parent);
+        let path = PathBuf::from(made["path"].as_str().unwrap());
+        assert!(path.is_dir() && path.ends_with("my-project"));
+        fs::write(path.join("kept.txt"), "kept").unwrap();
+        assert_eq!(make("my-project", parent)["problem"], "exists");
+        assert!(path.join("kept.txt").exists());
+        for name in ["", "  ", ".hidden", "a/b", "a:b"] {
+            assert_eq!(make(name, parent)["problem"], "name", "{name}");
+        }
+        assert_eq!(make("x", "relative")["problem"], "place");
+        assert_eq!(
+            make("x", home.path().join("missing").to_str().unwrap())["problem"],
+            "place"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = home.path().join("locked");
+            fs::create_dir(&locked).unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+            assert_eq!(make("x", locked.to_str().unwrap())["problem"], "place");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]
