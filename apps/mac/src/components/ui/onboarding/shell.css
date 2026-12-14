@@ -656,7 +656,8 @@
   border-radius: var(--onboarding-radius-panel);
   background: var(--surface-secondary);
   box-shadow: var(--onboarding-shadow-modal);
-  transform: translateX(-50%);
+  translate: -50% 0;
+  transform: none;
   outline: none;
 }
 .ob-modal__head {

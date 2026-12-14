@@ -53,8 +53,17 @@ export const AGENT_POLL_MS = 3000;
 export const BROWSER_RETURN_MS = 8000;
 export const BROWSER_LIMIT_MS = 10 * 60_000;
 
-export const agentStatus = (scope: Scope) =>
-  onboardingCommand<AgentStatus>("agents", {}, scope);
+export const agentStatus = (
+  scope: Scope,
+  kind?: keyof AgentActivity,
+  projectId?: string,
+) => onboardingCommand<AgentStatus>("agents", { kind, projectId }, scope);
+
+export const beginAgentSetup = (
+  scope: Scope,
+  kind: keyof AgentActivity,
+  projectId?: string,
+) => onboardingCommand("begin-agent-setup", { kind, projectId }, scope);
 
 export async function localAgents(): Promise<AgentId[]> {
   const updates = await invoke<{ hosts: HostStatus[] }>(
@@ -212,6 +221,8 @@ export const NO_CALL_MS = 60_000;
 export function useAgentActivity(
   scope: Scope,
   worked: (seen: AgentActivity) => boolean,
+  kind: keyof AgentActivity,
+  projectId?: string,
 ) {
   const [state, setState] = useState<PromptState>("waiting");
   const context = useRef(scope);
@@ -222,8 +233,9 @@ export function useAgentActivity(
   useEffect(() => {
     let live = true;
     const started = Date.now();
+    setState("waiting");
     const read = () =>
-      void Promise.all([agentStatus(context.current), localAgents()]).then(
+      void Promise.all([agentStatus(context.current, kind, projectId), localAgents()]).then(
         ([status, local]) => {
           if (!live) return;
           const seen = status?.activity;
@@ -245,11 +257,13 @@ export function useAgentActivity(
         () => {},
       );
     const timer = setInterval(read, AGENT_POLL_MS);
-    read();
+    void beginAgentSetup(context.current, kind, projectId).finally(() => {
+      if (live) read();
+    }).catch(() => {});
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [kind, projectId]);
   return state;
 }

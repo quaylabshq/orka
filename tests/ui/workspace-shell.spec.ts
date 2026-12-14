@@ -1,4 +1,3 @@
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
 import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
@@ -228,7 +227,6 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
     "Skills0",
     "Sessions1",
     "Plans0",
-    ...(ENV_ENABLED ? ["ENVs"] : []),
   ]);
   const boxes = await nav.getByRole("button").evaluateAll((buttons) =>
     buttons.map((button) => {

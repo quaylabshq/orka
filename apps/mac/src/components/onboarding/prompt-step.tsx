@@ -19,7 +19,7 @@ import {
   OnboardingWindow,
   onboardingArt,
 } from "../ui/onboarding/shell.js";
-import { promptSets, type PromptSet } from "./model.js";
+import { promptSets, promptText, type PromptSet } from "./model.js";
 import type { PromptState } from "./use-agents.js";
 import "./agents.css";
 
@@ -103,6 +103,8 @@ export function PromptStep({
   set,
   state,
   solo,
+  projectName,
+  onCopy,
   onContinue,
   onLater,
   onBack,
@@ -110,6 +112,8 @@ export function PromptStep({
   set: PromptSet;
   state: PromptState;
   solo: boolean;
+  projectName?: string;
+  onCopy?: () => void;
   onContinue: () => void;
   onLater: () => void;
   onBack: () => void;
@@ -124,7 +128,8 @@ export function PromptStep({
   }, []);
   const copy = (text: string, index: number) => {
     onboardingEvents.control("prompt", "prompt_copy", places[index]);
-    void navigator.clipboard.writeText(text).then(
+    onCopy?.();
+    void navigator.clipboard.writeText(promptText(text, projectName)).then(
       () => {
         clearTimeout(timer.current);
         setCopied(index);

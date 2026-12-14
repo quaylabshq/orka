@@ -26,7 +26,7 @@ import { SharingStep } from "./sharing-step.js";
 import { AgentsStep, type AgentId } from "./agents-step.js";
 import { InviteStep } from "./invite-step.js";
 import { PromptStep } from "./prompt-step.js";
-import { useAgentActivity, useAgents } from "./use-agents.js";
+import { beginAgentSetup, useAgentActivity, useAgents } from "./use-agents.js";
 import { useInvites } from "./use-invites.js";
 import { OnboardingToastProvider } from "../ui/onboarding/toast.js";
 import {
@@ -42,6 +42,7 @@ import {
   rankedProjects,
   readableSelection,
   suggestedSource,
+  promptActivity,
   promptSet,
   promptWorked,
   syncState,
@@ -277,15 +278,26 @@ function PromptScreen({
   flow: ReturnType<typeof useOnboarding>;
 }) {
   const set = promptSet(flow.draft);
+  const scope = { user: state.user, service: state.config?.apiUrl };
+  const kind = promptActivity(set);
+  const project = set === "c"
+    ? readableSelection(flow.draft).find((project) => project.projectId)
+    : undefined;
   const activity = useAgentActivity(
-    { user: state.user, service: state.config?.apiUrl },
+    scope,
     (seen) => promptWorked(set, seen),
+    kind,
+    project?.projectId,
   );
   return (
     <PromptStep
       set={set}
       state={activity}
       solo={flow.draft.setup === "solo"}
+      projectName={project?.name}
+      onCopy={() => {
+        void beginAgentSetup(scope, kind, project?.projectId).catch(() => {});
+      }}
       onContinue={() => afterAgents(flow)}
       onLater={() => afterAgents(flow)}
       onBack={() => flow.place("agents")}
@@ -1103,6 +1115,10 @@ function LegacyOnboarding({
           key={`${state.user}:${state.config?.apiUrl}:${inviteProject.id}`}
           projectId={inviteProject.id}
           projectName={inviteProject.name}
+          knowledgeRoles={state.projects.some(
+            (project) =>
+              project.id === inviteProject.id && project.knowledgeRoles,
+          )}
           onClose={() => setInviteProject(null)}
         />
       )}
