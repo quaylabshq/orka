@@ -792,7 +792,18 @@ async fn batch_sync(
     if !db::daemon_running()? {
         db::set(&db::open()?, "syncProgress", &Value::Null)?;
     }
-    patch_job(scope, &json!({"step":if retry{"retrying"}else{"syncing"}}))?;
+    if connections_only {
+        patch_job(scope, &json!({"step":"retrying"}))?;
+    } else {
+        patch_job(
+            scope,
+            &json!({
+                "step":if retry{"retrying"}else{"syncing"},
+                "privateCopyPending":true,
+                "error":null
+            }),
+        )?;
+    }
     for project in projects.iter().filter(|p| {
         selected.contains(&p["path"])
             && (!connections_only
@@ -905,19 +916,7 @@ async fn batch_sync(
             }
         }
         if ids.is_empty() {
-            let failed = d["projects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|p| selected.contains(&p["path"]) && p["status"] == "error");
-            let (owner, origin) = (scope.0.to_string(), scope.1.to_string());
-            tauri::async_runtime::spawn(async move {
-                let _ = crate::private_cloud::save_chosen(&owner, &origin).await;
-            });
-            return patch_job(
-                scope,
-                &json!({"step":if failed { failed_sync_step(&d) } else { "ready" }}),
-            );
+            return finish_first_sync(scope, &d).await;
         }
         let result = busy_retry(|| synchronize(json!({"projectIds":ids}), Some(scope))).await?;
         for row in result["projects"].as_array().into_iter().flatten() {
@@ -970,19 +969,44 @@ async fn batch_sync(
             }
             continue;
         }
-        let d = scoped_draft(scope)?["draft"].clone();
-        let failed = d["projects"].as_array().into_iter().flatten().any(|p| {
-            d["selected"]
-                .as_array()
-                .is_some_and(|s| s.contains(&p["path"]))
-                && p["status"] == "error"
-        });
-        return patch_job(
-            scope,
-            &json!({"step":if failed{failed_sync_step(&d)}else{"ready"}}),
-        );
+        let draft = scoped_draft(scope)?["draft"].clone();
+        return finish_first_sync(scope, &draft).await;
     }
 }
+
+async fn finish_first_sync(scope: (&str, &str), draft: &Value) -> Result<Value> {
+    let selected = draft["selected"]
+        .as_array()
+        .ok_or("Missing project selection")?;
+    let projects: Vec<_> = draft["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| selected.contains(&p["path"]))
+        .collect();
+    if projects.iter().any(|p| p["status"] == "error") {
+        return patch_job(scope, &json!({"step":failed_sync_step(draft)}));
+    }
+    let ids: Vec<_> = projects
+        .iter()
+        .filter(|p| p["status"] != "skipped")
+        .filter_map(|p| p["projectId"].as_str())
+        .collect();
+    if let Err(error) = crate::private_cloud::save_onboarding_choices(scope.0, scope.1, &ids).await
+    {
+        let step = if offline_error(&error) {
+            "offline"
+        } else {
+            "sync-error"
+        };
+        return patch_job(scope, &json!({"step":step,"error":error}));
+    }
+    patch_job(
+        scope,
+        &json!({"step":"ready","privateCopyPending":false,"error":null}),
+    )
+}
+
 fn pending_connections(saved: &Value) -> bool {
     saved["draft"]["completedAt"].is_string()
         && saved["draft"]["reviewed"] == true
@@ -1083,6 +1107,7 @@ pub(crate) fn reconcile_workspace_sync(
         Some(_) => "sync-error",
         None if pending => "syncing",
         None if failed => failed_sync_step(draft),
+        None if draft["privateCopyPending"] == true => "syncing",
         None => "ready",
     });
     draft["error"] = json!(sync_error);

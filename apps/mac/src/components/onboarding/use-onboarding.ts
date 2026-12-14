@@ -347,7 +347,11 @@ export function useOnboarding(
         (saved) => {
           if (active.current) applyJob(saved);
         },
-        () => {},
+        () => {
+          if (active.current && current.current.step === "retrying") {
+            applyDraft({ ...current.current, step: "offline" });
+          }
+        },
       );
     };
     const timer = setInterval(retry, 15_000);

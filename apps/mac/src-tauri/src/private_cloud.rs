@@ -611,6 +611,27 @@ pub(crate) async fn save_chosen(owner: &str, origin: &str) -> Result<()> {
     save_items(owner, origin, Some(chosen)).await.map(|_| ())
 }
 
+/// Complete the initial copy for the projects selected during onboarding.
+pub(crate) async fn save_onboarding_choices(
+    owner: &str,
+    origin: &str,
+    projects: &[&str],
+) -> Result<()> {
+    let mut chosen = db::get(&check_account(owner, origin)?, CHOSEN)?;
+    let Some(chosen) = chosen.as_object_mut() else {
+        return Ok(());
+    };
+    chosen.retain(|project, _| projects.contains(&project.as_str()));
+    if chosen.is_empty() {
+        return Ok(());
+    }
+    let summary = save_items(owner, origin, Some(Value::Object(std::mem::take(chosen)))).await?;
+    if summary["failed"].as_u64() != Some(0) || summary["scanErrors"].as_u64() != Some(0) {
+        return Err("Some items could not be copied to the private cloud. Retry sync.".into());
+    }
+    Ok(())
+}
+
 fn discover_bulk_items(
     owner: &str,
     origin: &str,
