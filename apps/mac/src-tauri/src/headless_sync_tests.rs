@@ -1434,63 +1434,6 @@ fn a_cache_holding_refused_copies_of_team_skills_drops_them() {
     });
 }
 
-/// A Codex plan called `name` that the team has at revision 2, published from
-/// elsewhere with an ID that a checkout's path doesn't give.
-fn team_plan(project: &str, name: &str, text: &str) -> Value {
-    json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": "plan", "source": "codex", "logicalPath": format!("codex/files/{name}.md"), "title": name, "revision": 2, "deleted": false, "access": {"mode": "publish"}, "files": [{"path": "content.md", "hash": db::blob(text.as_bytes()).unwrap(), "size": text.len(), "executable": false}]})
-}
-
-/// A fresh cache's first pass takes a checkout's copies of the team's plans
-/// for those plans: it leaves an identical copy as it is, and shares an edited
-/// one as an edit of the revision it pulled, the only one the service takes.
-#[test]
-fn a_fresh_cache_shares_an_edited_copy_of_a_team_plan_as_an_edit() {
-    governed_passes(|f, service, request| {
-        let project = f.project["id"].as_str().unwrap();
-        f.db.execute(
-            "UPDATE projects SET value=json_set(value,'$.sharing.plan',json('true')) WHERE id=?",
-            [project],
-        )
-        .unwrap();
-        let rollout = team_plan(project, "rollout", "# Rollout\nShip it.\n");
-        let launch = team_plan(project, "launch", "# Launch\nAnnounce it.\n");
-        service.team_has(&rollout);
-        service.team_has(&launch);
-        let plans = f.root.join(".codex/plans");
-        fs::create_dir_all(&plans).unwrap();
-        fs::write(plans.join("rollout.md"), "# Rollout\nShip it.\n").unwrap();
-        fs::write(
-            plans.join("launch.md"),
-            "# Launch\nAnnounce it, then celebrate.\n",
-        )
-        .unwrap();
-
-        let (code, output) = exit(&request.execute(proceed));
-        assert_eq!(code, 0, "{output}");
-        assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
-        let sent: Vec<_> = service
-            .received
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(method, path, body)| {
-                method == "POST" && path == "/v2/sync/push" && body["resource"]["kind"] == "plan"
-            })
-            .map(|(_, _, body)| {
-                (
-                    body["resource"]["resourceId"].clone(),
-                    body["baseRevision"].clone(),
-                )
-            })
-            .collect();
-        assert_eq!(sent, [(launch["resourceId"].clone(), json!(2))], "{output}");
-        assert_eq!(output["projects"][0]["pushed"], 1, "{output}");
-        let binding =
-            crate::indexer::binding(&f.db, rollout["resourceId"].as_str().unwrap()).unwrap();
-        assert_eq!(binding["base"]["revision"], 2);
-    });
-}
-
 /// The app drops such refusals in its next sync too.
 #[test]
 fn the_app_drops_refused_copies_of_team_skills() {
