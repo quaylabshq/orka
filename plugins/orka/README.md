@@ -38,7 +38,7 @@ Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and 
 
 `get_connection_status` works before approval and reports if Orka is closed or busy, without exposing project content. Background project syncs don't delay registration. Registration waits a few seconds for an account-wide sync, a retry of a single project, an account change or another operation on the whole workspace. While Orka is closed or still busy, the status is `unavailable` or `busy` and has no `connection`. The connector keeps retrying and connects on a later call, without restarting the assistant.
 
-Tools that the Orka service answers don't wait for syncs. A tool that reads or changes one project on this Mac runs beside other projects' syncs. While that project syncs, or Orka works on the whole workspace, the tool waits a few seconds and then reports that Orka is busy. Installing a skill into an assistant's own skills folder, `retry_sync` and `repair_sync` need the whole workspace, so any sync makes them wait.
+Tools that the Orka service answers don't wait for syncs. A tool that reads or changes one project on this Mac runs beside other projects' syncs. While that project syncs, or Orka works on the whole workspace, the tool waits up to a few seconds for it, then reports that Orka is busy. Installing a skill into an assistant's own skills folder, `retry_sync` and `repair_sync` need the whole workspace, so any sync makes them wait.
 
 ### Update from Orka desktop
 

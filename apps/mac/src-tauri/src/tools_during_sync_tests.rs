@@ -18,8 +18,6 @@ use std::time::{Duration, Instant};
 use tokio::io::BufReader;
 use uuid::Uuid;
 
-const BUSY: &str =
-    "A sync or project operation is in progress. Wait for it to finish and try again.";
 const CAPABILITIES_ROUTE: &str = "GET /v2/projects/capabilities";
 
 /// What a sync holds: the workspace shared and its project, or for an
@@ -193,11 +191,7 @@ async fn service_tools_answer_during_any_sync() {
 async fn local_tools_run_beside_other_projects_syncs() {
     let mut f = Fixture::new();
     // A service without one-off sharing keeps a share queued.
-    let service = Service::start(
-        vec![("GET /v2/projects/capabilities".into(), 200, json!({}))],
-        None,
-    )
-    .await;
+    let service = Service::start(vec![(CAPABILITIES_ROUTE.into(), 200, json!({}))], None).await;
     let request = local_project(&mut f, &service.url);
     let _other = sync(Some(&Uuid::new_v4().to_string()));
     let request = previewed_skill(request).await;
@@ -217,7 +211,7 @@ async fn local_tools_run_beside_other_projects_syncs() {
 }
 
 #[test]
-fn local_tools_wait_a_few_seconds_for_their_projects_sync() {
+fn local_tools_wait_for_their_projects_sync() {
     let mut f = Fixture::new();
     let request = local_project(&mut f, "https://plugin.example");
     let project = f.project["id"].as_str().unwrap().to_owned();
@@ -233,21 +227,6 @@ fn local_tools_wait_a_few_seconds_for_their_projects_sync() {
         let listed = tool.join().unwrap().unwrap();
         assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
     }
-    // A sync that outlasts the wait gets a busy answer.
-    let _syncing = sync(Some(&project));
-    let started = Instant::now();
-    assert_eq!(
-        tool("list_local_resources", &request)
-            .join()
-            .unwrap()
-            .unwrap_err(),
-        BUSY
-    );
-    let waited = started.elapsed();
-    assert!(
-        (Duration::from_secs(5)..Duration::from_secs(6)).contains(&waited),
-        "waited {waited:?}"
-    );
 }
 
 #[tokio::test]

@@ -548,6 +548,45 @@ fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_hol
 }
 
 #[test]
+fn scope_wait_runs_beside_other_projects_syncs_and_gives_up_busy() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let other_sync = crate::projects::try_lock_scope(Some("other"))
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let lock =
+        crate::projects::wait_for_scope(Some(&project), std::time::Duration::from_secs(5)).unwrap();
+    assert!(lock.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop(lock);
+    // The whole workspace waits for every sync, and a project for its own.
+    // Neither asks the sync to yield.
+    let project_sync = crate::projects::try_lock_scope(Some(&project))
+        .unwrap()
+        .unwrap();
+    for scope in [None, Some(project.clone())] {
+        let waiter = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::projects::wait_for_scope_async(
+                    scope,
+                    std::time::Duration::from_millis(300),
+                ))
+                .err()
+        });
+        while !waiter.is_finished() {
+            assert!(!crate::projects::foreground_waiting().unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(waiter
+            .join()
+            .unwrap()
+            .is_some_and(|error| error.starts_with("A sync or project operation is in progress")));
+    }
+    drop((project_sync, other_sync));
+}
+
+#[test]
 fn remembering_a_project_ignores_older_selection_requests() {
     let fixture = Fixture::new();
     let origin = "https://workspace.example";
