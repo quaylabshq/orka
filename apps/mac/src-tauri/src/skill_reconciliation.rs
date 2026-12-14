@@ -250,9 +250,10 @@ pub(crate) fn detach_retained(db: &Connection, project: &str, resource: &str) ->
     for mut record in db::rows(db, "SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? AND json_extract(value,'$.status')='retained' AND json_type(value,'$.sharedFiles')='array'", &[&project,&resource])? {
         let id = record["id"].as_str().ok_or("Missing retained skill ID")?.to_owned();
         let mut mirrors = record["mirrors"].as_array().cloned().unwrap_or_default();
-        // The mirrors never hold the metadata that those revisions may.
+        // Without operating-system metadata, which those revisions and the
+        // mirrors an older app recorded may hold.
         let (base, shared) = (crate::packages::skill_files(&record["baseFiles"]), crate::packages::skill_files(&record["sharedFiles"]));
-        mirrors.retain(|m| m["files"] != base && m["files"] != shared && m["files"].as_array().is_some_and(|files| !files.is_empty()));
+        mirrors.retain(|m| { let files = crate::packages::skill_files(&m["files"]); files != base && files != shared && files.as_array().is_some_and(|files| !files.is_empty()) });
         if let Some(first) = mirrors.first() {
             record["resource"]["files"] = first["files"].clone();
             record["mirrors"] = json!(mirrors);

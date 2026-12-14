@@ -2055,6 +2055,22 @@ fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
     assert!(f.outbox().is_empty());
 }
 #[test]
+fn a_retained_mirror_that_differs_only_in_metadata_detaches_no_draft() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap();
+    let file = |path: &str, bytes: &[u8]| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":false});
+    // An older app recorded the mirror with Finder's file.
+    let mirror = json!([file(".DS_Store", b"Finder"), file("SKILL.md", b"base")]);
+    let retained = json!({"id":"retained","status":"retained","resource":{"resourceId":"skill","kind":"skill","files":mirror},"baseFiles":[file("SKILL.md", b"base")],"sharedFiles":[file("SKILL.md", b"shared")],"mirrors":[{"path":".agents/skills/skill","files":mirror}]});
+    db::upsert(&f.db, "drafts", "retained", project, &retained).unwrap();
+    crate::skill_reconciliation::detach_retained(&f.db, project, "skill").unwrap();
+    assert!(
+        db::rows(&f.db, "SELECT value FROM drafts WHERE id='retained'", &[])
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
 fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refused() {
     let f = Fixture::new();
     let skill = f.root.join("skill");
