@@ -629,6 +629,7 @@ mod tests {
         fs::create_dir_all(skill.join("__MACOSX/scripts")).unwrap();
         let mut metadata = vec![
             ".DS_Store",
+            "._.env",
             "__MACOSX/scripts/._check.sh",
             "scripts/._check.sh",
         ];

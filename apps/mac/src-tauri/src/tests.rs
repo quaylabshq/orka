@@ -2019,6 +2019,22 @@ fn operating_system_metadata_is_no_part_of_a_skill() {
     assert!(local["localChanges"].is_null());
 }
 #[test]
+fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refused() {
+    let f = Fixture::new();
+    let skill = f.root.join("skill");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "skill").unwrap();
+    // As thencee has it: `._.env` is the AppleDouble file of one, no secret.
+    fs::write(skill.join("._.env"), "AppleDouble").unwrap();
+    let files = packages::directory(&skill).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], "SKILL.md");
+    fs::write(skill.join(".env"), "TOKEN=1").unwrap();
+    assert!(packages::directory(&skill)
+        .unwrap_err()
+        .starts_with("Secret files"));
+}
+#[test]
 fn deleting_a_skill_mirror_produces_one_tombstone() {
     let f = Fixture::new();
     let directory = f.root.join(".agents/skills/test-skill");

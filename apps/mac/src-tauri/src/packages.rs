@@ -49,6 +49,10 @@ pub fn check_skill_directory(path: &Path) -> Result<()> {
             .path()
             .strip_prefix(path)
             .map_err(|_| "Unsafe skill folder")?;
+        // No part of the skill, as thencee has it: `._.env` is no secret file.
+        if is_os_metadata_path(relative) {
+            continue;
+        }
         if is_env_path(&relative.to_string_lossy()) {
             return Err(env_file_error());
         }
