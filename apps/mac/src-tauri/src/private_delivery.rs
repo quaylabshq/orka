@@ -579,7 +579,13 @@ async fn deliver_skill(
     record["held"] = Value::Null;
     let previous = ledger.clone();
     ledger.insert(id.to_owned(), record.clone());
-    write_ledger(&previous, ledger)?;
+    // A folder whose record can't name the copy doesn't get it. Delivery
+    // into other folders goes on.
+    if let Some(error) = write_records(&previous, ledger)?.remove(&root) {
+        *ledger = previous;
+        return Err(error);
+    }
+    save_ledger(ledger)?;
     check_account(owner, origin)?;
     for path in &paths {
         packages::install(&root, path, &files)?;
@@ -784,26 +790,51 @@ fn known_copies() -> std::sync::Arc<Map<String, Value>> {
 }
 
 /// Saves the ledger, after the record in each folder it or `previous` names,
-/// so a copy is never missing from its record.
+/// so a copy is never missing from its record. A folder whose record can't be
+/// written is noted, and written again with the next change. Meanwhile its
+/// record holds back what it named, and no copy goes there.
 fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> Result<()> {
+    for (root, error) in write_records(previous, ledger)? {
+        eprintln!("Orka Only me delivery: {}: {error}", root.display());
+    }
+    save_ledger(ledger)
+}
+
+/// Writes the record in each folder `ledger` or `previous` names, with the
+/// copies `ledger` has there. Returns the folders whose record couldn't be
+/// written, with why; the others are written all the same.
+fn write_records(
+    previous: &Map<String, Value>,
+    ledger: &Map<String, Value>,
+) -> Result<BTreeMap<PathBuf, String>> {
     let me = profile()?;
     let roots: BTreeSet<&str> = previous
         .values()
         .chain(ledger.values())
         .filter_map(|entry| entry["root"].as_str())
         .collect();
+    let mut failed = BTreeMap::new();
     for root in roots {
         let root = Path::new(root);
-        let place = place(root)?;
-        let before = copies_in(previous, &place, root, &me);
-        write_record(
-            &place,
-            root,
-            &me,
-            &before,
-            copies_in(ledger, &place, root, &me),
-        )?;
+        let written = place(root).and_then(|place| {
+            let before = copies_in(previous, &place, root, &me);
+            write_record(
+                &place,
+                root,
+                &me,
+                &before,
+                copies_in(ledger, &place, root, &me),
+            )
+        });
+        if let Err(error) = written {
+            failed.insert(root.to_path_buf(), error);
+        }
     }
+    Ok(failed)
+}
+
+/// Saves the ledger to its file.
+fn save_ledger(ledger: &Map<String, Value>) -> Result<()> {
     if ledger_file().as_ref() == Ok(ledger) {
         return Ok(());
     }

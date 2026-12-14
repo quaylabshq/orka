@@ -2463,6 +2463,82 @@ async fn a_record_git_carries_neither_removes_nor_holds_back_a_teammates_skill()
 }
 
 #[tokio::test]
+async fn a_checkout_that_cant_keep_its_record_stops_delivery_there_only() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let other = f.root.with_file_name("other");
+    fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "--quiet", "--template="]);
+    let mut second = f.project.clone();
+    second["id"] = json!(uuid::Uuid::new_v4().to_string());
+    second["name"] = json!("other");
+    second["path"] = json!(other);
+    let service = Service::start(&f).await;
+    service.project(&second);
+    let (notes, read_notes) = only_me_skill(&second, "notes", skill_files("notes"));
+    let (deploy, read_deploy) = only_me_skill(&second, "deploy", skill_files("deploy"));
+    let (tips, read_tips) = only_me_skill(&f.project, "tips", skill_files("tips"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![notes, deploy, tips]),
+        reads_allowed(true),
+        read_deploy,
+        read_tips,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert!(other.join(".claude/skills/notes/SKILL.md").is_file());
+    // The other checkout's repository moves away, so Orka can't find where
+    // its record goes.
+    fs::rename(other.join(".git"), f.root.with_file_name("moved")).unwrap();
+    fs::write(other.join(".git"), "gitdir: ../moved/missing\n").unwrap();
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The project that can keep its record still gets its skill.
+    assert!(f.root.join(".claude/skills/tips/SKILL.md").is_file());
+    assert!(other.join(".claude/skills/notes/SKILL.md").is_file());
+    assert!(!other.join(".claude/skills/deploy").exists());
+    // Only the skill bound for the broken checkout says it didn't arrive.
+    let issues = |project: &Value| {
+        crate::onboarding::project_sync_status(&db, project["id"].as_str().unwrap(), None).unwrap()
+            ["issues"]
+            .clone()
+    };
+    assert_eq!(issues(&f.project), json!([]));
+    assert_eq!(
+        issues(&second),
+        json!([{"item":"deploy","error":"Orka couldn’t install this Only me skill on this Mac."}])
+    );
+}
+
+#[tokio::test]
+async fn a_skill_whose_record_cant_be_written_is_neither_installed_nor_listed() {
+    let f = Fixture::new();
+    // Something else holds the place the record of a folder outside Git goes.
+    fs::write(f.root.join(".orka"), b"").unwrap();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(!f.root.join(".claude/skills/notes").exists());
+    assert_eq!(sync::Summary::read(&db, false).unwrap().issues, 1);
+    // The ledger names no copy its record doesn't.
+    assert!(!db::root().unwrap().join("only-me-skills.json").exists());
+}
+
+#[tokio::test]
 async fn records_name_this_profile_by_a_random_id_it_keeps() {
     let f = Fixture::new();
     git(&f.root, &["init", "--quiet", "--template="]);
