@@ -83,7 +83,6 @@ test("a privately retained skill leaves sync and Reviews quiet", async ({
 
 test("Needs you covers every project with one row per resource and one action each", async ({
   page,
-  browserName,
 }) => {
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
   await expect(chip(page)).toHaveText("Needs you4");
@@ -91,19 +90,12 @@ test("Needs you covers every project with one row per resource and one action ea
   const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
   await expect(needsYou).toHaveAttribute("aria-selected", "true");
   await expect(needsYou).toHaveText("Needs you4");
-  await expect(dialog.getByRole("listitem")).toHaveCount(3);
-  const showMore = dialog.getByRole("button", { name: "Show 1 more" });
-  await expect(showMore).toHaveAttribute("aria-expanded", "false");
-  await showMore.press("Enter");
-  const showFewer = dialog.getByRole("button", { name: "Show fewer" });
-  await expect(showFewer).toHaveAttribute("aria-expanded", "true");
   await expect(
-    dialog.getByRole("button", { name: "View Docs migration" }),
-  ).toBeFocused();
-  await expect(dialog.locator(".sync-needs-project")).toHaveText([
-    "Product",
-    "Docs",
-  ]);
+    dialog.getByRole("button", { name: "Product 3 notifications" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    dialog.getByRole("button", { name: "Docs 1 notification" }),
+  ).toHaveAttribute("aria-expanded", "true");
   const product = dialog.getByRole("list", { name: "Product" });
   await expect(product.locator(".sync-needs-copy strong")).toHaveText([
     "Writing guide",
@@ -137,30 +129,22 @@ test("Needs you covers every project with one row per resource and one action ea
   await expect(dialog.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
   await expect(dialog).not.toContainText("History");
   await expect(dialog).not.toContainText("All projects");
-  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
-  await expect(showFewer).toBeFocused();
-  await page.keyboard.press("Space");
-  await expect(showMore).toBeFocused();
-  await expect(showMore).toHaveAttribute("aria-expanded", "false");
-  await expect(dialog.getByRole("listitem")).toHaveCount(3);
-  await expect(chip(page)).toHaveAccessibleName("Needs you, 4 items");
-  await dialog.getByRole("tab", { name: /Up next/ }).click();
-  const waiting = dialog.locator(".sync-next-row");
-  await expect(showMore).toHaveCount(0);
-  await expect(waiting).toHaveCount(1);
-  await expect(waiting).toContainText("Proposed team guide");
-  await expect(waiting.locator(".sync-pill")).toHaveText("Waiting on team");
   const accessibility = await new AxeBuilder({ page })
     .include(".sync-menu")
     .analyze();
   expect(accessibility.violations).toEqual([]);
+  await dialog.getByRole("tab", { name: /Up next/ }).click();
+  const waiting = dialog.locator(".sync-next-row");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Proposed team guide");
+  await expect(waiting.locator(".sync-pill")).toHaveText("Waiting on team");
   await page.keyboard.press("Escape");
   await page.getByRole("combobox", { name: /Select project/ }).click();
   await page.getByRole("option", { name: "Docs", exact: true }).click();
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
 
-test("a missing folder in another project leads the collapsed list", async ({
+test("a project with a missing folder opens all five prioritized notifications together", async ({
   page,
   browserName,
 }) => {
@@ -178,39 +162,111 @@ test("a missing folder in another project leads the collapsed list", async ({
             }
           : project,
       ),
+      errors: [
+        ...fixture.state.errors,
+        ...["onboarding.md", "setup.md", "checklist.md"].map((name) => ({
+          source: `two:scan:/synthetic/docs/${name}`,
+          error: `${name} needs review`,
+        })),
+      ],
     };
   });
-  await expect(chip(page)).toHaveAccessibleName("Needs you, 5 items");
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 8 items");
   const dialog = await openPanel(page);
-  const rows = dialog.getByRole("listitem");
-  await expect(rows).toHaveCount(3);
-  await expect(
-    rows.first().getByRole("button", { name: /^Reconnect/ }),
-  ).toBeInViewport();
-  await expect(rows.first()).toContainText("can’t be found");
-  await expect(rows.nth(1)).toContainText("Writing guide");
-  const showMore = dialog.getByRole("button", { name: "Show 2 more" });
-  await expect(showMore).toBeInViewport();
-  await showMore.click();
+  const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
+  const upNext = dialog.getByRole("tab", { name: /Up next/ });
+  const projectHeaders = dialog.locator(".sync-needs-project");
+  const docsToggle = dialog.getByRole("button", {
+    name: /^Docs(?: Missing folder)? 5 notifications$/,
+  });
+  const productToggle = dialog.getByRole("button", {
+    name: "Product 3 notifications",
+  });
+  const docs = dialog.getByRole("list", { name: "Docs", exact: true });
+  const product = dialog.getByRole("list", { name: "Product", exact: true });
+  await expect(projectHeaders).toHaveCount(2);
+  await expect(projectHeaders.first()).toHaveAccessibleName(
+    "Docs Missing folder 5 notifications",
+  );
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(productToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(docs).toHaveCount(0);
+  await expect(product.getByRole("listitem")).toHaveCount(3);
+  await expect(needsYou).toHaveText("Needs you8");
+
+  await docsToggle.press("Space");
+  await expect(docsToggle).toBeFocused();
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(projectHeaders).toHaveCount(2);
+  const rows = docs.getByRole("listitem");
   await expect(rows).toHaveCount(5);
   await expect(rows.first()).toContainText("can’t be found");
-  const release = dialog.getByRole("button", {
-    name: "View Release checklist",
-  });
-  await expect(release).not.toBeFocused();
-  await expect(
-    dialog.getByRole("button", { name: "Show fewer" }),
-  ).toBeInViewport();
+  await expect(rows.nth(1)).toContainText("Docs migration");
+  const reconnect = rows.first().getByRole("button", { name: /^Reconnect/ });
+  await expect(reconnect).toBeInViewport();
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(reconnect).toBeFocused();
+
+  await productToggle.press("Enter");
+  await expect(productToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(product).toHaveCount(0);
+  await expect(rows).toHaveCount(5);
+  await upNext.click();
+  await needsYou.click();
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(productToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(needsYou).toHaveText("Needs you8");
+
   await page.keyboard.press("Escape");
   await openPanel(page);
-  await expect(rows).toHaveCount(3);
-  await expect(showMore).toHaveAttribute("aria-expanded", "false");
-  await showMore.press("Space");
-  await expect(release).toBeFocused();
-  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
-  await expect(
-    dialog.getByRole("button", { name: "View Docs migration" }),
-  ).toBeFocused();
+  await expect(docsToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(productToggle).toHaveAttribute("aria-expanded", "true");
+  const accessibility = await new AxeBuilder({ page })
+    .include(".sync-menu")
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+});
+
+test("live counts leave project disclosures in place until the panel reopens", async ({
+  page,
+}) => {
+  const dialog = await openPanel(page);
+  const product = dialog.getByRole("list", { name: "Product", exact: true });
+  const toggle = dialog.getByRole("button", {
+    name: /^Product \d+ notifications$/,
+  });
+  const review = product.getByRole("button", {
+    name: "View Release checklist",
+  });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await review.focus();
+  await addTeamRequest(page);
+  await expect(toggle).toHaveAccessibleName("Product 4 notifications");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(product.getByRole("listitem")).toHaveCount(4);
+  await expect(review).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await openPanel(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(product).toHaveCount(0);
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      reviewRequests: fixture.state.reviewRequests?.filter(
+        (row) => row.id !== "team",
+      ),
+    };
+  });
+  await expect(toggle).toHaveAccessibleName("Product 3 notifications");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(product).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await openPanel(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(product.getByRole("listitem")).toHaveCount(3);
 });
 
 test("each sync tab remembers its own scroll position while the panel is open", async ({
@@ -236,13 +292,18 @@ test("each sync tab remembers its own scroll position while the panel is open", 
     }
     window.attentionFixture.state = state;
   });
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 34 items");
   const dialog = await openPanel(page);
   const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
   const upNext = dialog.getByRole("tab", { name: /Up next/ });
   const list = dialog.getByRole("tabpanel");
   const scrollTop = () => list.evaluate((element) => element.scrollTop);
   await expect(upNext).toContainText("31");
-  await dialog.getByRole("button", { name: "Show 31 more" }).click();
+  const product = dialog.getByRole("button", {
+    name: "Product 33 notifications",
+  });
+  await expect(product).toHaveAttribute("aria-expanded", "false");
+  await product.click();
   await expect(list).toHaveAttribute("data-fade", "true");
   await list.evaluate((element) => element.scrollTo(0, 400));
   await expect.poll(scrollTop).toBe(400);
@@ -280,6 +341,9 @@ test("a request row opens Requests, and decided requests stay read-only in Histo
   await page.setViewportSize({ width: 900, height: 640 });
   await addTeamRequest(page);
   const dialog = await openPanel(page);
+  await dialog
+    .getByRole("button", { name: "Product 4 notifications" })
+    .press("Enter");
   const row = dialog
     .locator(".sync-needs-row")
     .filter({ hasText: "Team notes" });
@@ -347,6 +411,9 @@ test("a row that leaves the panel respects a Settings draft", async ({
 
   const openRequests = async () => {
     await chip(page).press("Enter");
+    await panel(page)
+      .getByRole("button", { name: "Product 4 notifications" })
+      .press("Enter");
     await panel(page)
       .getByRole("button", { name: "Review Team notes" })
       .press("Enter");
@@ -585,7 +652,6 @@ test("account diagnostics live in Settings, not in the panel", async ({
     };
   });
   const dialog = await openPanel(page);
-  await dialog.getByRole("button", { name: "Show 1 more" }).click();
   await expect(dialog.locator(".sync-needs-row")).toHaveCount(4);
   await expect(dialog).not.toContainText("no matching account");
   await page.keyboard.press("Escape");
@@ -694,8 +760,11 @@ test("View details brings a failed retry into view when the same error is below 
     };
     fixture.fail = { retry_uploads: cause };
   }, cause);
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 24 items");
   const dialog = await openPanel(page);
-  await dialog.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await dialog
+    .getByRole("button", { name: "Product 23 notifications" })
+    .click();
   await dialog
     .getByRole("button", { name: "Retry project uploads for Docs" })
     .click();

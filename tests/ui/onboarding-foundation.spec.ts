@@ -82,11 +82,13 @@ test("the small modal traps focus and closes with Escape", async ({ page }) => {
   await open(page, "modal");
   const dialog = page.getByRole("dialog", { name: "Join Acme Web?" });
   await expect(dialog).toBeVisible();
-  expect(await dialog.boundingBox()).toMatchObject({
-    x: 400,
-    y: 131,
-    width: 360,
-  });
+  await expect
+    .poll(() => dialog.boundingBox())
+    .toMatchObject({
+      x: 400,
+      y: 131,
+      width: 360,
+    });
   for (let presses = 0; presses < 4; presses++) {
     await page.keyboard.press("Tab");
     expect(

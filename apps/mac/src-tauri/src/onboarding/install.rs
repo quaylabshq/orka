@@ -30,9 +30,11 @@ pub fn classify(path: &Path, home: &Path) -> (bool, Option<&'static str>) {
 }
 #[cfg(target_os = "linux")]
 pub fn location() -> Result<Value> {
-    let path = crate::updates::executable().map_err(|error| error.to_string())?;
+    let path = crate::host::get()
+        .executable()
+        .map_err(|error| error.to_string())?;
     let installed = crate::linux_platform::installed(&path);
-    let development = cfg!(debug_assertions) || crate::profiles::current() != "default";
+    let development = cfg!(debug_assertions) || crate::host::get().profile() != "default";
     let reason = (!installed).then_some("other");
     let installed_copy = installed.then_some(&path);
     Ok(
@@ -42,11 +44,11 @@ pub fn location() -> Result<Value> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn location() -> Result<Value> {
-    let path = crate::updates::executable().map_err(|e| e.to_string())?;
+    let path = crate::host::get().executable().map_err(|e| e.to_string())?;
     let (ok, reason) = classify(&path, &db::home()?);
     let skip = cfg!(debug_assertions)
         || std::env::var_os("ORKA_TEST_HOME").is_some()
-        || crate::profiles::current() != "default";
+        || crate::host::get().profile() != "default";
     let name = path
         .ancestors()
         .find(|p| p.extension().is_some_and(|e| e == "app"))

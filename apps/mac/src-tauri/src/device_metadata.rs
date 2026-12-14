@@ -204,7 +204,7 @@ pub fn stable_id(account: &Uuid) -> Option<String> {
     Some(derive_id(
         &platform_uuid(&registry)?,
         account,
-        crate::profiles::current(),
+        crate::host::get().profile(),
     ))
 }
 

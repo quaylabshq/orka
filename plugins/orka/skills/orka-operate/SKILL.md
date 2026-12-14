@@ -44,6 +44,8 @@ When asked to assign a handoff, read its full details for the latest `revision` 
 
 ## Skills
 
+With Hosted MCP, discover accepted skills using `list_skills` and ask `sync` for the checkout command to retrieve them. Use `thencee approve` only after the user has reviewed and approved the listed script changes. A connector that offers `list_local_skills` supports the local workflow below.
+
 `list_skills` discovers accepted shared skills. `list_local_skills` discovers local, global and available shared install packages on this Mac. Use `install_skill` only for a user-requested skill and destination. Pass the selected local discovery entry’s exact `skillId`, `origin` and `snapshotHash`, plus `expectedRevision` for a shared entry. Select the supported project or agent target. It installs the complete package, including supporting files and executable modes. Explain a conflicting destination and preserve its files; do not replace it manually to bypass an installation refusal. Installing a skill does not authorize running its scripts or sharing local content.
 
 ## Permissions and requests
@@ -53,6 +55,8 @@ Inspect `get_permissions` before changing access. Use `update_permissions` only 
 Use `list_requests` to discover requests and `review_request` to inspect the selected request before a requested approval or rejection. Check its author, affected resources, proposed content/permissions and current status. Inspection alone is read-only. Only submit the user's intended decision, preserving the request's revision checks. Report accepted, rejected, stale or pending outcomes accurately.
 
 ## Local synchronization
+
+With Hosted MCP, call `sync` for the current project's instructions and `get_sync_status` for the service's record. If `sync` supplies a thencee command, use that command in the intended checkout after sign-in. The service's status cannot confirm local file changes. The local connector's controls are described below.
 
 `get_sync_status`, `retry_sync` and `repair_sync` operate on the connected Mac through the running Orka desktop and require an approved connector session. These tools describe this Mac. Do not switch accounts or services to bypass an error.
 

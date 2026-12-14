@@ -238,11 +238,7 @@ fn global_skills_scan_nested_roots_deduplicate_links_and_report_unsafe_packages_
         skills.iter().find(|s| s["name"] == "unsafe").unwrap()["error"]
             .as_str()
             .unwrap()
-            .contains(if crate::env::enabled() {
-                "ENV"
-            } else {
-                "Secret files"
-            })
+            .contains("Secret files")
     );
     assert!(
         skills.iter().find(|s| s["name"] == "linked-asset").unwrap()["error"]
@@ -499,13 +495,8 @@ fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirror
         assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
     }
 
-    let secret_files = if crate::env::enabled() {
-        "ENV"
-    } else {
-        "Secret files"
-    };
     for (name, expected) in [
-        ("secret", secret_files),
+        ("secret", "Secret files"),
         ("linked", "symlink"),
         ("large", "size limits"),
     ] {
@@ -739,6 +730,23 @@ fn global_skills_governed_import_stays_a_local_draft_and_sharing_off_stays_local
     assert_eq!(result["status"], "local");
     assert!(f.root.join(".claude/skills/private/SKILL.md").is_file());
     assert_eq!(f.outbox().len(), 1);
+}
+
+#[test]
+fn global_skills_a_consumers_import_stays_on_this_mac() {
+    let mut f = Fixture::new();
+    global(&f, ".agents", "example");
+    let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
+    f.project["governed"] = json!(true);
+    f.project["knowledgeRoles"] = json!(true);
+    f.project["knowledgeRole"] = json!("consumer");
+    let result = global_skills::add(&f.db, &f.project, &id).unwrap();
+    assert_eq!(result["status"], "local");
+    assert!(f.root.join(".agents/skills/example/SKILL.md").is_file());
+    assert!(f.outbox().is_empty());
+    let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0]["status"], "local");
 }
 
 #[test]
