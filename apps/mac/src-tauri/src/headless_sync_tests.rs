@@ -1479,6 +1479,57 @@ fn queue_upload(db: &rusqlite::Connection, project: &str, logical_path: &str) {
     .unwrap();
 }
 
+/// Writes a Claude Code session in the fixture's project, as Claude keeps it.
+fn claude_session(f: &Fixture) {
+    let id = Uuid::new_v4().to_string();
+    let directory = crate::native::claude_home().unwrap().join("projects/test");
+    fs::create_dir_all(&directory).unwrap();
+    let record = json!({"type": "user", "cwd": f.root, "sessionId": id, "version": "2.1.286", "message": {"role": "user", "content": "Build this feature"}});
+    fs::write(
+        directory.join(format!("{id}.jsonl")),
+        crate::native::encode(&[record]),
+    )
+    .unwrap();
+}
+
+/// The app's first sync of a governed project scans it only after the pull,
+/// and sends what that scan queued, such as a new session, in the same sync.
+#[test]
+fn the_app_sends_a_new_session_in_its_first_sync_of_a_governed_project() {
+    let (f, service, _) = governed_fixture();
+    let project = f.project["id"].as_str().unwrap();
+    f.db.execute(
+        "UPDATE projects SET value=json_set(value,'$.sharing.session',json('true')) WHERE id=?",
+        [project],
+    )
+    .unwrap();
+    claude_session(&f);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(crate::sync::once()).unwrap();
+    assert_eq!(uploaded_kinds(&service), ["session"]);
+}
+
+/// The app's sync of a project it scans before the pull drains the project
+/// once: an upload queued while it pulls waits for the project's next sync.
+#[test]
+fn the_app_drains_a_project_scanned_before_its_pull_once() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let mut pulling = Some(project);
+    service.before("GET /v2/sync/pull", move || {
+        if let Some(project) = pulling.take() {
+            queue_upload(&db::open().unwrap(), &project, "knowledge/launch.md");
+        }
+    });
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(crate::sync::once()).unwrap();
+    assert!(uploaded_kinds(&service).is_empty());
+    runtime.block_on(crate::sync::once()).unwrap();
+    assert_eq!(uploaded_kinds(&service), ["memory"]);
+}
+
 /// A pass drains a project again after its pull only for an upload it would
 /// send: an upload held for the owner's decision, or of a kind this Mac
 /// doesn't share, doesn't make it check the project's reviews again.

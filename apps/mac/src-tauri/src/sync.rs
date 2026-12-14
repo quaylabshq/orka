@@ -2898,6 +2898,9 @@ struct SyncPass<'a> {
     /// pass leaves them to the next pass, and sends only as many more as the
     /// project's batch has room for.
     tried: HashMap<String, HashSet<Value>>,
+    /// The projects this pass scanned after their pull, which the app's pass
+    /// drains again too.
+    rescanned: HashSet<String>,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2990,6 +2993,7 @@ impl<'a> SyncPass<'a> {
             moved: None,
             project_feed_read: false,
             tried: HashMap::new(),
+            rescanned: HashSet::new(),
         }
     }
 
@@ -3732,13 +3736,15 @@ impl<'a> SyncPass<'a> {
     /// Sends the uploads of `p` that a headless pass queued but hasn't tried
     /// once it has pulled, such as the memories and skills that sharing queues
     /// after the pull. The pass may be the last, as a CI job's is. The app's
-    /// worker sends them with the project's next job. It drains again only
-    /// for an upload the drain would send, within the project's batch.
+    /// worker sends them with the project's next job, unless the pass scanned
+    /// the project only after its pull, as on its first pull: then a new
+    /// session or plan would wait for that job. It drains again only for an
+    /// upload the drain would send, within the project's batch.
     async fn drain_untried(&mut self, p: &Value) -> Stage {
-        if self.moved.is_none() {
+        let project = p["id"].as_str().ok_or("Missing project")?;
+        if self.moved.is_none() && !self.rescanned.contains(project) {
             return Ok(Continue(()));
         }
-        let project = p["id"].as_str().ok_or("Missing project")?;
         let outbox = ProjectOutbox::open(self.db, project)?;
         // An upload held for a memory review waits, as the drain's check of
         // the reviews leaves it, since no decision came in the first drain.
@@ -3979,6 +3985,7 @@ impl<'a> SyncPass<'a> {
                     &format!("{project}:sharing"),
                     crate::context_sharing::queue_waiting(db, p),
                 )?;
+                self.rescanned.insert(project.to_owned());
             }
         }
         if !retry_only {
