@@ -3879,12 +3879,36 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 
 #[test]
 fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
     let f = Fixture::new();
-    let service = "http://127.0.0.1:1";
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let service = format!("http://{}", listener.local_addr().unwrap());
+    let server = runtime.spawn(async move {
+        let response = r#"{"version":1,"auth":{"password":true}}"#;
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), "GET /v2/instance HTTP/1.1");
+            loop {
+                line.clear();
+                if socket.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            socket.get_mut().write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes(),
+            ).await.unwrap();
+        }
+    });
     let user = db::get(&f.db, "user").unwrap();
     db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let context = json!({"user":user,"service":service});
-    let runtime = tokio::runtime::Runtime::new().unwrap();
     let call = |action: &str, input: Value| {
         runtime.block_on(crate::onboarding::onboarding_command(
             action.into(),
@@ -3901,12 +3925,7 @@ fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
     crate::onboarding::agent_called("create_memory", true);
     std::thread::sleep(std::time::Duration::from_millis(5));
 
-    let file = db::root().unwrap().join("onboarding.json");
-    let mut saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    saved["draft"]["agentSetup"] = json!({
-        "id":uuid::Uuid::new_v4().to_string(),"kind":"read","startedAt":db::now(),"hosted":false
-    });
-    fs::write(&file, saved.to_string()).unwrap();
+    call("begin-agent-setup", json!({"kind":"read"})).unwrap();
     let before = call("agents", json!({"kind":"read"})).unwrap();
     assert_eq!(
         before["activity"],
@@ -3930,6 +3949,8 @@ fn onboarding_checks_current_reads_and_does_not_treat_local_writes_as_saved() {
         call("agents", json!({"kind":"read"})).unwrap()["activity"],
         json!({"call":false,"read":true,"write":false})
     );
+
+    server.abort();
 
     let none = json!({});
     assert!(crate::plugin_mcp::writes("create_memory", &none));
