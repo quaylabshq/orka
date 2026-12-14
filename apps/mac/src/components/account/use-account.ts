@@ -26,7 +26,7 @@ export function useAccount(
   const [mode, setMode] = useState<ServiceMode>("cloud");
   const [cloudUrl, setCloudUrl] = useState(buildCloudUrl);
   const [selfHostedUrl, setSelfHostedUrl] = useState("");
-  const [minutes, setMinutes] = useState(15);
+  const [minutes, setMinutes] = useState(5);
   const [pending, setPending] = useState<"github" | "magic-link" | null>(null);
   const [capabilities, setCapabilities] = useState<AuthCapabilities | null>(
     null,

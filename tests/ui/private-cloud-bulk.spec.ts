@@ -1,6 +1,44 @@
 import { expect, test } from "./support/test.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 
+test("the automatic Only me notice waits for a choice and Settings keeps the opt-out", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    openSettings: false,
+    privateCloudBulk: true,
+    automaticCapture: { enabled: true, noticed: false },
+  });
+  const notice = page.getByRole("dialog", {
+    name: "Save Only me items automatically",
+  });
+  await expect(notice).toBeVisible();
+  expect(
+    (await settingsCalls(page)).some(
+      ({ args }) => args?.action === "set-private-capture",
+    ),
+  ).toBe(false);
+  await notice.getByRole("button", { name: "Keep off" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const toggle = settings.getByRole("switch", {
+    name: "Save Only me items automatically",
+  });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  const writes = (await settingsCalls(page))
+    .filter(({ args }) => args?.action === "set-private-capture")
+    .map(({ args }) => args.input);
+  expect(writes).toEqual([
+    { captureItems: false, noticeSeen: true },
+    { captureItems: true },
+  ]);
+});
+
 test("private bulk save requires confirmation and can pause MCP reads", async ({
   page,
 }) => {

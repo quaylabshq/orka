@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import type { ProjectResource } from "../../apps/mac/src/types.js";
 import {
   resourceLibraryFixture,
   type LibraryWindow,
@@ -16,7 +17,8 @@ interface HandoffControls {
     | "bad-payload-object"
     | "conflict"
     | "secret"
-    | "outdated-service";
+    | "outdated-service"
+    | "consumer";
   createAttempts: number;
   createdInputs: Record<string, unknown>[];
   memories: {
@@ -51,27 +53,42 @@ const VALID_TOKEN = "b".repeat(64);
 const VALID_URL = `https://dashboard.example/handoff/${VALID_TOKEN}`;
 const HANDOFF_ID = "33333333-3333-4333-8333-333333333333";
 const PROJECT_URL = `https://dashboard.example/handoff/${HANDOFF_ID}`;
+const CONSUMER_HANDOFF =
+  "You’re a consumer in this project. You can share an unlisted link, but not add a handoff to the project.";
 
 async function handoffFixture(
   page: Page,
   options: {
     browserHandoffs?: boolean;
+    emptyLocal?: boolean;
+    online?: boolean;
     browserHandoffSkills?: boolean;
     browserHandoffProjects?: boolean;
     extraMemories?: number;
     skillCount?: number;
     antigravitySession?: boolean;
+    knowledgeRole?: "contributor" | "consumer";
   } = {},
 ) {
   await resourceLibraryFixture(page, {
     browserHandoffs: options.browserHandoffs ?? true,
+    emptyLocal: options.emptyLocal,
+    online: options.online,
     browserHandoffSkills: options.browserHandoffSkills,
     browserHandoffProjects: options.browserHandoffProjects,
     piSession: true,
     antigravitySession: options.antigravitySession,
+    knowledgeRole: options.knowledgeRole,
   });
   await page.evaluate(
-    ({ extraMemories, skillCount, validUrl, handoffId, projectUrl }) => {
+    ({
+      extraMemories,
+      skillCount,
+      validUrl,
+      handoffId,
+      projectUrl,
+      consumerMessage,
+    }) => {
       const host = window as unknown as HandoffWindow;
       const memories = [
         {
@@ -212,6 +229,16 @@ async function handoffFixture(
               preserveRequestId: false,
             };
           }
+          if (controls.createBehavior === "consumer") {
+            controls.createBehavior = "ok";
+            // The native command maps a 403 with code knowledge_role_consumer,
+            // and the refusal is final.
+            throw {
+              kind: "general",
+              message: consumerMessage,
+              preserveRequestId: false,
+            };
+          }
           if (controls.createBehavior === "secret") {
             controls.createBehavior = "ok";
             throw "HANDOFF_SECRET: Orka found a secret it couldn’t remove from this handoff, so nothing was sent.";
@@ -239,6 +266,7 @@ async function handoffFixture(
       validUrl: VALID_URL,
       handoffId: HANDOFF_ID,
       projectUrl: PROJECT_URL,
+      consumerMessage: CONSUMER_HANDOFF,
     },
   );
 }
@@ -264,6 +292,160 @@ async function openHandoffFromRow(page: Page, name: string) {
     .getByRole("menuitem", { name: "Share handoff link…", exact: true })
     .click();
 }
+
+test("a changed Codex conversation can be reviewed and handed off before sync", async ({
+  page,
+}) => {
+  test.slow();
+  await handoffFixture(page, { emptyLocal: true, online: true });
+  await page.evaluate(() => {
+    const host = window as unknown as HandoffWindow;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    let synced = false;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      const snapshotHash = `conversation-${host.library.tail}`;
+      if (command === "sync_now") synced = true;
+      if (command === "snapshot" && synced) {
+        const workspace = (await original(command, args)) as {
+          resources: ProjectResource[];
+        };
+        return {
+          ...workspace,
+          resources: workspace.resources.map((resource) =>
+            resource.resourceId === "session-own"
+              ? {
+                  ...resource,
+                  revision: resource.revision + 1,
+                  files: resource.files.map((file) => ({
+                    ...file,
+                    hash: snapshotHash,
+                  })),
+                }
+              : resource,
+          ),
+        };
+      }
+      if (command === "session_messages" && args.id === "session-own") {
+        return {
+          ...((await original(command, args)) as object),
+          sessionSnapshot: { snapshotHash },
+        };
+      }
+      if (
+        command === "handoff_candidates" &&
+        args.sessionId === "session-own"
+      ) {
+        const selection = args.sessionSnapshot as
+          { snapshotHash: string } | undefined;
+        if (selection?.snapshotHash !== snapshotHash) {
+          throw new Error(
+            "The session or a selected memory changed. Reopen the handoff to review it again.",
+          );
+        }
+        return {
+          ...((await original(command, args)) as object),
+          sessionSnapshot: { snapshotHash, title: "My shared session" },
+        };
+      }
+      return original(command, args);
+    };
+  });
+  await openSessions(page);
+  const openSession = () =>
+    page
+      .getByRole("button", { name: "My shared session", exact: true })
+      .click();
+  const openHandoff = async () => {
+    await page
+      .getByRole("button", { name: "Choose how to open session" })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    return page.getByRole("dialog", { name: "Share handoff link" });
+  };
+
+  const conversation = page.getByLabel("Conversation", { exact: true });
+  const appendTurn = () =>
+    page.evaluate(() => {
+      (window as unknown as HandoffWindow).library.tail += 1;
+    });
+  const reopenSession = async () => {
+    await page
+      .getByRole("button", { name: "Back to Sessions", exact: true })
+      .click();
+    await openSession();
+  };
+  const expectStaleHandoff = async () => {
+    const handoff = await openHandoff();
+    await expect(handoff.getByRole("alert")).toHaveText(
+      "The content changed. Reopen the session to review it before sharing.",
+    );
+    await expect(
+      handoff.getByRole("button", { name: "Create handoff link" }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  };
+  const shareReviewedTurn = async (turn: number) => {
+    await expect(conversation).toContainText(
+      `Private session conversation ${turn}`,
+    );
+    const handoff = await openHandoff();
+    await handoff.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Handoff link ready" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  };
+
+  await openSession();
+  await expect(conversation).toContainText("Private session conversation 0");
+
+  await test.step("a running session requires review after it writes another turn", async () => {
+    await appendTurn();
+    await expectStaleHandoff();
+    await reopenSession();
+    await shareReviewedTurn(1);
+    await appendTurn();
+  });
+
+  await test.step("a stopped session can be reviewed and shared before syncing", async () => {
+    await expectStaleHandoff();
+    await reopenSession();
+    await shareReviewedTurn(2);
+  });
+
+  expect(
+    await page.evaluate(() => {
+      const host = window as unknown as HandoffWindow;
+      return {
+        syncCalls: host.library.calls.filter(
+          ({ command }) => command === "sync_now",
+        ).length,
+        snapshots: host.handoffControls.createdInputs.map(
+          ({ sessionSnapshot }) =>
+            (sessionSnapshot as { snapshotHash: string }).snapshotHash,
+        ),
+      };
+    }),
+  ).toEqual({
+    syncCalls: 0,
+    snapshots: ["conversation-1", "conversation-2"],
+  });
+
+  await test.step("the conversation can still be handed off after sync", async () => {
+    await page.locator(".workspace-header .sync-status").click();
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(
+      page
+        .getByRole("region", { name: "Session info" })
+        .getByRole("definition")
+        .filter({ hasText: /^4$/ }),
+    ).toHaveText("4");
+    await shareReviewedTurn(2);
+  });
+});
 
 test("creates a members-only project handoff only when selected", async ({
   page,
@@ -297,6 +479,76 @@ test("creates a members-only project handoff only when selected", async ({
     () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
   );
   expect(inputs).toEqual([expect.objectContaining({ projectId: "project" })]);
+});
+
+test("a consumer shares an unlisted handoff link and can’t restrict it to the project", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await handoffFixture(page, {
+    browserHandoffProjects: true,
+    knowledgeRole: "consumer",
+  });
+  await openSessions(page);
+  await openHandoffFromRow(page, "Private session notes");
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const restrict = dialog.getByRole("switch", {
+    name: "Restrict to project members",
+  });
+  await expect(restrict).toBeDisabled();
+  await expect(restrict).not.toBeChecked();
+  await expect(restrict).toHaveAccessibleDescription(CONSUMER_HANDOFF);
+  await expect(
+    dialog.getByText("Recipients must sign in to Library."),
+  ).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
+  await expect(receipt.getByLabel("Handoff link")).toHaveValue(VALID_URL);
+  const inputs = await page.evaluate(
+    () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
+  );
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0]).not.toHaveProperty("projectId");
+});
+
+test("a project handoff refused because the role changed says an unlisted link still works", async ({
+  page,
+}) => {
+  await handoffFixture(page, {
+    browserHandoffProjects: true,
+    knowledgeRole: "contributor",
+  });
+  await openSessions(page);
+  await openHandoffFromRow(page, "Private session notes");
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const restrict = dialog.getByRole("switch", {
+    name: "Restrict to project members",
+  });
+  await restrict.click();
+  await expect(restrict).toBeChecked();
+  await page.evaluate(() => {
+    (window as unknown as HandoffWindow).handoffControls.createBehavior =
+      "consumer";
+  });
+  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(CONSUMER_HANDOFF);
+  await expect(restrict).not.toBeChecked();
+  await expect(restrict).toBeDisabled();
+  await expect(restrict).toHaveAccessibleDescription(CONSUMER_HANDOFF);
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(
+    0,
+  );
+  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
+  await expect(receipt.getByLabel("Handoff link")).toHaveValue(VALID_URL);
+  const inputs = await page.evaluate(
+    () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
+  );
+  expect(inputs.map((input) => input.projectId ?? null)).toEqual([
+    "project",
+    null,
+  ]);
+  expect(inputs[0].requestId).not.toBe(inputs[1].requestId);
 });
 
 test("hides Share handoff link when capability is absent and for non-session resources", async ({

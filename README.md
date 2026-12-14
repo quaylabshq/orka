@@ -42,7 +42,7 @@ Orka is an open-source macOS app that keeps project memories, skills, plans, and
 2. Open Orka and choose **Orka Cloud** or **Connect to your server**.
 3. Create or join a project, connect a local folder, and choose what to share.
 
-Memories and skills default to **Share automatically** when you create or join a project. Plans and sessions default to **Only when asked**. Settings save each sharing choice as soon as you select it. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md). ENV sharing is currently disabled in the desktop UI.
+Memories and skills default to **Share automatically** when you create or join a project. Plans and sessions default to **Only when asked**. Settings save each sharing choice as soon as you select it. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md).
 
 Orka is **alpha software**. Native session synchronization has the limits described in [session compatibility](docs/session-compatibility.md).
 
@@ -72,7 +72,7 @@ bun install
 bun run dev:profile
 ```
 
-`scripts/ci-checks.sh` runs the same repository, lint, format, type, unit test and build checks as CI. The pre-push hook runs those checks without the CI runner time limits. `bun run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `bun run mac`.
+`scripts/ci-checks.sh` runs the same repository, engine boundary, lint, format, type, unit test and build checks as CI. The pre-push hook runs those checks without the CI runner time limits. `bun run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `bun run mac`.
 
 [Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/orka/README.md)
 

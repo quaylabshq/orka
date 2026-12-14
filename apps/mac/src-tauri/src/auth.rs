@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod credentials;
+
 use crate::db::{self, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::TryRng;
@@ -19,7 +22,7 @@ fn credential(name: &str) -> Result<keyring::Entry> {
     #[cfg(windows)]
     {
         let service = crate::profiles::credential_service()?;
-        Ok(crate::windows_platform::credential(&service, name))
+        Ok(credentials::credential(&service, name))
     }
     #[cfg(not(windows))]
     {
@@ -504,8 +507,19 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
         .map(str::to_string)
         .ok_or("Session is invalid".into())
 }
+/// Supplies the signed-in session's access token, refreshed through GoTrue.
+pub(crate) struct SessionTokens;
+
+impl crate::host::TokenSource for SessionTokens {
+    fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> crate::host::TokenFuture<'a> {
+        Box::pin(token_for_service(owner, origin))
+    }
+    fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>> {
+        fresh_token_for_service(owner, origin)
+    }
+}
+
 pub fn sign_out() -> Result<()> {
-    crate::env::clear();
     cancel()?;
     remove("supabase-session")?;
     db::guest()

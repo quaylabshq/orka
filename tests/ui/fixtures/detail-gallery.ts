@@ -41,6 +41,7 @@ export type DetailGalleryOptions = {
   longTitle?: boolean;
   editorFailure?: boolean;
   viewOnly?: boolean;
+  consumer?: boolean;
 };
 
 const memory = [
@@ -176,8 +177,13 @@ export async function detailGalleryFixture(
                     id: "one",
                     name: "Orka",
                     path: options.disconnected ? null : "/test/orka",
-                    role: options.viewOnly ? "member" : "owner",
+                    role:
+                      options.viewOnly || options.consumer ? "member" : "owner",
                     governed: options.viewOnly || undefined,
+                    ...(options.consumer && {
+                      knowledgeRoles: true,
+                      knowledgeRole: "consumer",
+                    }),
                     sources: options.repository
                       ? [
                           {
