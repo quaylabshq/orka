@@ -1148,6 +1148,24 @@ fn a_pass_says_a_project_waits_for_its_first_pull() {
     });
 }
 
+/// A governed project's first scan is noted once it scanned after its first
+/// pull, not when a pass only checked its folders.
+#[test]
+fn a_first_scan_is_noted_once_the_scan_after_the_first_pull_ran() {
+    governed_passes(|f, service, request| {
+        let project = f.project["id"].as_str().unwrap();
+        let first_scan = || db::get(&f.db, &format!("firstScan:{project}")).unwrap();
+        service.fail("/v2/sync/pull", 404);
+        exit(&request.execute(proceed));
+        assert_eq!(first_scan(), Value::Null);
+
+        service.failing.lock().unwrap().clear();
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert!(first_scan().is_string());
+    });
+}
+
 /// A pass lists the local edits of team items that it holds for someone to
 /// review: an edited copy of a team skill, and edited team instructions.
 #[test]

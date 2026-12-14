@@ -2539,6 +2539,11 @@ pub(crate) fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Re
     .map_err(|error| error.to_string())
 }
 
+/// Notes that `project` was scanned in full, which onboarding waits for.
+fn note_first_scan(db: &rusqlite::Connection, project: &str) -> Result<()> {
+    db::set(db, &format!("firstScan:{project}"), &json!(db::now()))
+}
+
 /// Scans `project` for edits to share after the pull, or with `check_only`
 /// only checks its folders. A scan first drops the creates of items the team
 /// has under another ID, so it takes their files for the team's items.
@@ -2901,6 +2906,9 @@ struct SyncPass<'a> {
     /// The projects this pass scanned after their pull, which the app's pass
     /// drains again too.
     rescanned: HashSet<String>,
+    /// The projects whose first scan waits for their first pull in this
+    /// pass, which notes the first scan once it ran.
+    first_scans: HashSet<String>,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2994,6 +3002,7 @@ impl<'a> SyncPass<'a> {
             project_feed_read: false,
             tried: HashMap::new(),
             rescanned: HashSet::new(),
+            first_scans: HashSet::new(),
         }
     }
 
@@ -3167,13 +3176,14 @@ impl<'a> SyncPass<'a> {
                         }
                     }
                     // A scan that waits for the first pull follows it, in the
-                    // pass that makes it.
+                    // pass that makes it, which notes the first scan then.
                     if waiting.is_none() {
-                        db::set(
-                            db,
-                            &format!("firstScan:{}", p["id"].as_str().unwrap_or("")),
-                            &json!(db::now()),
-                        )?;
+                        let id = p["id"].as_str().unwrap_or("");
+                        if check_only {
+                            self.first_scans.insert(id.to_owned());
+                        } else {
+                            note_first_scan(db, id)?;
+                        }
                     }
                 }
                 record_result(db, p["id"].as_str().unwrap_or(""), Ok(()))?;
@@ -3986,6 +3996,9 @@ impl<'a> SyncPass<'a> {
                     crate::context_sharing::queue_waiting(db, p),
                 )?;
                 self.rescanned.insert(project.to_owned());
+                if self.first_scans.remove(project) {
+                    note_first_scan(db, project)?;
+                }
             }
         }
         if !retry_only {
