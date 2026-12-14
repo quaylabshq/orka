@@ -636,7 +636,7 @@ export function useOnboarding(
         at: "agents",
         selected,
         reviewed: true,
-        sharing: { ...current.current.sharing, env: false },
+        sharing: current.current.sharing,
       });
       const connected = new Channel<boolean>((confirmed) => {
         if (confirmed) recordConnected("source_connected");

@@ -106,7 +106,6 @@ const older = (step: string | undefined, extra: SavedDraft = {}) =>
       skill: true,
       memory: true,
       plan: true,
-      env: false,
     },
     ...extra,
   });
