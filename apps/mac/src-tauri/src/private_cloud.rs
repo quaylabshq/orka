@@ -759,9 +759,7 @@ pub(crate) async fn bulk_command(
                 let db = check_account(owner, origin)?;
                 // A pause takes delivered memories out of prompts on this Mac
                 // at once. Either way, the next sync delivers anew.
-                if !allow {
-                    delivery::clear_memories(&db)?;
-                }
+                delivery::set_paused(&db, !allow)?;
                 relist(&db)?;
             }
             result

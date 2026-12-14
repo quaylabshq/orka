@@ -128,11 +128,20 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
         return withdraw(owner, origin);
     }
     // Assistants and thencee use Only me items only while the account allows it.
+    let asked = db::now();
     let settings = sync::api_at(owner, origin, "GET", SETTINGS, None).await?;
     if settings["allowMcpRead"] != true {
         return withdraw(owner, origin);
     }
-    deliver_memories(owner, origin, &projects, &listed).await?;
+    let db = check_account(owner, origin)?;
+    if !paused_since(&db, &asked)? {
+        // Reads were allowed again since this Mac paused them.
+        db::set(&db, PAUSED, &Value::Null)?;
+    }
+    deliver_memories(owner, origin, &projects, &listed, &asked).await?;
+    if paused_since(&check_account(owner, origin)?, &asked)? {
+        return Ok(());
+    }
     let original = read_ledger()?;
     let mut ledger = original.clone();
     let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
@@ -175,6 +184,7 @@ async fn deliver_memories(
     origin: &str,
     projects: &BTreeMap<String, Value>,
     listed: &[&Value],
+    asked: &str,
 ) -> Result<()> {
     let scope = scope(owner, origin);
     let mut delivered = BTreeMap::new();
@@ -219,6 +229,9 @@ async fn deliver_memories(
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
     clear_memories(&tx)?;
+    if paused_since(&tx, asked)? {
+        return tx.commit().map_err(|error| error.to_string());
+    }
     for (project, items) in delivered {
         db::set(
             &tx,
@@ -258,7 +271,33 @@ async fn read_memory(owner: &str, origin: &str, project: &str, id: &str) -> Resu
         .map(|text| json!({"id":id,"title":item["title"],"revision":item["revision"],"text":text})))
 }
 
-pub(super) fn clear_memories(db: &Connection) -> Result<()> {
+/// When this Mac last paused the account's Only me reads.
+const PAUSED: &str = "only-me-paused";
+
+/// Records this Mac pausing or resuming the account's Only me reads. A pause
+/// takes delivered memories out of prompts at once, and a sync that asked for
+/// the setting before it delivers nothing more.
+pub(crate) fn set_paused(db: &Connection, paused: bool) -> Result<()> {
+    if !paused {
+        return db::set(db, PAUSED, &Value::Null);
+    }
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    db::set(&tx, PAUSED, &json!(db::now()))?;
+    clear_memories(&tx)?;
+    tx.commit().map_err(|error| error.to_string())
+}
+
+/// Whether this Mac paused the account's reads since a sync `asked` for the
+/// setting.
+fn paused_since(db: &Connection, asked: &str) -> Result<bool> {
+    Ok(db::get(db, PAUSED)?
+        .as_str()
+        .is_some_and(|paused| paused >= asked))
+}
+
+fn clear_memories(db: &Connection) -> Result<()> {
     db.execute(
         "DELETE FROM meta WHERE key LIKE ?1",
         [format!("{MEMORIES}:%")],

@@ -2087,3 +2087,63 @@ async fn signing_out_or_switching_accounts_takes_delivered_items_off_this_mac() 
             .contains("notes"));
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_on_this_mac_wins_over_a_sync_that_already_read_the_setting() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, (read_route, _, _, read_answer)) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (pausing, at) = (owner.clone(), origin.clone());
+    let (listener, db) = (service.listener, service.db);
+    let server = tokio::spawn(async move {
+        for (path, answer) in [
+            (
+                "GET /v2/cloud/private-items?limit=100&cursor=",
+                json!({"items":[memory]}),
+            ),
+            (
+                "GET /v2/cloud/private-cloud-settings",
+                json!({"allowMcpRead":true}),
+            ),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            assert_eq!(read_request(&mut socket).await.0, path);
+            respond(socket, 200, &answer).await;
+        }
+        // The person pauses on this Mac while the sync reads the memory.
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut held = tokio::io::BufReader::new(socket);
+        assert_eq!(read_request(&mut held).await.0, read_route);
+        let pause = tokio::spawn(async move {
+            private_cloud::bulk_command(
+                "set-private-mcp-access",
+                &pausing,
+                &at,
+                Some(&json!({"allowMcpRead": false})),
+            )
+            .await
+        });
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        assert_eq!(
+            read_request(&mut socket).await.0,
+            "PUT /v2/cloud/private-cloud-settings"
+        );
+        respond(socket, 200, &json!({"allowMcpRead": false})).await;
+        pause.await.unwrap().unwrap();
+        respond(held, 200, &read_answer).await;
+    });
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let context = prompt_context(&f, "When can I tag a release after notarization?");
+    assert!(!context.contains(RELEASE_NOTE), "{context}");
+}
