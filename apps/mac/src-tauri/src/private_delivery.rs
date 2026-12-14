@@ -164,7 +164,7 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
         return memories;
     }
     // A memory that fails to arrive holds back no skill.
-    let original = read_ledger(&check_account(owner, origin)?)?;
+    let original = read_ledger()?;
     let mut ledger = original.clone();
     let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
     write_ledger(&original, &ledger)?;
@@ -743,62 +743,20 @@ fn ledger_file() -> Result<Map<String, Value>> {
     }
 }
 
-/// The ledger, with the copies this profile recorded in its projects'
-/// folders that the ledger lacks, as when its file was damaged or lost. Those
-/// belong to no account, so the next delivery or withdrawal removes them
-/// unless they changed, and delivery installs again what the account keeps.
-fn read_ledger(db: &Connection) -> Result<Map<String, Value>> {
-    let mut ledger = match ledger_file() {
-        Err(error) if error == DAMAGED => Map::new(),
-        ledger => ledger?,
-    };
-    let me = profile()?;
-    let placed: BTreeSet<String> = ledger
-        .values()
-        .flat_map(|entry| entry["paths"].as_array().cloned().unwrap_or_default())
-        .filter_map(|path| path.as_str().map(str::to_owned))
-        .collect();
-    let mut rebuilt = Map::new();
-    for view in projects_here(db)?.values().flat_map(sources::views) {
-        let Some(root) = view["path"].as_str().map(PathBuf::from) else {
-            continue;
-        };
-        let Ok(place) = place(&root) else {
-            continue;
-        };
-        for (key, copy) in record(&place).unwrap_or_default() {
-            let folder = place.base.join(&key);
-            let Some(id) = copy["item"].as_str() else {
-                continue;
-            };
-            if copy["by"] != me.as_str()
-                || record_key(&place, &root, &folder).as_deref() != Some(key.as_str())
-                || folder
-                    .to_str()
-                    .is_some_and(|folder| placed.contains(folder))
-                || ledger.contains_key(id)
-            {
-                continue;
-            }
-            let entry = rebuilt.entry(id).or_insert_with(|| {
-                json!({
-                    "scope":null,"project":view["id"],"root":root,"paths":[],
-                    "hash":copy["hash"],"pending":copy["pending"],
-                })
-            });
-            if let Some(paths) = entry["paths"].as_array_mut() {
-                paths.push(json!(folder));
-            }
-        }
+/// The ledger, the only word on which delivery changes or removes a folder.
+/// One that can't be read counts as delivering nothing: the copies it named
+/// stay where they are, and their records keep them out of Team sharing.
+fn read_ledger() -> Result<Map<String, Value>> {
+    match ledger_file() {
+        Err(error) if error == DAMAGED => Ok(Map::new()),
+        ledger => ledger,
     }
-    ledger.extend(rebuilt);
-    Ok(ledger)
 }
 
 /// The ledger as passes that check many items read it: a scan asks about each
 /// item it finds, so the file is parsed again only once it changes. A ledger
 /// that can't be read counts as delivering nothing there, and says so once;
-/// the records beside the copies still hold them back from the team.
+/// the records of the copies still hold them back from the team.
 fn known_copies() -> std::sync::Arc<Map<String, Value>> {
     type Stamp = (PathBuf, u64, std::time::SystemTime);
     type Read = (Option<Stamp>, std::sync::Arc<Map<String, Value>>);
@@ -835,24 +793,14 @@ fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> R
     for root in roots {
         let root = Path::new(root);
         let place = place(root)?;
-        let mut ours = Map::new();
-        for (id, entry) in ledger {
-            if entry["root"].as_str() != root.to_str() {
-                continue;
-            }
-            for folder in entry["paths"].as_array().into_iter().flatten() {
-                if let Some(key) = folder
-                    .as_str()
-                    .and_then(|folder| record_key(&place, root, Path::new(folder)))
-                {
-                    ours.insert(
-                        key,
-                        json!({"item":id,"hash":entry["hash"],"pending":entry["pending"],"by":me}),
-                    );
-                }
-            }
-        }
-        write_record(&place, root, &me, ours)?;
+        let before = copies_in(previous, &place, root, &me);
+        write_record(
+            &place,
+            root,
+            &me,
+            &before,
+            copies_in(ledger, &place, root, &me),
+        )?;
     }
     if ledger_file().as_ref() == Ok(ledger) {
         return Ok(());
@@ -927,6 +875,31 @@ fn record_key(place: &Place, root: &Path, folder: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The copies in `root` that `ledger` names, as the record at `place` names
+/// them.
+fn copies_in(
+    ledger: &Map<String, Value>,
+    place: &Place,
+    root: &Path,
+    me: &str,
+) -> Map<String, Value> {
+    let mut copies = Map::new();
+    for (id, entry) in ledger {
+        if entry["root"].as_str() != root.to_str() {
+            continue;
+        }
+        for folder in entry["paths"].as_array().into_iter().flatten() {
+            if let Some(key) = folder
+                .as_str()
+                .and_then(|folder| record_key(place, root, Path::new(folder)))
+            {
+                copies.insert(key, json!({"item":id,"by":me}));
+            }
+        }
+    }
+    copies
+}
+
 /// The record at `place`, or `None` when it can't be read.
 fn record(place: &Place) -> Option<Map<String, Value>> {
     match fs::read(&place.file) {
@@ -946,9 +919,18 @@ fn record(place: &Place) -> Option<Map<String, Value>> {
     }
 }
 
-/// Replaces this profile's copies in the record at `place` with `ours`, the
-/// copies in `root`. A record that can't be read is replaced.
-fn write_record(place: &Place, root: &Path, me: &str, ours: Map<String, Value>) -> Result<()> {
+/// Replaces this profile's copies in the record at `place`, `before`, with
+/// `ours`, the copies in `root` now. A copy the record names as this profile's
+/// that neither does, as after its ledger was lost, stays named while its
+/// folder is there: no ledger shows it is delivery's to remove, and it still
+/// stays out of Team sharing. A record that can't be read is replaced.
+fn write_record(
+    place: &Place,
+    root: &Path,
+    me: &str,
+    before: &Map<String, Value>,
+    ours: Map<String, Value>,
+) -> Result<()> {
     if place.common.is_some() {
         remove_legacy(place, root)?;
     }
@@ -966,7 +948,10 @@ fn write_record(place: &Place, root: &Path, me: &str, ours: Map<String, Value>) 
     }
     let current = record(place);
     let mut next = current.clone().unwrap_or_default();
-    next.retain(|_, copy| copy["by"] != me);
+    next.retain(|key, copy| {
+        copy["by"] != me
+            || !before.contains_key(key) && fs::symlink_metadata(place.base.join(key)).is_ok()
+    });
     next.extend(ours);
     if current.as_ref() == Some(&next) {
         return Ok(());
@@ -1189,7 +1174,7 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
 /// that still hold what delivery installed, so the team's version installs. A
 /// copy changed on this machine stays for review, as other local files do.
 pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
-    let original = read_ledger(db)?;
+    let original = read_ledger()?;
     let mut ledger = original.clone();
     let folders: Vec<Value> = paths.iter().map(|path| json!(path)).collect();
     for (id, entry) in &original {
@@ -1228,7 +1213,7 @@ pub(crate) fn withdraw_everything() -> Result<()> {
 fn withdraw_from(db: &Connection) -> Result<()> {
     clear_memories(db)?;
     clear_failures(db)?;
-    let original = read_ledger(db)?;
+    let original = read_ledger()?;
     let mut ledger = original.clone();
     if !original.is_empty() {
         crate::host::get().check_checkout()?;

@@ -2463,6 +2463,79 @@ async fn a_record_git_carries_neither_removes_nor_holds_back_a_teammates_skill()
 }
 
 #[tokio::test]
+async fn only_this_profiles_ledger_lets_delivery_remove_a_folder() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The record itself names the user's own skill as this profile's
+    // unchanged copy.
+    let own = f.root.join(".claude/skills/own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("own")).unwrap();
+    let hash = sync::live_hash(&json!({ "paths": [own] }), "skill", &f.root).unwrap();
+    let path = f.root.join(".git/info/orka-only-me.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let by = record[".claude/skills/notes"]["by"].clone();
+    record[".claude/skills/own"] = json!({
+        "item":uuid::Uuid::new_v4().to_string(),"hash":hash[0],"pending":null,"by":by,
+    });
+    fs::write(&path, record.to_string()).unwrap();
+    // Withdrawal removes the copies the ledger knows, and nothing else.
+    private_cloud::delivery::withdraw_everything().unwrap();
+    assert!(!f.root.join(".claude/skills/notes").exists());
+    assert!(own.join("SKILL.md").is_file());
+}
+
+#[tokio::test]
+async fn a_copied_checkout_and_a_lost_ledger_never_stop_withdrawal() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The checkout is copied whole and the copy connected to another
+    // project, then this Mac loses its ledger.
+    let copy = f.root.with_file_name("project-copy");
+    let copied = std::process::Command::new("cp")
+        .arg("-R")
+        .args([&f.root, &copy])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let mut duplicate = f.project.clone();
+    duplicate["id"] = json!(uuid::Uuid::new_v4().to_string());
+    duplicate["path"] = json!(copy);
+    db::upsert(
+        &db,
+        "projects",
+        duplicate["id"].as_str().unwrap(),
+        "",
+        &duplicate,
+    )
+    .unwrap();
+    fs::remove_file(db::root().unwrap().join("only-me-skills.json")).unwrap();
+    private_cloud::delivery::withdraw_everything().unwrap();
+    // Without the ledger nothing shows which folders delivery installed, so
+    // every copy stays, and stays out of Team sharing.
+    for root in [&f.root, &copy] {
+        assert!(root.join(".claude/skills/notes/SKILL.md").is_file());
+    }
+    assert_eq!(shared_by_another_profile(&duplicate), Vec::<Value>::new());
+}
+
+#[tokio::test]
 async fn no_record_or_rule_outlives_the_copies_it_covers() {
     for repository in [true, false] {
         let f = Fixture::new();
@@ -2511,7 +2584,7 @@ async fn no_record_or_rule_outlives_the_copies_it_covers() {
 }
 
 #[tokio::test]
-async fn a_damaged_ledger_of_delivered_skills_holds_them_back_and_sign_out_removes_them() {
+async fn a_damaged_ledger_leaves_delivered_skills_in_place_and_held_back() {
     let f = Fixture::new();
     super::worktree_tests::init(&f.root);
     let tree = crate::worktrees::home().unwrap().join("only-me");
@@ -2521,33 +2594,58 @@ async fn a_damaged_ledger_of_delivered_skills_holds_them_back_and_sign_out_remov
     fs::write(own.join("SKILL.md"), skill_text("release")).unwrap();
     let service = Service::start(&f).await;
     let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, read_tips) = only_me_skill(&f.project, "tips", skill_files("tips"));
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
-    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
-    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![notes, tips]),
+        reads_allowed(true),
+        read_tips,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
         .await
         .unwrap();
-    finished(server).await;
     let copies = [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes"));
     assert!(copies.iter().all(|copy| copy.join("SKILL.md").is_file()));
     let ledger = db::root().unwrap().join("only-me-skills.json");
     fs::write(&ledger, b"{damaged").unwrap();
+    let only_their_own = || {
+        indexer::scan(&db, &f.project).unwrap();
+        let shared: Vec<Value> = shared_skills(&db)
+            .iter()
+            .map(|queued| queued["resource"]["title"].clone())
+            .collect();
+        assert_eq!(shared, [json!("release")]);
+    };
 
     // Indexing goes on, and only their own skill is shared.
-    indexer::scan(&db, &f.project).unwrap();
-    let shared = shared_skills(&db);
-    assert_eq!(shared.len(), 1);
-    assert_eq!(shared[0]["resource"]["title"], "release");
+    only_their_own();
     // Linked worktrees get their own skill, and no copy.
     crate::worktree_integration::reconcile(&db, std::path::Path::new("/fixture/orka")).unwrap();
     assert!(tree.join(".agents/skills/release/SKILL.md").is_file());
     for folder in [".agents", ".claude"] {
         assert!(!tree.join(folder).join("skills/notes").exists());
     }
-    // Signing out still removes the copies, and the damaged ledger with them.
+    // Delivering into the same folder again keeps the copies the ledger lost
+    // out of Team sharing.
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(f.root.join(".claude/skills/tips/SKILL.md").is_file());
+    only_their_own();
+    // Nothing shows those copies are delivery's own, so signing out leaves
+    // them, and the damaged ledger goes.
     private_cloud::delivery::withdraw_everything().unwrap();
-    assert!(copies.iter().all(|copy| !copy.exists()));
+    assert!(!f.root.join(".claude/skills/tips").exists());
+    assert!(copies.iter().all(|copy| copy.join("SKILL.md").is_file()));
     assert!(!ledger.exists());
     assert!(own.join("SKILL.md").is_file());
+    only_their_own();
 }
 
 #[tokio::test]
