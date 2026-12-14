@@ -84,11 +84,11 @@ pub(crate) fn prepare_context(
                 };
                 format!("Reference: {}", path.display())
             };
-            let block = format!(
+            let block = crate::session_redaction::quote_trailers(&format!(
                 "\n{}\n{reference}\n{}\n",
                 r["title"].as_str().unwrap_or("Knowledge"),
                 entry.text
-            );
+            ));
             if limit.is_some_and(|limit| text.len() + block.len() > limit) {
                 continue;
             }

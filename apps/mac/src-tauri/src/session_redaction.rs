@@ -47,6 +47,19 @@ static DELIMITED: LazyLock<Regex> = LazyLock::new(|| {
 /// the text it starts, or that Claude Code introduced it in.
 static UNDELIMITED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"(?s)(?:\A|{WRAPPER}){HEADERS}.*")).unwrap());
+/// A line that could pass for the trailer.
+static TRAILER_LIKE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?m)^Native provider: ").unwrap());
+
+/// `text` with each line that starts like a hook context's trailer quoted. A
+/// memory holding such a line would otherwise end its context there, and
+/// what followed it, such as a later Only me memory, would stay in a shared
+/// session.
+pub(crate) fn quote_trailers(text: &str) -> String {
+    TRAILER_LIKE
+        .replace_all(text, "> Native provider: ")
+        .into_owned()
+}
 
 /// Removes Orka's hook context from every text of a record in place, so a
 /// Claude Code record keeps its place in the conversation's chain and a Codex
