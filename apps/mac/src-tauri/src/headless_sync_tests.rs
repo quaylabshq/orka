@@ -85,6 +85,9 @@ pub(crate) struct Service {
     pub(crate) origin: String,
     received: Arc<Mutex<Vec<Received>>>,
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
+    /// Items the team has already, which a first pull brings. Like the
+    /// service, the fake one keeps one item at each of their paths.
+    team: Arc<Mutex<Vec<Value>>>,
     /// Routes that fail: a path prefix and the status it answers with.
     failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
@@ -102,14 +105,16 @@ impl Service {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let received = Arc::new(Mutex::new(Vec::new()));
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let team = Arc::new(Mutex::new(Vec::<Value>::new()));
         let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
         let answers = Arc::new(Mutex::new(Vec::<Answer>::new()));
         let hooks = Arc::new(Mutex::new(Vec::<Hook>::new()));
         let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, edit, fails, set, hooked, beats, stopped) = (
+        let (log, edit, items, fails, set, hooked, beats, stopped) = (
             Arc::clone(&received),
             Arc::clone(&teammate),
+            Arc::clone(&team),
             Arc::clone(&failing),
             Arc::clone(&answers),
             Arc::clone(&hooks),
@@ -199,7 +204,12 @@ impl Service {
                             .find_map(|pair| pair.strip_prefix("cursor="))
                             .and_then(|cursor| cursor.parse().ok())
                             .unwrap_or(0);
-                        let mut events = Vec::new();
+                        let first = (cursor == 0).then(|| items.lock().unwrap().clone());
+                        let mut events: Vec<_> = first
+                            .into_iter()
+                            .flatten()
+                            .map(|resource| json!({"resource": resource, "conflicts": [], "related": [], "activity": null}))
+                            .collect();
                         if let Some(bytes) = edit.lock().unwrap().take() {
                             let hash = db::digest(&bytes);
                             uploaded["revision"] =
@@ -212,9 +222,28 @@ impl Service {
                         json!({"events": events, "cursor": cursor + events.len() as u64, "hasMore": false, "policyRevision": 1, "requests": [], "presence": []})
                     }
                     ("POST", "/v2/sync/push") => {
-                        uploaded = json_body["resource"].clone();
-                        uploaded["revision"] = json!(1);
-                        uploaded["projectId"] = catalog[0]["id"].clone();
+                        let mut resource = json_body["resource"].clone();
+                        resource["revision"] = json!(1);
+                        resource["projectId"] = catalog[0]["id"].clone();
+                        let mut team = items.lock().unwrap();
+                        let at_path = team.iter_mut().find(|item| {
+                            ["kind", "logicalPath", "sourceId"]
+                                .iter()
+                                .all(|key| item[key] == resource[key])
+                        });
+                        if let Some(item) = at_path {
+                            if item["resourceId"] != resource["resourceId"] {
+                                reply(
+                                    &mut stream,
+                                    409,
+                                    br#"{"error":"Resource path already exists; edit the accepted resource"}"#,
+                                );
+                                continue;
+                            }
+                            resource["revision"] = json!(item["revision"].as_u64().unwrap() + 1);
+                            *item = resource.clone();
+                        }
+                        uploaded = resource;
                         json!({"conflict": false, "event": {"resource": uploaded, "conflicts": [], "related": [], "activity": null}})
                     }
                     _ => json!({}),
@@ -226,6 +255,7 @@ impl Service {
             origin,
             received,
             teammate,
+            team,
             failing,
             answers,
             hooks,
@@ -278,6 +308,11 @@ impl Service {
     /// A teammate replaces the last uploaded file with `bytes`.
     fn teammate_edits(&self, bytes: &[u8]) {
         *self.teammate.lock().unwrap() = Some(bytes.to_vec());
+    }
+
+    /// The team has `resource` already.
+    fn team_has(&self, resource: &Value) {
+        self.team.lock().unwrap().push(resource.clone());
     }
 
     pub(crate) fn routes(&self) -> Vec<String> {
@@ -859,21 +894,28 @@ fn an_upload_waiting_for_the_owner_s_review_counts_as_pushed() {
     assert_eq!(waiting, 1, "the edit waits for the owner's decision");
 }
 
+/// A fixture signed in to a service, whose project the service governs with
+/// the account as its owner, and which shares new memories and skills, as
+/// `--publish` sets it. It gives the account too.
+fn governed_fixture() -> (Fixture, Service, String) {
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    f.project["sharing"] = json!({"memory": true, "skill": true});
+    let service = Service::start(vec![f.project.clone()]);
+    service.answer(
+        "POST /v2/governance/action",
+        json!({"owner": true, "policyRevision": 1, "requests": []}),
+    );
+    let owner = sign_in(&mut f, &service.origin);
+    (f, service, owner)
+}
+
 /// Runs `each` once for each way a headless pass reaches a project: over the
 /// workspace, and over the project alone as the thencee engine syncs. The
-/// fixture's project is governed by a service whose owner the account is,
-/// and shares new memories and skills, as `--publish` sets it.
+/// fixture is a [`governed_fixture`].
 fn governed_passes(mut each: impl FnMut(&Fixture, &Service, &Request)) {
     for project_only in [false, true] {
-        let mut f = Fixture::new();
-        f.project["governed"] = json!(true);
-        f.project["sharing"] = json!({"memory": true, "skill": true});
-        let service = Service::start(vec![f.project.clone()]);
-        service.answer(
-            "POST /v2/governance/action",
-            json!({"owner": true, "policyRevision": 1, "requests": []}),
-        );
-        let owner = sign_in(&mut f, &service.origin);
+        let (f, service, owner) = governed_fixture();
         let project = f.project["id"].as_str().unwrap().to_owned();
         let mut flags = vec!["--json", "--expect-account", &owner];
         if project_only {
@@ -883,11 +925,16 @@ fn governed_passes(mut each: impl FnMut(&Fixture, &Service, &Request)) {
     }
 }
 
+/// Writes a skill called `name` into the fixture's checkout.
+fn checkout_skill(f: &Fixture, name: &str, text: &str) {
+    let skill = f.root.join(".agents/skills").join(name).join("SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, text).unwrap();
+}
+
 /// Adds a skill and a Claude memory to the fixture's project.
 fn add_skill_and_memory(f: &Fixture) {
-    let skill = f.root.join(".agents/skills/release/SKILL.md");
-    fs::create_dir_all(skill.parent().unwrap()).unwrap();
-    fs::write(&skill, "# Release\nTag, then publish.\n").unwrap();
+    checkout_skill(f, "release", "# Release\nTag, then publish.\n");
     let memory = crate::indexer::claude_memory(&f.root).unwrap();
     fs::create_dir_all(&memory).unwrap();
     fs::write(memory.join("MEMORY.md"), "Releases ship on Fridays.\n").unwrap();
@@ -930,6 +977,167 @@ fn a_fresh_cache_publishes_a_new_skill_and_memory_on_its_first_pass() {
         assert_eq!(code, 0, "{output}");
         assert_eq!(output["projects"][0]["pushed"], 2, "{output}");
         assert_eq!(uploaded_kinds(service), ["memory", "skill"]);
+    });
+}
+
+/// A skill called `name` that the team has, published from elsewhere with an
+/// ID that a checkout's path doesn't give.
+fn team_skill(project: &str, name: &str, text: &str) -> Value {
+    json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": "skill", "source": "shared", "logicalPath": name, "title": name, "revision": 1, "deleted": false, "access": {"mode": "publish"}, "files": [{"path": "SKILL.md", "hash": db::blob(text.as_bytes()).unwrap(), "size": text.len(), "executable": false}]})
+}
+
+/// The skills uploaded to the service: each one's name, ID and base revision.
+fn uploaded_skills(service: &Service) -> Vec<(String, String, u64)> {
+    let mut skills: Vec<_> = service
+        .received
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, path, body)| {
+            method == "POST" && path == "/v2/sync/push" && body["resource"]["kind"] == "skill"
+        })
+        .map(|(_, _, body)| {
+            let resource = &body["resource"];
+            (
+                resource["logicalPath"].as_str().unwrap().to_owned(),
+                resource["resourceId"].as_str().unwrap().to_owned(),
+                body["baseRevision"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    skills.sort();
+    skills
+}
+
+/// The team has the skills `format` and `lint`, published from elsewhere, and
+/// the fixture's checkout holds a copy of each, `lint` edited, with a new
+/// skill, `release`. It gives the team's two.
+fn copies_of_team_skills(f: &Fixture, service: &Service) -> (Value, Value) {
+    let project = f.project["id"].as_str().unwrap();
+    let format = team_skill(project, "format", "# Format\nRun the formatter.\n");
+    let lint = team_skill(project, "lint", "# Lint\nRun the linter.\n");
+    service.team_has(&format);
+    service.team_has(&lint);
+    checkout_skill(f, "format", "# Format\nRun the formatter.\n");
+    checkout_skill(
+        f,
+        "lint",
+        "# Lint\nRun the linter, then fix what it finds.\n",
+    );
+    checkout_skill(f, "release", "# Release\nTag, then publish.\n");
+    (format, lint)
+}
+
+/// A fresh cache's first pass takes a checkout's copies of the team's skills
+/// for those skills: it leaves an identical copy as it is, holds an edited one
+/// for review as an edit of the team's skill, and publishes only the new one.
+#[test]
+fn a_fresh_cache_takes_checkout_copies_of_team_skills_for_those_skills() {
+    governed_passes(|f, service, request| {
+        let (format, lint) = copies_of_team_skills(f, service);
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+        let sent = uploaded_skills(service);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].0.as_str(), sent[0].2), ("release", 0));
+        let id = |skill: &Value| skill["resourceId"].as_str().unwrap().to_owned();
+        let state = |skill: &Value| {
+            crate::indexer::binding(&f.db, &id(skill)).unwrap()["installationState"].clone()
+        };
+        assert_eq!(state(&format), "current");
+        assert_eq!(state(&lint), "locally_modified");
+        assert_eq!(
+            db::rows(
+                &f.db,
+                "SELECT json_quote(error) FROM errors WHERE source=?",
+                &[&id(&lint)]
+            )
+            .unwrap(),
+            [json!(crate::skill_reconciliation::LOCAL_EDITS)]
+        );
+        let drafted = db::rows(
+            &f.db,
+            "SELECT json_quote(json_extract(value,'$.resource.resourceId')) FROM drafts
+             WHERE json_extract(value,'$.resource.logicalPath') IN ('format','lint')",
+            &[],
+        )
+        .unwrap();
+        assert!(
+            drafted
+                .iter()
+                .all(|draft| [id(&format), id(&lint)].iter().any(|team| draft == team)),
+            "no draft takes a copy for a new item: {drafted:?}"
+        );
+
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(uploaded_skills(service), sent, "nothing is sent twice");
+    });
+}
+
+/// The app's first sync of such a checkout, and the sync after it, which
+/// sends what the first queued, take the copies for the team's skills too.
+#[test]
+fn the_app_takes_checkout_copies_of_team_skills_for_those_skills() {
+    let (f, service, _) = governed_fixture();
+    copies_of_team_skills(&f, &service);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for _ in 0..2 {
+        runtime.block_on(crate::sync::once()).unwrap();
+    }
+    let sent = uploaded_skills(&service);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!((sent[0].0.as_str(), sent[0].2), ("release", 0));
+    let project = f.project["id"].as_str().unwrap();
+    assert_eq!(
+        crate::sync::project_failures(&f.db, project).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+/// A cache that has pulled the project scans its files before it pulls: it
+/// sends an edit of a team skill as an edit of that skill, with a new skill,
+/// in one pass.
+#[test]
+fn a_warm_cache_scans_before_it_pulls_and_sends_an_edit_of_a_team_skill() {
+    governed_passes(|f, service, request| {
+        let project = f.project["id"].as_str().unwrap();
+        let format = team_skill(project, "format", "# Format\nRun the formatter.\n");
+        service.team_has(&format);
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert!(uploaded_skills(service).is_empty());
+
+        let drafted_at_pull = Arc::new(Mutex::new(Vec::new()));
+        let drafted = Arc::clone(&drafted_at_pull);
+        service.before("GET /v2/sync/pull", move || {
+            *drafted.lock().unwrap() = db::rows(
+                &db::open().unwrap(),
+                "SELECT json_quote(json_extract(value,'$.resource.logicalPath')) FROM drafts ORDER BY 1",
+                &[],
+            )
+            .unwrap();
+        });
+        checkout_skill(f, "format", "# Format\nRun the formatter, then commit.\n");
+        checkout_skill(f, "release", "# Release\nTag, then publish.\n");
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(
+            *drafted_at_pull.lock().unwrap(),
+            [json!("format"), json!("release")]
+        );
+        let sent = uploaded_skills(service);
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(
+            sent[0],
+            (
+                "format".into(),
+                format["resourceId"].as_str().unwrap().into(),
+                1
+            )
+        );
+        assert_eq!((sent[1].0.as_str(), sent[1].2), ("release", 0));
     });
 }
 

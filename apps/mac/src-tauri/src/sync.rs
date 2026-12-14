@@ -2521,8 +2521,29 @@ pub(crate) fn settle_sign_in(db: &rusqlite::Connection) -> Result<()> {
     .map_err(|error| error.to_string())
 }
 
-fn preflight_project(db: &rusqlite::Connection, project: &Value, retry_only: bool) -> Result<()> {
-    if !retry_only {
+/// Whether the scan of `project`'s files waits for this cache's first pull of
+/// it. A scan gives an item the ID of the team's item at its path when this
+/// cache knows one, and otherwise an ID its path gives. Before the first pull
+/// it knows none, so a governed project would take a checkout's copy of a
+/// team item with another ID for a new item, which the service refuses to
+/// create. Such a project shares its edits only after a pull anyway. One that
+/// isn't governed sends its edits before it pulls, so its scan comes first.
+fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Result<bool> {
+    if project["governed"] != true {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM cursors WHERE project=?)",
+        [project["id"].as_str().ok_or("Missing project")?],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Scans `project` for edits to share after the pull, or with `check_only`
+/// only checks its folders.
+fn preflight_project(db: &rusqlite::Connection, project: &Value, check_only: bool) -> Result<()> {
+    if !check_only {
         let mut discovery = project.clone();
         discovery["deferAutomaticSharing"] = json!(true);
         return indexer::scan_with_progress(db, &discovery);
@@ -2555,11 +2576,11 @@ fn preflight_project(db: &rusqlite::Connection, project: &Value, retry_only: boo
 fn run_preflight_scan(
     db: &rusqlite::Connection,
     project: &Value,
-    retry_only: bool,
+    check_only: bool,
     reconcile: bool,
 ) -> Result<()> {
     crate::host::get().check_checkout()?;
-    let scan = || preflight_project(db, project, retry_only);
+    let scan = || preflight_project(db, project, check_only);
     if reconcile {
         crate::scan_cache::reconcile(scan)
     } else {
@@ -3110,11 +3131,12 @@ impl<'a> SyncPass<'a> {
             0,
             None,
         )?;
-        let reconcile = !retry_only
+        let check_only = retry_only || scan_awaits_pull(db, p)?;
+        let reconcile = !check_only
             && syncs_since_reconciliation(db, p["id"].as_str().ok_or("Missing project")?)?
                 == RECONCILE_AFTER;
         match scan_off_runtime(db, p, move |db, p| {
-            run_preflight_scan(db, p, retry_only, reconcile)
+            run_preflight_scan(db, p, check_only, reconcile)
         })
         .await
         {
@@ -3138,6 +3160,8 @@ impl<'a> SyncPass<'a> {
                             }
                         }
                     }
+                    // A scan that waits for the first pull follows it, in the
+                    // pass that makes it.
                     if waiting.is_none() {
                         db::set(
                             db,
@@ -3741,6 +3765,7 @@ impl<'a> SyncPass<'a> {
             return Ok(Continue(()));
         }
         let project = p["id"].as_str().ok_or("Missing project")?;
+        let scan_after_pull = !retry_only && scan_awaits_pull(db, p)?;
         let completed = if retry_only {
             0
         } else {
@@ -3765,8 +3790,9 @@ impl<'a> SyncPass<'a> {
                 0,
                 None,
             )?;
+            let check_only = retry_only || scan_after_pull;
             scan_off_runtime(db, p, move |db, p| {
-                run_preflight_scan(db, p, retry_only, reconcile_on_pull)
+                run_preflight_scan(db, p, check_only, reconcile_on_pull)
             })
             .await
         };
@@ -3916,6 +3942,33 @@ impl<'a> SyncPass<'a> {
             return Ok(Break(()));
         }
         crate::host::get().check_checkout()?;
+        // This cache knows the team's items now, so the scan that waited for
+        // the first pull takes a checkout's copy of one for that item.
+        if scan_after_pull {
+            progress(
+                db,
+                "Checking local files",
+                crate::projects::display_name(p),
+                0,
+                None,
+            )?;
+            let scan = scan_off_runtime(db, p, move |db, p| {
+                run_preflight_scan(db, p, false, reconcile_on_pull)
+            })
+            .await;
+            let scanned = scan.is_ok();
+            record_result(db, project, scan)?;
+            if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
+                return Ok(Break(()));
+            }
+            if scanned {
+                record_result(
+                    db,
+                    &format!("{project}:sharing"),
+                    crate::context_sharing::queue_waiting(db, p),
+                )?;
+            }
+        }
         if !retry_only {
             record_result(
                 db,
