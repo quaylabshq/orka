@@ -1370,6 +1370,11 @@ async fn an_only_me_memory_reaches_prompts_on_its_authors_machines_only() {
     finished(server).await;
     let question = "When can I tag a release after notarization?";
     let context = prompt_context(&f, question);
+    // The header calls none of it shared.
+    assert!(
+        context.starts_with("Orka project memory. Source labels are preserved;"),
+        "{context}"
+    );
     assert!(
         context.contains(&format!(
             "\nRelease checklist\n{}\n{RELEASE_NOTE}\n",
