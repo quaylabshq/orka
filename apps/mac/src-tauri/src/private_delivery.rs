@@ -147,11 +147,14 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
     if settings["allowMcpRead"] != true {
         return withdraw(owner, origin);
     }
-    let db = check_account(owner, origin)?;
-    if !paused_since(&db, &asked)? {
-        // Reads were allowed again since this Mac paused them.
-        db::set(&db, PAUSED, &Value::Null)?;
-    }
+    // Reads were allowed again since this Mac paused them. A pause recorded
+    // since the sync asked stays, in the same statement.
+    check_account(owner, origin)?
+        .execute(
+            "DELETE FROM meta WHERE key=?1 AND json_extract(value,'$')<?2",
+            [PAUSED, asked.as_str()],
+        )
+        .map_err(|error| error.to_string())?;
     let memories = deliver_memories(owner, origin, &projects, &listed, &asked).await;
     if paused_since(&check_account(owner, origin)?, &asked)? {
         return memories;
