@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "./support/test.js";
 import { writeFile } from "node:fs/promises";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsFixture, settingsCalls } from "./fixtures/settings.js";
+import { settled } from "./fixtures/preview-card.js";
 const button = (scope: Locator, name: string) =>
   scope.getByRole("button", { name, exact: true });
 const usageSignals = async (page: Page): Promise<string[]> =>
@@ -1772,6 +1773,7 @@ for (const viewport of [
         name: legacy ? "Review role migration" : "Review latest permissions",
       });
       await expect(review).toBeVisible();
+      await settled(review);
       const body = review.getByRole("region", {
         name: legacy ? "Migration comparison" : "Permission comparison",
       });
@@ -1969,6 +1971,52 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
     settings.getByRole("heading", { name: "General", exact: true }),
   ).toBeVisible();
   await expect(settings.getByRole("listitem")).toHaveCount(0);
+});
+
+test("a revisited settings section shows the last content while it refreshes", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    noCachedDevices: true,
+    deviceRows: [
+      {
+        id: "mac",
+        name: "Fixture laptop",
+        seen_at: "2026-11-07T09:30:00Z",
+        hardwareFamily: "laptop",
+      },
+    ],
+  });
+  const memories = settings.getByRole("combobox", {
+    name: "Member default memory access",
+    exact: true,
+  });
+  const devices = settings.getByRole("listitem");
+  await button(settings, "Permissions").click();
+  await expect(memories).toHaveText("Reader");
+  await button(settings, "Devices").click();
+  await expect(devices).toHaveText(/Fixture laptop/);
+  await button(settings, "General").click();
+  await page.evaluate(() => {
+    (window as any).settingsControls.delay = 60_000;
+  });
+  const reads = async (action: string) =>
+    (await settingsCalls(page)).filter((call) => call.args.action === action)
+      .length;
+  const loading = settings.getByRole("status").filter({ hasText: /^Loading/ });
+  const catalogReads = await reads("catalog");
+  await button(settings, "Permissions").click();
+  await expect.poll(() => reads("catalog")).toBeGreaterThan(catalogReads);
+  await expect(memories).toHaveText("Reader");
+  await expect(memories).toBeEnabled();
+  await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(loading).toHaveCount(0);
+  const deviceReads = await reads("devices");
+  await button(settings, "Devices").click();
+  await expect.poll(() => reads("devices")).toBeGreaterThan(deviceReads);
+  await expect(devices).toHaveText(/Fixture laptop/);
+  await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(loading).toHaveCount(0);
 });
 
 test("initial errors end loading and Retry restores real rows", async ({
