@@ -112,14 +112,21 @@ async fn connection_reverts_refuse_malformed_requests_before_they_reach_the_serv
     let many: Vec<Value> = (0..101)
         .map(|_| json!({"resourceId": id(), "expectedRevision": 1}))
         .collect();
+    // The service accepts only the hyphenated form of an ID.
+    let unhyphenated = resource.replace('-', "");
     for (input, error) in [
         (
             json!({"action": "close", "projectId": project}),
             "Unknown connection revert action",
         ),
+        (json!({"action": "list"}), "Choose a project"),
         (
             json!({"action": "list", "projectId": "orka"}),
-            "Choose a project",
+            "Invalid connection revert request",
+        ),
+        (
+            json!({"action": "list", "projectId": project.replace('-', "")}),
+            "Invalid connection revert request",
         ),
         (
             json!({"action": "preview", "projectId": project}),
@@ -143,6 +150,19 @@ async fn connection_reverts_refuse_malformed_requests_before_they_reach_the_serv
         ),
         (
             apply(json!([{"resourceId": "notes", "expectedRevision": 1}])),
+            "Invalid change",
+        ),
+        (
+            apply(json!([{"resourceId": unhyphenated, "expectedRevision": 1}])),
+            "Invalid change",
+        ),
+        (
+            apply(json!([{"resourceId": format!("{{{resource}}}"), "expectedRevision": 1}])),
+            "Invalid change",
+        ),
+        // Past the largest integer JavaScript represents exactly.
+        (
+            apply(json!([{"resourceId": resource, "expectedRevision": 9_007_199_254_740_992_u64}])),
             "Invalid change",
         ),
         (
@@ -181,6 +201,29 @@ async fn connection_reverts_refuse_malformed_requests_before_they_reach_the_serv
     assert_eq!(
         revert(&f, listing).await.unwrap_err(),
         "403: Project access denied"
+    );
+    finished(server).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_for_an_account_that_changed_meanwhile_is_dropped() {
+    let f = Fixture::new();
+    let listener = loopback(&f).await;
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    // This Mac signs in to another account while the service is answering.
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        assert_eq!(crate::test_http::read_request(&mut socket).await.0, ROUTE);
+        db::set(&db::open().unwrap(), "user", &json!("another-account")).unwrap();
+        let listed = json!({"connections": [], "nextAfterConnectionId": null});
+        crate::test_http::respond(socket, 200, &listed).await;
+    });
+    assert_eq!(
+        revert(&f, json!({"action": "list", "projectId": project}))
+            .await
+            .unwrap_err(),
+        "Account or service changed. Reopen Settings."
     );
     finished(server).await;
 }

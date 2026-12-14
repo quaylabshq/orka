@@ -9,6 +9,8 @@ use std::collections::HashSet;
 pub(crate) const SESSION_FILES_NOTICE: &str = "automaticSessionFilesNotice";
 /// The most changes the service reverts in one request.
 const CONNECTION_REVERT_LIMIT: usize = 100;
+/// The highest revision the service accepts, JavaScript's largest exact integer.
+const LARGEST_REVISION: u64 = 9_007_199_254_740_991;
 
 pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {
     if !supported {
@@ -186,10 +188,11 @@ fn unchanged(owner: &Value, service: &Value) -> Result<rusqlite::Connection> {
 /// pages through one connection's changes, and `apply` reverts up to 100 of
 /// them under a retry ID.
 fn connection_revert_request(input: &Value) -> Result<Value> {
+    // The service accepts only the hyphenated form, which is 36 characters long.
     let id = |value: &Value| {
         value
             .as_str()
-            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+            .filter(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
             .map(str::to_owned)
     };
     let action = input["action"].as_str().unwrap_or_default();
@@ -199,8 +202,11 @@ fn connection_revert_request(input: &Value) -> Result<Value> {
         "apply" => &["connectionId", "requestId"],
         _ => return Err("Unknown connection revert action".into()),
     };
+    if input["projectId"].is_null() {
+        return Err("Choose a project".into());
+    }
     let mut request = json!({
-        "projectId": id(&input["projectId"]).ok_or("Choose a project")?,
+        "projectId": id(&input["projectId"]).ok_or("Invalid connection revert request")?,
         "action": action,
     });
     for field in fields {
@@ -225,7 +231,7 @@ fn connection_revert_request(input: &Value) -> Result<Value> {
             let resource = id(&item["resourceId"]).ok_or("Invalid change")?;
             let revision = item["expectedRevision"]
                 .as_u64()
-                .filter(|revision| *revision >= 1)
+                .filter(|revision| (1..=LARGEST_REVISION).contains(revision))
                 .ok_or("Invalid change")?;
             if !seen.insert(resource.to_ascii_lowercase()) {
                 return Err("Select each change only once".into());
