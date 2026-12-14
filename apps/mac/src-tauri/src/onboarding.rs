@@ -143,7 +143,7 @@ async fn pending_invites() -> Result<Value> {
         .as_str()
         .ok_or("Sign in first")?
         .to_string();
-    if crate::auth::capabilities(service).await?["invites"]["pending"] != 1 {
+    if crate::host::get().capabilities(service).await?["invites"]["pending"] != 1 {
         return Ok(json!({"supported":false,"invites":[]}));
     }
     let found = sync::api("GET", "/v2/invites/pending", None).await?;
@@ -448,7 +448,7 @@ async fn begin_agent_setup(scope: (&str, &str), input: &Value) -> Result<Value> 
 
     let id = uuid::Uuid::new_v4().to_string();
     let started = db::now();
-    let instance = crate::auth::capabilities(scope.1.into()).await?;
+    let instance = crate::host::get().capabilities(scope.1.into()).await?;
     let hosted = instance["agentActivity"]["setup"] == 1;
     if hosted {
         let mut request = json!({"id":id});
@@ -472,7 +472,8 @@ async fn agents(scope: Option<(&str, &str)>, expected: &Value) -> Result<Value> 
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let instance = crate::auth::capabilities(service.into())
+    let instance = crate::host::get()
+        .capabilities(service.into())
         .await
         .unwrap_or(Value::Null);
     let address = instance["hostedMcpServer"]["url"].as_str();
