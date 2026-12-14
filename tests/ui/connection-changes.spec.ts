@@ -442,14 +442,16 @@ test("a review reaches changes past thousands of skips and lists the first few o
   await expect(dialog.getByRole("status")).toHaveText(
     "3 changes can be reverted · 2,100 skipped",
   );
-  await expect(
-    dialog.getByRole("list", { name: "Skipped changes" }).getByRole("listitem"),
-  ).toHaveText([
+  const skips = dialog
+    .getByRole("list", { name: "Skipped changes" })
+    .getByRole("listitem");
+  await expect(skips).toHaveText([
     /^Edited memory 1Memory · Edited since this change\./,
     /^Edited memory 2Memory · Edited since this change\./,
     /^Edited memory 3Memory · Edited since this change\./,
     "And 2,097 moreEdited since this change.",
   ]);
+  await skips.last().scrollIntoViewIfNeeded();
   await capture(page, "dialog-skips");
 });
 
