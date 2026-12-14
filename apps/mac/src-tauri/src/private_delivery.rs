@@ -351,7 +351,9 @@ pub(crate) fn failed_skill(source: &str) -> Option<&str> {
 fn didnt_arrive(error: &str) -> &'static str {
     match error {
         "Skill exceeds size limits" => "This Only me skill is larger than Orka can install.",
-        "Skill is missing SKILL.md" => "This Only me skill has no SKILL.md, so Orka can’t install it.",
+        "Skill is missing SKILL.md" => {
+            "This Only me skill has no SKILL.md, so Orka can’t install it."
+        }
         error if error == packages::env_file_error() => {
             "This Only me skill holds a secrets file, which Orka doesn’t install."
         }
