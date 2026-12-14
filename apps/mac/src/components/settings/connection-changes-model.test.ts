@@ -10,6 +10,8 @@ import {
   outcomeSummary,
   revertBatches,
   revertEffects,
+  revertProblem,
+  revertRetryable,
   REVIEW_LIMIT,
   skipGroups,
   type RevertCall,
@@ -389,5 +391,29 @@ describe("connection changes", () => {
     expect(applyFailure("403: Project access denied.", 0, 2)).toBe(
       "You can no longer revert these changes: Project access denied.",
     );
+    // The native client keeps the service's access code after the status.
+    expect(
+      applyFailure("403: not_member: Project access denied", 100, 150),
+    ).toBe(
+      "You can no longer revert these changes: Project access denied. It stopped after 100 of 150 changes.",
+    );
+    expect(revertProblem("404: project_deleted: Project not found")).toBe(
+      "Project not found",
+    );
+    // Settings has to reopen, so trying again here can't help.
+    expect(
+      applyFailure("Account or service changed. Reopen Settings.", 0, 2),
+    ).toBe(
+      "Couldn’t confirm the revert: Account or service changed. Reopen Settings.",
+    );
+    expect(
+      [
+        "503: Service unavailable",
+        "The service didn’t answer",
+        "403: not_member: Project access denied",
+        "404: Not found",
+        "Account or service changed. Reopen Settings.",
+      ].map(revertRetryable),
+    ).toEqual([true, true, false, false, false]);
   });
 });

@@ -1,4 +1,8 @@
-import { serviceMessage, serviceStatus } from "../sync/sync-issues.js";
+import {
+  accountOrServiceChanged,
+  serviceMessage,
+  serviceStatus,
+} from "../sync/sync-issues.js";
 
 export type RevertKind =
   "instructions" | "memory" | "plan" | "session" | "skill";
@@ -265,16 +269,29 @@ export function outcomeSummary(items: RevertItem[]) {
 }
 
 export const revertProblem = (error: unknown) =>
-  serviceMessage(error).replace(/[\s.]+$/, "") || "Unknown error";
+  serviceMessage(error)
+    .replace(/^[a-z]+(?:_[a-z]+)+:\s*/, "")
+    .replace(/[\s.]+$/, "") || "Unknown error";
+
+const refused = (error: unknown) => {
+  const status = serviceStatus(error);
+  return status === 403 || status === 404;
+};
+
+export const revertRetryable = (error: unknown) =>
+  !refused(error) && !accountOrServiceChanged(error);
 
 export function applyFailure(error: unknown, finished: number, total: number) {
   const progress = finished
-    ? ` It stopped after ${finished} of ${total} changes.`
+    ? ` It stopped after ${formatCount(finished)} of ${formatCount(total)} changes.`
     : "";
-  const status = serviceStatus(error);
-  if (status === 403 || status === 404)
-    return `You can no longer revert these changes: ${revertProblem(error)}.${progress}`;
-  return `Couldn’t confirm the revert: ${revertProblem(error)}.${progress} Try again. Changes already reverted aren’t reverted twice.`;
+  const problem = revertProblem(error);
+  if (refused(error))
+    return `You can no longer revert these changes: ${problem}.${progress}`;
+  const retry = revertRetryable(error)
+    ? " Try again. Changes already reverted aren’t reverted twice."
+    : "";
+  return `Couldn’t confirm the revert: ${problem}.${progress}${retry}`;
 }
 
 export function ownConnections(

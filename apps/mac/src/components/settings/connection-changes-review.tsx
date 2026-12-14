@@ -19,6 +19,7 @@ import {
   revertBatches,
   revertEffects,
   revertProblem,
+  revertRetryable,
   skipGroups,
   type RevertBatch,
   type RevertCall,
@@ -80,6 +81,7 @@ export function ConnectionChangesReview({
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [loadRetryable, setLoadRetryable] = useState(true);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [step, setStep] = useState<"preview" | "confirm" | "results">(
     "preview",
@@ -120,7 +122,9 @@ export function ConnectionChangesReview({
         ),
       );
     } catch (error) {
-      if (active.current) setLoadError(revertProblem(error));
+      if (!active.current) return;
+      setLoadError(revertProblem(error));
+      setLoadRetryable(revertRetryable(error));
     }
   }, [call, targets]);
   useEffect(() => {
@@ -183,6 +187,7 @@ export function ConnectionChangesReview({
           plan.reduce((sum, batch) => sum + batch.items.length, 0),
         ),
       );
+      if (!revertRetryable(error)) goTo("results", "heading");
     } finally {
       inFlight.current = false;
       if (active.current) setApplying(false);
@@ -284,9 +289,11 @@ export function ConnectionChangesReview({
             loadError ? (
               <p role="alert">
                 Couldn’t check the changes: {loadError}.{" "}
-                <Button size="sm" onClick={() => void load()}>
-                  Try again
-                </Button>
+                {loadRetryable && (
+                  <Button size="sm" onClick={() => void load()}>
+                    Try again
+                  </Button>
+                )}
               </p>
             ) : undefined
           }
@@ -422,17 +429,26 @@ export function ConnectionChangesReview({
       )}
       {step === "results" && (
         <>
-          <p role="status">{outcomeSummary(results.map(({ item }) => item))}</p>
-          <ul className="connection-changes-list" aria-label="Revert outcomes">
-            {results.map(({ key, item }) => (
-              <li key={key} className="connection-change">
-                <ChangeText
-                  title={changeTitle(item)}
-                  meta={meta(item, changeDetail(item))}
-                />
-              </li>
-            ))}
-          </ul>
+          <p role="status">
+            {results.length
+              ? outcomeSummary(results.map(({ item }) => item))
+              : "No changes were reverted."}
+          </p>
+          {results.length > 0 && (
+            <ul
+              className="connection-changes-list"
+              aria-label="Revert outcomes"
+            >
+              {results.map(({ key, item }) => (
+                <li key={key} className="connection-change">
+                  <ChangeText
+                    title={changeTitle(item)}
+                    meta={meta(item, changeDetail(item))}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </Modal>

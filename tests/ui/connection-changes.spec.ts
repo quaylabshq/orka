@@ -244,6 +244,59 @@ test("trying again after an unanswered revert replays it instead of reverting tw
   expect(first).toMatchObject({ connectionId: claude });
 });
 
+test("a refused revert shows what it reverted before it stopped, without a retry that can't help", async ({
+  page,
+}) => {
+  const scene = revertScene({
+    failApply: { after: 1, error: "403: not_member: Project access denied" },
+  });
+  scene.changes[`one/${cursor}`] = manyChanges(150);
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await dialog.getByRole("button", { name: "Revert 150 changes…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 150 changes", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("heading", { name: "Revert results" }),
+  ).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "You can no longer revert these changes: Project access denied. It stopped after 100 of 150 changes.",
+  );
+  await expect(dialog.getByRole("status")).toHaveText(
+    "100 reverted · 0 skipped",
+  );
+  await expect(
+    dialog.getByRole("list", { name: "Revert outcomes" }).getByRole("listitem"),
+  ).toHaveCount(100);
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(
+    0,
+  );
+  await capture(page, "dialog-stopped");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("a refused preview explains itself without a retry that can't help", async ({
+  page,
+}) => {
+  await settingsPage(
+    page,
+    "Connections",
+    revertScene({ previewError: "403: not_member: Project access denied" }),
+  );
+  await reviewRow(page, "Claude").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn’t check the changes: Project access denied.",
+  );
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(
+    0,
+  );
+});
+
 test("one review offers at most 500 changes and reverts them 100 at a time", async ({
   page,
 }) => {

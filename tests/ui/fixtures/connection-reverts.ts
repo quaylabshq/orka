@@ -36,6 +36,8 @@ export interface RevertService {
   previewError?: string;
   /** Every revert fails with this error. */
   applyError?: string;
+  /** Reverts after the first `after` fail with `error`, or only the next one with `once`. */
+  failApply?: { after: number; error: string; once?: boolean };
   /** The service applies the first revert, but its answer is lost. */
   loseFirstApply?: boolean;
   /** Lists or previews never finish. */
@@ -191,6 +193,8 @@ export async function connectionRevertFixture(
     const reverted = new Set<string>();
     let previewFailed = false;
     let applyLost = false;
+    let appliedCount = 0;
+    let applyFailedOnce = false;
     const controls = { listError: fixture.listError ?? "" };
     const pageOf = <T>(items: T[], after: unknown, id: (item: T) => string) => {
       const start = after
@@ -269,6 +273,15 @@ export async function connectionRevertFixture(
             setTimeout(done, fixture.applyDelay ?? 0),
           );
           if (fixture.applyError) throw fixture.applyError;
+          const failing = fixture.failApply;
+          if (
+            failing &&
+            appliedCount >= failing.after &&
+            !(failing.once && applyFailedOnce)
+          ) {
+            applyFailedOnce = true;
+            throw failing.error;
+          }
           const body = JSON.stringify(input);
           const receipt = receipts.get(input.requestId);
           if (receipt) {
@@ -318,6 +331,7 @@ export async function connectionRevertFixture(
             body,
             payload: JSON.stringify(result),
           });
+          appliedCount++;
           if (fixture.loseFirstApply && !applyLost) {
             applyLost = true;
             throw "The service didn’t answer";
