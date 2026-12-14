@@ -225,17 +225,18 @@ export function useAgentActivity(
   projectId?: string,
 ) {
   const [state, setState] = useState<PromptState>("waiting");
-  const context = useRef(scope);
+  const { user, service } = scope;
   const check = useRef(worked);
   useEffect(() => {
     check.current = worked;
   });
   useEffect(() => {
     let live = true;
+    const context = { user, service };
     const started = Date.now();
     setState("waiting");
     const read = () =>
-      void Promise.all([agentStatus(context.current, kind, projectId), localAgents()]).then(
+      void Promise.all([agentStatus(context, kind, projectId), localAgents()]).then(
         ([status, local]) => {
           if (!live) return;
           const seen = status?.activity;
@@ -257,13 +258,13 @@ export function useAgentActivity(
         () => {},
       );
     const timer = setInterval(read, AGENT_POLL_MS);
-    void beginAgentSetup(context.current, kind, projectId).finally(() => {
+    void beginAgentSetup(context, kind, projectId).finally(() => {
       if (live) read();
     }).catch(() => {});
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [kind, projectId]);
+  }, [user, service, kind, projectId]);
   return state;
 }
