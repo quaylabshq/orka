@@ -1,3 +1,5 @@
+#[cfg(feature = "desktop")]
+use crate::commands;
 pub(crate) mod discovery;
 mod install;
 mod invites;
@@ -158,6 +160,7 @@ async fn pending_invites() -> Result<Value> {
         .unwrap_or_default();
     Ok(json!({"supported":true,"invites":invites}))
 }
+#[cfg(feature = "desktop")]
 fn background_result(outcome: commands::Background) -> Value {
     match outcome {
         commands::Background::Set => json!({"on":true}),
@@ -1563,6 +1566,7 @@ pub(crate) async fn run_onboarding_command(
                 setup_status()
             }
             "open-settings" => install::open_settings(input["kind"].as_str().unwrap_or("privacy")),
+            #[cfg(feature = "desktop")]
             "background" => commands::set_background(true).map(background_result),
             "app-location" => install::location(),
             "resume-setup" => {
@@ -1732,6 +1736,7 @@ mod tests {
         assert_eq!(calls, 1);
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn turning_on_background_sync_names_the_login_items_refusal() {
         assert_eq!(
