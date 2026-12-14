@@ -1,0 +1,417 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createRequestId } from "../../lib/request-id.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
+import { Button } from "../ui/button.js";
+import { LoadingRegion } from "../ui/loading-region.js";
+import { Modal } from "../ui/modal.js";
+import {
+  applyBatch,
+  applyFailure,
+  changeDetail,
+  changeKey,
+  changeTitle,
+  countLabel,
+  kindNames,
+  loadReview,
+  outcomeSummary,
+  revertBatches,
+  revertEffects,
+  revertProblem,
+  type RevertBatch,
+  type RevertCall,
+  type RevertItem,
+  type RevertTarget,
+  type ReviewChange,
+} from "./connection-changes-model.js";
+
+export interface ReviewSource {
+  label: string;
+  targets: RevertTarget[];
+}
+
+type Review = Awaited<ReturnType<typeof loadReview>>;
+
+const sampleChange = (n: number): ReviewChange => ({
+  key: `sample-${n}`,
+  projectId: "sample",
+  connectionId: "sample",
+  resourceId: `sample-${n}`,
+  status: "eligible",
+  kind: "memory",
+  title: "Release checklist notes",
+  expectedRevision: 2,
+  targetRevision: 1,
+  operation: "restore_revision",
+});
+const sampleReview: Review = {
+  changes: [sampleChange(1), sampleChange(2), sampleChange(3)],
+  more: false,
+};
+
+const listFormat = new Intl.ListFormat("en", {
+  style: "long",
+  type: "conjunction",
+});
+
+function ChangeText({ title, meta }: { title: string; meta: string }) {
+  return (
+    <span className="connection-change-text">
+      <strong title={title}>{title}</strong>
+      <span title={meta}>{meta}</span>
+    </span>
+  );
+}
+
+export function ConnectionChangesReview({
+  call,
+  source,
+  projectName,
+  connectionLabel,
+  onClose,
+}: {
+  call: RevertCall;
+  source: ReviewSource;
+  projectName: (projectId: string) => string;
+  connectionLabel?: (connectionId: string) => string;
+  onClose: () => void;
+}) {
+  const [review, setReview] = useState<Review | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [step, setStep] = useState<"preview" | "confirm" | "results">(
+    "preview",
+  );
+  const [batches, setBatches] = useState<RevertBatch[] | null>(null);
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, RevertItem[]>>(
+    new Map(),
+  );
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState("");
+  const active = useRef(true);
+  const inFlight = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const primary = useRef<HTMLButtonElement>(null);
+  const focusAfterStep = useRef<"heading" | "primary" | null>(null);
+  const skippedId = useId();
+  const { targets } = source;
+
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
+  const load = useCallback(async () => {
+    setReview(null);
+    setLoadError("");
+    try {
+      const loaded = await loadReview(call, targets);
+      if (!active.current) return;
+      setReview(loaded);
+      setSelected(
+        new Set(
+          loaded.changes
+            .filter((change) => change.status === "eligible")
+            .map((change) => change.key),
+        ),
+      );
+    } catch (error) {
+      if (active.current) setLoadError(revertProblem(error));
+    }
+  }, [call, targets]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (focusAfterStep.current === "heading") heading.current?.focus();
+    if (focusAfterStep.current === "primary") primary.current?.focus();
+    focusAfterStep.current = null;
+  }, [step]);
+
+  const changes = review?.changes ?? [];
+  const chosen = changes.filter(
+    (change) => change.status === "eligible" && selected.has(change.key),
+  );
+  const projectIds = new Set(targets.map((target) => target.projectId));
+  const connectionIds = new Set(targets.map((target) => target.connectionId));
+  const meta = (change: RevertTarget & RevertItem, detail: string) =>
+    [
+      change.kind && kindNames[change.kind],
+      detail,
+      projectIds.size > 1 && projectName(change.projectId),
+      connectionIds.size > 1 && connectionLabel?.(change.connectionId),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+  const goTo = (next: typeof step, focus: "heading" | "primary") => {
+    focusAfterStep.current = focus;
+    setStep(next);
+  };
+
+  async function apply() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const plan = batches ?? revertBatches(chosen, createRequestId);
+    const done = new Map(outcomes);
+    setBatches(plan);
+    setApplying(true);
+    setApplyError("");
+    heading.current?.focus();
+    try {
+      for (const batch of plan) {
+        if (done.has(batch.requestId)) continue;
+        done.set(batch.requestId, await applyBatch(call, batch));
+        if (!active.current) return;
+        setOutcomes(new Map(done));
+      }
+      goTo("results", "heading");
+    } catch (error) {
+      if (!active.current) return;
+      const finished = plan
+        .filter((batch) => done.has(batch.requestId))
+        .reduce((sum, batch) => sum + batch.items.length, 0);
+      setApplyError(
+        applyFailure(
+          error,
+          finished,
+          plan.reduce((sum, batch) => sum + batch.items.length, 0),
+        ),
+      );
+    } finally {
+      inFlight.current = false;
+      if (active.current) setApplying(false);
+    }
+  }
+
+  const previewed = new Map(changes.map((change) => [change.key, change]));
+  const results = (batches ?? []).flatMap(
+    ({ requestId, projectId, connectionId }) =>
+      (outcomes.get(requestId) ?? []).map((item) => {
+        const key = changeKey({ projectId, connectionId }, item.resourceId);
+        return {
+          key,
+          item: { ...previewed.get(key), ...item, projectId, connectionId },
+        };
+      }),
+  );
+  const revertSent = batches !== null;
+  const titles = {
+    preview: "Preview changes",
+    confirm: "Confirm revert",
+    results: "Revert results",
+  };
+  const selectedProjects = listFormat.format(
+    [...new Set(chosen.map((change) => projectName(change.projectId)))].sort(),
+  );
+
+  return (
+    <Modal
+      title="Revert connection changes"
+      size="wide"
+      className="connection-changes-dialog"
+      closeDisabled={applying}
+      error={applyError}
+      fullWidthError
+      onClose={() => {
+        if (!inFlight.current) onClose();
+      }}
+      onEscapeKeyDown={(event) => {
+        if (inFlight.current) event.preventDefault();
+      }}
+      footer={
+        step === "results" ? (
+          <Button size="sm" variant="primary" ref={primary} onClick={onClose}>
+            Done
+          </Button>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              disabled={applying || revertSent}
+              onClick={() =>
+                step === "preview" ? onClose() : goTo("preview", "primary")
+              }
+            >
+              {step === "preview" ? "Cancel" : "Back"}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              ref={primary}
+              disabled={applying || chosen.length === 0}
+              onClick={() =>
+                step === "preview" ? goTo("confirm", "heading") : void apply()
+              }
+            >
+              {applying && <ActivityIndicator />}
+              {applying
+                ? "Reverting changes…"
+                : step === "confirm"
+                  ? applyError
+                    ? "Try again"
+                    : `Revert ${countLabel(chosen.length, "change", "changes")}`
+                  : chosen.length
+                    ? `Revert ${countLabel(chosen.length, "change", "changes")}…`
+                    : "Revert changes…"}
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="connection-changes-heading">
+        <h3 ref={heading} tabIndex={-1}>
+          {titles[step]}
+        </h3>
+        <p title={source.label}>{source.label}</p>
+      </div>
+      {step === "preview" && (
+        <LoadingRegion
+          id="connection-changes-review"
+          label="Checking changes…"
+          className="connection-changes-review"
+          data={review}
+          sample={sampleReview}
+          loading={!review && !loadError}
+          empty={review?.changes.length === 0}
+          emptyMessage={<p>No changes are available to revert.</p>}
+          error={
+            loadError ? (
+              <p role="alert">
+                Couldn’t check the changes: {loadError}.{" "}
+                <Button size="sm" onClick={() => void load()}>
+                  Try again
+                </Button>
+              </p>
+            ) : undefined
+          }
+        >
+          {(loaded) => {
+            const shown = loaded.changes;
+            const ready = shown.filter(
+              (change) => change.status === "eligible",
+            );
+            const all = ready.every((change) => selected.has(change.key));
+            return (
+              <>
+                <p role="status">
+                  {countLabel(ready.length, "change", "changes")} can be
+                  reverted · {shown.length - ready.length} skipped
+                </p>
+                {loaded.more && (
+                  <p>
+                    There are more changes than one review shows. Revert these,
+                    then review again for the rest.
+                  </p>
+                )}
+                {ready.length > 0 && (
+                  <div className="connection-changes-group">
+                    <label className="settings-check connection-changes-all">
+                      <input
+                        type="checkbox"
+                        checked={all}
+                        ref={(input) => {
+                          if (input)
+                            input.indeterminate = !all && selected.size > 0;
+                        }}
+                        onChange={() =>
+                          setSelected(
+                            new Set(
+                              all ? [] : ready.map((change) => change.key),
+                            ),
+                          )
+                        }
+                      />
+                      Select all eligible changes
+                    </label>
+                    <ul
+                      className="connection-changes-list"
+                      aria-label="Changes to revert"
+                    >
+                      {ready.map((change) => (
+                        <li key={change.key}>
+                          <label className="connection-change">
+                            <input
+                              type="checkbox"
+                              checked={selected.has(change.key)}
+                              onChange={() =>
+                                setSelected((current) => {
+                                  const next = new Set(current);
+                                  if (!next.delete(change.key))
+                                    next.add(change.key);
+                                  return next;
+                                })
+                              }
+                            />
+                            <ChangeText
+                              title={changeTitle(change)}
+                              meta={meta(change, changeDetail(change))}
+                            />
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {shown.length > ready.length && (
+                  <div className="connection-changes-group">
+                    <p id={skippedId} className="connection-changes-label">
+                      Skipped changes
+                    </p>
+                    <ul
+                      className="connection-changes-list"
+                      aria-labelledby={skippedId}
+                    >
+                      {shown
+                        .filter((change) => change.status !== "eligible")
+                        .map((change) => (
+                          <li key={change.key} className="connection-change">
+                            <ChangeText
+                              title={changeTitle(change)}
+                              meta={meta(change, changeDetail(change))}
+                            />
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            );
+          }}
+        </LoadingRegion>
+      )}
+      {step === "confirm" && (
+        <>
+          <p>
+            Revert{" "}
+            {countLabel(chosen.length, "selected change", "selected changes")}{" "}
+            in {selectedProjects}? The service skips items edited or made
+            unavailable after this preview.
+          </p>
+          <ul className="connection-changes-effects">
+            {revertEffects(chosen).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {step === "results" && (
+        <>
+          <p role="status">{outcomeSummary(results.map(({ item }) => item))}</p>
+          <ul className="connection-changes-list" aria-label="Revert outcomes">
+            {results.map(({ key, item }) => (
+              <li key={key} className="connection-change">
+                <ChangeText
+                  title={changeTitle(item)}
+                  meta={meta(item, changeDetail(item))}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Modal>
+  );
+}

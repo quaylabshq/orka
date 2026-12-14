@@ -45,6 +45,7 @@ import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
 import { SettingsUpdates } from "./settings-updates.js";
 import { SettingsPrivateCloud } from "./settings-private-cloud.js";
 import { SettingsPluginConnections } from "./settings-plugin-connections.js";
+import { SettingsConnectionChanges } from "./settings-connection-changes.js";
 import type { DesktopUpdates } from "../updates/use-desktop-updates.js";
 
 export interface SettingsNavigationHandle {
@@ -1133,6 +1134,10 @@ export const SettingsModal = forwardRef<
                     <SettingsPluginConnections state={state} />
                     <SettingsPrivateCloud
                       key={JSON.stringify([state.user, state.config?.apiUrl])}
+                      state={state}
+                    />
+                    <SettingsConnectionChanges
+                      key={`changes:${JSON.stringify([state.user, state.config?.apiUrl])}`}
                       state={state}
                     />
                   </>

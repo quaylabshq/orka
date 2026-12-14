@@ -1,0 +1,310 @@
+import { serviceMessage, serviceStatus } from "../sync/sync-issues.js";
+
+export type RevertKind =
+  "instructions" | "memory" | "plan" | "session" | "skill";
+export type RevertOperation =
+  "remove_creation" | "restore_deletion" | "restore_revision";
+export type SkipReason =
+  | "unavailable"
+  | "edited_since"
+  | "policy_changed"
+  | "open_conflict"
+  | "history_unavailable"
+  | "already_reverted";
+
+export interface RevertConnection {
+  connectionId: string;
+  authorId: string;
+  revoked: boolean;
+  client?: string;
+}
+
+export interface RevertItem {
+  resourceId: string;
+  status: "eligible" | "skipped" | "reverted";
+  reason?: SkipReason;
+  kind?: RevertKind;
+  title?: string;
+  expectedRevision?: number;
+  targetRevision?: number;
+  operation?: RevertOperation;
+  revision?: number;
+}
+
+export interface RevertTarget {
+  projectId: string;
+  connectionId: string;
+}
+
+export interface ReviewChange extends RevertItem, RevertTarget {
+  key: string;
+}
+
+export interface RevertBatch extends RevertTarget {
+  requestId: string;
+  items: { resourceId: string; expectedRevision: number }[];
+}
+
+export type RevertCall = <T>(input: Record<string, unknown>) => Promise<T>;
+
+export const REVIEW_LIMIT = 500;
+export const APPLY_LIMIT = 100;
+const PREVIEW_PAGE_LIMIT = 20;
+const LIST_PAGE_LIMIT = 10;
+const PROJECTS_LISTED_AT_ONCE = 4;
+
+export const kindNames: Record<RevertKind, string> = {
+  instructions: "Instructions",
+  memory: "Memory",
+  plan: "Plan",
+  session: "Session",
+  skill: "Skill",
+};
+
+const reasons: Record<SkipReason, string> = {
+  unavailable: "This item is no longer available.",
+  edited_since: "Someone edited this item after the connection’s change.",
+  policy_changed: "The current project policy does not allow this revert.",
+  open_conflict: "Resolve the open conflict before reverting.",
+  history_unavailable: "The earlier version is unavailable.",
+  already_reverted: "This change was already reverted.",
+};
+
+export function changeDetail(item: RevertItem) {
+  if (item.status === "reverted") return "Reverted";
+  if (item.status === "skipped")
+    return (
+      (item.reason && reasons[item.reason]) ||
+      "This change could not be reverted."
+    );
+  if (item.operation === "remove_creation") return "Remove the created item";
+  if (item.operation === "restore_deletion") return "Restore the deleted item";
+  if (item.operation === "restore_revision" && item.targetRevision)
+    return `Restore revision ${item.targetRevision}`;
+  return "Restore the prior version";
+}
+
+export const connectionName = (connection: { client?: string }) =>
+  connection.client?.trim() || "Connection";
+
+export const changeTitle = (item: RevertItem) =>
+  item.title?.trim() ||
+  (item.reason === "unavailable" ? "Unavailable item" : "Untitled item");
+
+export const countLabel = (count: number, singular: string, plural: string) =>
+  `${count} ${count === 1 ? singular : plural}`;
+
+export const changeKey = (target: RevertTarget, resourceId: string) =>
+  `${target.projectId}/${target.connectionId}/${resourceId.toLowerCase()}`;
+
+function invalid(what: string): never {
+  throw new Error(`The service returned an invalid ${what}.`);
+}
+
+export async function listConnections(call: RevertCall, projectId: string) {
+  const connections: RevertConnection[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < LIST_PAGE_LIMIT; page++) {
+    const result: {
+      connections?: RevertConnection[];
+      nextAfterConnectionId?: string | null;
+    } = await call({
+      action: "list",
+      projectId,
+      ...(after && { afterConnectionId: after }),
+    });
+    if (!Array.isArray(result?.connections)) invalid("connection list");
+    connections.push(...result.connections);
+    after = result.nextAfterConnectionId ?? null;
+    if (!after) break;
+  }
+  return connections;
+}
+
+export async function loadReview(call: RevertCall, targets: RevertTarget[]) {
+  const changes: ReviewChange[] = [];
+  let eligible = 0;
+  let pages = 0;
+  for (const [index, target] of targets.entries()) {
+    let after: string | null = null;
+    do {
+      if (pages === PREVIEW_PAGE_LIMIT) return { changes, more: true };
+      const result: {
+        items?: RevertItem[];
+        nextAfterResourceId?: string | null;
+      } = await call({
+        action: "preview",
+        ...target,
+        ...(after && { afterResourceId: after }),
+      });
+      if (!Array.isArray(result?.items)) invalid("preview");
+      pages++;
+      after = result.nextAfterResourceId ?? null;
+      for (const [position, item] of result.items.entries()) {
+        changes.push({
+          ...item,
+          ...target,
+          key: changeKey(target, item.resourceId),
+        });
+        if (item.status === "eligible" && ++eligible === REVIEW_LIMIT)
+          return {
+            changes,
+            more:
+              position < result.items.length - 1 ||
+              after !== null ||
+              index < targets.length - 1,
+          };
+      }
+    } while (after);
+  }
+  return { changes, more: false };
+}
+
+export function revertBatches(
+  changes: ReviewChange[],
+  createId: () => string,
+): RevertBatch[] {
+  const batches: RevertBatch[] = [];
+  const open = new Map<string, RevertBatch>();
+  for (const change of changes) {
+    if (change.status !== "eligible" || !change.expectedRevision) continue;
+    const scope = `${change.projectId}/${change.connectionId}`;
+    let batch = open.get(scope);
+    if (!batch || batch.items.length === APPLY_LIMIT) {
+      batch = {
+        projectId: change.projectId,
+        connectionId: change.connectionId,
+        requestId: createId(),
+        items: [],
+      };
+      open.set(scope, batch);
+      batches.push(batch);
+    }
+    batch.items.push({
+      resourceId: change.resourceId,
+      expectedRevision: change.expectedRevision,
+    });
+  }
+  return batches;
+}
+
+export async function applyBatch(call: RevertCall, batch: RevertBatch) {
+  const result: { items?: RevertItem[] } = await call({
+    action: "apply",
+    ...batch,
+  });
+  if (!Array.isArray(result?.items)) invalid("revert result");
+  return result.items;
+}
+
+export function revertEffects(changes: ReviewChange[]) {
+  const count = (operation: RevertOperation) =>
+    changes.filter((change) => change.operation === operation).length;
+  const removed = count("remove_creation");
+  const restored = count("restore_deletion");
+  const earlier = changes.length - removed - restored;
+  return [
+    earlier &&
+      `${countLabel(earlier, "item goes", "items go")} back to an earlier version`,
+    removed &&
+      `${countLabel(removed, "item", "items")} the connection created ${removed === 1 ? "is" : "are"} removed`,
+    restored &&
+      `${countLabel(restored, "deleted item is", "deleted items are")} restored`,
+  ].filter((line): line is string => Boolean(line));
+}
+
+export function outcomeSummary(items: RevertItem[]) {
+  const reverted = items.filter((item) => item.status === "reverted").length;
+  return `${reverted} reverted · ${items.length - reverted} skipped`;
+}
+
+export const revertProblem = (error: unknown) =>
+  serviceMessage(error).replace(/[\s.]+$/, "") || "Unknown error";
+
+export function applyFailure(error: unknown, finished: number, total: number) {
+  const progress = finished
+    ? ` It stopped after ${finished} of ${total} changes.`
+    : "";
+  const status = serviceStatus(error);
+  if (status === 403 || status === 404)
+    return `You can no longer revert these changes: ${revertProblem(error)}.${progress}`;
+  return `Couldn’t confirm the revert: ${revertProblem(error)}.${progress} Try again. Changes already reverted aren’t reverted twice.`;
+}
+
+export function ownConnections(
+  lists: { projectId: string; connections: RevertConnection[] }[],
+  user: string,
+) {
+  const own = new Map<
+    string,
+    RevertConnection & { projectIds: string[]; duplicateName: boolean }
+  >();
+  for (const { projectId, connections } of lists)
+    for (const connection of connections) {
+      if (connection.authorId.toLowerCase() !== user.toLowerCase()) continue;
+      const entry = own.get(connection.connectionId) ?? {
+        ...connection,
+        projectIds: [],
+        duplicateName: false,
+      };
+      entry.projectIds.push(projectId);
+      entry.revoked ||= connection.revoked;
+      own.set(connection.connectionId, entry);
+    }
+  const rows = [...own.values()];
+  for (const row of rows)
+    row.duplicateName = rows.some(
+      (other) => other !== row && connectionName(other) === connectionName(row),
+    );
+  return rows.sort(
+    (a, b) =>
+      Number(a.revoked) - Number(b.revoked) ||
+      connectionName(a).localeCompare(connectionName(b)) ||
+      a.connectionId.localeCompare(b.connectionId),
+  );
+}
+
+export async function listOwnConnections(
+  call: RevertCall,
+  projectIds: string[],
+  user: string,
+) {
+  const lists: { projectId: string; connections: RevertConnection[] }[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < projectIds.length) {
+      const index = next++;
+      const projectId = projectIds[index];
+      try {
+        lists[index] = {
+          projectId,
+          connections: await listConnections(call, projectId),
+        };
+      } catch (error) {
+        const status = serviceStatus(error);
+        if (status !== 403 && status !== 404) throw error;
+        lists[index] = { projectId, connections: [] };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(PROJECTS_LISTED_AT_ONCE, projectIds.length) },
+      worker,
+    ),
+  );
+  return ownConnections(lists, user);
+}
+
+export function seatConnections(connections: RevertConnection[]) {
+  const seats = new Map<string, RevertConnection[]>();
+  for (const connection of connections)
+    seats.set(connection.authorId, [
+      ...(seats.get(connection.authorId) ?? []),
+      connection,
+    ]);
+  return [...seats].map(([authorId, connections]) => ({
+    authorId,
+    connections,
+  }));
+}

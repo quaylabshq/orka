@@ -1,0 +1,308 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyBatch,
+  applyFailure,
+  changeDetail,
+  listConnections,
+  listOwnConnections,
+  loadReview,
+  outcomeSummary,
+  revertBatches,
+  revertEffects,
+  REVIEW_LIMIT,
+  type RevertCall,
+  type RevertConnection,
+  type RevertItem,
+} from "./connection-changes-model.js";
+
+const resource = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const eligible = (n: number, extra: Partial<RevertItem> = {}): RevertItem => ({
+  resourceId: resource(n),
+  status: "eligible",
+  kind: "memory",
+  title: `Change ${n}`,
+  expectedRevision: 2,
+  targetRevision: 1,
+  operation: "restore_revision",
+  ...extra,
+});
+const skipped = (n: number): RevertItem => ({
+  resourceId: resource(n),
+  status: "skipped",
+  reason: "edited_since",
+  kind: "plan",
+  title: `Change ${n}`,
+  expectedRevision: 4,
+});
+
+/** A service that answers each request from `answer` and records it. */
+function service(answer: (input: Record<string, unknown>) => unknown) {
+  const requests: Record<string, unknown>[] = [];
+  const call = (async (input: Record<string, unknown>) => {
+    requests.push(input);
+    const result = answer(input);
+    if (result instanceof Error) throw result.message;
+    return result;
+  }) as RevertCall;
+  return { call, requests };
+}
+
+/** Preview pages of 100 for each connection, from these items. */
+function pages(byConnection: Record<string, RevertItem[]>) {
+  return service((input) => {
+    const items = byConnection[input.connectionId as string] ?? [];
+    const start = input.afterResourceId
+      ? items.findIndex((item) => item.resourceId === input.afterResourceId) + 1
+      : 0;
+    const page = items.slice(start, start + 100);
+    return {
+      items: page,
+      nextAfterResourceId:
+        start + 100 < items.length ? page.at(-1)!.resourceId : null,
+    };
+  });
+}
+
+describe("connection changes", () => {
+  it("reads every page of a project's connections", async () => {
+    const first: RevertConnection = {
+      connectionId: "a",
+      authorId: "owner",
+      revoked: false,
+    };
+    const second = { ...first, connectionId: "b", revoked: true };
+    const { call, requests } = service((input) =>
+      input.afterConnectionId
+        ? { connections: [second], nextAfterConnectionId: null }
+        : { connections: [first], nextAfterConnectionId: "a" },
+    );
+    expect(await listConnections(call, "project")).toEqual([first, second]);
+    expect(requests).toEqual([
+      { action: "list", projectId: "project" },
+      { action: "list", projectId: "project", afterConnectionId: "a" },
+    ]);
+    await expect(
+      listConnections(service(() => ({})).call, "project"),
+    ).rejects.toThrow("The service returned an invalid connection list.");
+  });
+
+  it("lists only this account's connections and leaves out projects it lost", async () => {
+    const { call } = service((input) => {
+      if (input.projectId === "gone") return new Error("403: Not a member");
+      return {
+        connections:
+          input.projectId === "one"
+            ? [
+                {
+                  connectionId: "cursor",
+                  authorId: "OWNER",
+                  revoked: false,
+                  client: "Cursor",
+                },
+                // An Owner sees other members' connections, which Settings → Connections leaves to project settings.
+                {
+                  connectionId: "theirs",
+                  authorId: "member",
+                  revoked: false,
+                  client: "Cursor",
+                },
+                {
+                  connectionId: "old",
+                  authorId: "owner",
+                  revoked: true,
+                  client: "Claude",
+                },
+              ]
+            : [
+                {
+                  connectionId: "cursor",
+                  authorId: "owner",
+                  revoked: false,
+                  client: "Cursor",
+                },
+              ],
+        nextAfterConnectionId: null,
+      };
+    });
+    const own = await listOwnConnections(call, ["one", "gone", "two"], "owner");
+    expect(
+      own.map(({ connectionId, projectIds, revoked }) => ({
+        connectionId,
+        projectIds,
+        revoked,
+      })),
+    ).toEqual([
+      { connectionId: "cursor", projectIds: ["one", "two"], revoked: false },
+      { connectionId: "old", projectIds: ["one"], revoked: true },
+    ]);
+    // Other failures still reach Settings.
+    await expect(
+      listOwnConnections(
+        service(() => new Error("Service unavailable")).call,
+        ["one"],
+        "owner",
+      ),
+    ).rejects.toBe("Service unavailable");
+  });
+
+  it("reviews each connection's changes in order, eligible and skipped", async () => {
+    const { call, requests } = pages({
+      cursor: Array.from({ length: 120 }, (_, n) =>
+        n % 3 ? eligible(n) : skipped(n),
+      ),
+      cli: [eligible(500, { operation: "remove_creation", targetRevision: 0 })],
+    });
+    const review = await loadReview(call, [
+      { projectId: "one", connectionId: "cursor" },
+      { projectId: "one", connectionId: "cli" },
+    ]);
+    expect(review.more).toBe(false);
+    expect(review.changes).toHaveLength(121);
+    expect(review.changes.at(-1)).toMatchObject({
+      connectionId: "cli",
+      key: `one/cli/${resource(500)}`,
+    });
+    expect(requests).toEqual([
+      { action: "preview", projectId: "one", connectionId: "cursor" },
+      {
+        action: "preview",
+        projectId: "one",
+        connectionId: "cursor",
+        afterResourceId: resource(99),
+      },
+      { action: "preview", projectId: "one", connectionId: "cli" },
+    ]);
+  });
+
+  it("stops at 500 changes that can be reverted and says more remain", async () => {
+    const items = [
+      ...Array.from({ length: 150 }, (_, n) => skipped(n)),
+      ...Array.from({ length: 600 }, (_, n) => eligible(1000 + n)),
+    ];
+    const review = await loadReview(pages({ cursor: items }).call, [
+      { projectId: "one", connectionId: "cursor" },
+    ]);
+    expect(review.more).toBe(true);
+    expect(
+      review.changes.filter((change) => change.status === "eligible"),
+    ).toHaveLength(REVIEW_LIMIT);
+    // Skipped changes before the limit stay listed.
+    expect(
+      review.changes.filter((change) => change.status === "skipped"),
+    ).toHaveLength(150);
+
+    const exact = await loadReview(
+      pages({
+        cursor: Array.from({ length: REVIEW_LIMIT }, (_, n) => eligible(n)),
+      }).call,
+      [{ projectId: "one", connectionId: "cursor" }],
+    );
+    expect(exact.more).toBe(false);
+  });
+
+  it("reads at most 20 pages in one review", async () => {
+    const { call, requests } = pages({
+      cursor: Array.from({ length: 2500 }, (_, n) => skipped(n)),
+    });
+    const review = await loadReview(call, [
+      { projectId: "one", connectionId: "cursor" },
+    ]);
+    expect(requests).toHaveLength(20);
+    expect(review).toMatchObject({ more: true });
+    expect(review.changes).toHaveLength(2000);
+  });
+
+  it("reverts at most 100 changes per request, one connection and project at a time", async () => {
+    const review = await loadReview(
+      pages({
+        cursor: Array.from({ length: 150 }, (_, n) => eligible(n)),
+        cli: [eligible(900), skipped(901)],
+      }).call,
+      [
+        { projectId: "one", connectionId: "cursor" },
+        { projectId: "one", connectionId: "cli" },
+      ],
+    );
+    let id = 0;
+    const batches = revertBatches(review.changes, () => `request-${++id}`);
+    expect(
+      batches.map(({ connectionId, requestId, items }) => [
+        connectionId,
+        requestId,
+        items.length,
+      ]),
+    ).toEqual([
+      ["cursor", "request-1", 100],
+      ["cursor", "request-2", 50],
+      ["cli", "request-3", 1],
+    ]);
+    expect(batches[2].items).toEqual([
+      { resourceId: resource(900), expectedRevision: 2 },
+    ]);
+
+    const { call, requests } = service(() => ({
+      items: [{ resourceId: resource(900), status: "reverted", revision: 3 }],
+    }));
+    await applyBatch(call, batches[2]);
+    expect(requests).toEqual([
+      {
+        action: "apply",
+        projectId: "one",
+        connectionId: "cli",
+        requestId: "request-3",
+        items: [{ resourceId: resource(900), expectedRevision: 2 }],
+      },
+    ]);
+  });
+
+  it("describes restore, delete and skip in the Dashboard's words", () => {
+    expect(changeDetail(eligible(1))).toBe("Restore revision 1");
+    expect(changeDetail(eligible(1, { operation: "remove_creation" }))).toBe(
+      "Remove the created item",
+    );
+    expect(changeDetail(eligible(1, { operation: "restore_deletion" }))).toBe(
+      "Restore the deleted item",
+    );
+    expect(changeDetail(skipped(1))).toBe(
+      "Someone edited this item after the connection’s change.",
+    );
+    expect(changeDetail({ ...skipped(1), reason: "open_conflict" })).toBe(
+      "Resolve the open conflict before reverting.",
+    );
+    expect(changeDetail({ ...eligible(1), status: "reverted" })).toBe(
+      "Reverted",
+    );
+    const chosen = [
+      eligible(1),
+      eligible(2),
+      eligible(3, { operation: "remove_creation" }),
+      eligible(4, { operation: "restore_deletion" }),
+    ].map((item) => ({
+      ...item,
+      projectId: "one",
+      connectionId: "cursor",
+      key: item.resourceId,
+    }));
+    expect(revertEffects(chosen)).toEqual([
+      "2 items go back to an earlier version",
+      "1 item the connection created is removed",
+      "1 deleted item is restored",
+    ]);
+    expect(
+      outcomeSummary([
+        { resourceId: "a", status: "reverted" },
+        { resourceId: "b", status: "skipped", reason: "edited_since" },
+      ]),
+    ).toBe("1 reverted · 1 skipped");
+  });
+
+  it("explains a stopped revert and when trying again is safe", () => {
+    expect(applyFailure("The service didn’t answer", 100, 150)).toBe(
+      "Couldn’t confirm the revert: The service didn’t answer. It stopped after 100 of 150 changes. Try again. Changes already reverted aren’t reverted twice.",
+    );
+    expect(applyFailure("403: Project access denied.", 0, 2)).toBe(
+      "You can no longer revert these changes: Project access denied.",
+    );
+  });
+});

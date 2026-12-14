@@ -37,6 +37,7 @@ import { LoadingRegion } from "../ui/loading-region.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { SettingsHeading } from "./settings-shared.js";
 import { MemberIdentity } from "./member-identity.js";
+import { ProjectConnectionChanges } from "./settings-connection-changes.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
@@ -292,6 +293,8 @@ export function SettingsMembers({
     project.role === "admin" &&
     query.data?.role === "admin" &&
     Boolean(query.data.rolePolicies);
+  const revertsMembersChanges =
+    owner || (project.role === "admin" && query.data?.role === "admin");
   const staleAuthority =
     /(?:403|409):/.test(error) && (query.loading || Boolean(query.error));
   async function mutate(
@@ -549,6 +552,14 @@ export function SettingsMembers({
         </Button>
       )}
       <RepositoryRequests project={project} state={state} />
+      {revertsMembersChanges && members && (
+        <ProjectConnectionChanges
+          key={JSON.stringify([state.user, state.config?.apiUrl, projectId])}
+          state={state}
+          project={project}
+          members={members}
+        />
+      )}
       {invite && (
         <ProjectInviteDialog
           title="Invite member"
