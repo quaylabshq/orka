@@ -355,7 +355,9 @@ On such a service, your Only me memories and skills follow you to every Mac
 signed in to your account, for the projects that Mac has. Orka checks for them
 when it syncs, at most once every 15 minutes, and at the next sync after you
 connect or disconnect a folder. A memory joins the context that
-hooks add to your prompts in its project, marked **Only me**. Orka doesn't
+hooks add to your prompts in its project, marked **Only me**. Only those
+prompts get it: when an assistant asks Orka for context itself, its session
+keeps the answer, so the answer holds your team's knowledge alone. Orka doesn't
 write it into your repository or your assistants' memory files. A skill
 installs into the repository you saved it from, if that Mac has it connected,
 in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't

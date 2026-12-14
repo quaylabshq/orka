@@ -1517,6 +1517,126 @@ async fn orka_hook_context_never_leaves_with_a_claude_or_codex_session() {
     }
 }
 
+/// A memory the project's team holds.
+fn team_memory(db: &rusqlite::Connection, project: &Value, title: &str, text: &str) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let resource = json!({
+        "resourceId":id,"projectId":project["id"],"kind":"memory","source":"codex",
+        "logicalPath":format!("codex/entries/{id}.md"),"title":title,"deleted":false,
+        "files":[{"path":"content.md","hash":db::blob(text.as_bytes()).unwrap(),"size":text.len(),"executable":false}],
+        "revision":1,"updatedAt":db::now(),
+    });
+    db::upsert(
+        db,
+        "resources",
+        &id,
+        project["id"].as_str().unwrap(),
+        &resource,
+    )
+    .unwrap();
+}
+
+/// A session in which the assistant ran Orka's context command, which
+/// printed `output`, as Claude Code or Codex keeps it.
+fn context_command_transcript(
+    tool: &str,
+    f: &Fixture,
+    id: &str,
+    prompt: &str,
+    output: &str,
+) -> Vec<Value> {
+    let command = "portable-workspace-mac --orka-context";
+    let reply = "Tag it once notarization passes.";
+    if tool == "codex" {
+        let item = |payload: Value| json!({"type":"response_item","payload":payload});
+        return vec![
+            json!({"type":"session_meta","payload":{"id":id,"cwd":f.root,"history_mode":"legacy","cli_version":"0.159.2"}}),
+            item(
+                json!({"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}),
+            ),
+            item(
+                json!({"type":"function_call","name":"shell","call_id":"call_1","arguments":json!({"command":["bash","-lc",command]}).to_string()}),
+            ),
+            item(json!({"type":"function_call_output","call_id":"call_1","output":output})),
+            item(
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":reply}]}),
+            ),
+        ];
+    }
+    let record = |kind: &str, message: Value| json!({"type":kind,"sessionId":id,"cwd":f.root,"uuid":uuid::Uuid::new_v4(),"message":message});
+    vec![
+        record("user", json!({"role":"user","content":prompt})),
+        record(
+            "assistant",
+            json!({"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":command}}]}),
+        ),
+        record(
+            "user",
+            json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":output}]}),
+        ),
+        record(
+            "assistant",
+            json!({"role":"assistant","content":[{"type":"text","text":reply}]}),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn only_prompts_get_only_me_memories_and_the_context_command_never_does() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, read) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![memory]), reads_allowed(true), read]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let team = "Tag a release from main once the notarization job is green.";
+    team_memory(&db, &f.project, "Release tagging", team);
+    let prompt = "When can I tag a release after notarization?";
+    let context = prompt_context(&f, prompt);
+    assert!(
+        context.contains(RELEASE_NOTE) && context.contains(team),
+        "{context}"
+    );
+    // An assistant keeps the command's answer in its session, as a tool call.
+    let output = crate::governance::governance_command(
+        "context".into(),
+        json!({"projectId":f.project["id"],"query":prompt}),
+    )
+    .await
+    .unwrap()
+    .to_string();
+    assert!(output.contains(team), "{output}");
+    for held in [RELEASE_NOTE, private_cloud::delivery::LABEL] {
+        assert!(!output.contains(held), "{held} in {output}");
+    }
+    // So a Team session that ran it carries none of it, whole or compact with
+    // its tool calls.
+    for tool in ["claude", "codex"] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let records = context_command_transcript(tool, &f, &id, prompt, &output);
+        let path = f.root.join(format!("{tool}-context.jsonl"));
+        fs::write(&path, native::encode(&records)).unwrap();
+        let files = crate::history::session_files(tool, &path, Some(&f.root)).unwrap();
+        let whole =
+            String::from_utf8(db::blob_read(files[0]["hash"].as_str().unwrap()).unwrap()).unwrap();
+        let compact = private_cloud::transcript(&records, tool, true)
+            .unwrap()
+            .to_string();
+        for shared in [whole, compact] {
+            assert!(shared.contains(team), "{tool}: {shared}");
+            assert!(!shared.contains(RELEASE_NOTE), "{tool}: {shared}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_memory_read_after_the_account_changed_is_not_delivered() {
     let f = Fixture::new();

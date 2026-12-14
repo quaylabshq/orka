@@ -1629,8 +1629,10 @@ fn deliver_hook_context(
             equivalent_cwd,
             Some(input["prompt"].as_str().unwrap_or("")),
             (id != "unknown").then_some(&delivered),
-            event == "SessionStart" && input["source"] == "resume",
-            limit,
+            Some(crate::governance::Prompt {
+                resume: event == "SessionStart" && input["source"] == "resume",
+                limit,
+            }),
         )?;
         if limit.is_some() && !text.is_empty() {
             fingerprints[HOOK_CONTEXT_USED] =
