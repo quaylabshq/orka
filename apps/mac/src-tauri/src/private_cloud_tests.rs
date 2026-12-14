@@ -2892,6 +2892,40 @@ async fn a_damaged_ledger_leaves_delivered_skills_in_place_and_held_back() {
 }
 
 #[tokio::test]
+async fn a_linked_worktree_keeps_its_own_record_of_delivered_copies() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let tree = crate::worktrees::home().unwrap().join("only-me");
+    super::worktree_tests::worktree(&f.root, &tree);
+    // A project connected at the linked worktree, whose `.git` is a file.
+    let mut linked = f.project.clone();
+    linked["id"] = json!(uuid::Uuid::new_v4().to_string());
+    linked["name"] = json!("linked");
+    linked["path"] = json!(tree);
+    let service = Service::start(&f).await;
+    service.project(&linked);
+    let (notes, read_notes) = only_me_skill(&linked, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(tree.join(".claude/skills/notes/SKILL.md").is_file());
+    let own = PathBuf::from(git(&tree, &["rev-parse", "--absolute-git-dir"]).trim());
+    let record: Value =
+        serde_json::from_slice(&fs::read(own.join("info/orka-only-me.json")).unwrap()).unwrap();
+    let keys: Vec<&String> = record.as_object().unwrap().keys().collect();
+    assert_eq!(keys, [".agents/skills/notes", ".claude/skills/notes"]);
+    assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+    // Every profile scanning the worktree reads that record.
+    assert_eq!(shared_by_another_profile(&linked), Vec::<Value>::new());
+    withdraw_everything();
+    assert!(!tree.join(".claude/skills/notes").exists());
+    assert!(!own.join("info/orka-only-me.json").exists());
+}
+
+#[tokio::test]
 async fn linked_worktrees_get_no_copy_of_a_delivered_skill() {
     let f = Fixture::new();
     super::worktree_tests::init(&f.root);
