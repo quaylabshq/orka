@@ -219,8 +219,10 @@ pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a s
 // except the sync slot, which all profiles share.
 //
 // 1. `sync-slot.lock`: the one sync that runs at a time, across profiles.
-// 2. `workspace-waiters.lock`: held shared by an operation waiting for the
-//    whole workspace, so that syncs yield to it.
+// 2. `workspace-waiters.lock`: held shared by one of the app's own operations
+//    while it waits for the whole workspace, by [`wait_for_lock`], so that
+//    syncs yield to it. Assistants' tools and connector registrations wait
+//    without it, so a running sync doesn't stop for them.
 // 3. `workspace.lock`: exclusive for work on the whole workspace, such as an
 //    account-wide sync or an account or service change. Shared for work that
 //    needs the account and service to stay the same, such as one project's

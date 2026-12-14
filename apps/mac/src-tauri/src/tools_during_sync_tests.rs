@@ -1,6 +1,6 @@
 //! Assistants' tools while Orka syncs: each takes only the lock its local
-//! work needs, waits a few seconds for it, and holds no lock while it waits
-//! for the service.
+//! work needs and waits a few seconds for it. It holds no lock while it waits
+//! for the service, unless it records the answer, as a share does.
 use super::handoff_tests::{signed_in, Hook, Service};
 use super::*;
 use crate::plugin_connection::{self, HANDOFF_READ_SCOPE};

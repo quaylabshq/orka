@@ -972,7 +972,7 @@ async fn command_bound(
     let mut prepared = input.clone();
     let configured = action == "preview_share" && !consumer(&project);
     if configured {
-        // Ask the service what it accepts before waiting for the project.
+        // Ask the service what it accepts before waiting for a lock.
         configure_team_preview(&mut prepared).await;
     }
     let (_lock, mut project) = hold(input, project, workspace, check).await?;

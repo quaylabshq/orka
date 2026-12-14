@@ -565,6 +565,7 @@ fn scope_wait_runs_beside_other_projects_syncs_and_gives_up_busy() {
         .unwrap()
         .unwrap();
     for scope in [None, Some(project.clone())] {
+        let started = std::time::Instant::now();
         let waiter = std::thread::spawn(move || {
             tokio::runtime::Runtime::new()
                 .unwrap()
@@ -575,9 +576,11 @@ fn scope_wait_runs_beside_other_projects_syncs_and_gives_up_busy() {
                 .err()
         });
         while !waiter.is_finished() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
             assert!(!crate::projects::foreground_waiting().unwrap());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        assert!(started.elapsed() >= std::time::Duration::from_millis(300));
         assert!(waiter
             .join()
             .unwrap()
