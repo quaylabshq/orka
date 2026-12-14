@@ -2054,6 +2054,106 @@ fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
 }
+/// The project as a capture-only scan sees it after the team deleted it.
+fn capture_only(f: &Fixture) -> Value {
+    let mut deleted = f.project.clone();
+    deleted["deletedAt"] = json!("2026-11-18T00:00:00Z");
+    deleted["archivedAt"] = deleted["deletedAt"].clone();
+    deleted["purgeAfter"] = json!((chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339());
+    let id = deleted["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", id, "", &deleted).unwrap();
+    deleted["captureOnly"] = json!(true);
+    deleted
+}
+/// Each queued or held skill upload: whether it deletes the skill, and the
+/// text of its one file.
+fn queued_skill(f: &Fixture) -> Vec<(Value, String)> {
+    f.outbox()
+        .iter()
+        .map(|change| {
+            let files = &change["resource"]["files"];
+            let text = files[0]["hash"].as_str().map_or_else(String::new, |hash| {
+                String::from_utf8(db::blob_read(hash).unwrap()).unwrap()
+            });
+            (change["resource"]["deleted"].clone(), text)
+        })
+        .collect()
+}
+#[test]
+fn a_skill_deleted_before_its_first_revision_installs_is_deleted() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Shared once").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the first upload, but no pull installed it, so the
+    // skill's base is still the placeholder, which has no files.
+    let mut published = f.resources()[0].clone();
+    published["revision"] = json!(1);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":published,"conflicts":[]})).unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+    assert!(sync::materialize(&f.db, &f.project, &published).is_err());
+    assert!(!directory.exists());
+}
+#[test]
+fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_shared() {
+    let f = Fixture::new();
+    let skill = f.root.join(".agents/skills/release/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = f.accept(&f.resources()[0]);
+    fs::write(&skill, "Edited").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the edit as revision 2, but no pull installed it.
+    let mut edited = first.clone();
+    edited["files"] = f.outbox()[0]["resource"]["files"].clone();
+    edited["revision"] = json!(2);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":edited,"conflicts":[]})).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "First".to_string())]);
+    assert!(sync::materialize(&f.db, &f.project, &edited).is_err());
+    assert_eq!(fs::read_to_string(&skill).unwrap(), "First");
+}
+#[test]
+fn a_held_skill_deleted_before_a_restore_holds_its_deletion() {
+    let f = Fixture::new();
+    let deleted = capture_only(&f);
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Held").unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held".to_string())]);
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+}
+#[test]
+fn a_held_skill_edit_reverted_before_a_restore_holds_the_revert() {
+    let f = Fixture::new();
+    let copies =
+        [".agents", ".claude"].map(|tool| f.root.join(tool).join("skills/release/SKILL.md"));
+    fs::create_dir_all(copies[0].parent().unwrap()).unwrap();
+    fs::write(&copies[0], "Shared").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    f.accept(&f.resources()[0]);
+    let deleted = capture_only(&f);
+    for copy in &copies {
+        fs::write(copy, "Held edit").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held edit".to_string())]);
+    for copy in &copies {
+        fs::write(copy, "Shared").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Shared".to_string())]);
+}
 #[test]
 fn a_retained_mirror_that_differs_only_in_metadata_detaches_no_draft() {
     let f = Fixture::new();

@@ -562,11 +562,25 @@ pub fn local_manifest_hash(kind: &str, files: &Value) -> String {
     }
 }
 /// Whether a local copy whose files hash to `hash` is unchanged since
-/// `recorded` noted it. A skill's copy that has every file of the shared
-/// revision `base` but its operating-system metadata has nothing to share
-/// either, whatever an older app noted with the metadata it walked.
-pub fn unchanged_since(kind: &str, hash: &str, recorded: &str, base: &Value) -> bool {
-    hash == recorded || (kind == "skill" && hash == local_manifest_hash(kind, base))
+/// `recorded` noted it. When the item `rests` on its shared revision, a
+/// skill's copy that has every file of that revision's `base` files but their
+/// operating-system metadata has nothing to share either, whatever an older
+/// app noted with the metadata it walked.
+pub fn unchanged_since(kind: &str, hash: &str, recorded: &str, base: &Value, rests: bool) -> bool {
+    hash == recorded || (kind == "skill" && rests && hash == local_manifest_hash(kind, base))
+}
+/// Whether item `id` rests on its binding's `base`: a revision the team
+/// shared, the latest this Mac knows, with no change of the item queued or
+/// held. Otherwise a copy that matches `base` can undo a change this Mac
+/// captured since, such as an upload the team published that no pull has
+/// installed yet, and is a change of its own.
+fn rests_on(db: &rusqlite::Connection, id: &str, base: &Value, pending: bool) -> Result<bool> {
+    let revision = base["revision"].as_u64().unwrap_or(0);
+    if pending || revision == 0 {
+        return Ok(false);
+    }
+    let latest = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?;
+    Ok(latest.first().and_then(|r| r["revision"].as_u64()) == Some(revision))
 }
 pub fn queue(db: &rusqlite::Connection, project: &str, path: &str, value: &Value) -> Result<()> {
     crate::projects::require_sharing(db, project, crate::projects::queued_kind(path, value))?;
@@ -1114,7 +1128,8 @@ fn collect_with_session(
         .and_then(|index| b["guards"][index].as_str())
         .or_else(|| b["lastSeenHash"].as_str())
         .unwrap_or("");
-    let changed = !unchanged_since(kind, &hash, last, &b["base"]["files"]);
+    let rests = kind == "skill" && rests_on(db, &id, &b["base"], pending)?;
+    let changed = !unchanged_since(kind, &hash, last, &b["base"]["files"], rests);
     if b["paths"].is_null() {
         b["paths"] = json!(&paths);
         b["base"] = json!({"resourceId":id,"revision":0,"files":[],"kind":kind,"source":source,"logicalPath":logical,"title":title,"owner":db::get(db,"user")?,"projectId":project_id,"deleted":false});
@@ -2732,8 +2747,9 @@ fn scan_source(
                     b["mirrorReview"] = json!(false);
                     db::upsert(db, "bindings", &id, project_id, &b)?;
                 }
+                let rests = rests_on(db, &id, &base, pending)?;
                 let unchanged = |files: &Value, noted: &str| {
-                    unchanged_since("skill", &manifest_hash(files), noted, &base["files"])
+                    unchanged_since("skill", &manifest_hash(files), noted, &base["files"], rests)
                 };
                 let changed = copies
                     .iter()
