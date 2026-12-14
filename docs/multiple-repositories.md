@@ -69,24 +69,13 @@ Skills, they appear when any skill has a repository. Each page keeps its own
 search, filters, and sort. Sessions and Memories also filter by **Agent**; Plans
 has no agent filter. Home continues to show recent updates across the project.
 
-ENVs keep the **All repositories** dropdown in the top bar beside sync status
-when the project has more than one repository. The ENV selection stays while you
-move between pages in a project and resets when switching projects, accounts, or
-services. Repository names appear in the table column and alongside ENV sets.
-Long names truncate with the full name available on hover. ENV filters preserve
-unpublished drafts and hide revealed values when the selection changes.
-
 Resources carry their source identity through upload, review, conflict,
 download, installation, and session resume. Identical relative paths in different
 sources stay independent. A disconnected source remains readable in the catalog;
 local writes require its connected checkout. An unavailable or replaced folder
 pauses writes and deletion discovery for that source while other sources scan.
 
-Global-skill import chooses a destination repository. New encrypted ENV sets
-also choose a repository; that source ID is part of the signed manifest and
-cannot change in later revisions. Preview and apply resolve that repository's
-local folder and require a new preview if the binding changes. Encryption,
-recipient approvals, and manual publication remain separate from background sync.
+Global-skill import chooses a destination repository.
 
 ## Migrating existing projects
 

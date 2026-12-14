@@ -1,7 +1,6 @@
 use crate::{
-    auth,
     db::{self, Result},
-    sync,
+    host, sync,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -91,7 +90,9 @@ fn validate(input: &Value) -> Result<Value> {
 }
 async fn capabilities() -> Result<Value> {
     let config = db::get(&db::open()?, "config")?;
-    auth::capabilities(config["apiUrl"].as_str().ok_or("Sign in first")?.into()).await
+    host::get()
+        .capabilities(config["apiUrl"].as_str().ok_or("Sign in first")?.into())
+        .await
 }
 fn same_account(owner: &Value, service: &Value) -> Result<()> {
     let db = db::open()?;
@@ -153,8 +154,7 @@ pub async fn load() -> Result<Value> {
     }
     let mut profile = db::get(&db, "accountProfile")?;
     if !profile["displayName"].is_string() {
-        let session = auth::session()?;
-        let user = &session["user"];
+        let user = host::get().signed_in_user()?;
         let metadata = &user["user_metadata"];
         let email = user["email"].as_str().unwrap_or("");
         let name = metadata["full_name"]

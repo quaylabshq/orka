@@ -7,7 +7,7 @@ use fs2::FileExt;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::{
         fd::AsRawFd,
         unix::{
@@ -25,6 +25,11 @@ use std::{
 
 const RESPONSE_LIMIT: usize = 16_000_000;
 pub(crate) const UNAVAILABLE: &str = "Orka desktop is unavailable. Open Orka and try again.";
+/// The broker's answer when it already serves as many requests as it takes at
+/// once. The helper tries again later.
+pub(crate) const FULL: &str = "Orka is busy with other assistant requests. Try again shortly.";
+/// A connection that ended without an answer.
+const CLOSED: &str = "Connector transport closed";
 
 pub(crate) fn directory() -> Result<PathBuf> {
     let profile = db::root()?;
@@ -87,17 +92,13 @@ pub(crate) fn verify_peer(stream: &UnixStream) -> Result<()> {
 }
 fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<(Value, usize)> {
     let mut header = [0u8; 4];
-    stream
-        .read_exact(&mut header)
-        .map_err(|_| "Connector transport closed")?;
+    stream.read_exact(&mut header).map_err(|_| CLOSED)?;
     let len = u32::from_be_bytes(header) as usize;
     if len == 0 || len > limit {
         return Err("Invalid connector frame size".into());
     }
     let mut body = vec![0u8; len];
-    stream
-        .read_exact(&mut body)
-        .map_err(|_| "Connector transport closed")?;
+    stream.read_exact(&mut body).map_err(|_| CLOSED)?;
     serde_json::from_slice(&body)
         .map(|value| (value, len))
         .map_err(|_| "Invalid connector message".into())
@@ -151,15 +152,21 @@ fn request_frame_accepts_larger_browser_handoffs_only() {
         writer.join().unwrap();
     }
 }
-fn write_frame(stream: &mut UnixStream, value: &Value, limit: usize) -> Result<()> {
-    let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if body.len() > limit {
+/// Encodes a value as a frame: its length, then its JSON.
+fn encode(value: &Value, limit: usize) -> Result<Vec<u8>> {
+    let mut frame = vec![0; 4];
+    serde_json::to_writer(&mut frame, value).map_err(|e| e.to_string())?;
+    let size = frame.len() - 4;
+    if size > limit {
         return Err("Connector response exceeds size limit".into());
     }
+    frame[..4].copy_from_slice(&(size as u32).to_be_bytes());
+    Ok(frame)
+}
+fn write_frame(stream: &mut UnixStream, value: &Value, limit: usize) -> Result<()> {
     stream
-        .write_all(&(body.len() as u32).to_be_bytes())
-        .and_then(|_| stream.write_all(&body))
-        .map_err(|_| "Connector transport closed".into())
+        .write_all(&encode(value, limit)?)
+        .map_err(|_| CLOSED.into())
 }
 
 pub(crate) struct Broker {
@@ -206,6 +213,9 @@ pub(crate) fn start() -> Result<Broker> {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     if active.load(Ordering::SeqCst) >= 16 {
+                        // Say so without reading the request, so the helper
+                        // knows to try again.
+                        let _ = write_frame(&mut stream, &json!({"error":FULL}), RESPONSE_LIMIT);
                         continue;
                     }
                     let Ok(peer) = Peer::read(&stream) else {
@@ -311,15 +321,35 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
     {
         return Err("Unsafe Orka connector socket".into());
     }
-    let mut stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE)?;
+    let stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE)?;
     verify_peer(&stream)?;
-    stream
+    send(stream, request)
+}
+
+/// Sends a request on a connection to the broker and returns its answer.
+fn send(mut stream: UnixStream, request: &Value) -> Result<Value> {
+    let frame = encode(request, request_limit(request))?;
+    // A full broker answers without reading the request and closes the
+    // connection. macOS then refuses these timeouts, and sending fails, but
+    // the answer can still be read.
+    let open = stream
         .set_read_timeout(Some(Duration::from_secs(90)))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
-    write_frame(&mut stream, request, request_limit(request))?;
+        .is_ok()
+        && stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .is_ok();
+    if open {
+        if let Err(error) = stream.write_all(&frame) {
+            // Only a closed connection can still hold an answer. A desktop
+            // that stopped reading, so that sending timed out, won't answer.
+            if !matches!(
+                error.kind(),
+                ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+            ) {
+                return Err(CLOSED.into());
+            }
+        }
+    }
     let (response, _) = read_frame(&mut stream, RESPONSE_LIMIT)?;
     if let Some(error) = response["error"].as_str() {
         return Err(error.into());
@@ -328,4 +358,33 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
         .get("value")
         .cloned()
         .ok_or("Invalid desktop connector response".into())
+}
+
+#[cfg(test)]
+#[test]
+fn a_closed_connection_still_gives_the_broker_answer() {
+    let request = json!({"version":1,"operation":"initialize"});
+    // A broker that closed without answering.
+    let (helper, broker) = UnixStream::pair().unwrap();
+    drop(broker);
+    assert_eq!(send(helper, &request).unwrap_err(), CLOSED);
+    // A full broker that answered and closed before the helper sent anything.
+    let (helper, mut broker) = UnixStream::pair().unwrap();
+    write_frame(&mut broker, &json!({"error":FULL}), RESPONSE_LIMIT).unwrap();
+    drop(broker);
+    assert_eq!(send(helper, &request).unwrap_err(), FULL);
+}
+
+#[cfg(test)]
+#[test]
+fn a_request_the_desktop_does_not_take_fails_without_waiting_for_an_answer() {
+    // A desktop that stops reading makes sending time out. On a non-blocking
+    // connection sending fails the same way at once, and an answer already
+    // waiting shows whether the helper still waited for one.
+    let (helper, mut broker) = UnixStream::pair().unwrap();
+    write_frame(&mut broker, &json!({"value":"answered"}), RESPONSE_LIMIT).unwrap();
+    helper.set_nonblocking(true).unwrap();
+    let request = json!({"version":1,"operation":"initialize","clientName":"a".repeat(1_900_000)});
+    assert_eq!(send(helper, &request), Err(CLOSED.into()));
+    drop(broker);
 }

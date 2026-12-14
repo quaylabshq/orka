@@ -1,35 +1,52 @@
+// Without the desktop feature only the thencee engine runs, so the app's
+// engine functions go unused.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 mod account_profile;
 mod agent_sessions;
 mod antigravity_sessions;
+#[cfg(feature = "desktop")]
+mod app_record;
 mod attention;
+#[cfg(feature = "desktop")]
 mod auth;
+#[cfg(feature = "desktop")]
 mod bundles;
 mod claude_import;
 mod codex_import;
 mod codex_skills;
 mod codex_trust;
+#[cfg(feature = "desktop")]
 mod commands;
 pub(crate) mod compat;
 mod context_sharing;
 mod db;
+#[cfg(feature = "desktop")]
 mod desktop_usage;
 mod device_metadata;
+#[cfg(feature = "desktop")]
 mod doctor;
-mod env;
+#[cfg(feature = "desktop")]
+mod engine_commands;
 mod git_artifacts;
 mod global_skills;
 mod governance;
 mod handoffs;
+mod headless_sync;
 mod history;
+mod host;
+#[cfg(feature = "desktop")]
 mod inbox;
 mod indexer;
+mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
 mod local_resources;
+#[cfg(feature = "desktop")]
 mod main_window;
 mod memory_context;
 mod memory_upload;
 mod memory_upload_review;
+#[cfg(feature = "desktop")]
 mod menu_bar;
 mod native;
 mod onboarding;
@@ -37,15 +54,21 @@ mod opencode_sessions;
 mod packages;
 mod pi_sessions;
 mod plans;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(unix), path = "plugin_broker_unavailable.rs")]
 mod plugin_broker;
+#[cfg(feature = "desktop")]
 mod plugin_connection;
+#[cfg(feature = "desktop")]
 mod plugin_mcp;
 mod plugin_operations;
+#[cfg(feature = "desktop")]
 mod plugin_process;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(unix), path = "plugin_update_unavailable.rs")]
 mod plugin_update;
 mod private_cloud;
+#[cfg(feature = "desktop")]
 mod profiles;
 mod projects;
 mod repair;
@@ -53,6 +76,7 @@ mod repositories;
 mod resource_commands;
 mod scan_cache;
 mod selective_sharing;
+#[cfg(feature = "desktop")]
 mod session_cleanup;
 mod session_forks;
 mod session_launcher;
@@ -60,17 +84,22 @@ mod session_presentation;
 mod session_redaction;
 mod session_translation;
 mod settings;
+#[cfg(feature = "desktop")]
 mod settings_lifecycle;
 mod skill_decision;
 mod skill_reconciliation;
 mod skill_usage;
 mod sources;
+mod standalone_engine;
 mod sync;
+mod sync_heartbeat;
 mod sync_queue;
 mod sync_schedule;
 mod team_compact_session;
 #[cfg(test)]
 mod test_http;
+#[cfg(all(feature = "desktop", any(test, debug_assertions)))]
+mod test_support;
 #[cfg(all(test, unix))]
 mod tests;
 mod transcript;
@@ -78,28 +107,142 @@ mod transcript;
 pub(crate) mod tests {
     pub(crate) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 }
+#[cfg(feature = "desktop")]
 mod updates;
 mod upload_review;
 #[cfg(windows)]
 mod windows_platform;
 mod worktree_integration;
 mod worktrees;
+#[cfg(feature = "desktop")]
 use serde_json::json;
-#[cfg(debug_assertions)]
+#[cfg(all(feature = "desktop", debug_assertions))]
 use serde_json::Value;
+#[cfg(feature = "desktop")]
 use std::io::Read;
+#[cfg(feature = "desktop")]
 use tauri::Manager;
+
+/// The app's side of the calls the sync engine makes upward.
+#[cfg(feature = "desktop")]
+struct DesktopHost;
+
+#[cfg(feature = "desktop")]
+impl host::Host for DesktopHost {
+    fn tokens(&self) -> &dyn host::TokenSource {
+        &auth::SessionTokens
+    }
+    fn account_changing(&self, reason: &str) -> db::Result<()> {
+        plugin_connection::invalidate(reason)
+    }
+    fn account_changed(&self) {
+        transcript::close_all();
+    }
+    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
+        desktop_usage::native_event(account, origin, name);
+    }
+    fn update_pending(&self) -> bool {
+        updates::installation_pending()
+    }
+    fn profile(&self) -> &str {
+        profiles::current()
+    }
+    fn executable(&self) -> std::io::Result<std::path::PathBuf> {
+        updates::executable()
+    }
+    fn capabilities(&self, origin: String) -> host::CapabilitiesFuture<'_> {
+        Box::pin(auth::capabilities(origin))
+    }
+    fn signed_in_user(&self) -> db::Result<serde_json::Value> {
+        auth::session().map(|session| session["user"].clone())
+    }
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str) {
+        desktop_usage::governance_event(account, origin, name);
+    }
+}
+
+/// The host for tests, which have no entry point to register one.
+#[cfg(test)]
+pub(crate) fn test_host() -> &'static dyn host::Host {
+    &DesktopHost
+}
+
+/// Prepares the profile as the app starts, before anything syncs or a
+/// Settings save: an interval still on the former default moves to the
+/// current one.
+#[cfg(feature = "desktop")]
+fn prepare_profile(db: &rusqlite::Connection) {
+    let _ = sync_schedule::adopt_default(db);
+}
+
+/// Runs an agent's `--orka-context` call on its JSON input. The process exits
+/// as soon as it prints the result, so the call holds the action's outcome
+/// event and sends it before it returns.
+#[cfg(feature = "desktop")]
+fn context_call(raw: &str) -> db::Result<serde_json::Value> {
+    desktop_usage::start_context();
+    let v = serde_json::from_str::<serde_json::Value>(raw).map_err(|e| e.to_string())?;
+    let action = v["action"].as_str().ok_or("Missing action")?.to_string();
+    if ![
+        "context",
+        "catalog",
+        "resource",
+        "drafts",
+        "draft",
+        "save-candidate",
+        "submit-draft",
+        "refresh-draft",
+        "request-access",
+        "requests",
+        "request",
+        "reconcile-history",
+    ]
+    .contains(&action.as_str())
+    {
+        return Err("This agent operation is unavailable".into());
+    }
+    tokio::runtime::Runtime::new()
+        .map_err(|e| e.to_string())?
+        .block_on(async {
+            let result = governance::governance_command(action, v["input"].clone()).await;
+            if result.is_ok() {
+                desktop_usage::finish_context().await;
+            }
+            result
+        })
+}
+
 fn main() {
-    let mut args = std::env::args().collect::<Vec<_>>();
+    let args = std::env::args().collect::<Vec<_>>();
+    if let Some(code) = standalone_engine::run(&args) {
+        std::process::exit(code);
+    }
+    #[cfg(feature = "desktop")]
+    desktop(args);
+    #[cfg(not(feature = "desktop"))]
+    {
+        eprintln!("This build runs only the thencee engine.");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn desktop(mut args: Vec<String>) {
+    host::register(&DesktopHost);
     if let Err(error) = profiles::initialize(&mut args) {
         eprintln!("{error}");
         std::process::exit(1);
     }
+    profiles::set_data_roots();
     if args
         .get(1)
         .is_some_and(|a| a == "--orka-clean-session-blobs")
     {
         std::process::exit(session_cleanup::run(&args[2..]));
+    }
+    // Before any lock: a mismatched account or service exits without touching files.
+    if let Some(code) = headless_sync::run(&mut args) {
+        std::process::exit(code);
     }
     let _storage = match session_cleanup::lock_runtime() {
         Ok(lock) => lock,
@@ -124,8 +267,8 @@ fn main() {
         std::process::exit(doctor::Doctor::run());
     }
     #[cfg(debug_assertions)]
-    if args.get(1).is_some_and(|a| a == "--orka-env-test") {
-        env::test_support::run();
+    if args.get(1).is_some_and(|a| a == "--orka-native-test") {
+        test_support::run();
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-agent") {
@@ -135,8 +278,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-plugin") {
-        #[cfg(unix)]
-        plugin_update::record_bridge();
+        app_record::record();
         if let Err(error) = plugin_mcp::run() {
             eprintln!("{error}");
             std::process::exit(1);
@@ -205,40 +347,7 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "--orka-context") {
         let mut raw = String::new();
         let _ = std::io::stdin().take(2_000_000).read_to_string(&mut raw);
-        let result = serde_json::from_str::<serde_json::Value>(&raw)
-            .map_err(|e| e.to_string())
-            .and_then(|v| {
-                let action = v["action"].as_str().ok_or("Missing action")?.to_string();
-                if ![
-                    "context",
-                    "catalog",
-                    "resource",
-                    "drafts",
-                    "draft",
-                    "save-candidate",
-                    "submit-draft",
-                    "refresh-draft",
-                    "request-access",
-                    "requests",
-                    "request",
-                    "reconcile-history",
-                ]
-                .contains(&action.as_str())
-                {
-                    return Err("This agent operation is unavailable".into());
-                }
-                tokio::runtime::Runtime::new()
-                    .map_err(|e| e.to_string())?
-                    .block_on(async {
-                        let result =
-                            governance::governance_command(action, v["input"].clone()).await;
-                        if result.is_ok() {
-                            desktop_usage::finish_context().await;
-                        }
-                        result
-                    })
-            });
-        match result {
+        match context_call(&raw) {
             Ok(value) => println!("{value}"),
             Err(error) => {
                 println!("{}", json!({"status":"awaiting_permission","error":error}));
@@ -364,8 +473,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    #[cfg(unix)]
-    plugin_update::record_bridge();
+    app_record::record();
     let mut context = tauri::generate_context!();
     if profiles::current() != "default" {
         for window in &mut context.config_mut().app.windows {
@@ -383,7 +491,8 @@ fn main() {
             settings_lifecycle::install_quit_menu(_app.handle())?;
             #[cfg(target_os = "macos")]
             menu_bar::install(_app.handle())?;
-            db::open().map_err(std::io::Error::other)?;
+            let db = db::open().map_err(std::io::Error::other)?;
+            prepare_profile(&db);
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,
@@ -418,11 +527,10 @@ fn main() {
                 menu_bar::menu_bar_resize,
                 settings_lifecycle::guard_settings_close,
                 settings_lifecycle::finish_settings_close,
-                onboarding::onboarding_command_view,
+                engine_commands::onboarding_command_view,
                 commands::open_legal_link,
                 commands::open_web_link,
-                env::env_command,
-                governance::governance_command,
+                engine_commands::governance_command,
                 profiles::profile_list,
                 profiles::open_profile,
                 profiles::route_auth_callback,
@@ -440,10 +548,10 @@ fn main() {
                 commands::remember_project,
                 inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
-                local_resources::local_resource_catalog,
-                resource_commands::resource_command,
-                projects::project_command,
-                settings::settings_command,
+                engine_commands::local_resource_catalog,
+                engine_commands::resource_command,
+                engine_commands::project_command,
+                engine_commands::settings_command,
                 commands::configure,
                 commands::sign_in_problem,
                 commands::switch_service,
@@ -464,16 +572,16 @@ fn main() {
                 commands::cancel_project_setup,
                 commands::invite_preview,
                 commands::connect_project,
-                sources::connect_project_sources,
-                repositories::repository_command_view,
-                sources::disconnect_project_source,
-                sources::start_source_sync,
-                sources::scan_project_folders,
+                engine_commands::connect_project_sources,
+                engine_commands::repository_command_view,
+                engine_commands::disconnect_project_source,
+                engine_commands::start_source_sync,
+                engine_commands::scan_project_folders,
                 commands::disconnect_project,
                 commands::inspect_resource,
-                transcript::open_transcript,
-                transcript::read_transcript,
-                transcript::close_transcript,
+                engine_commands::open_transcript,
+                engine_commands::read_transcript,
+                engine_commands::close_transcript,
                 commands::session_messages,
                 commands::session_display_title,
                 commands::open_editor,
@@ -483,18 +591,18 @@ fn main() {
                 commands::session_launch_options,
                 commands::set_session_terminal,
                 commands::session_handoff_prompt,
-                handoffs::handoff_candidates,
-                handoffs::create_handoff,
-                handoffs::list_handoffs,
-                handoffs::revoke_handoff,
+                engine_commands::handoff_candidates,
+                engine_commands::create_handoff,
+                engine_commands::list_handoffs,
+                engine_commands::revoke_handoff,
                 commands::export_bundle,
                 commands::export_project,
                 commands::import_bundle,
-                global_skills::scan_global_skills,
-                global_skills::add_global_skill,
-                global_skills::add_global_skills,
-                skill_usage::global_skill_usage,
-                skill_usage::project_skill_usage,
+                engine_commands::scan_global_skills,
+                engine_commands::add_global_skill,
+                engine_commands::add_global_skills,
+                engine_commands::global_skill_usage,
+                engine_commands::project_skill_usage,
                 commands::retry_uploads,
                 commands::background_agent,
                 updates::update_ready,
@@ -554,7 +662,6 @@ fn main() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 updates::clean_exit();
-                env::clear();
             }
         });
 }

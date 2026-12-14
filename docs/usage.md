@@ -140,7 +140,7 @@ discovery excludes generated, runtime, backup and vendor folders and honors Git
 ignore rules. Local instruction candidates from excluded sources are dismissed
 with their contents retained; submitted requests are not changed.
 
-- Skills include `SKILL.md`, scripts, references, binary assets, and executable flags. Orka materializes both `.agents/skills/<name>` and `.claude/skills/<name>`, tracks both copies, and merges changes from either. Package limits are 200 files, 1 MB per file, and 4 MB total. Symlinks and unsafe paths are rejected.
+- Skills include `SKILL.md`, scripts, references, binary assets, and executable flags. Orka materializes both `.agents/skills/<name>` and `.claude/skills/<name>`, tracks both copies, and merges changes from either. Package limits are 200 files, 1 MB per file, and 4 MB total. Symlinks and unsafe paths are rejected. Operating-system metadata is no part of a skill: Finder's `.DS_Store` and `Icon\r`, macOS's `._` files, anything in `__MACOSX/`, `.Spotlight-V100/`, `.Trashes/` or `.fseventsd/`, and Windows's and Linux's `Thumbs.db`, `ehthumbs.db`, `desktop.ini` and `.directory`. Orka never shares or installs it, also from a version that an older app shared with it, and a change to it is no change to the skill.
 - In Skills, **Add skills** in the toolbar opens a popover under the button. It scans each assistant's own global skill folders, including nested skill folders: Codex's configured home (`CODEX_HOME`, otherwise `~/.codex`) under `skills`; Claude's configured home (`CLAUDE_CONFIG_DIR`, otherwise `~/.claude`) under `skills`; OpenCode's configuration folder (`opencode` inside an absolute `XDG_CONFIG_HOME`, otherwise inside `~/.config`) under `skills` and `skill`; Pi's agent folder (an absolute `PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`) under `skills`; and Antigravity's `~/.gemini/config/skills`, its IDE's legacy `~/.gemini/antigravity/skills`, and `~/.gemini/antigravity-cli/skills`, plus `~/.gemini/skills` when Antigravity's `agy` CLI is installed, because Gemini CLI uses that folder too. It also scans `~/.agents/skills`, which Codex, OpenCode, Pi, and Antigravity (app 2.36.0 and CLI 1.5.16 or later) all load. A skill there is shown for whichever of those four Orka finds installed on this Mac, and for Codex when it finds none. Antigravity counts when its `agy` CLI is found, and is assumed to be a current version. Its app and CLI load a skill in `~/.gemini/config/skills` over one with the same name in `~/.agents/skills`, so that shared copy is not shown for Antigravity. A skill's name is the `name` in its `SKILL.md`, or its folder name when that is missing. Folders that do not exist, or whose parent is a file, are skipped. Each row shows the assistants the skill belongs to. OpenCode, Pi, and Antigravity share a terminal icon. Search by name, tick one or more skills, and choose **Add N skills**. **Select all** applies to the current search; selections survive filtering. Pointing at or focusing a skill shows its description, file count, and path beside the popover, and names its assistants when any of them uses the terminal icon. The number of chats that used a skill is counted from Codex and Claude history. It is shown for skills that Codex or Claude loads, and for any other skill those chats used. Skills already in the project, or that cannot be read safely, are hidden until a search matches them; they then appear dimmed with the reason and cannot be selected. Every open reads the folders again. A batch scans once, waits for one workspace lock, and reports each result independently. Successful skills are installed and leave the list. A skill whose folder changed since the list was read stays selected with **Try again**; a failure that a retry cannot fix, such as a name already in the project, clears that selection and is explained in a toast. The popover cannot be closed while skills are being added. With more than one connected repository, **Add to repository** chooses the destination; changing it clears the selection and reads the folders again. Complete packages are copied into both project skill folders; global originals and existing project skills are preserved. If sync or another project operation is active, adding requests priority and waits up to five minutes instead of immediately failing. Sync yields between completed project scans, uploads, and resource updates, so the import can proceed without interrupting a write. A yielded sync resumes later and keeps its previous completed-sync status. Account, folder, and sharing settings are rechecked before copying; a wait timeout leaves files unchanged and can be retried. A connected project folder is required. With automatic Skills sharing enabled, imports queue automatically for publication, including projects with resource permissions. The server publishes directly when the user has permission; otherwise it creates an approval request only when suggestion permission allows it. The current server permissions are checked on upload, so cached publishing rights cannot bypass a later permission change. Offline work retries with the same saved request after restart. Choosing **Only when asked** pauses automatic uploads of queued imports. A confirmed upload marks the exact unchanged package as installed on its author’s Mac in the selected repository, including projects containing multiple repositories. After imports and incoming skill changes, Orka refreshes Codex’s skill catalogue using its app-server with `forceReload`. Refresh requests persist across restarts and failures appear in the project’s sync issues until a later retry succeeds; a refresh failure does not undo installation or repeat the cloud upload. Older Codex versions without this method retain filesystem discovery. Existing installed skills receive a one-time catalogue refresh after upgrading Orka. On teammates’ Macs, sync installs authorized shared skills and clean updates into both skill folders in the connected repository under either sharing choice. Existing local edits, conflicting copies, unsafe paths, and incomplete installations remain protected and appear as sync issues for resolution. Queued sharing does not appear as a manual candidate review. Permission and conflict failures stay visible in sync issues. Legacy projects continue to queue normal sync. Under **Only when asked**, additions stay on this Mac until explicitly shared. Local additions appear immediately in the main Skills tab, marked with a laptop icon for **On this Mac**, with readable package files. For imported global skills, the row description says **From your global skills** when pointed at or focused. The reader shows a **Global** badge. This local origin marker remains after sharing; earlier imports are recognized once by matching their package contents against a global skill, then cached without reading chat history. A fresh import of a previously deleted shared skill appears locally while the old shared deletion stays unchanged. They contribute to the sidebar count and are replaced by one shared row after publication. Rows and reader details distinguish **Sharing queued**, **Awaiting approval**, **Sharing paused**, and **Sharing blocked** from **On this Mac**. Sharing review remains separate from browsing.
 - The main Skills tab lists skills in a table: name, repository, who shared it, and one status. A people icon marks a skill **Shared with team** and a laptop icon one **On this Mac**. When a skill is in several states the most urgent status shows. **Search** matches skill names. **Filter** narrows by status, the person who shared a skill, repository, and location; several options can be ticked in one category, each active category shows as a chip, and **Clear all** removes them. **Sort** orders by name (the default), status, repository, shared by, or last updated, in either direction. Search, filters, and sort last while the app is open. Every row has a more button with the same actions as a right-click.
 - Plans include project Markdown files under `.codex/plans/` and `.claude/plans/`, plus Claude's project-relative `plansDirectory` from user, project, and local settings. Global native plan files are included only when a project session references them through provider metadata or tool inputs. Unreferenced global plans remain private. Codex proposals (`<proposed_plan>` and completed `Plan` events) and `update_plan` progress lists are extracted from complete session history, including paginated history. Claude `ExitPlanMode` inline plans are used when no referenced plan file is available. Each session keeps its latest proposal and progress list; prior revisions remain in shared snapshots.
@@ -177,19 +177,20 @@ On an upgraded server with a public service URL, **Invite member** copies a brow
 
 ## Sync
 
-Open the sync status in the workspace header to see current activity at the bottom
+Open the sync status in the workspace header to see current activity at the top
 of the Sync panel. Local checks show the project and file being checked without
 estimating a percentage. Upload and apply batches show a progress bar and completed
 item count when their total is known; counts apply to the current phase. Connecting,
 pulling updates, and other work without a known total show activity text instead.
-The footer updates while the panel is open, stays visible below scrolling issues,
-and clears when the pass finishes or fails. The header shows **Syncing…** during
+This block updates while the panel is open, stays in place above the lists as they
+scroll, and shows the result when the pass ends. The header shows **Syncing…** during
 active work, so you can close and reopen the panel without losing progress.
 
-Missing source folders appear first under **Needs you**. When more than three
-items need attention, the panel shows the first three and offers to show the
-remaining items. Choose **Show fewer** to return to the first three. The count
-includes all items.
+**Needs you** groups notifications by project. Projects with missing source
+folders appear first, with **Reconnect** at the top of their lists. A project
+with more than three notifications starts collapsed. Select any project heading
+to show or hide all of its notifications. The heading shows the project's count
+even when collapsed.
 
 A resource with a failed upload, local edits, and an incoming update appears
 once, with its related details kept together. The attention count includes
@@ -197,6 +198,17 @@ requests awaiting your decision. Your submissions awaiting a reviewer appear
 under **Up next**. Completed request decisions and session-copy notices remain
 available in history. Upload retries apply to the selected project. A version
 conflict still needs review against the current shared version.
+
+**Recent** lists the latest upload of up to 20 items, newest first, with what
+the service did with it and when: for example kept, merged with a teammate’s
+edit, waiting on the team, or refused and why. While an item still needs your
+choice in **Needs you**, its Recent row says so and has the same button. Recent
+appears when the service records upload decisions, and it has no count.
+
+The panel opens on **Needs you** when anything needs you, otherwise on **Up
+next** when anything is waiting, and otherwise on **Recent** if it lists
+anything. It stays on that tab while it’s open: a list that fills in the
+meantime shows its count on its tab instead.
 
 Older local draft snapshots move to history only when the accepted revision and
 the current local files establish that the installed version is current, with no
@@ -251,11 +263,11 @@ and the skill’s `SKILL.md`, plan text, or readable session conversation withou
 signing in. Copy the link when you create it. Replace or revoke it from the
 same action. Publishing a newer revision ends access through the older link.
 
-ENVs remain a separate encrypted, manual workflow. Checking ENVs allows the project’s ENV tools; it does not scan dotenv files, publish a set, choose recipients, or approve a device. Review keys and recipients in the ENVs tab before publishing. Turning ENVs off also blocks native publication retries. Rebuild the native app and restart its background agent to apply these checks; no cloud migration is required.
-
 A single launchd agent runs at login and after the window closes. The UI communicates through SQLite commands/status; it never starts its own sync loop. A file lock prevents a second daemon.
 
-Default interval: 15 minutes, adjustable from 1 to 1440 minutes. Startup, Sync now, and retries after reconnect also trigger checks. The daemon scans and persists local changes before contacting the service, uploads immutable retry IDs, pulls a project cursor feed, and atomically materializes accepted revisions. Failures use bounded retry backoff; terminal rejections remain visible. Missing or replaced roots, unreadable directories, and incomplete scans cannot cause deletions.
+Default interval: 5 minutes, adjustable from 1 to 1440 minutes. A profile on 15 minutes, the former default, moves to 5 minutes once, and Settings says so until you pick and save an interval, 5 minutes included. Startup, Sync now, and retries after reconnect also trigger checks. The daemon scans and persists local changes before contacting the service, uploads immutable retry IDs, pulls a project cursor feed, and atomically materializes accepted revisions. Failures use bounded retry backoff; terminal rejections remain visible. Missing or replaced roots, unreadable directories, and incomplete scans cannot cause deletions.
+
+While it runs, the daemon also sends a heartbeat to a service that advertises `syncHeartbeat: 1`, about once a minute or as often as the service asks, also while a long sync runs or waits for another profile's sync to finish. The heartbeat lists the projects this Mac syncs and how far each has pulled. The answer names projects with changes this Mac hasn't pulled, which sync right away unless a sync of the project already waits or someone stopped one less than a sync interval ago, 5 minutes by default, and projects the account joined that this Mac doesn't know, which refresh the project list. So a project that teammates keep changing syncs about once a minute, not once an interval. Such syncs go ahead of timed syncs, but once a timed sync has waited a minute, it lines up with them as if asked for at that moment, so steady changes can't hold timed syncs back. Every sixth sync of a project reads all its files again rather than trusting the last scan, so such a project does that about every six minutes. The answer also hands out sync requests, such as an assistant's Hosted MCP `sync`. A request syncs only its projects. Like Sync now, it goes ahead of timed syncs, but Sync now also refreshes the project list and syncs every project. Once they finish, a heartbeat reports right away, at most every 10 seconds, whether the request synced or failed, and which requested projects this Mac doesn't sync. A folder newly connected on this Mac waits three minutes before its first sync, so a request for its project stays open until that sync runs. A request for a project the account just joined refreshes the project list first, then syncs the project, and fails with the refresh's error when the refresh fails. A request for a full sync gets the sync the settings choose, and the report says so. The heartbeat also reports the syncs the daemon finished since the last heartbeat the service took, so the account's sync status shows the latest. As in a headless sync's report, a request or a sync fails when a project's sync failed or left the project with errors, and the report gives the first error. An upload the service refused counts until it's retried or discarded, and an edit waiting for someone's review doesn't count. A failure lasts, across heartbeats and restarts, until a later sync of its project works, and being offline or the service being unavailable until any later sync works. A 408 or 429 answer counts as the project's own failure, and holds back only that project's syncs. A request that times out on this Mac counts as being offline. A heartbeat also goes while another process holds the profile's database, and what it couldn't record goes with a later one. Presence is unchanged. A service without `syncHeartbeat` gets presence only, and is asked again every 10 minutes, so it gets heartbeats once it advertises them, without a restart.
 
 Memory uses three-way line diffs: additions and uncontested deletions apply directly, while replacements and overlapping edits use JEV with the existing, proposed and base text as context. JEV can retain the current text, accept the update or keep both. Missing keys, provider outages and uncertain decisions preserve the local edit, cached content and original queued request for retry. A recognized memory-consolidation failure pauses that resource while independent uploads and downloads continue. The app stays connected and shows the pending request under Failed uploads; the background agent retries it with bounded backoff. Upload batches rotate through the queue so a backlog of more than 100 pending memories cannot permanently block later changes. General service, authentication and network failures still stop the pass. The service needs a server-side `JEV_API_KEY`; the desktop never receives it.
 
@@ -271,15 +283,42 @@ The repair engine runs before connecting to the service. It reconnects verified 
 
 Sessions never line-merge. Incoming updates/deletions stay staged while a session is open. Stop is a turn boundary, not a close signal. Conflicts are visible to members; the session owner can choose Keep or Override, and a candidate owner can preserve their candidate as a copy. Resolution checks the current revision; simultaneous choices receive a refresh error instead of silently overwriting each other.
 
+### Headless sync
+
+On a computer with the Orka app installed, thencee syncs through the app rather than writing files itself. It runs the app executable with flags:
+
+```
+--orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--project <uuid>] [--wait <seconds>]
+```
+
+- `--expect-account` and `--expect-service` name the account and service the sync is for. Orka compares them with its selected account and service before it takes a lock or writes anything. It compares service URLs with the scheme and host in lowercase, without a default port or trailing slash, as thencee writes them.
+- `--project` syncs one project the way Orka's own project sync does. It refreshes the project list first, so it finds a project joined since the last full sync. Then it checks the project's files for changes, sends its uploads and pulls its updates. Like the plugin's project sync, it records the project's own sync status, not the account's.
+- `--wait` sets how long to wait for other syncs and project operations, in all: 0 to 3600 seconds, 300 by default. The time the sync itself takes doesn't count.
+- `--json` prints one line on stdout: `{"ok":true,"account","service","projects":[{"id","name","pulled","pushed","conflicts","errors"}],"durationMs"}`, or `{"ok":false,"error":{"code","message"}}`. A mismatch also gives `appAccount` or `appService`, and `expected`. Service URLs print in the form Orka compares. For each project, `pulled` counts the updates the pull brought and applied, and `pushed` the uploads the service answered, including any that wait for an approval or a review. An upload dropped before it was sent isn't pushed. A project's `errors` include each upload the service refused, in every sync until the upload is retried or discarded. An edit waiting for someone's review isn't an error.
+
+| Exit | Meaning                                                                                         | `error.code`                           |
+| ---- | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 0    | The sync ran. A project that didn't fully sync names why in its `errors`                        |                                        |
+| 1    | The sync failed, or Orka refused to start this version                                          | `sync_failed`, `launch_refused`        |
+| 2    | Unknown or invalid flags                                                                        | `usage`                                |
+| 3    | No account is signed in, or the service signed it out                                           | `not_signed_in`                        |
+| 4    | Another account or service is selected                                                          | `account_mismatch`, `service_mismatch` |
+| 5    | An update is installing                                                                         | `update_in_progress`                   |
+| 6    | Another sync or project operation outlasted `--wait`, or session storage maintenance is running | `busy`                                 |
+
+Orka refuses to start a version that was withdrawn or that crashed twice in ten minutes. With flags, that exits 1 with `launch_refused`: open Orka to update or recover it. Exit 5 is only for an update that is installing. Orka checks for one after it refuses to start, so an update that starts or finishes in between can swap exits 1 and 5; the next run gives the right one. A sync that is waiting for another one also stops with exit 5 when an update starts, so the update can replace the app.
+
+After a pass that ran, Orka sends one `POST /v2/sync/report` to a service that advertises `syncHeartbeat: 1`, so the account's sync status shows the run. The run counts as failed when the pass failed or left a project with errors, and the report gives the first error. For each project, it counts the pulled updates as `written` and the items with an error as `failed`. A failed report doesn't change the exit code. A bare `--orka-sync` runs as before, without these checks or the report.
+
+`--orka-version` prints `{"syncContract":1,"version":"<app version>"}`. thencee checks the contract before it delegates, because an older app ignores the flags and syncs without the account check. Older apps don't know `--orka-version` either, and start with their window; on macOS, `CFBundleShortVersionString` in the app's `Info.plist` gives the version without starting the app. Neither command opens a window.
+
+A packaged app records its executable's path in `plugin-bridge`, in the profile's data folder: `~/Library/Application Support/com.orka.v1` on macOS, `~/.local/share/com.orka.v1` (or under `$XDG_DATA_HOME`) on Linux, and `%LOCALAPPDATA%\com.orka.v1` on Windows. A named profile's record is in `profiles/<name>` there. The record is on every platform so thencee can find the app to run. The plugin reads it only on macOS.
+
 ## Services and verification
 
 Use Orka Cloud or your own [Docker Compose server](../server/README.md). The public repository includes the server source and deployment tools; see [hosting and authentication](hosting-and-auth.md).
 
 Desktop checks are `bun lint`, `bun check`, `bun test` and `bun run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
-
-### Project ENVs
-
-ENV sharing is currently disabled in the desktop UI. Native encryption and compatibility code remains in place, but the current app does not expose the ENV workflow. Native tests use synthetic data and isolated storage.
 
 ### Email invitations
 
@@ -341,6 +380,13 @@ because it doesn't tell the service which project the item came from. The
 service refuses its updates to an item this version has filed under the
 project.
 
+On a service that offers automatic Only me saving, Orka shows a one-time notice
+before it saves anything automatically. Choose **Save automatically** to save
+unshared sessions, skills, and memories from connected projects every 15 minutes.
+Automatic session copies contain the readable conversation. You can pause
+automatic saving under **Settings → Connections**. Orka skips projects whose
+Owner turned Only me saving off and keeps manually saved copies.
+
 In **Settings → Connections**, open **Save all as Only me** to make a one-time
 copy of your items the team doesn't have, from connected projects. The bulk
 save keeps existing Only me copies and skips items waiting to be shared and
@@ -354,7 +400,7 @@ tool calls, so their preview doesn't offer the option. They need an updated
 service, and **Save all as Only me** skips them on an older one. Under
 **Settings → Profile**, change the default for future cloud copies on your
 account. This preference also applies to team shares on services that offer
-compact team sessions. Existing copies keep their saved contents until you
+compact team sessions. Manually saved copies keep their saved contents until you
 explicitly update or remove them.
 
 Cloud connections need separate authorization to read your Only me items. A
