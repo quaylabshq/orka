@@ -1559,6 +1559,17 @@ const permissionsPage = async (
   return settings;
 };
 
+const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
+  await syncAttentionFixture(page, { receipts });
+  await page.goto("/");
+  await syncStatus(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Sync status and notifications",
+  });
+  await dialog.getByRole("tab", { name: "Recent", exact: true }).click();
+  return dialog;
+};
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
   [
     "settings: connection changes preview",
@@ -1673,6 +1684,30 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
         );
         return section;
       },
+    },
+  ],
+  [
+    "sync menu: recent uploads",
+    (page) => states["sync menu: needs you"].open(page),
+    {
+      kind: "dialog",
+      opener: syncStatus,
+      open: async (page) => {
+        const dialog = await recentUploads(page, "recent");
+        await expect(
+          dialog.getByRole("list", { name: "Recent uploads" }),
+        ).toBeVisible();
+        return dialog;
+      },
+    },
+  ],
+  [
+    "sync menu: no recent uploads",
+    (page) => states["sync menu: needs you"].open(page),
+    {
+      kind: "empty",
+      open: async (page) =>
+        (await recentUploads(page, "empty")).getByRole("tabpanel"),
     },
   ],
   [
