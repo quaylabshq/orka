@@ -1331,20 +1331,24 @@ describe("Up next", () => {
     expect(result.needsYouCount).toBe(0);
     expect(result.chip.count).toBe(0);
     expect(
-      result.upNext.map((row) => [row.name, row.pill, row.tone, row.title]),
+      result.upNext.map((row) => [row.name, row.pill, row.tone, row.note]),
     ).toEqual([
       [
         "deploy",
         "Not installed",
         "neutral",
-        "This Only me skill has scripts, so it isn’t installed on this Mac yet.",
+        "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
       ],
       [
         "Docs · notes",
         "Earlier version",
         "neutral",
-        "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now.",
+        "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac.",
       ],
+    ]);
+    expect(result.upNext.map((row) => row.title)).toEqual([
+      undefined,
+      undefined,
     ]);
   });
 

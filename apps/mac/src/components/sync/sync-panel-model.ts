@@ -490,6 +490,7 @@ export interface UpNextRow {
   pill: string;
   tone: "amber" | "blue" | "neutral";
   title?: string;
+  note?: string;
   cancel?: string;
 }
 
@@ -1104,9 +1105,9 @@ export function resolveSyncPanel(
                 : `${projectLabel(project)} · ${skill.title}`,
             pill: skill.installed ? "Earlier version" : "Not installed",
             tone: "neutral" as const,
-            title: skill.installed
-              ? "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now."
-              : "This Only me skill has scripts, so it isn’t installed on this Mac yet.",
+            note: skill.installed
+              ? "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac."
+              : "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
           },
         ]
       : [];
