@@ -589,7 +589,13 @@ pub(crate) async fn reconcile(
         }
     }
     record_listing(db, owner, origin, &ids(&items), &started)?;
-    delivery::deliver(owner, origin, &items).await
+    let delivered = delivery::deliver(owner, origin, &items).await;
+    if delivered.is_err() {
+        // The listing counts once its items are delivered, so the next sync
+        // tries again. Automatic sharing knows its items meanwhile.
+        relist(db)?;
+    }
+    delivered
 }
 
 /// Has the next sync list the account's Only me items again.

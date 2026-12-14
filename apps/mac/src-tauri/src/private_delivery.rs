@@ -138,17 +138,18 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
         // Reads were allowed again since this Mac paused them.
         db::set(&db, PAUSED, &Value::Null)?;
     }
-    deliver_memories(owner, origin, &projects, &listed, &asked).await?;
+    let memories = deliver_memories(owner, origin, &projects, &listed, &asked).await;
     if paused_since(&check_account(owner, origin)?, &asked)? {
-        return Ok(());
+        return memories;
     }
+    // A memory that fails to arrive holds back no skill.
     let original = read_ledger()?;
     let mut ledger = original.clone();
     let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
     if ledger != original {
         write_ledger(&ledger)?;
     }
-    delivered
+    delivered.and(memories)
 }
 
 /// The active projects delivery reaches. A thencee engine reaches its own.
@@ -342,6 +343,7 @@ async fn deliver_skills(
             Ok(false) => {}
             Err(error)
                 if sync::temporary_service_failure(&error)
+                    || sync::signed_out(&error)
                     || refused(&error)
                     || error == ACCOUNT_CHANGED
                     || error == crate::host::CHECKOUT_CHANGED =>

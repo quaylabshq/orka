@@ -2147,3 +2147,86 @@ async fn a_pause_on_this_mac_wins_over_a_sync_that_already_read_the_setting() {
     let context = prompt_context(&f, "When can I tag a release after notarization?");
     assert!(!context.contains(RELEASE_NOTE), "{context}");
 }
+
+#[tokio::test]
+async fn a_memory_that_fails_to_arrive_holds_back_no_skill_and_is_tried_again() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (memory, read_memory) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let failing = (
+        read_memory.0,
+        Value::Null,
+        500,
+        json!({"error":"Unavailable"}),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![memory.clone(), notes.clone()]),
+        reads_allowed(true),
+        failing,
+        read_notes,
+        // The next sync lists again at once, and the memory arrives.
+        listed(vec![memory, notes]),
+        reads_allowed(true),
+        read_memory,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap_err();
+    assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(
+        prompt_context(&f, "When can I tag a release after notarization?").contains(RELEASE_NOTE)
+    );
+}
+
+#[tokio::test]
+async fn a_skill_read_after_the_sign_in_expired_keeps_the_copy_and_asks_to_sign_in() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let mut revised = notes.clone();
+    revised["revision"] = json!(2);
+    let expired = (
+        read_notes.0,
+        Value::Null,
+        401,
+        json!({"error":"Unauthorized"}),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![revised]),
+        reads_allowed(true),
+        expired,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    stale_listing(&db);
+    let error = private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap_err();
+    finished(server).await;
+    assert!(sync::signed_out(&error), "{error}");
+    assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+    assert_eq!(
+        db::rows(&db, "SELECT json_array(source, error) FROM errors", &[]).unwrap(),
+        Vec::<Value>::new()
+    );
+}
