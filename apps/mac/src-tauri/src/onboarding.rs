@@ -1,9 +1,9 @@
 pub(crate) mod discovery;
 mod install;
 use crate::{
-    commands,
     db::{self, Result},
-    native, sync,
+    host::Completion,
+    native, projects, sync,
 };
 use fs2::FileExt;
 use serde_json::{json, Value};
@@ -12,7 +12,6 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 fn draft_path() -> Result<PathBuf> {
     Ok(db::root()?.join("onboarding.json"))
 }
@@ -106,7 +105,7 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     let completed = db::get(db, "onboardingComplete")? == true
         || ((matches || user.is_null()) && !saved["draft"]["completedAt"].is_null());
     let has_projects = !db::rows(db, "SELECT value FROM projects LIMIT 1", &[])?.is_empty();
-    let eligible = crate::profiles::current() == "default"
+    let eligible = crate::host::get().profile() == "default"
         || (cfg!(debug_assertions) && saved["active"] == true);
     let active = eligible && !completed && (matches && saved["active"] == true || !has_projects);
     let first = db::get(db, "firstLaunchAt")?;
@@ -232,7 +231,7 @@ async fn review(input: Value) -> Result<Value> {
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let supported = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+    let supported = crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
     let catalog = sync::api_at(owner, service, "GET", crate::projects::CATALOG_PATH, None).await?;
     let _lock = crate::projects::wait_for_lock(std::time::Duration::from_secs(5))?;
     ensure_scope(&db, (owner, service))?;
@@ -346,9 +345,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     if name.is_empty() || name.chars().count() > 100 {
         return Err("Enter a project name of up to 100 characters".into());
     }
-    let mut sharing = input["sharing"].clone();
-    sharing["env"] = json!(false);
-    let consent = serde_json::from_value::<crate::projects::Sharing>(sharing.clone())
+    let consent = serde_json::from_value::<crate::projects::Sharing>(input["sharing"].clone())
         .map_err(|_| "Review what to share first")?;
     let key = db::digest(path.to_string_lossy().as_bytes());
     let id = if let Some(id) = reviewed_destination(
@@ -359,11 +356,12 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     )? {
         id.to_string()
     } else {
-        let mut request = json!({"name":name,"sharing":sharing});
+        let mut request = json!({"name":name,"sharing":consent});
         if let Some(key) = input["remoteKey"].as_str() {
             request["remoteKey"] = json!(key);
         }
-        let supports_receipts = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+        let supports_receipts =
+            crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
         if supports_receipts {
             let _state_lock = state_lock()?;
             saved = scoped_draft(scope)?;
@@ -379,7 +377,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
             request["requestId"] = json!(request_id);
         }
         let result =
-            commands::cloud_action_scoped("create".into(), request, Some(scope), None).await?;
+            projects::cloud_action_scoped("create".into(), request, Some(scope), None).await?;
         let id = result["id"]
             .as_str()
             .ok_or("The service did not return a project")?
@@ -604,7 +602,7 @@ pub fn sync_running() -> Result<bool> {
     let lock = sync_lock()?;
     match lock.try_lock_exclusive() {
         Ok(()) => Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) if crate::compat::lock_is_contended(&error) => Ok(true),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -627,7 +625,7 @@ async fn batch_sync(
     retry: bool,
     connections_only: bool,
     expected: Option<(&str, &str)>,
-    mut completion: Option<Channel<bool>>,
+    mut completion: Option<Completion>,
 ) -> Result<Value> {
     let lock = sync_lock()?;
     lock.try_lock_exclusive()
@@ -703,7 +701,7 @@ async fn batch_sync(
         } else if d["sharing"].is_object() {
             d["sharing"].clone()
         } else {
-            json!({"skill":true,"memory":true,"plan":true,"session":false,"env":false})
+            json!({"skill":true,"memory":true,"plan":true,"session":false})
         };
         let mut input = json!({"path":path,"name":d["names"][path].as_str().or(project["name"].as_str()).unwrap_or(""),"sharing":sharing});
         if let Some(key) = d["matches"][path]["remoteKey"].as_str() {
@@ -730,7 +728,7 @@ async fn batch_sync(
                 )?;
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
-                        let _ = completion.send(true);
+                        completion();
                     }
                 }
             }
@@ -890,7 +888,7 @@ pub(crate) fn reconcile_workspace_sync(
     let lock = sync_lock()?;
     match lock.try_lock_exclusive() {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+        Err(error) if crate::compat::lock_is_contended(&error) => return Ok(()),
         Err(error) => return Err(error.to_string()),
     }
     let _state_lock = state_lock()?;
@@ -1018,20 +1016,6 @@ fn check_discovered_folder(path: &Path) -> Option<bool> {
     }
 }
 
-#[tauri::command(rename = "onboarding_command")]
-pub async fn onboarding_command_view(
-    action: String,
-    input: Value,
-    context: Option<Value>,
-    on_connection_confirmed: Option<JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let completion = on_connection_confirmed
-        .filter(|_| webview.label() == "main" && action == "batch-sync" && input["retry"] != true)
-        .map(|id| id.channel_on(webview));
-    run_onboarding_command(action, input, context, completion).await
-}
-
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn onboarding_command(
     action: String,
@@ -1041,13 +1025,13 @@ pub(crate) async fn onboarding_command(
     run_onboarding_command(action, input, context, None).await
 }
 
-async fn run_onboarding_command(
+pub(crate) async fn run_onboarding_command(
     action: String,
     input: Value,
     context: Option<Value>,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1233,6 +1217,89 @@ async fn run_onboarding_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_sync_reports_a_new_connection_once_and_a_failure_never() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let f = crate::tests::Fixture::new();
+        let service = "http://127.0.0.1:1";
+        db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+        crate::test_support::install_memory_keychain();
+        let owner = db::get(&f.db, "user").unwrap();
+        let scope = (owner.as_str().unwrap(), service);
+        let second = f.root.with_file_name("second");
+        fs::create_dir(&second).unwrap();
+        let folders = [f.root.clone(), second.canonicalize().unwrap()];
+        // Setup created a project for each folder, which still has to connect.
+        let ids = [
+            f.project["id"].as_str().unwrap().to_owned(),
+            uuid::Uuid::new_v4().to_string(),
+        ];
+        let (mut created, mut missing, mut sources) = (json!({}), json!({}), json!({}));
+        for (folder, id) in folders.iter().zip(&ids) {
+            let source = uuid::Uuid::new_v4();
+            let project = json!({"id":id,"name":"Folder","sources":[{"id":source,"name":"folder","path":null}]});
+            db::upsert(&f.db, "projects", id, "", &project).unwrap();
+            let key = db::digest(folder.to_string_lossy().as_bytes());
+            created[&key] = json!(id);
+            missing[&key] = json!(uuid::Uuid::new_v4());
+            sources[folder.to_str().unwrap()] = json!(source);
+        }
+        let batch = |reviewed: bool, connected: &Value| {
+            let draft = json!({
+                "step":"syncing","reviewed":reviewed,"selected":folders,"sourceChoices":sources,
+                "projects":folders.iter().map(|path| json!({"path":path,"name":"Folder"})).collect::<Vec<_>>(),
+                "sharing":{"skill":true,"memory":true,"plan":true,"session":false}
+            });
+            write_draft(&json!({"active":true,"owner":owner,"service":service,"connected":connected,"draft":draft}))
+                .unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = calls.clone();
+            let completion: Completion = Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            let result = tokio::runtime::Runtime::new().unwrap().block_on(batch_sync(
+                true,
+                true,
+                Some(scope),
+                Some(completion),
+            ));
+            (result, calls.load(Ordering::SeqCst))
+        };
+
+        let (refused, calls) = batch(false, &created);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Review what will sync before connecting projects"
+        );
+        assert_eq!(calls, 0);
+        let (failed, calls) = batch(true, &missing);
+        let failed = failed.unwrap()["projects"].clone();
+        assert!(
+            failed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["status"] == "error"),
+            "{failed}"
+        );
+        assert_eq!(calls, 0);
+        let (connected, calls) = batch(true, &created);
+        let connected = connected.unwrap()["projects"].clone();
+        assert!(
+            connected
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["projectId"].is_string()),
+            "{connected}"
+        );
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn saved_folder_recheck_distinguishes_missing_folders_and_offline_volumes() {

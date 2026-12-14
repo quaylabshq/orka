@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 
 const rows = (page: Page) => page.locator(".index-table tbody tr");
@@ -211,6 +211,18 @@ test("the Location filter and each row's leading icon use the same words", async
     "Oldest first",
     "Newest first",
   ]);
+});
+
+test("an item saved as Only me says so on its row and in the Location filter", async ({
+  page,
+}) => {
+  await open(page, "Plans", { onlyMe: ["plan-8"] });
+  const saved = rows(page).filter({ hasText: "Add skills popover build" });
+  await expect(saved.getByLabel("Only me")).toBeVisible();
+  await expect(rows(page).getByLabel("On this Mac")).toHaveCount(2);
+  await pick(page, "Location", "Only me");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(saved).toHaveCount(1);
 });
 
 test("a fork Orka made and has not shared yet reads On this Mac, on its row and in the Location filter", async ({
@@ -656,6 +668,23 @@ const visit = async (page: Page, label: string, scene: ListsScene) => {
   await listsIndexFixture(page, scene);
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
 };
+
+for (const platform of ["macos", "linux", "windows"] as const) {
+  test(`Home labels the disconnected project on ${platform}`, async ({
+    page,
+  }) => {
+    await listsIndexFixture(page, { disconnected: true, platform });
+    const title =
+      platform === "macos" ? "Connect this Mac" : "Connect this device";
+    const prompt = page.getByRole("region", { name: title, exact: true });
+    await expect(
+      prompt.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+    await expect(
+      prompt.getByRole("button", { name: "Connect folder" }),
+    ).toBeEnabled();
+  });
+}
 
 test("a project not on this Mac keeps its rows and explains itself in a pill beside the toolbar", async ({
   page,

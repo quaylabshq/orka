@@ -8,6 +8,9 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
+#[cfg(not(unix))]
+use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 
@@ -304,10 +307,22 @@ impl OriginalTranscript {
 
     fn read_record_at(&mut self, source_offset: u64, source_length: u32) -> Result<Value> {
         self.line.resize(source_length as usize, 0);
+        #[cfg(unix)]
         self.input
             .get_ref()
             .read_exact_at(&mut self.line, source_offset)
             .map_err(|error| error.to_string())?;
+        #[cfg(not(unix))]
+        {
+            self.input
+                .seek(SeekFrom::Start(source_offset))
+                .map_err(|error| error.to_string())?;
+            let read = self.input.read_exact(&mut self.line);
+            self.input
+                .seek(SeekFrom::Start(self.source_offset))
+                .map_err(|error| error.to_string())?;
+            read.map_err(|error| error.to_string())?;
+        }
         parse(&self.line)
     }
 

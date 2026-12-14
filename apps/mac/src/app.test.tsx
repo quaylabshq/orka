@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -97,7 +98,7 @@ test("a browser without the desktop app explains how to open Orka", async () => 
     ),
   );
   const alert = screen.getByRole("alert").textContent;
-  expect(alert).toContain("On macOS, run npm run dev:profile");
+  expect(alert).toContain("On macOS, run bun run dev:profile");
   expect(alert).not.toContain("invoke");
   expect(
     screen

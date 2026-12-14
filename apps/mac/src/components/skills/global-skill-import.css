@@ -269,10 +269,15 @@
   gap: 6px;
 }
 
-.add-skills-agents > img {
+.add-skills-agents > img,
+.add-skills-agents > svg {
   display: block;
   width: 14px;
   height: 14px;
+}
+
+.add-skills-agents > svg {
+  color: var(--text-secondary);
 }
 
 .add-skills-footer {
@@ -422,11 +427,20 @@
   white-space: nowrap;
 }
 
+.add-skills-peek-meta[data-agents] > span {
+  white-space: normal;
+}
+
+.add-skills-peek-meta[data-agents],
 .add-skills-peek-error {
   align-items: flex-start;
+}
+
+.add-skills-peek-error {
   color: var(--red-text);
 }
 
+.add-skills-peek-meta[data-agents] > svg,
 .add-skills-peek-error > svg {
   margin-top: 4px;
 }

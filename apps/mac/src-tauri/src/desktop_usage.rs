@@ -1,4 +1,4 @@
-use crate::{auth, db, sync};
+use crate::{db, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -32,8 +32,6 @@ pub(crate) enum UsageEvent {
     Members,
     #[serde(rename = "screen:settings")]
     Settings,
-    #[serde(rename = "screen:envs")]
-    Envs,
     #[serde(rename = "screen:logs")]
     Logs,
     #[serde(rename = "feature:session_resumed")]
@@ -238,6 +236,39 @@ fn valid_batch(events: &[UsageEvent]) -> bool {
     (1..=BATCH_LIMIT).contains(&events.len())
 }
 
+fn legacy_event(event: UsageEvent) -> Option<UsageEvent> {
+    let UsageEvent::Catalogue(signal) = &event else {
+        return Some(event);
+    };
+    Some(match signal.0.as_str() {
+        "project_home_viewed" | "project_list_viewed" => UsageEvent::Projects,
+        "resource_list_viewed:session" => UsageEvent::Sessions,
+        "resource_list_viewed:memory" => UsageEvent::Memories,
+        "resource_list_viewed:plan" => UsageEvent::Plans,
+        "resource_list_viewed:skill" => UsageEvent::Skills,
+        "review_list_viewed" => UsageEvent::Reviews,
+        "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
+        "settings_section_viewed:account" => UsageEvent::Settings,
+        "project_logs_viewed" => UsageEvent::Logs,
+        "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
+        value
+            if value.starts_with("settings_")
+                && (value.contains("_changed") || value.ends_with("_saved")) =>
+        {
+            UsageEvent::SettingsSaved
+        }
+        "session_resumed" => UsageEvent::SessionResumed,
+        "session_forked" => UsageEvent::SessionForked,
+        "skill_imported" => UsageEvent::SkillImported,
+        "memory_shared" => UsageEvent::MemoryShared,
+        "skill_shared" => UsageEvent::SkillShared,
+        "plan_shared" => UsageEvent::PlanShared,
+        "session_shared" => UsageEvent::SessionShared,
+        "source_connected" => UsageEvent::SourceConnected,
+        _ => return None,
+    })
+}
+
 async fn submit_usage(
     mut events: Vec<UsageEvent>,
     account_id: String,
@@ -259,41 +290,17 @@ async fn submit_usage(
         return false;
     }
     if matches!(support, UsageSupport::Standard | UsageSupport::Expanded) {
-        events = events
-            .into_iter()
-            .filter_map(|event| {
-                let UsageEvent::Catalogue(signal) = &event else {
-                    return Some(event);
-                };
-                Some(match signal.0.as_str() {
-                    "project_home_viewed" | "project_list_viewed" => UsageEvent::Projects,
-                    "resource_list_viewed:session" => UsageEvent::Sessions,
-                    "resource_list_viewed:memory" => UsageEvent::Memories,
-                    "resource_list_viewed:plan" => UsageEvent::Plans,
-                    "resource_list_viewed:skill" => UsageEvent::Skills,
-                    "review_list_viewed" => UsageEvent::Reviews,
-                    "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
-                    "settings_section_viewed:account" => UsageEvent::Settings,
-                    "project_logs_viewed" => UsageEvent::Logs,
-                    "env_list_viewed" => UsageEvent::Envs,
-                    "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
-                    value
-                        if value.starts_with("settings_")
-                            && (value.contains("_changed") || value.ends_with("_saved")) =>
-                    {
-                        UsageEvent::SettingsSaved
-                    }
-                    _ => return None,
-                })
-            })
-            .collect();
+        events = events.into_iter().filter_map(legacy_event).collect();
     }
     events.retain(|event| support.accepts(event));
     if events.is_empty() {
         return false;
     }
 
-    let Ok(Some(token)) = auth::fresh_token_for_service(&account_id, &service_origin) else {
+    let Ok(Some(token)) = crate::host::get()
+        .tokens()
+        .fresh_token(&account_id, &service_origin)
+    else {
         return false;
     };
     if !db::matches_cloud_account(&account_id, &service_origin).unwrap_or(false) {
@@ -539,7 +546,6 @@ mod tests {
             UsageEvent::Settings,
             UsageEvent::SettingsSaved,
             UsageEvent::Members,
-            UsageEvent::Envs,
             UsageEvent::SessionForked,
         ];
         let legacy: Vec<_> = batch
@@ -615,6 +621,27 @@ mod tests {
     }
 
     #[test]
+    fn desktop_usage_downgrades_bare_product_actions_for_older_event_sets() {
+        for (bare, legacy) in [
+            ("session_resumed", "feature:session_resumed"),
+            ("session_forked", "feature:session_forked"),
+            ("skill_imported", "feature:skill_imported"),
+            ("memory_shared", "feature:memory_shared"),
+            ("skill_shared", "feature:skill_shared"),
+            ("plan_shared", "feature:plan_shared"),
+            ("session_shared", "feature:session_shared"),
+            ("source_connected", "feature:source_connected"),
+        ] {
+            let event: UsageEvent = serde_json::from_value(json!(bare)).unwrap();
+            let downgraded = legacy_event(event).unwrap();
+            assert!(UsageSupport::Expanded.accepts(&downgraded));
+            assert_eq!(serde_json::to_value(downgraded).unwrap(), json!(legacy));
+        }
+        let unmapped: UsageEvent = serde_json::from_value(json!("project_renamed")).unwrap();
+        assert!(legacy_event(unmapped).is_none());
+    }
+
+    #[test]
     fn desktop_usage_accepts_only_a_bounded_allowlist() {
         let known = json!([
             "screen:projects",
@@ -625,7 +652,6 @@ mod tests {
             "screen:reviews",
             "screen:members",
             "screen:settings",
-            "screen:envs",
             "screen:logs",
             "feature:session_resumed",
             "feature:skill_imported",

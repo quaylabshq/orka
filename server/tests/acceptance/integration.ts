@@ -83,7 +83,7 @@ try {
             "tests/source-remote-key.integration.ts",
             "tests/project-invite.integration.ts",
             "tests/github.integration.ts",
-            "tests/env.integration.ts",
+            "tests/retired-env.integration.ts",
             "tests/governance.integration.ts",
             "tests/role-policies.integration.ts",
             "tests/mcp.integration.ts",

@@ -35,8 +35,6 @@ const strings = [
   "content.md",
   uuid,
   "a".repeat(64),
-  "a".repeat(128),
-  "age1" + "q".repeat(58),
   "4242",
   "owner/repo",
   "deadbee",

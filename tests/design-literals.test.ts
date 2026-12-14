@@ -20,7 +20,7 @@ const jsxLiterals =
 function declarationUsesLiteral(property: string, value: string) {
   if (
     /border(?:-[a-z]+)*-radius$/.test(property) ||
-    /font-size$/.test(property)
+    property.endsWith("font-size")
   )
     return lengths.test(value);
   if (/^(font-family|box-shadow)$/.test(property))
@@ -113,6 +113,6 @@ await test("renderer styles add no literal values where a design token belongs",
   assert.deepEqual(
     added,
     [],
-    "A style file gained a literal value. Use a token from apps/mac/src/design-system.css. See docs/design-system/design-gate.md.",
+    "A style file gained a literal value. Use a token from apps/mac/src/design-system.css.",
   );
 });

@@ -338,5 +338,81 @@
     "radius: 6px",
     "radius: 8px",
     "shadow: rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.25) 0px 25px 50px -12px"
+  ],
+  "home: session titles unavailable @ regular": [
+    "radius: 6px"
+  ],
+  "home: session titles unavailable @ compact": [
+    "radius: 6px"
+  ],
+  "save as Only me: preview @ compact": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 900px inset"
+  ],
+  "save as Only me: preview @ regular": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
+  ],
+  "settings: plugin removal failed @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: plugin removal failed @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: OpenCode install failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: OpenCode install failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity install failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity install failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity removal failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity removal failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "add global skills: empty scan @ regular": [
+    "radius: 11px"
+  ],
+  "add global skills: empty scan @ compact": [
+    "radius: 11px"
+  ],
+  "browser handoff: service needs an update @ regular": [
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
+  ],
+  "browser handoff: service needs an update @ compact": [
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 900px inset"
+  ],
+  "save as Only me: OpenCode session @ regular": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px"
+  ],
+  "save as Only me: OpenCode session @ compact": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px"
+  ],
+  "save as Only me: service needs an update @ regular": [
+    "radius: 11px"
+  ],
+  "save as Only me: service needs an update @ compact": [
+    "radius: 11px"
+  ],
+  "save as Only me: save failed @ regular": [
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
+  ],
+  "save as Only me: save failed @ compact": [
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 900px inset"
   ]
 }

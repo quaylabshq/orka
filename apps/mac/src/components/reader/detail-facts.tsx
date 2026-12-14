@@ -19,7 +19,11 @@ export function sharingStatus(resource: Resource) {
     <span
       className={`detail-status detail-status--${resource.local ? "neutral" : "warning"}`}
     >
-      {resource.local ? "On this Mac" : "Local changes"}
+      {!resource.local
+        ? "Local changes"
+        : resource.onlyMe
+          ? "Only me"
+          : "On this Mac"}
     </span>
   );
 }

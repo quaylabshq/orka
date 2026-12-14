@@ -17,7 +17,6 @@ import { migrate } from "./bridge/migrations.js";
 import { createApi } from "./bridge/main.js";
 import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
-import { identity, version } from "./fixtures/env-fixtures.js";
 
 await test("governed pulls reuse permission reads in the locked transaction", () => {
   execFileSync(
@@ -54,7 +53,7 @@ const reviewRules: ProjectRules = {
   session: { ...defaultProjectRules.session, mode: "read" },
 };
 
-await test("legacy governed projects retain saved member editing and addition rules while preserving ENV and owner boundaries", async () => {
+await test("legacy governed projects retain saved member editing and addition rules while preserving owner boundaries and stored legacy settings", async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const home = await mkdtemp(join(tmpdir(), "orka-default-permissions-"));
   const store = new Store(pool, new Blobs(home), acceptingMemoryResolver());
@@ -86,6 +85,11 @@ await test("legacy governed projects retain saved member editing and addition ru
     };
     assert.equal(created.status, 200);
     const projectId = created.value.id as string;
+    const legacyRule = { mode: "read", create: "suggest", canShare: false };
+    await pool.query(
+      "update orka.projects set policy = coalesce(policy, '{}'::jsonb) || jsonb_build_object('env', $2::jsonb) where id=$1",
+      [projectId, JSON.stringify(legacyRule)],
+    );
     const invite = await api(owner, "/v2/invites", { projectId });
     assert.equal(invite.status, 200);
     assert.equal(
@@ -104,13 +108,7 @@ await test("legacy governed projects retain saved member editing and addition ru
       });
     const catalog = await action(member, "catalog");
     assert.equal(catalog.status, 200);
-    assert.deepEqual(catalog.value.access.env, {
-      mode: "read",
-      create: "suggest",
-      canShare: false,
-      governed: true,
-      policyRevision: 2,
-    });
+    assert.equal(catalog.value.access.env, undefined);
     const categories = [
       "instructions",
       "memory",
@@ -231,11 +229,12 @@ await test("legacy governed projects retain saved member editing and addition ru
     );
     const saved = await action(owner, "catalog");
     assert.deepEqual(saved.value.policy.memory, reviewRule);
-    assert.deepEqual(saved.value.policy.env, {
-      mode: "read",
-      create: "suggest",
-      canShare: false,
-    });
+    assert.equal(saved.value.policy.env, undefined);
+    const stored = await pool.query(
+      "select policy->'env' as legacy_rule from orka.projects where id=$1",
+      [projectId],
+    );
+    assert.deepEqual(stored.rows[0].legacy_rule, legacyRule);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
@@ -243,7 +242,7 @@ await test("legacy governed projects retain saved member editing and addition ru
   }
 });
 
-await test("governed HTTP exchange protects drafts, exact approvals, blobs, derivatives, permission refresh and ENV writers", async () => {
+await test("governed HTTP exchange protects drafts, exact approvals, blobs, derivatives, and permission refresh", async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const home = await mkdtemp(join(tmpdir(), "orka-governance-"));
   const store = new Store(pool, new Blobs(home));
@@ -577,55 +576,6 @@ await test("governed HTTP exchange protects drafts, exact approvals, blobs, deri
       (await api(owner, "/v2/sync/push", "POST", cyclic)).status,
       400,
     );
-    const envOwner = identity(owner);
-    const env = async (operation: string, input: unknown) => {
-      const call = {
-        format: 1,
-        deviceId: envOwner.device.id,
-        time: Date.now(),
-        nonce: randomUUID(),
-        operation,
-        input,
-      };
-      return api(owner, "/v2/env/action", "POST", {
-        call,
-        signature: envOwner.signature(call),
-      });
-    };
-    assert.equal((await env("enroll", envOwner.device)).status, 200);
-    const first = version(envOwner, project);
-    assert.equal(
-      (
-        await env("mutate", {
-          requestId: randomUUID(),
-          expectedRevision: 0,
-          expectedAccessRevision: 0,
-          version: first,
-        })
-      ).status,
-      200,
-    );
-    assert.equal(
-      (
-        await action(owner, "replace-env", {
-          setId: first.manifest.setId,
-          expectedPolicyRevision: (await catalog()).policyRevision,
-        })
-      ).status,
-      200,
-    );
-    const next = version(envOwner, project, {}, first);
-    assert.equal(
-      (
-        await env("mutate", {
-          requestId: randomUUID(),
-          expectedRevision: 1,
-          expectedAccessRevision: 1,
-          version: next,
-        })
-      ).status,
-      403,
-    );
     // A prepared merge includes accepted knowledge and must lose access even
     // though the server records the preview's generated bytes for its proposer.
     const learned = await change(owner, "Alpha\nBeta\n");
@@ -729,193 +679,6 @@ await test("governed HTTP exchange protects drafts, exact approvals, blobs, deri
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
     await rm(home, { recursive: true, force: true });
-  }
-});
-
-await test("governed ENV read access is independent from publishing, receipt replay and creator decryption", async () => {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL }),
-    directory = await mkdtemp(join(tmpdir(), "orka-env-policy-"));
-  const store = new Store(pool, new Blobs(directory));
-  const owner = identity(),
-    member = identity();
-  const project = await store.createProject(
-    owner.device.owner,
-    "ENV permissions",
-    true,
-  );
-  await pool.query("insert into orka.members values($1,$2,'member')", [
-    project,
-    member.device.owner,
-  ]);
-  const server = createApi(store, async (token) => token);
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const url = `http://127.0.0.1:${address.port}`;
-  const api = async (user: string, path: string, input: unknown) => {
-    const r = await fetch(url + path, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${user}`,
-        "X-Orka-Governance": "1",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(input),
-    });
-    return { status: r.status, value: await r.json() };
-  };
-  const env = (
-    who: ReturnType<typeof identity>,
-    operation: string,
-    input: unknown,
-  ) => {
-    const call = {
-      format: 1,
-      deviceId: who.device.id,
-      time: Date.now(),
-      nonce: randomUUID(),
-      operation,
-      input,
-    };
-    return api(who.device.owner, "/v2/env/action", {
-      call,
-      signature: who.signature(call),
-    });
-  };
-  const governance = async (action: string, input: Record<string, unknown>) =>
-    api(owner.device.owner, "/v2/governance/action", {
-      action,
-      input: { projectId: project, ...input },
-    });
-  const mutate = (
-    who: ReturnType<typeof identity>,
-    v: ReturnType<typeof version>,
-    old?: ReturnType<typeof version>,
-    requestId = randomUUID(),
-  ) =>
-    env(who, "mutate", {
-      requestId,
-      expectedRevision: old?.manifest.revision ?? 0,
-      expectedAccessRevision: old?.manifest.accessRevision ?? 0,
-      version: v,
-    });
-  try {
-    await env(owner, "enroll", owner.device);
-    await env(member, "enroll", member.device);
-    const first = version(owner, project, {
-      grants: [owner.device.owner, member.device.owner],
-    });
-    assert.equal((await mutate(owner, first)).status, 200);
-    const request = {
-      format: 1 as const,
-      projectId: project,
-      setId: first.manifest.setId,
-      device: member.device,
-      nonce: randomUUID(),
-      expiresAt: Date.now() + 600_000,
-    };
-    const approved = version(
-      owner,
-      project,
-      {
-        devices: [owner.device, member.device],
-        approvals: [{ request, signature: member.signature(request) }],
-      },
-      first,
-    );
-    assert.equal((await mutate(owner, approved, first)).status, 200);
-    assert.equal(
-      (
-        await env(member, "read", {
-          projectId: project,
-          setId: first.manifest.setId,
-        })
-      ).status,
-      200,
-    );
-    const update = version(member, project, {}, approved),
-      id = randomUUID();
-    assert.equal((await mutate(member, update, approved, id)).status, 403);
-    let revision = (await governance("catalog", {})).value.policyRevision;
-    assert.equal(
-      (
-        await governance("access", {
-          resourceId: first.manifest.setId,
-          userId: member.device.owner,
-          rule: { mode: "publish", canShare: false },
-          expectedPolicyRevision: revision,
-        })
-      ).status,
-      200,
-    );
-    assert.equal((await mutate(member, update, approved, id)).status, 200);
-    revision = (await governance("catalog", {})).value.policyRevision;
-    await governance("access", {
-      resourceId: first.manifest.setId,
-      userId: member.device.owner,
-      rule: { mode: "read", canShare: false },
-      expectedPolicyRevision: revision,
-    });
-    assert.equal((await mutate(member, update, approved, id)).status, 403);
-    revision = (await governance("catalog", {})).value.policyRevision;
-    await governance("inherit", {
-      resourceId: first.manifest.setId,
-      userId: member.device.owner,
-      expectedPolicyRevision: revision,
-    });
-    const rules = (await governance("catalog", {})).value.resourceRules;
-    assert.equal(
-      rules.some(
-        (r: { resourceId: string }) => r.resourceId === first.manifest.setId,
-      ),
-      false,
-    );
-    revision = (await governance("catalog", {})).value.policyRevision;
-    await governance("policy", {
-      class: "env",
-      userId: member.device.owner,
-      rule: { mode: "read", create: "publish", canShare: false },
-      expectedPolicyRevision: revision,
-    });
-    const personal = version(member, project);
-    assert.equal((await mutate(member, personal)).status, 200);
-    assert.equal(
-      (
-        await env(owner, "read", {
-          projectId: project,
-          setId: personal.manifest.setId,
-        })
-      ).status,
-      403,
-    );
-    revision = (await governance("catalog", {})).value.policyRevision;
-    assert.equal(
-      (
-        await governance("remove-member", {
-          userId: member.device.owner,
-          expectedPolicyRevision: revision,
-        })
-      ).status,
-      200,
-    );
-    assert.equal(
-      (await mutate(member, version(member, project, {}, personal), personal))
-        .status,
-      403,
-    );
-    assert.equal(
-      (
-        await pool.query(
-          "select disabled from orka.env_replacements where project_id=$1 and set_id=$2",
-          [project, personal.manifest.setId],
-        )
-      ).rows[0].disabled,
-      true,
-    );
-  } finally {
-    await new Promise<void>((r) => server.close(() => r()));
-    await pool.end();
-    await rm(directory, { recursive: true, force: true });
   }
 });
 

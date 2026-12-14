@@ -2,12 +2,12 @@
 
 These PNGs are the supplied Orka app-icon source assets. The macOS packaging step applies the Dock-specific padding described below.
 
-| Supplied file | Repository file | Pixels |
-| --- | --- | --- |
-| `32.png` | `32x32.png` | 32 × 32 |
-| `128.png` | `128x128.png` | 128 × 128 |
-| `256.png` | `128x128@2x.png` | 256 × 256 |
-| `512.png` | `icon.png` | 512 × 512 |
+| Supplied file | Repository file  | Pixels    |
+| ------------- | ---------------- | --------- |
+| `32.png`      | `32x32.png`      | 32 × 32   |
+| `128.png`     | `128x128.png`    | 128 × 128 |
+| `256.png`     | `128x128@2x.png` | 256 × 256 |
+| `512.png`     | `icon.png`       | 512 × 512 |
 
 The four PNGs are the source assets. The earlier green-arrow `apps/mac/icon.svg` was retired; there is no vector source for this textured artwork in the supplied set.
 
@@ -28,7 +28,7 @@ The Tauri bundle configuration already references this icon set. Tauri also embe
 ## Menu bar icon
 
 `menu-bar.svg` contains the bracket mark from the approved Orka lockup, without
-the wordmark or app-icon background. `menu-bar.png` is its transparent 44px
-render for a sharp 18pt status item on Retina displays. The native tray embeds
-it at compile time and deliberately keeps the white artwork rather than
-applying macOS template tinting.
+the wordmark or app-icon background. `menu-bar.png` is its 44px black render
+on a transparent background for the 18pt Retina status item. The native tray
+embeds it as a template image so macOS can tint the mark for contrast with
+the menu bar background.

@@ -15,7 +15,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { defaultProjectRules, type ReviewRequest } from "@portable/protocol";
+import type { ReviewRequest } from "@portable/protocol";
 import { isMemoryConflict } from "../../lib/features.js";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -34,6 +34,7 @@ import {
 import {
   governanceCall,
   type GovernanceCatalog,
+  activationRules,
 } from "../access/project-permissions.js";
 import { repositoryLabel } from "../projects/project-sources.js";
 import { displayText } from "../library/resource-presentation.js";
@@ -57,6 +58,8 @@ import { resourceKindIcons } from "./share-dialog.js";
 import { ReaderState } from "../skills/skill-state.js";
 import { projectAttention } from "../sync/sync-attention.js";
 import { useToastNotice, useToasts } from "../ui/toasts.js";
+import { isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 import "./reviews-page.css";
 
 export type ReviewsView = "open" | "history";
@@ -373,7 +376,7 @@ export function ReviewsPage({
       await load();
       await onRefresh();
     } catch (e) {
-      setError(String(e));
+      setError(writeError(String(e)));
     } finally {
       setBusy(false);
     }
@@ -757,7 +760,7 @@ export function ReviewsPage({
               void run(async () => {
                 await call("activate", {
                   expectedPolicyRevision: catalog.policyRevision,
-                  rules: defaultProjectRules,
+                  rules: activationRules,
                 });
               })
             }
@@ -850,6 +853,7 @@ export function ReviewsPage({
       {suggestion && (
         <ProjectChangeReview
           detail={suggestion}
+          consumer={isConsumer(project)}
           busy={busy}
           error={error}
           onClose={() => setSuggestion(null)}

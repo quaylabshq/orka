@@ -115,6 +115,34 @@ await test("protocol rejects unsafe and ambiguous packages", () => {
     deleted: false,
   };
   assert.equal(resourceInput.safeParse(resource).success, true);
+  for (const path of [
+    ".env",
+    "scripts/.env.production",
+    "config/local.env",
+    ".ENV.local",
+    ".env.example",
+  ]) {
+    const protectedFile = { ...file, path };
+    const result = resourceInput.safeParse({
+      ...resource,
+      files: [file, protectedFile],
+    });
+    assert.ok(!result.success, path);
+    assert.ok(
+      result.error.issues.some(
+        (issue) =>
+          issue.message === "Environment files cannot be shared in skills",
+      ),
+      path,
+    );
+  }
+  for (const path of ["references/environment.md", "scripts/setup.sh"])
+    assert.equal(
+      resourceInput.safeParse({ ...resource, files: [file, { ...file, path }] })
+        .success,
+      true,
+      path,
+    );
   assert.equal(
     resourceInput.safeParse({ ...resource, files: [file, file] }).success,
     false,

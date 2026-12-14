@@ -32,7 +32,7 @@ function lastSynced(value?: string) {
   return `Last synced ${Math.floor(minutes / 1440)}d ago`;
 }
 
-export function MenuBar() {
+export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   useWebViewMenuPolicy();
   const [state, setState] = useState<MenuBarSnapshot | null>(null);
   const [readError, setReadError] = useState("");
@@ -134,6 +134,9 @@ export function MenuBar() {
   const openInStatus = Boolean(state) && !signedIn;
   const progress = signedIn && state?.running ? state.progress : null;
   const syncing = Boolean(progress) || (signedIn && requested);
+  const offlineMessage = systemTray
+    ? "Offline. Changes stay on this device."
+    : "Offline. Changes stay on this Mac.";
   const detail = !state
     ? "Checking sync status…"
     : !signedIn
@@ -146,7 +149,7 @@ export function MenuBar() {
           : !state.running
             ? "Sync stopped. Open Orka to check."
             : state.sync?.online === false
-              ? "Offline. Changes stay on this Mac."
+              ? offlineMessage
               : state.issues || state.sync?.error
                 ? "Open Orka to review sync issues."
                 : lastSynced(state.sync?.lastSync)));
@@ -161,7 +164,7 @@ export function MenuBar() {
       ref={root}
       tabIndex={-1}
       className="menu-bar-panel"
-      aria-label="Orka menu bar"
+      aria-label={systemTray ? "Orka system tray" : "Orka menu bar"}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();

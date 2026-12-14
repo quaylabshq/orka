@@ -6,8 +6,6 @@ import {
   UsersIcon,
 } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
-import { defaultProjectRules } from "@portable/protocol";
-import { ENV_ENABLED } from "../../lib/features.js";
 import type { Project, Snapshot } from "../../types.js";
 import {
   ItemContextMenu,
@@ -24,6 +22,7 @@ import {
   memberLabel,
   permissionSections,
   type GovernanceCatalog,
+  activationRules,
 } from "./project-permissions.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 import { useToastNotice } from "../ui/toasts.js";
@@ -178,10 +177,7 @@ export function MembersPage({
             aria-label="Confirm member removal"
           >
             <h3>Remove {name(removing)}?</h3>
-            <p>
-              Their private local work stays on their Mac.
-              {ENV_ENABLED && " ENV sets they created may need a replacement."}
-            </p>
+            <p>Their private local work stays on their Mac.</p>
             <div className="actions">
               <Button
                 className="management-danger"
@@ -245,7 +241,7 @@ export function MembersPage({
                     void run(async () => {
                       await call("activate", {
                         expectedPolicyRevision: catalog.policyRevision,
-                        rules: defaultProjectRules,
+                        rules: activationRules,
                       });
                     })
                   }
@@ -355,8 +351,6 @@ export function MembersPage({
                           <p>
                             Owners administer project members and shared
                             content.
-                            {ENV_ENABLED &&
-                              " ENV access still requires encryption and trusted device approval."}
                           </p>
                         </section>
                       ) : catalog.owner && catalog.governed ? (

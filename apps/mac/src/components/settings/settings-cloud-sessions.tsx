@@ -63,7 +63,7 @@ export function SettingsCloudSessions({
       <div>
         <h3>Include tool calls in future cloud session shares</h3>
         <p id="cloud-session-tools-description">
-          Include tool calls and results in future Private Cloud
+          Include tool calls and results in future Only me
           {preference.data?.compactTeam ? " and team" : ""} session copies from
           this account. You can change the choice when sharing a selected item.
         </p>

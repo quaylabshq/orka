@@ -57,8 +57,8 @@ Both icon components are separate files. Standalone Icon variants select primary
 
 | Size | Button / icon-button height | Inline icon container | Icon glyph | Icon/text gap |
 | ---- | --------------------------- | --------------------- | ---------- | ------------- |
-| lg   | 48px                        | 24px                  | 20px       | 8px           |
-| md   | 40px                        | 20px                  | 16px       | 8px           |
+| lg   | 40px                        | 20px                  | 16px       | 8px           |
+| md   | 36px                        | 20px                  | 16px       | 8px           |
 | sm   | 32px                        | 18px                  | 14px       | 6px           |
 
 Icon-only controls are square. Inline containers match the label line height. Lucide glyphs are stroked with currentColor at a 1.75 stroke width on their 24px grid (`--icon-stroke`) and stay centered; the local filled glyphs use a currentColor fill. Within Button, the parent control's size determines the icon dimensions.
@@ -86,7 +86,7 @@ Memories, Sessions, Plans, and Skills share one index page (`apps/mac/src/compon
 
 ## Preview and validation
 
-`components.html` is generated from the real React components and production CSS. From the repository root, run `npm run design:preview` to rebuild it. This does not open or mutate project data.
+`components.html` is generated from the real React components and production CSS. From the repository root, run `bun run design:preview` to rebuild it. This does not open or mutate project data.
 
 The button-state matrix compares default, hover, pressed, keyboard focus, and disabled appearances for text and icon buttons across all three variants. Its size selector switches between lg, md, and sm. Hover, pressed, and focus samples are pinned using rules derived from the production stylesheet; disabled samples use the native disabled attribute. The controls below the matrix remain interactive for trying mouse and keyboard states.
 

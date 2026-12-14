@@ -153,6 +153,9 @@ func (s *Store) readSession(q *Queries, resource Object) []SessionMessage {
 	if !q.Require(total <= 32_000_000, 413, "Session exceeds the plugin's 32 MB reading limit. Open it in Orka.") {
 		return nil
 	}
+	if nativeSnapshotSource(resource["source"]) {
+		return s.readNativeSnapshot(q, text(resource["projectId"]), resource, true)
+	}
 	visited := map[string]bool{}
 	type boundary struct {
 		id         string
@@ -246,7 +249,9 @@ func (s *Store) readSession(q *Queries, resource Object) []SessionMessage {
 		return append(load(preferred, &boundary{text(base["thread_id"]), end, n}), records...)
 	}
 	records := load("session.jsonl", nil)
-	q.Require(len(visited) == len(files), 422, "Session has unreferenced history files")
+	if !q.Require(len(visited) == len(files), 422, "Session has unreferenced history files") || q.Err() != nil {
+		return nil
+	}
 	return SessionMessages(records)
 }
 func safePositiveInteger(v any) bool {

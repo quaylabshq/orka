@@ -2,7 +2,7 @@ package server
 
 import "strings"
 
-var policyClasses = []string{"instructions", "memory", "skill", "plan", "session", "env"}
+var policyClasses = []string{"instructions", "memory", "skill", "plan", "session"}
 var accessRanks = map[string]int{"hidden": 0, "read": 1, "suggest": 2, "publish": 3}
 
 func policyClass(resource Object) string {
@@ -14,11 +14,7 @@ func policyClass(resource Object) string {
 func defaultProjectRules() Object {
 	r := Object{}
 	for _, kind := range policyClasses {
-		mode, create := "publish", "publish"
-		if kind == "env" {
-			mode, create = "read", "suggest"
-		}
-		r[kind] = Object{"mode": mode, "create": create, "canShare": false}
+		r[kind] = Object{"mode": "publish", "create": "publish", "canShare": false}
 	}
 	return r
 }
@@ -161,7 +157,7 @@ func (s *Store) accessTrail(q *Queries, user, project string, r Object, trail ma
 	}
 	current := s.resource(q, project, id)
 	mode, create := "hidden", "hidden"
-	if policies := object(p["rolePolicies"]); policies != nil && category != "env" {
+	if policies := object(p["rolePolicies"]); policies != nil {
 		key := category
 		if key == "instructions" {
 			key = "memory"
@@ -271,6 +267,9 @@ func (s *Store) canReview(q *Queries, user, project string, r Object) bool {
 	return text(a["mode"]) == "publish" && (current != nil || text(a["create"]) == "publish") && (text(r["kind"]) != "session" || current == nil || text(current["owner"]) == user)
 }
 func (s *Store) requestReadable(q *Queries, user, project string, request, content Object) bool {
+	if retiredRequest(q, project, request, content) {
+		return false
+	}
 	resource := object(content["resource"])
 	if request["decisionKind"] == memoryConflict && user != text(request["author"]) && !flag(s.projectAccess(q, project, user)["owner"]) {
 		return false

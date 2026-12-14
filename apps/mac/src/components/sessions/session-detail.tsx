@@ -24,6 +24,7 @@ import { SegmentedControl } from "../ui/segmented-control.js";
 import { SessionLauncher } from "./session-launcher.js";
 import { SessionView } from "./session-view.js";
 import { TranscriptReader } from "./transcript-reader.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { useMemberLabel } from "../access/member-names.js";
 import { SkillActionTooltip } from "../skills/skill-action-tooltip.js";
 import { useToasts } from "../ui/toasts.js";
@@ -102,7 +103,11 @@ export function SessionDetail({
     !oversized &&
       resource.localChanges &&
       "Local changes are only on this Mac. Shared links open the last shared snapshot.",
-    resource.owner !== user && "Resuming saves your continuation as a copy.",
+    resource.owner !== user &&
+      (resource.source === "antigravity"
+        ? !transcriptOnly &&
+          "Starting in Antigravity uses the current snapshot as context for a new conversation."
+        : "Resuming saves your continuation as a copy."),
   ].filter((note): note is string => Boolean(note));
 
   return (
@@ -277,6 +282,8 @@ export function SessionDetail({
                       resource.access.create === "publish"))))
             }
             canPublish={!resource.access || resource.access.mode === "publish"}
+            consumer={isConsumer(project)}
+            projectRole={project.role}
             busy={busy}
             localTranscript={
               oversized && !resource.deleted

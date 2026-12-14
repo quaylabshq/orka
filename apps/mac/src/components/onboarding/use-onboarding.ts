@@ -4,7 +4,6 @@ import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot } from "../../types.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import {
   destinationCandidates,
   initialDraft,
@@ -110,7 +109,6 @@ export function useOnboarding(
   refresh: () => Promise<void>,
   onComplete: (projectId: string) => void,
 ) {
-  const startFeature = useDesktopFeature();
   const scope = useRef({ user: state.user, service: state.config?.apiUrl });
   const command = useCallback(
     <T>(
@@ -503,9 +501,7 @@ export function useOnboarding(
       });
     });
   const sync = (retry = false) => {
-    const recordConnected = retry
-      ? undefined
-      : startFeature("feature:source_connected");
+    const recordConnected = retry ? undefined : productAction();
     void run(async () => {
       if (!retry) {
         const selected = readableSelection(current.current).map(
@@ -516,12 +512,15 @@ export function useOnboarding(
           step: "syncing",
           selected,
           reviewed: true,
-          sharing: { ...current.current.sharing, env: false },
+          sharing: current.current.sharing,
         });
       } else await checkpoint({ step: "retrying" });
+      let recorded = false;
       const connected = recordConnected
         ? new Channel<boolean>((confirmed) => {
-            if (confirmed === true) recordConnected();
+            if (!confirmed || recorded) return;
+            recorded = true;
+            recordConnected("source_connected");
           })
         : undefined;
       const record = productAction();
@@ -587,12 +586,9 @@ export function useOnboarding(
       updateChoices((value) => ({
         sourceChoices: { ...value.sourceChoices, [path]: id },
       })),
-    setSharing: (
-      kind: keyof Omit<OnboardingDraft["sharing"], "env">,
-      enabled: boolean,
-    ) =>
+    setSharing: (kind: keyof OnboardingDraft["sharing"], enabled: boolean) =>
       updateChoices((value) => ({
-        sharing: { ...value.sharing, [kind]: enabled, env: false },
+        sharing: { ...value.sharing, [kind]: enabled },
       })),
     find: () => void run(() => find()),
     chooseFolder,

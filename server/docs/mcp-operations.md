@@ -2,7 +2,7 @@
 
 The plugin exposes accepted shared resources to desktop-connected agents using the
 same project permissions and review services as Orka. Private local files,
-credentials and encrypted ENV sets are excluded from shared tools.
+credentials are excluded from shared tools.
 
 ## Desktop approval and compatibility
 
@@ -22,12 +22,17 @@ project membership, source restrictions and current resource permissions.
 Inspection through `resolve_conflict` or `review_request` still requires that
 tool's write/manage approval even when that individual call does not mutate.
 Approval does not override session ownership, current permissions or review.
-Both server editions share the same handlers and operation receipts from shipped
-migration `004_mcp_operations.sql`. No new migration is required.
+Both server editions share the same handlers and operation receipts for governed
+resource changes from migration `004_mcp_operations.sql`.
 
 Remote MCP/OAuth grants are retired; their routes return HTTP 410. Reconnect the
 updated local plugin in Orka desktop. Old remote tokens cannot call this endpoint
 or acquire desktop approval. See [authentication](authentication.md#desktop-connector-authentication).
+
+## Orka product feedback
+
+The public self-hosted server does not accept product feedback or send reports
+to Orka Cloud. Existing project feedback records preserve their original access.
 
 ## Discover and inspect
 
@@ -73,7 +78,7 @@ Orka's current policy, resource-access and member-role workflows, with a current
 to role policies; review that migration in Orka Settings first. Non-owner callers
 cannot change sharing permissions.
 
-`list_requests` returns authorized access/change requests, excluding ENV requests.
+`list_requests` returns authorized access/change requests, excluding historical reviews for retired categories.
 Inspect with `review_request` before deciding. Proposed text/skill file bytes are
 included for exact review. Session proposals use paginated readable conversations,
 without raw native files. Continue a session proposal with its `nextOffset` and

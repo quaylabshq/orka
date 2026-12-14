@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
@@ -31,6 +31,7 @@ type Options = {
   skillFailure?: "error" | "null content";
   memberCatalog?: "cached" | "fetch" | "unavailable";
   slowMemberCatalog?: boolean;
+  knowledgeRole?: "consumer";
 };
 
 async function detailFixture(page: Page, options: Options = {}) {
@@ -268,7 +269,9 @@ async function detailFixture(page: Page, options: Options = {}) {
                   id: "one",
                   name: "Orka",
                   path: options.disconnected ? null : "/test/orka",
-                  role: "owner",
+                  // The project's Owner always contributes.
+                  role: options.knowledgeRole ? "member" : "owner",
+                  knowledgeRole: options.knowledgeRole,
                 },
                 {
                   id: "two",
@@ -1034,6 +1037,40 @@ test("a conflict panel sits above the session content with its actions", async (
         selected: "candidate",
       },
     ]);
+});
+
+test("a consumer reads a session conflict but can’t resolve or copy it", async ({
+  page,
+}) => {
+  await detailFixture(page, { knowledgeRole: "consumer" });
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await page
+    .getByRole("button", { name: "Polish navigation", exact: true })
+    .click();
+  const conflict = page.locator(".conflict");
+  await expect(conflict).toContainText("Two session versions conflict.");
+  await expect(
+    conflict.getByText(
+      "You can view either version. To decide which one to keep, ask the project’s Owner or an Admin to make you a contributor.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(conflict).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(conflict.getByRole("button")).toHaveText([
+    "View shared version",
+    "View incoming version",
+  ]);
+  await conflict
+    .getByRole("button", { name: "View incoming version", exact: true })
+    .click();
+  await expect
+    .poll(() => calls(page, "session_messages"))
+    .toContainEqual(
+      expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
+    );
+  expect(await calls(page, "session_action")).toEqual([]);
 });
 
 test("reader downloads pin the selected session version in its buttons and menus", async ({
@@ -2172,14 +2209,14 @@ test("a terminal choice that cannot be saved reports the error", async ({
   await expect(toast.getByRole("alert")).toHaveText(
     "Couldn’t complete this action",
   );
+  // Check the unsaved choice before clicking outside the terminal menu.
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("Warp");
   await toast.getByRole("button", { name: "View details" }).click();
   await expect(
     page.getByText("Couldn’t save the terminal choice"),
   ).toBeVisible();
-  // The choice still applies to this menu.
-  await expect(
-    page.getByRole("combobox", { name: "Terminal application" }),
-  ).toHaveText("Warp");
 });
 
 test("explicit forks can use the selected terminal without changing the opening default", async ({

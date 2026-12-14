@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Only me items
+
+Private Cloud is now **Only me**: an audience you choose for an item, next to
+sharing with your team. **Save as Only me…** replaces **Save to Private Cloud**,
+and the Library marks saved items **Only me** in the Location filter and on each
+row. An item the team already has offers **Save a private copy…**. On a service
+that keeps Only me items in projects, a save is filed under its project, an
+earlier save is filed the next time Orka syncs if exactly one project on this
+Mac holds the item, and the project Owner can turn Only me saves off under
+**Settings → Permissions**. An item saved as Only me isn't shared automatically,
+and an item already waiting to be shared can't be saved as Only me. Inbox messages read **Only me** or
+**Team** with the project name.
+
 ### Project sharing
 
 Memories and Skills default to automatic sharing when you create or join a
@@ -9,6 +22,13 @@ project. Plans and Sessions default to **Only when asked**. Changes in
 **Settings → General → Sharing** save on selection. Local browsing and
 authorized incoming sync, including skill installation, continue with
 **Only when asked**.
+
+### Plans from Pi, OpenCode and Antigravity
+
+Plans that teammates share from Pi, OpenCode and Antigravity now appear in
+**Plans** and sync into `.orka/plans/`. This version reads them and does not
+create them. If an earlier version showed a sync issue for one of these plans,
+the next sync clears it.
 
 ### Local session storage
 

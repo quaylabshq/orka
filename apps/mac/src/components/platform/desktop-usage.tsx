@@ -19,25 +19,12 @@ export type DesktopScreen =
   | "screen:plans"
   | "screen:reviews"
   | "screen:members"
-  | "screen:envs"
   | "screen:logs"
   | "screen:settings";
 
-type DesktopFeature =
-  | "feature:session_resumed"
-  | "feature:session_forked"
-  | "feature:skill_imported"
-  | "feature:memory_shared"
-  | "feature:skill_shared"
-  | "feature:plan_shared"
-  | "feature:session_shared"
-  | "feature:source_connected"
-  | "feature:review_decided"
-  | "feature:settings_saved";
-
 type ProductSignal = ProductEvent | `${ProductEvent}:${string}`;
 export type ProductScreen = DesktopScreen | ProductSignal;
-type DesktopUsageEvent = DesktopScreen | DesktopFeature | ProductSignal;
+type DesktopUsageEvent = DesktopScreen | ProductSignal;
 type Scope = { accountId: string; serviceOrigin: string };
 
 const screenDwellMs = 750;
@@ -81,7 +68,7 @@ class DesktopUsage {
       this.lastScreen = identity;
   }
 
-  feature(feature: DesktopFeature | ProductSignal) {
+  feature(feature: ProductSignal) {
     return this.enqueue(feature);
   }
 
@@ -137,8 +124,8 @@ class DesktopUsage {
 
 let foregroundUsage: DesktopUsage | undefined;
 
-export function productAction() {
-  const usage = isForeground() ? foregroundUsage : undefined;
+function productRecorder(scope: DesktopUsage | undefined) {
+  const usage = isForeground() ? scope : undefined;
   return (
     event: ProductEvent,
     ...dimensions: (string | number | boolean)[]
@@ -151,6 +138,15 @@ export function productAction() {
 }
 
 const UsageContext = createContext<DesktopUsage | undefined>(undefined);
+
+export function productAction() {
+  return productRecorder(foregroundUsage);
+}
+
+export function useProductAction() {
+  const usage = useContext(UsageContext);
+  return useCallback(() => productRecorder(usage), [usage]);
+}
 
 export function DesktopUsageProvider({
   state,
@@ -220,20 +216,4 @@ export function DesktopUsageScreen({
 }) {
   useProductView(screen, localKey);
   return null;
-}
-
-export function useDesktopFeature() {
-  const usage = useContext(UsageContext);
-  return useCallback(
-    (feature: DesktopFeature) => {
-      const current = isForeground() ? usage : undefined;
-      let recorded = false;
-      return () => {
-        if (recorded) return false;
-        recorded = true;
-        return current?.feature(feature) ?? false;
-      };
-    },
-    [usage],
-  );
 }

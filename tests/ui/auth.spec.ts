@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 declare global {
@@ -432,7 +432,11 @@ test("an unfinished self-hosted address cannot block returning to Cloud sign-in"
   ).toBeVisible();
   const config = (await calls(page)).find((c) => c.command === "configure")
     ?.args.config;
-  expect(config).toMatchObject({ mode: "cloud", selfHostedUrl: "" });
+  expect(config).toMatchObject({
+    mode: "cloud",
+    selfHostedUrl: "",
+    syncMinutes: 5,
+  });
   expect(
     (await calls(page)).filter((c) => c.command === "begin_sign_in"),
   ).toHaveLength(1);

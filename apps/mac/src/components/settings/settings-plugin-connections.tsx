@@ -6,6 +6,7 @@ import type { Snapshot } from "../../types.js";
 import {
   PluginAuthorization,
   type PluginAccount,
+  connectionScopeLabel,
 } from "../connectors/plugin-authorization.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
@@ -274,17 +275,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
                 <p>
                   {connection.state === "approved" ||
                   connection.state === "idle"
-                    ? connection.scopes
-                        .map(
-                          (value) =>
-                            ({
-                              "orka.read": "Read",
-                              "orka.write": "Write",
-                              "orka.manage": "Manage",
-                              "orka.open_session": "Open sessions",
-                            })[value] ?? value,
-                        )
-                        .join(" · ")
+                    ? connection.scopes.map(connectionScopeLabel).join(" · ")
                     : connection.state === "pending"
                       ? "Awaiting approval"
                       : connection.state === "denied"
@@ -341,12 +332,12 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
               Install the desktop Orka plugin in your assistant and connect.
             </li>
             <li>
-              Review new requests here. Orka remembers access for verified
-              assistants on this Mac.
+              Codex and Claude Code open browser sign-in when your service
+              offers Hosted MCP. Review requests from local connectors here.
             </li>
             <li>
-              After an account or service change, reconnect in your assistant
-              and review the new request here.
+              After a service change, update the plugin and reconnect in your
+              assistant.
             </li>
           </ol>
         </div>

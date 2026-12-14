@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "./support/test.js";
 import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 
 async function expectSkeletonLines(area: Locator) {
@@ -63,6 +63,30 @@ async function checkPrependAnchor(
   await expect(text).not.toContainText("Synthetic transcript begins");
 
   const scroller = view.locator(".detail-reader");
+  const lastBlock = text.locator(".transcript-block pre").filter({
+    hasText: "Exact last line",
+  });
+  // Rendering the end range precedes the virtualizer's scroll correction.
+  // Start the backward scroll only after the last line has landed in view.
+  await expect
+    .poll(() =>
+      lastBlock.evaluate(async (block) => {
+        const reader = block.closest(".detail-reader")!;
+        const top = reader.scrollTop;
+        const height = reader.scrollHeight;
+        for (let frame = 0; frame < 4; frame++) {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+          if (reader.scrollTop !== top || reader.scrollHeight !== height)
+            return false;
+        }
+        const bottom = block.getBoundingClientRect().bottom;
+        const viewport = reader.getBoundingClientRect();
+        return top > 0 && bottom > viewport.top && bottom <= viewport.bottom;
+      }),
+    )
+    .toBe(true);
   await scroller.evaluate((reader, atHeader) => {
     if (atHeader) {
       reader.scrollTop = 0;
@@ -249,7 +273,7 @@ test("copies consecutive transcript blocks exactly and rejects an incomplete sel
       };
     };
     const acrossBlocks = document.createRange();
-    acrossBlocks.setStart(first.firstChild!, first.textContent!.length - 13);
+    acrossBlocks.setStart(first.firstChild!, first.textContent.length - 13);
     acrossBlocks.setEnd(second.firstChild!, 12);
     const exact = copy(acrossBlocks);
     const incomplete = document.createRange();
@@ -259,8 +283,7 @@ test("copies consecutive transcript blocks exactly and rejects an incomplete sel
     return {
       exact,
       rejected,
-      expected:
-        first.textContent!.slice(-13) + second.textContent!.slice(0, 12),
+      expected: first.textContent.slice(-13) + second.textContent.slice(0, 12),
     };
   });
   expect(result.exact).toEqual({ stopped: true, text: result.expected });

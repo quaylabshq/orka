@@ -19,7 +19,6 @@ const refinements = new Map([
     "relativePath",
     "resourceInput",
     "memoryMetadata",
-    "envManifest",
     "addProjectSources",
   ].map((name) => [protocol[name], name]),
   [protocol.githubRepository.shape.cloneUrl, "repositoryCloneURL"],

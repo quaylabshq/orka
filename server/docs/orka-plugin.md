@@ -39,7 +39,7 @@ tool with its current native bearer, enforcing locally approved read/write/manag
 scopes first. The API authenticates that bearer and rechecks project membership,
 source restrictions and current resource permissions through the existing
 handlers. Account IDs in tool arguments cannot override the signed-in identity.
-ENV secrets and private local content are excluded from shared tools.
+Dotenv secrets and private local content are excluded from shared tools.
 
 The independent remote MCP/OAuth connection is retired. Its discovery,
 registration, consent, token and tool routes return HTTP 410 desktop reconnect

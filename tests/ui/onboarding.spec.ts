@@ -1,5 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test.describe("Retina artwork", () => {
@@ -124,6 +124,8 @@ async function fixture(
     pauseCheckpoints?: boolean;
     pauseInvites?: boolean;
     emailInvites?: boolean;
+    /** The service asks the inviter to choose each teammate's role. */
+    knowledgeRoles?: boolean;
     repositoryEnabled?: boolean;
   } = {},
 ) {
@@ -319,7 +321,6 @@ async function fixture(
           session: true,
           plan: true,
           skill: true,
-          env: false,
         },
       };
       let profile = JSON.parse(
@@ -490,7 +491,10 @@ async function fixture(
               command === "cloud_action" &&
               args.action === "invite-capabilities"
             )
-              return { email: options.emailInvites ?? false };
+              return {
+                email: options.emailInvites ?? false,
+                ...(options.knowledgeRoles && { knowledgeRoles: true }),
+              };
             if (command === "cloud_action" && args.action === "invite") {
               if (inviteControls.paused)
                 await new Promise<void>((resolve) =>
@@ -535,17 +539,17 @@ async function fixture(
                   await new Promise((resolve) =>
                     Object.assign(window, { resolveRecheck: resolve }),
                   );
-                const missing = [
+                const missing = new Set([
                   ...(options.goneFolderPicks ?? []),
                   ...(options.missingFolderPaths ?? []),
                   ...(options.excludedHistoryPaths ?? []).filter((path) =>
                     input.historyPaths?.includes(path),
                   ),
-                ];
+                ]);
                 return Object.fromEntries(
                   input.paths.map((path: string) => [
                     path,
-                    missing.includes(path)
+                    missing.has(path)
                       ? null
                       : sessionStorage.getItem("restored-folder-access") ===
                           path ||
@@ -845,7 +849,6 @@ test("sharing toggles do not flash buttons and unsaved choices cannot start sync
     session: true,
     plan: true,
     skill: true,
-    env: false,
   });
 });
 
@@ -1057,8 +1060,9 @@ test("onboarding records one confirmed folder attachment after leaving progress"
     (await calls(page))
       .filter(({ command }) => command === "record_desktop_usage")
       .flatMap(({ args }) =>
-        (args.events as string[]).filter((event) =>
-          event.startsWith("feature:"),
+        (args.events as string[]).filter(
+          (event) =>
+            event === "source_connected" || event.startsWith("feature:"),
         ),
       );
   expect(await features()).toEqual([]);
@@ -1069,7 +1073,7 @@ test("onboarding records one confirmed folder attachment after leaving progress"
     confirm();
     confirm();
   });
-  await expect.poll(features).toEqual(["feature:source_connected"]);
+  await expect.poll(features).toEqual(["source_connected"]);
 });
 
 test("a failed profile save preserves edits and does not advance", async ({
@@ -1271,7 +1275,6 @@ for (const width of [1440, 900])
           .boundingBox()
       )?.height,
     ).toBe(65);
-    await expect(page.getByRole("switch", { name: "ENVs" })).toHaveCount(0);
     await page.screenshot({
       animations: "disabled",
       path: info.outputPath("sharing.png"),
@@ -1365,7 +1368,7 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
     .filter((c) => c.args.action === "checkpoint")
     .find((c) => c.args.input.step === "syncing")?.args.input;
   expect(consent.reviewed).toBe(true);
-  expect(consent.sharing).toMatchObject({ session: false, env: false });
+  expect(consent.sharing).toMatchObject({ session: false });
   await expect(
     page.getByRole("heading", { name: "Invite teammates", exact: true }),
   ).toBeVisible();
@@ -2636,6 +2639,35 @@ test("email invites are primary during onboarding", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Open Orka", exact: true }),
   ).toBeEnabled();
+});
+
+test("onboarding invites ask for each teammate’s role", async ({ page }) => {
+  await fixture(page, {
+    step: "invite",
+    emailInvites: true,
+    knowledgeRoles: true,
+    projectNames: ["Orka"],
+  });
+  await page
+    .getByRole("button", { name: "Invite teammate", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await dialog.getByLabel("Email address").fill("teammate@example.com");
+  const send = dialog.getByRole("button", { name: "Send invite", exact: true });
+  await expect(send).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Role", exact: true }).click();
+  await page
+    .getByRole("option", { name: "Contributor: can publish to the team" })
+    .click();
+  await send.click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Invite sent to teammate@example.com",
+  );
+  expect(
+    (await calls(page))
+      .filter((call) => call.args.action === "invite")
+      .map((call) => call.args.input.knowledgeRole),
+  ).toEqual(["contributor"]);
 });
 
 test("pending invite blocks closing and duplicate submissions", async ({

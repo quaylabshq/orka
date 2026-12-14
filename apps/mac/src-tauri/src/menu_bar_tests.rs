@@ -154,7 +154,6 @@ fn menu_bar_cannot_invoke_workspace_or_credential_commands() {
         "snapshot",
         "sign_in",
         "switch_service",
-        "env_command",
         "resource_command",
         "project_command",
         "resume_session",

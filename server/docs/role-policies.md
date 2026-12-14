@@ -22,6 +22,6 @@ Add only permits creation and reading one's own submissions, with no editing. Me
 
 ## Verification and rollout
 
-`tests/role-policies.integration.ts` exercises real PostgreSQL/HTTP boundaries, concurrent clients, a database fault after the policy update, a dropped response after commit, migration rollback, retained content/source restrictions, and membership controls. With `ORKA_ENV_NATIVE_BIN` set to the desktop debug binary, it also runs three isolated native profiles against the real service and checks SQLite queues, revoked uploads, per-Mac preferences, and retained files.
+`tests/role-policies.integration.ts` exercises real PostgreSQL/HTTP boundaries, concurrent clients, a database fault after the policy update, a dropped response after commit, migration rollback, retained content/source restrictions, and membership controls. With `ORKA_TEST_NATIVE_BINARY` set to the desktop debug binary, it also runs three isolated native profiles against the real service and checks SQLite queues, revoked uploads, per-Mac preferences, and retained files.
 
 Run migration and the compatible service as one release. Cloud and self-hosted compositions share this core. The local tests do not establish that production Cloud has been deployed. No production migration or deployment was performed for this local Settings implementation.

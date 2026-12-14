@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { MenuBarSnapshot } from "../../apps/mac/src/components/menu-bar/menu-bar.js";
 
@@ -117,6 +117,42 @@ test("opening, quitting and Escape use native lifecycle actions", async ({
       ),
     ),
   ).toBe(false);
+});
+
+test("the system tray uses an opaque sync overview and the shared actions", async ({
+  page,
+}) => {
+  await page.goto("/?menu-bar=1&system-tray=windows");
+  await page.evaluate(() => {
+    const { state } = window.menuBarFixture;
+    state.sync = { online: false, error: "Network unavailable" };
+    state.pending = 8;
+    state.issues = 3;
+  });
+
+  const panel = page.getByRole("main", { name: "Orka system tray" });
+  await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 18)");
+  await expect(panel).toHaveCSS("border-left-width", "0px");
+  await expect(panel).toHaveCSS("border-bottom-left-radius", "0px");
+  await expect(panel.getByRole("status")).toHaveText(
+    "Offline. Changes stay on this device.",
+  );
+  await expect(panel.getByRole("definition")).toHaveText(["2", "8", "3"]);
+
+  await panel.getByRole("button", { name: "Sync now" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Checking local files");
+  await panel.getByRole("button", { name: "Open Orka" }).click();
+  await panel.getByRole("button", { name: "Quit Orka" }).click();
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.menuBarFixture.calls
+          .filter((call) => call.name === "menu_bar_action")
+          .map((call) => call.args?.action),
+      ),
+    )
+    .toEqual(["sync", "open", "quit", "close"]);
 });
 
 test("failed sync requests show an error and allow retry", async ({ page }) => {

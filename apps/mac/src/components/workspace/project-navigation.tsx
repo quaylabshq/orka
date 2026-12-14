@@ -5,19 +5,17 @@ import {
   FileIcon,
   FolderIcon,
   HouseIcon,
-  InboxIcon,
-  KeyRoundIcon,
   LayersIcon,
   MessagesSquareIcon,
   ScrollTextIcon,
 } from "lucide-react";
+import { ChecklistIcon, InboxIcon } from "@primer/octicons-react";
 import React from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { WorkspaceResource as Resource } from "../../types.js";
 import type { Project, ProjectPage } from "../../types.js";
 import { displayText } from "../library/resource-presentation.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import { spring } from "../../lib/springs.js";
 import {
   useFluidHover,
@@ -29,14 +27,20 @@ import type { LocalKind } from "../library/use-local-resources.js";
 
 const sections = [
   { kind: "home", label: "Home", icon: HouseIcon },
+  { kind: "inbox", label: "Inbox", icon: InboxIcon },
   { kind: "memory", label: "Memories", icon: LayersIcon },
   { kind: "skill", label: "Skills", icon: FileIcon },
   { kind: "session", label: "Sessions", icon: MessagesSquareIcon },
   { kind: "plan", label: "Plans", icon: ScrollTextIcon },
-  { kind: "reviews", label: "Reviews", icon: InboxIcon },
-  { kind: "env", label: "ENVs", icon: KeyRoundIcon },
+  { kind: "reviews", label: "Reviews", icon: ChecklistIcon },
 ] as const;
 type NavigationSection = (typeof sections)[number];
+type SidebarPage = ProjectPage | "inbox";
+type QueueCount = {
+  count: number;
+  status: "open" | "pending";
+  description: string;
+};
 
 export function projectLabel(project: Project): string {
   return displayText(
@@ -340,6 +344,7 @@ function Section({
   item,
   index,
   count,
+  queueCount,
   selected,
   collapsed,
   disabled,
@@ -349,13 +354,15 @@ function Section({
   item: NavigationSection;
   index: number;
   count?: number;
+  queueCount?: QueueCount;
   selected: boolean;
   collapsed: boolean;
   disabled: boolean;
   registerItem: RegisterItem;
-  onNavigate: (kind: ProjectPage, keyboard: boolean) => void;
+  onNavigate: (kind: SidebarPage, keyboard: boolean) => void;
 }) {
   const ref = React.useRef<HTMLButtonElement>(null);
+  const descriptionId = React.useId();
   useRegisterFluidHoverItem(registerItem, index, ref);
   const Icon = item.icon;
   return (
@@ -363,8 +370,13 @@ function Section({
       ref={ref}
       type="button"
       className="project-section"
-      title={collapsed ? item.label : undefined}
-      aria-label={collapsed ? item.label : undefined}
+      title={
+        collapsed
+          ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
+          : undefined
+      }
+      aria-label={collapsed || queueCount ? item.label : undefined}
+      aria-describedby={queueCount ? descriptionId : undefined}
       aria-current={selected ? "page" : undefined}
       disabled={disabled}
       onClick={(event) => onNavigate(item.kind, event.detail === 0)}
@@ -376,7 +388,24 @@ function Section({
         focusable="false"
       />
       <span>{item.label}</span>
-      {count !== undefined && <small>{count}</small>}
+      {count !== undefined && (
+        <small className="project-section-total">{count}</small>
+      )}
+      {queueCount && (
+        <>
+          <small
+            className="project-section-badge"
+            data-status={queueCount.status}
+            aria-hidden="true"
+          >
+            {collapsed && queueCount.count > 99 ? "99+" : queueCount.count}
+            {!collapsed && ` ${queueCount.status}`}
+          </small>
+          <span id={descriptionId} hidden>
+            {queueCount.description}
+          </span>
+        </>
+      )}
     </button>
   );
 }
@@ -387,24 +416,26 @@ export function ProjectNavigation({
   activeKind,
   resources,
   pendingCounts,
+  inbox,
   reviewCount,
   onNavigate,
   collapsed,
 }: {
   projects: Project[];
   projectId: string;
-  activeKind: ProjectPage | null;
+  activeKind: SidebarPage | null;
   resources: Resource[];
   pendingCounts: readonly LocalKind[];
+  inbox?: { openCount?: number };
   reviewCount?: number;
-  onNavigate: (kind: ProjectPage) => void;
+  onNavigate: (kind: SidebarPage) => void;
   collapsed: boolean;
 }) {
   const reduced = useReducedMotion(),
     selected = projects.find((project) => project.id === projectId);
   const visibleSections = sections.filter(
     (item) =>
-      (ENV_ENABLED || item.kind !== "env") &&
+      (inbox || item.kind !== "inbox") &&
       (reviewCount !== undefined || item.kind !== "reviews"),
   );
   const [instant, setInstant] = React.useState(true);
@@ -414,8 +445,25 @@ export function ProjectNavigation({
     isItemDisabled: (el) => el.matches(":disabled"),
   });
   const activeIndex = visibleSections.findIndex(
-    ({ kind }) => kind === activeKind,
+    ({ kind }) => kind === activeKind && (kind === "inbox" || selected),
   );
+  const openCount = inbox?.openCount;
+  const queueCounts: Partial<Record<"inbox" | "reviews", QueueCount>> = {
+    ...(openCount && {
+      inbox: {
+        count: openCount,
+        status: "open",
+        description: `${openCount} open ${openCount === 1 ? "message" : "messages"}`,
+      },
+    }),
+    ...(reviewCount && {
+      reviews: {
+        count: reviewCount,
+        status: "pending",
+        description: `${reviewCount} pending ${reviewCount === 1 ? "review" : "reviews"}`,
+      },
+    }),
+  };
   const counts = React.useMemo(() => {
     const result: Partial<Record<Resource["kind"], number>> = {};
     for (const r of resources)
@@ -427,9 +475,7 @@ export function ProjectNavigation({
     <nav
       ref={listRef}
       className="project-sections"
-      aria-label={
-        selected ? projectLabel(selected) + " resources" : "Project resources"
-      }
+      aria-label="Sidebar navigation"
       style={
         { "--active-index": Math.max(0, activeIndex) } as React.CSSProperties
       }
@@ -441,7 +487,7 @@ export function ProjectNavigation({
         layoutDependency={activeIndex}
         transition={reduced || instant ? { duration: 0 } : spring.moderate}
         aria-hidden="true"
-        hidden={!selected || activeIndex < 0}
+        hidden={activeIndex < 0}
       />
       <FluidHoverHighlight hover={hover} className="project-hover-highlight" />
       {visibleSections.map((item, index) => (
@@ -450,17 +496,21 @@ export function ProjectNavigation({
           item={item}
           index={index}
           count={
-            item.kind === "reviews"
-              ? reviewCount || undefined
-              : item.kind === "home" ||
-                  item.kind === "env" ||
-                  pendingCounts.some((kind) => kind === item.kind)
-                ? undefined
-                : (counts[item.kind] ?? 0)
+            item.kind === "inbox" ||
+            item.kind === "reviews" ||
+            item.kind === "home" ||
+            pendingCounts.some((kind) => kind === item.kind)
+              ? undefined
+              : (counts[item.kind] ?? 0)
           }
-          selected={Boolean(selected && activeKind === item.kind)}
+          queueCount={
+            item.kind === "inbox" || item.kind === "reviews"
+              ? queueCounts[item.kind]
+              : undefined
+          }
+          selected={activeIndex === index}
           collapsed={collapsed}
-          disabled={!selected}
+          disabled={item.kind !== "inbox" && !selected}
           registerItem={hover.registerItem}
           onNavigate={(kind, keyboard) => {
             setInstant(keyboard);
