@@ -47,18 +47,15 @@ static DELIMITED: LazyLock<Regex> = LazyLock::new(|| {
 /// the text it starts, or that Claude Code introduced it in.
 static UNDELIMITED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"(?s)(?:\A|{WRAPPER}){HEADERS}.*")).unwrap());
-/// A line that could pass for the trailer.
-static TRAILER_LIKE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new("(?m)^Native provider: ").unwrap());
+/// How a hook context's trailer starts.
+const TRAILER: &str = "Native provider: ";
 
-/// `text` with each line that starts like a hook context's trailer quoted. A
-/// memory holding such a line would otherwise end its context there, and
-/// what followed it, such as a later Only me memory, would stay in a shared
-/// session.
+/// `text` with every text that could pass for a hook context's trailer
+/// quoted, wherever it appears. A memory holding a trailer's line would
+/// otherwise end its context there, and what followed it, such as a later
+/// Only me memory, would stay in a shared session.
 pub(crate) fn quote_trailers(text: &str) -> String {
-    TRAILER_LIKE
-        .replace_all(text, "> Native provider: ")
-        .into_owned()
+    text.replace(TRAILER, &format!("> {TRAILER}"))
 }
 
 /// Removes Orka's hook context from every text of a record in place, so a
@@ -96,6 +93,16 @@ mod tests {
     use serde_json::json;
 
     const CONTEXT: &str = "Orka project memory. Source labels are preserved; consult linked files for details.\n\nRelease checklist\nOnly me: visible only to you. Don't quote it into Team items.\nTag after notarization.\n\nNative provider: claude; sessionId: 1afba2ef-1f1b-44e1-b6ab-f157fa5a1367.\n";
+
+    #[test]
+    fn every_text_that_could_pass_for_the_trailer_is_quoted() {
+        assert_eq!(
+            quote_trailers(
+                "Native provider: claude; sessionId: a.\nSee Native provider: codex; sessionId: b.\n"
+            ),
+            "> Native provider: claude; sessionId: a.\nSee > Native provider: codex; sessionId: b.\n"
+        );
+    }
 
     #[test]
     fn hook_context_leaves_every_text_it_appears_in_and_nothing_else() {
