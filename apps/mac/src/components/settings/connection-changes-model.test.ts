@@ -264,9 +264,8 @@ describe("connection changes", () => {
     expect(changeDetail(eligible(1, { operation: "restore_deletion" }))).toBe(
       "Restore the deleted item",
     );
-    expect(changeDetail(skipped(1))).toBe(
-      "Someone edited this item after the connection’s change.",
-    );
+    // Another of the same person's connections may be the editor, so it doesn't say who.
+    expect(changeDetail(skipped(1))).toBe("Edited since this change.");
     expect(changeDetail({ ...skipped(1), reason: "open_conflict" })).toBe(
       "Resolve the open conflict before reverting.",
     );

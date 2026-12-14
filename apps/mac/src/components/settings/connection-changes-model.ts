@@ -63,7 +63,7 @@ export const kindNames: Record<RevertKind, string> = {
 
 const reasons: Record<SkipReason, string> = {
   unavailable: "This item is no longer available.",
-  edited_since: "Someone edited this item after the connection’s change.",
+  edited_since: "Edited since this change.",
   policy_changed: "The current project policy does not allow this revert.",
   open_conflict: "Resolve the open conflict before reverting.",
   history_unavailable: "The earlier version is unavailable.",

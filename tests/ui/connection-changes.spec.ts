@@ -158,7 +158,7 @@ test("Settings → Connections reverts this account's connection changes and lis
   ).toContainText("Plan · Remove the created item · Orka");
   const skipped = dialog.getByRole("list", { name: "Skipped changes" });
   await expect(skipped.getByRole("listitem")).toHaveText([
-    /Team conventionsInstructions · Someone edited this item after the connection’s change\./,
+    /Team conventionsInstructions · Edited since this change\./,
     /Launch retroMemory · Resolve the open conflict before reverting\./,
   ]);
 
@@ -188,7 +188,7 @@ test("Settings → Connections reverts this account's connection changes and lis
   // Someone edited it after the preview, so the service skipped it.
   await expect(
     outcomes.getByRole("listitem").filter({ hasText: "Pricing notes" }),
-  ).toContainText("Someone edited this item after the connection’s change.");
+  ).toContainText("Edited since this change.");
   await expect(
     outcomes.getByRole("listitem").filter({ hasText: "Deploy skill" }),
   ).toContainText("Skill · Reverted");
