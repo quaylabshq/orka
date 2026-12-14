@@ -421,6 +421,8 @@ mod session_snapshot_tests;
 mod sharing_tests;
 #[path = "source_tests.rs"]
 mod source_tests;
+#[path = "tools_during_sync_tests.rs"]
+mod tools_during_sync_tests;
 #[path = "updates_tests.rs"]
 mod updates_tests;
 #[path = "upload_review_tests.rs"]

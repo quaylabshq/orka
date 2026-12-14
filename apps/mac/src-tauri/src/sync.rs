@@ -5384,6 +5384,61 @@ mod queue_tests {
         assert_eq!(*seen.lock().unwrap(), ["a", "b", "c"]);
     }
 
+    #[test]
+    fn the_presence_heartbeat_runs_beside_syncs_and_holds_no_lock_while_it_posts() {
+        let _guard = crate::tests::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(verify_presence_locks());
+    }
+
+    async fn verify_presence_locks() {
+        use crate::test_http::{read_request, respond};
+
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        crate::test_support::install_memory_keychain();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let owner = uuid::Uuid::new_v4().to_string();
+        db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
+        crate::auth::test_session(
+            &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
+        )
+        .unwrap();
+        db::upsert(
+            &db::open().unwrap(),
+            "projects",
+            "a",
+            "",
+            &json!({"id":"a"}),
+        )
+        .unwrap();
+        // A project's sync holds the workspace shared and its project.
+        let sync = crate::projects::try_lock_scope(Some("a")).unwrap().unwrap();
+        let service = async {
+            let (socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .expect("No presence during a project's sync")
+                .unwrap();
+            drop(sync);
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (route, body) = read_request(&mut socket).await;
+            assert_eq!(route, "POST /v2/presence");
+            assert_eq!(body["projectId"], "a");
+            // While the service answers, an account-wide sync or an account
+            // change can start.
+            assert!(crate::projects::try_lock_scope(None).unwrap().is_some());
+            respond(socket, 200, &json!({})).await;
+        };
+        let (beat, ()) = tokio::join!(heartbeat(), service);
+        beat.unwrap();
+    }
+
     #[tokio::test]
     async fn project_and_retry_prepare_session_redaction_without_rebuilding_other_projects() {
         for retry_only in [false, true] {

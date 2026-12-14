@@ -573,6 +573,44 @@ async fn a_consumer_is_refused_before_a_selected_share_is_previewed_or_queued() 
 }
 
 #[tokio::test]
+async fn a_consumers_share_waits_for_other_projects_syncs() {
+    let mut f = Fixture::new();
+    let (request, listener) = consumer_share(&mut f).await;
+    let server = tokio::spawn(serve(
+        listener,
+        vec![(
+            CATALOG_ROUTE,
+            Value::Null,
+            200,
+            role_catalog(&f, "member", "consumer"),
+        )],
+    ));
+    // The role check can rewrite every project, so it waits for the whole
+    // workspace rather than for this project alone.
+    let other = uuid::Uuid::new_v4().to_string();
+    let sync = crate::projects::try_lock_scope(Some(&other))
+        .unwrap()
+        .unwrap();
+    let share = std::thread::spawn(move || {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(selective_sharing::command("share_selected", &request))
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!share.is_finished());
+    drop(sync);
+    let refused = tokio::task::spawn_blocking(move || share.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(refused.unwrap_err(), CONSUMER_REFUSAL);
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert!(f.outbox().is_empty());
+}
+
+#[tokio::test]
 async fn a_consumer_made_a_contributor_since_the_last_sync_can_share() {
     let mut f = Fixture::new();
     let (request, listener) = consumer_share(&mut f).await;
