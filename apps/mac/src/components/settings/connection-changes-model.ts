@@ -55,7 +55,6 @@ export const REVIEW_LIMIT = 500;
 export const APPLY_LIMIT = 100;
 export const CHECK_LIMIT = 10_000;
 const SKIPS_LISTED = 3;
-const LIST_PAGE_LIMIT = 10;
 const PROJECTS_LISTED_AT_ONCE = 4;
 
 export const kindNames: Record<RevertKind, string> = {
@@ -109,10 +108,15 @@ function invalid(what: string): never {
   throw new Error(`The service returned an invalid ${what}.`);
 }
 
+const refused = (error: unknown) => {
+  const status = serviceStatus(error);
+  return status === 403 || status === 404;
+};
+
 export async function listConnections(call: RevertCall, projectId: string) {
   const connections: RevertConnection[] = [];
   let after: string | null = null;
-  for (let page = 0; page < LIST_PAGE_LIMIT; page++) {
+  do {
     const result: {
       connections?: RevertConnection[];
       nextAfterConnectionId?: string | null;
@@ -122,10 +126,12 @@ export async function listConnections(call: RevertCall, projectId: string) {
       ...(after && { afterConnectionId: after }),
     });
     if (!Array.isArray(result?.connections)) invalid("connection list");
+    const next = result.nextAfterConnectionId ?? null;
+    if (next !== null && (next === after || !result.connections.length))
+      invalid("connection list");
     connections.push(...result.connections);
-    after = result.nextAfterConnectionId ?? null;
-    if (!after) break;
-  }
+    after = next;
+  } while (after);
   return connections;
 }
 
@@ -149,6 +155,8 @@ export async function loadReview(
   let open = reads;
   let eligible = 0;
   let unchecked = false;
+  let refusal: unknown;
+  let refusals = 0;
   while (open.length) {
     const unfinished: typeof reads = [];
     for (const [index, read] of open.entries()) {
@@ -156,14 +164,25 @@ export async function loadReview(
         unchecked = true;
         continue;
       }
-      const result: {
+      let result: {
         items?: RevertItem[];
         nextAfterResourceId?: string | null;
-      } = await call({
-        action: "preview",
-        ...read.target,
-        ...(read.after && { afterResourceId: read.after }),
-      });
+      };
+      try {
+        result = await call({
+          action: "preview",
+          ...read.target,
+          ...(read.after && { afterResourceId: read.after }),
+        });
+      } catch (error) {
+        if (!refused(error)) throw error;
+        if (!refusals++) refusal = error;
+        eligible -= read.changes.filter(
+          (change) => change.status === "eligible",
+        ).length;
+        read.changes = [];
+        continue;
+      }
       if (!Array.isArray(result?.items)) invalid("preview");
       const after = result.nextAfterResourceId ?? null;
       if (after !== null && (after === read.after || !result.items.length))
@@ -191,6 +210,7 @@ export async function loadReview(
     }
     open = unfinished;
   }
+  if (refusals === reads.length) throw refusal;
   return { changes: changes(), more: false, unchecked };
 }
 
@@ -272,11 +292,6 @@ export const revertProblem = (error: unknown) =>
   serviceMessage(error)
     .replace(/^[a-z]+(?:_[a-z]+)+:\s*/, "")
     .replace(/[\s.]+$/, "") || "Unknown error";
-
-const refused = (error: unknown) => {
-  const status = serviceStatus(error);
-  return status === 403 || status === 404;
-};
 
 export const revertRetryable = (error: unknown) =>
   !refused(error) && !accountOrServiceChanged(error);

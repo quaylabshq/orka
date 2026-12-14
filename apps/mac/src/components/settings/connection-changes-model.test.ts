@@ -95,6 +95,38 @@ describe("connection changes", () => {
     ).rejects.toThrow("The service returned an invalid connection list.");
   });
 
+  it("lists past a thousand connections and stops on a cursor that doesn't move", async () => {
+    const all: RevertConnection[] = Array.from({ length: 1_050 }, (_, n) => ({
+      connectionId: resource(n),
+      authorId: "owner",
+      revoked: false,
+    }));
+    const { call, requests } = service((input) => {
+      const start = input.afterConnectionId
+        ? all.findIndex(
+            (connection) => connection.connectionId === input.afterConnectionId,
+          ) + 1
+        : 0;
+      const page = all.slice(start, start + 100);
+      return {
+        connections: page,
+        nextAfterConnectionId:
+          start + 100 < all.length ? page.at(-1)!.connectionId : null,
+      };
+    });
+    expect(await listConnections(call, "project")).toEqual(all);
+    expect(requests).toHaveLength(11);
+    const [first] = all;
+    const stuck = service(() => ({
+      connections: [first],
+      nextAfterConnectionId: first.connectionId,
+    }));
+    await expect(listConnections(stuck.call, "project")).rejects.toThrow(
+      "The service returned an invalid connection list.",
+    );
+    expect(stuck.requests).toHaveLength(2);
+  });
+
   it("lists only this account's connections and leaves out projects it lost", async () => {
     const { call } = service((input) => {
       if (input.projectId === "gone") return new Error("403: Not a member");
@@ -272,6 +304,42 @@ describe("connection changes", () => {
     expect(
       eligibleIn(review.changes).map((change) => change.connectionId),
     ).toEqual(["cli"]);
+  });
+
+  it("leaves out a project that refuses the preview, unless every one does", async () => {
+    const refused = "403: not_member: Project access denied";
+    const live = livePages((connectionId) =>
+      connectionId === "cursor"
+        ? [eligible(1), eligible(2)]
+        : Array.from({ length: 150 }, (_, n) => eligible(10 + n)),
+    );
+    let gone = false;
+    const { call } = service((input) => {
+      if (input.projectId === "two" && (gone || input.afterResourceId))
+        return new Error(refused);
+      gone ||= input.projectId === "two";
+      return live.call(input);
+    });
+    const review = await loadReview(call, [
+      { projectId: "two", connectionId: "website" },
+      { projectId: "one", connectionId: "cursor" },
+    ]);
+    // Project two answered once, then refused: none of its changes stay.
+    expect(review.changes.map((change) => change.projectId)).toEqual([
+      "one",
+      "one",
+    ]);
+    await expect(
+      loadReview(service(() => new Error(refused)).call, [
+        { projectId: "one", connectionId: "cursor" },
+        { projectId: "two", connectionId: "cursor" },
+      ]),
+    ).rejects.toBe(refused);
+    await expect(
+      loadReview(service(() => new Error("503: Service unavailable")).call, [
+        { projectId: "one", connectionId: "cursor" },
+      ]),
+    ).rejects.toBe("503: Service unavailable");
   });
 
   it("lists the first few skipped changes of each reason and counts the rest", () => {
