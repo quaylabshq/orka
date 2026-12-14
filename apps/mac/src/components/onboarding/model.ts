@@ -132,7 +132,6 @@ export interface OnboardingDraft {
   setup?: "team" | "solo";
   joinedProjectId?: string;
   agentsSkipped?: boolean;
-  agentsSince?: string;
 }
 /** Unknown activity sorts last. External history can exceed the JavaScript Date range. */
 export function activityTime(value?: number): number {
@@ -258,9 +257,9 @@ export const promptSets: Record<PromptSet, string[]> = {
     "Use Thencee to read my latest session on checkout and tell me what’s left to do.",
   ],
   c: [
-    "Use Thencee to save a memory: this project uses pnpm and Node 22.",
-    "Use Thencee to save this session so it’s here next time.",
-    "Use Thencee to turn what we just did into a skill.",
+    "Use Thencee to save a memory about the tools and versions this project uses.",
+    "Use Thencee to save a memory about an important decision from this session.",
+    "Use Thencee to save a memory about a reusable practice we discovered.",
   ],
   d: [
     "Use Thencee to list the projects I’m connected to.",
@@ -282,8 +281,15 @@ export function promptSet(draft: OnboardingDraft): PromptSet {
   return draft.setup === "solo" ? "b" : "a";
 }
 export type AgentActivity = { call: boolean; read: boolean; write: boolean };
+export function promptText(text: string, projectName?: string) {
+  return projectName ? `${text} Save it in the "${projectName}" project.` : text;
+}
+
+export function promptActivity(set: PromptSet): keyof AgentActivity {
+  return set === "c" ? "write" : set === "d" ? "call" : "read";
+}
 export const promptWorked = (set: PromptSet, seen: AgentActivity) =>
-  set === "c" ? seen.write : set === "d" ? seen.call : seen.read;
+  seen[promptActivity(set)];
 
 export function suggestedSource(
   project: ProjectMatch | undefined,
