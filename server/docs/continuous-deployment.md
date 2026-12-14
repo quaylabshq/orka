@@ -248,8 +248,8 @@ health endpoint and advertised origin. Release compatible API changes first.
 Test the Dashboard candidate on the stable staging origin, then promote the
 Vercel production build. Keep the browser session cookie key and OAuth callback
 URLs stable and retain the previous Vercel deployment for rollback. Follow the
-[Dashboard rollout instructions](https://github.com/quaylabshq/orka-dashboard)
-for Vercel environment variables, DNS, provider registration, and smoke tests.
+private Dashboard repository's rollout instructions for Vercel environment
+variables, DNS, provider registration, and smoke tests.
 
 ## Managed health and Slack alerts
 
