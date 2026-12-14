@@ -2576,6 +2576,61 @@ async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
 }
 
 #[tokio::test]
+async fn a_revised_only_me_memory_reaches_a_session_that_had_the_earlier_text() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, read_memory) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let revised_note = "Tag a release only after the notarization and stapling checks pass.";
+    let mut revised = memory.clone();
+    revised["revision"] = json!(2);
+    let mut read_revised = read_memory.clone();
+    read_revised.3["revision"] = json!(2);
+    read_revised.3["content"]["text"] = json!(revised_note);
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![memory]),
+        reads_allowed(true),
+        read_memory,
+        listed(vec![revised]),
+        reads_allowed(true),
+        read_revised,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    let session = uuid::Uuid::new_v4().to_string();
+    let context = || {
+        let output = native::hook(
+            "codex",
+            json!({
+                "cwd":f.root,"hook_event_name":"UserPromptSubmit","session_id":session,
+                "prompt":"When can I tag a release after notarization?",
+            }),
+        )
+        .unwrap();
+        output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(context().contains(RELEASE_NOTE));
+    // The session isn't given the same text twice.
+    assert!(!context().contains(RELEASE_NOTE));
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(context().contains(revised_note));
+}
+
+#[tokio::test]
 async fn a_delivery_failure_on_this_mac_waits_for_the_next_listing() {
     let f = Fixture::new();
     let service = Service::start(&f).await;
