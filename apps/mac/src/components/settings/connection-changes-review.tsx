@@ -116,10 +116,7 @@ export function ConnectionChangesReview({
   }, []);
 
   const markReverting = useContext(RevertInFlight);
-  useEffect(() => {
-    markReverting(applying);
-    return () => markReverting(false);
-  }, [applying, markReverting]);
+  useEffect(() => () => markReverting(false), [markReverting]);
 
   const load = useCallback(async () => {
     setReview(null);
@@ -175,6 +172,7 @@ export function ConnectionChangesReview({
   async function apply() {
     if (inFlight.current) return;
     inFlight.current = true;
+    markReverting(true);
     const plan = batches ?? revertBatches(chosen, createRequestId);
     const done = new Map(outcomes);
     setBatches(plan);
@@ -204,6 +202,7 @@ export function ConnectionChangesReview({
       if (!revertRetryable(error)) goTo("results", "heading");
     } finally {
       inFlight.current = false;
+      markReverting(false);
       if (active.current) setApplying(false);
     }
   }

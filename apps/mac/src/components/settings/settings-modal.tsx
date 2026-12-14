@@ -1,6 +1,7 @@
 import { createRequestId } from "../../lib/request-id.js";
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -160,8 +161,11 @@ export const SettingsModal = forwardRef<
   const [serviceDirty, setServiceDirty] = useState(false),
     [draftVersion, setDraftVersion] = useState(0);
   const [pending, setPending] = useState<Destination | null>(null);
-  const [reverting, setReverting] = useState(false),
-    [leavingRevert, setLeavingRevert] = useState(false);
+  const [leavingRevert, setLeavingRevert] = useState(false);
+  const revertInFlight = useRef(false);
+  const markReverting = useCallback((reverting: boolean) => {
+    revertInFlight.current = reverting;
+  }, []);
   const [focusTarget, setFocusTarget] = useState<{
     section: SettingsSection;
   } | null>(() =>
@@ -213,7 +217,7 @@ export const SettingsModal = forwardRef<
     scheduleDirty ||
     sync.memoryNewestEditWins !== savedSync.memoryNewestEditWins;
   const dirty = () =>
-    reverting ||
+    revertInFlight.current ||
     (section === "general"
       ? nameDirty
       : section === "sync"
@@ -361,7 +365,7 @@ export const SettingsModal = forwardRef<
     if (locked.current || pending || confirmation) return;
     if (dirty()) {
       guardCloseAutoFocus.current = onGuardClose;
-      setLeavingRevert(reverting);
+      setLeavingRevert(revertInFlight.current);
       setPending(() => destination);
     } else navigate(destination);
   };
@@ -729,7 +733,7 @@ export const SettingsModal = forwardRef<
       signout: "Sign out",
     }[confirmation.action];
   return (
-    <RevertInFlight.Provider value={setReverting}>
+    <RevertInFlight.Provider value={markReverting}>
       <section className="settings-workspace" aria-label="Settings">
         <DesktopUsageScreen screen="settings_viewed" />
         <DesktopUsageScreen

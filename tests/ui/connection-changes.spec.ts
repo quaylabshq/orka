@@ -334,17 +334,17 @@ test("Settings asks before closing while a revert is in flight", async ({
   await reviewRow(page, "Orka, Website").click();
   const dialog = review(page);
   await dialog.getByRole("button", { name: /^Revert \d+ changes…$/ }).click();
-  await dialog.getByRole("button", { name: /^Revert \d+ changes$/ }).click();
-  await expect(
-    dialog.getByRole("button", { name: "Reverting changes…" }),
-  ).toBeDisabled();
   const finished = async () =>
     (await settingsCalls(page))
       .filter((call) => call.command === "finish_settings_close")
       .map((call) => call.args.quit);
-  await page.evaluate(() =>
-    (window as any).settingsEmit("settings-close-requested", "close"),
-  );
+  // A close request can arrive before the next render, so the guard turns on as the revert starts.
+  await dialog
+    .getByRole("button", { name: /^Revert \d+ changes$/ })
+    .evaluate((button: HTMLButtonElement) => {
+      button.click();
+      (window as any).settingsEmit("settings-close-requested", "close");
+    });
   const guard = page.getByRole("dialog", {
     name: "Leave before the revert finishes?",
   });
