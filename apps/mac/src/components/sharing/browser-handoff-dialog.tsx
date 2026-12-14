@@ -19,6 +19,10 @@ import { Icon } from "../ui/icon.js";
 import { Modal } from "../ui/modal.js";
 import { invoke } from "../platform/product-command.js";
 import { readsToolCalls } from "../projects/source-label.js";
+import {
+  consumerHandoffNotice,
+  isConsumer,
+} from "../access/knowledge-roles.js";
 import { fileSize } from "./share-dialog.js";
 import { Switch } from "../ui/switch.js";
 import { TextField } from "../ui/text-field.js";
@@ -385,6 +389,7 @@ export function BrowserHandoffDialog({
   supportsSkills = false,
   project,
   stale,
+  onConversationStale,
   onOpenHandoffs,
   onClose,
   onCloseAutoFocus,
@@ -395,8 +400,9 @@ export function BrowserHandoffDialog({
   serviceOrigin?: string;
   linkOrigin: string | null;
   supportsSkills?: boolean;
-  project?: Pick<Project, "id" | "name">;
+  project?: Pick<Project, "id" | "name" | "knowledgeRole">;
   stale: boolean;
+  onConversationStale?: (resourceId: string) => void;
   onOpenHandoffs?: () => void;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -419,6 +425,7 @@ export function BrowserHandoffDialog({
   const [handoffNote, setHandoffNote] = useState("");
   const [includeToolCalls, setIncludeToolCalls] = useState(false);
   const [shareProjectId, setShareProjectId] = useState<string | null>(null);
+  const [refusedProject, setRefusedProject] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{
@@ -507,9 +514,14 @@ export function BrowserHandoffDialog({
         if (canceled || !activeRef.current) return;
         setCandidates(null);
         const { message } = parseHandoffFailure(failure);
-        if (message === SNAPSHOT_CHANGED || message === SKILL_SNAPSHOT_CHANGED)
+        if (
+          message === SNAPSHOT_CHANGED ||
+          message === SKILL_SNAPSHOT_CHANGED
+        ) {
+          if (message === SNAPSHOT_CHANGED && !sessionSelection?.conflictId)
+            onConversationStale?.(resource.resourceId);
           setSnapshotChanged(message);
-        else setLoadError(message);
+        } else setLoadError(message);
       })
       .finally(() => {
         if (!canceled && activeRef.current) setLoading(false);
@@ -525,6 +537,7 @@ export function BrowserHandoffDialog({
     serviceOrigin,
     showStale,
     supportsSkills,
+    onConversationStale,
   ]);
 
   const memories = candidates?.memories ?? [];
@@ -547,6 +560,7 @@ export function BrowserHandoffDialog({
   const effectiveIncludeTools = hasTools && includeToolCalls;
   const selectedProject = shareProjectId === project?.id ? project : undefined;
   const projectUnavailable = shareProjectId !== null && !selectedProject;
+  const consumer = isConsumer(project) || refusedProject;
   const selectionSignature = JSON.stringify([
     resource.resourceId,
     orderedMemoryIds,
@@ -684,11 +698,21 @@ export function BrowserHandoffDialog({
         parsed.message === SKILL_SNAPSHOT_CHANGED
       ) {
         pendingRequestRef.current = null;
+        if (
+          parsed.message === SNAPSHOT_CHANGED &&
+          !candidates.sessionSnapshot.conflictId
+        )
+          onConversationStale?.(resource.resourceId);
         setSnapshotChanged(parsed.message);
         return;
       }
       if (!parsed.preserveRequestId) {
         pendingRequestRef.current = null;
+      }
+      if (parsed.message === consumerHandoffNotice) {
+        setRefusedProject(true);
+        setShareProjectId(null);
+        return;
       }
       setSubmitError({ kind: parsed.kind, message: parsed.message });
     } finally {
@@ -972,17 +996,21 @@ export function BrowserHandoffDialog({
                   </label>
                   <p
                     id={projectHintId}
-                    role={projectUnavailable ? "alert" : undefined}
+                    role={
+                      projectUnavailable || refusedProject ? "alert" : undefined
+                    }
                   >
                     {projectUnavailable
                       ? "This project is now unavailable. Turn off the restriction to choose an unlisted link."
-                      : `Recipients must sign in to ${project?.name}.`}
+                      : consumer
+                        ? consumerHandoffNotice
+                        : `Recipients must sign in to ${project?.name}.`}
                   </p>
                 </div>
                 <Switch
                   id={projectSwitchId}
                   checked={shareProjectId !== null}
-                  disabled={submitting}
+                  disabled={submitting || (consumer && shareProjectId === null)}
                   aria-describedby={projectHintId}
                   onChange={(event) => {
                     setSubmitError(null);

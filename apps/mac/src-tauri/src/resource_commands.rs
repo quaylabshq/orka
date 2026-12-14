@@ -1,6 +1,8 @@
 use crate::{
     db::{self, Result},
-    governance, indexer, packages, projects, sources, sync,
+    governance,
+    host::Progress,
+    indexer, packages, projects, sources, sync,
     sync_queue::{Priority, SyncQueue},
 };
 use rusqlite::Connection;
@@ -9,7 +11,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use uuid::Uuid;
 
 pub(crate) fn context(db: &Connection, input: &Value) -> Result<Value> {
@@ -320,7 +321,10 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             resource["kind"].as_str().ok_or("Missing category")?,
             root,
         )?;
-        let base = indexer::manifest_hash(&binding["base"]["files"]);
+        let base = indexer::local_manifest_hash(
+            resource["kind"].as_str().unwrap_or_default(),
+            &binding["base"]["files"],
+        );
         if guards.iter().enumerate().any(|(i, hash)| {
             hash != &base
                 && Some(hash.as_str())
@@ -455,9 +459,9 @@ pub(crate) fn complete_delete(
     Ok(result)
 }
 
-fn report_progress(progress: Option<&Channel<Value>>, value: Value) {
+fn report_progress(progress: Option<&dyn Progress>, value: Value) {
     if let Some(progress) = progress {
-        let _ = progress.send(value);
+        progress.report(value);
     }
 }
 
@@ -518,7 +522,7 @@ async fn artifact_link(action: &str, input: &Value) -> Result<Value> {
     Ok(result)
 }
 
-async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> Result<Value> {
+async fn run(action: &str, input: &Value, progress: Option<&dyn Progress>) -> Result<Value> {
     if matches!(action, "preview-private-cloud" | "save-private-cloud") {
         return crate::private_cloud::run(action, input).await;
     }
@@ -660,20 +664,10 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
     }
 }
 
-#[tauri::command]
-pub async fn resource_command(
-    action: String,
-    input: Value,
-    on_progress: Option<JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    run_command(action, input, on_progress.map(|id| id.channel_on(webview))).await
-}
-
 pub(crate) async fn run_command(
     action: String,
     input: Value,
-    on_progress: Option<Channel<Value>>,
+    on_progress: Option<Box<dyn Progress>>,
 ) -> Result<Value> {
     let label = match action.as_str() {
         "preview-share" => Some("Preparing snapshot review"),
@@ -685,10 +679,10 @@ pub(crate) async fn run_command(
         _ => None,
     };
     if let Some(label) = label {
-        report_progress(on_progress.as_ref(), json!({"label":label}));
+        report_progress(on_progress.as_deref(), json!({"label":label}));
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(run(&action, &input, on_progress.as_ref()))
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(run(&action, &input, on_progress.as_deref()))
     })
     .await
     .map_err(|error| error.to_string())?

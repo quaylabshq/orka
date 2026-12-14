@@ -228,12 +228,34 @@ export function defaultShare(
   return { ...everything("team"), session: { on: true, to: "private" } };
 }
 
+export function sharingPaths(draft: OnboardingDraft, path: string): string[] {
+  const destination = (folder: string) => {
+    const choice = draft.choices?.[folder];
+    if (choice) return choice === "new" ? undefined : choice;
+    return draft.projects.find((project) => project.path === folder)?.projectId;
+  };
+  const project = destination(path);
+  if (!project) return [path];
+  return [path, ...draft.selected.filter((folder) =>
+    folder !== path && destination(folder) === project
+  )];
+}
+
 export function shareFor(draft: OnboardingDraft, path?: string): ShareChoice {
-  return (
-    (draft.perProject && path ? draft.shareEach?.[path] : undefined) ??
-    draft.share ??
-    defaultShare(draft)
+  const defaults = draft.share ?? defaultShare(draft);
+  if (!draft.perProject || !path) return defaults;
+  const choices = sharingPaths(draft, path).map(
+    (folder) => draft.shareEach?.[folder] ?? defaults,
   );
+  const choice = { ...choices[0] };
+  for (const kind of shareKinds) {
+    const all = choices.map((share) => share[kind]);
+    choice[kind] = {
+      on: all.every((share) => share.on),
+      to: all.every((share) => share.to === "team") ? "team" : "private",
+    };
+  }
+  return choice;
 }
 
 export function nothingShared(draft: OnboardingDraft, paths: string[]) {

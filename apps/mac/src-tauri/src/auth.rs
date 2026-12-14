@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod credentials;
+
 use crate::db::{self, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::TryRng;
@@ -54,7 +57,7 @@ fn credential(name: &str) -> Result<keyring::Entry> {
     #[cfg(windows)]
     {
         let service = crate::profiles::credential_service()?;
-        Ok(crate::windows_platform::credential(&service, name))
+        Ok(credentials::credential(&service, name))
     }
     #[cfg(not(windows))]
     {
@@ -226,11 +229,22 @@ fn refresh_rejection(status: u16, response: &Value, message: &str) -> String {
     format!("Session refresh failed: {message}")
 }
 
-#[cfg(debug_assertions)]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
     let config = db::get(&db::open()?, "config")?;
+    let url = config["apiUrl"].as_str().ok_or("Configure a service first")?;
+    if config["mode"] != "self-hosted" {
+        return Err("Password sign-in is available for password-only self-hosted servers".into());
+    }
+    let methods = capabilities(url.into()).await?;
+    if methods["version"] != 1
+        || methods["auth"]["password"] != true
+        || methods["auth"]["emailCode"] == true
+        || methods["auth"]["github"] == true
+    {
+        return Err("This server does not offer password-only sign-in".into());
+    }
     let value = request(
         &config,
         "POST",
@@ -537,8 +551,19 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
         .map(str::to_string)
         .ok_or("Session is invalid".into())
 }
+/// Supplies the signed-in session's access token, refreshed through GoTrue.
+pub(crate) struct SessionTokens;
+
+impl crate::host::TokenSource for SessionTokens {
+    fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> crate::host::TokenFuture<'a> {
+        Box::pin(token_for_service(owner, origin))
+    }
+    fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>> {
+        fresh_token_for_service(owner, origin)
+    }
+}
+
 pub fn sign_out() -> Result<()> {
-    crate::env::clear();
     cancel()?;
     remove("supabase-session")?;
     db::guest()

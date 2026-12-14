@@ -2,9 +2,9 @@ pub(crate) mod discovery;
 mod install;
 mod invites;
 use crate::{
-    commands,
     db::{self, Result},
-    native, sync,
+    host::Completion,
+    native, projects, sync,
 };
 use fs2::FileExt;
 use serde_json::{json, Value};
@@ -13,7 +13,6 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 fn draft_path() -> Result<PathBuf> {
     Ok(db::root()?.join("onboarding.json"))
 }
@@ -107,7 +106,7 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     let completed = db::get(db, "onboardingComplete")? == true
         || ((matches || user.is_null()) && !saved["draft"]["completedAt"].is_null());
     let has_projects = !db::rows(db, "SELECT value FROM projects LIMIT 1", &[])?.is_empty();
-    let eligible = crate::profiles::current() == "default"
+    let eligible = crate::host::get().profile() == "default"
         || (cfg!(debug_assertions) && saved["active"] == true);
     let active = eligible && !completed && (matches && saved["active"] == true || !has_projects);
     let first = db::get(db, "firstLaunchAt")?;
@@ -270,7 +269,7 @@ async fn review(input: Value) -> Result<Value> {
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let capabilities = crate::auth::capabilities(service.into()).await?;
+    let capabilities = crate::host::get().capabilities(service.into()).await?;
     let supported = capabilities["onboarding"] == 1;
     let catalog = sync::api_at(owner, service, "GET", crate::projects::CATALOG_PATH, None).await?;
     let _lock = crate::projects::wait_for_lock(std::time::Duration::from_secs(5))?;
@@ -297,21 +296,52 @@ async fn review(input: Value) -> Result<Value> {
 /// What the Sharing step chose for one folder: what its project shares with
 /// the team, and the kinds it keeps in the private cloud instead.
 fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>)> {
-    let each = &draft["shareEach"][path];
-    let choice = if draft["perProject"] == true && each.is_object() {
-        each
-    } else {
-        &draft["share"]
+    let choice_for = |folder: &str| {
+        let each = &draft["shareEach"][folder];
+        if draft["perProject"] == true && each.is_object() {
+            each
+        } else {
+            &draft["share"]
+        }
     };
+    let choice = choice_for(path);
     if !choice.is_object() {
         return None;
+    }
+    let destination = |folder: &str| {
+        if let Some(id) = draft["choices"][folder]
+            .as_str()
+            .filter(|id| !id.is_empty())
+        {
+            return (id != "new").then_some(id);
+        }
+        draft["projects"]
+            .as_array()?
+            .iter()
+            .find(|project| project["path"] == folder)?["projectId"]
+            .as_str()
+    };
+    let mut choices = vec![choice];
+    if draft["perProject"] == true {
+        if let Some(project) = destination(path) {
+            choices.extend(
+                draft["selected"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|folder| *folder != path && destination(folder) == Some(project))
+                    .map(choice_for),
+            );
+        }
     }
     let mut sharing = json!({"plan":false,"env":false});
     let mut private = vec![];
     for kind in ["session", "skill", "memory"] {
-        let on = choice[kind]["on"] == true;
-        sharing[kind] = json!(on && choice[kind]["to"] == "team");
-        if on && choice[kind]["to"] == "private" && draft["privateCloud"] != false {
+        let on = choices.iter().all(|choice| choice[kind]["on"] == true);
+        let team = choices.iter().all(|choice| choice[kind]["to"] == "team");
+        sharing[kind] = json!(on && team);
+        if on && !team && draft["privateCloud"] != false {
             private.push(kind);
         }
     }
@@ -636,9 +666,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     if name.is_empty() || name.chars().count() > 100 {
         return Err("Enter a project name of up to 100 characters".into());
     }
-    let mut sharing = input["sharing"].clone();
-    sharing["env"] = json!(false);
-    let consent = serde_json::from_value::<crate::projects::Sharing>(sharing.clone())
+    let consent = serde_json::from_value::<crate::projects::Sharing>(input["sharing"].clone())
         .map_err(|_| "Review what to share first")?;
     let key = db::digest(path.to_string_lossy().as_bytes());
     let id = if let Some(id) = reviewed_destination(
@@ -649,11 +677,12 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     )? {
         id.to_string()
     } else {
-        let mut request = json!({"name":name,"sharing":sharing});
+        let mut request = json!({"name":name,"sharing":consent});
         if let Some(key) = input["remoteKey"].as_str() {
             request["remoteKey"] = json!(key);
         }
-        let supports_receipts = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+        let supports_receipts =
+            crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
         if supports_receipts {
             let _state_lock = state_lock()?;
             saved = scoped_draft(scope)?;
@@ -669,7 +698,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
             request["requestId"] = json!(request_id);
         }
         let result =
-            commands::cloud_action_scoped("create".into(), request, Some(scope), None).await?;
+            projects::cloud_action_scoped("create".into(), request, Some(scope), None).await?;
         let id = result["id"]
             .as_str()
             .ok_or("The service did not return a project")?
@@ -917,7 +946,7 @@ async fn batch_sync(
     retry: bool,
     connections_only: bool,
     expected: Option<(&str, &str)>,
-    mut completion: Option<Channel<bool>>,
+    mut completion: Option<Completion>,
 ) -> Result<Value> {
     let lock = sync_lock()?;
     lock.try_lock_exclusive()
@@ -964,7 +993,18 @@ async fn batch_sync(
     if !db::daemon_running()? {
         db::set(&db::open()?, "syncProgress", &Value::Null)?;
     }
-    patch_job(scope, &json!({"step":if retry{"retrying"}else{"syncing"}}))?;
+    if connections_only {
+        patch_job(scope, &json!({"step":"retrying"}))?;
+    } else {
+        patch_job(
+            scope,
+            &json!({
+                "step":if retry{"retrying"}else{"syncing"},
+                "privateCopyPending":true,
+                "error":null
+            }),
+        )?;
+    }
     for project in projects.iter().filter(|p| {
         selected.contains(&p["path"])
             && (!connections_only
@@ -975,7 +1015,12 @@ async fn batch_sync(
         let path = project["path"].as_str().ok_or("Missing project folder")?;
         if let Some(id) = project["projectId"].as_str().filter(|_| retry) {
             let change = if folder_bound(&db::open()?, id, &project["path"])? {
-                json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                match apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                    Ok(()) => {
+                        json!({"status":"scanning","error":null,"issues":[],"syncStartedAt":chrono::Utc::now().timestamp_millis()})
+                    }
+                    Err(error) => json!({"status":"error","error":error,"issues":[]}),
+                }
             } else {
                 json!({"projectId":null,"status":"error","error":DESTINATION_CHANGED,"issues":[]})
             };
@@ -997,7 +1042,7 @@ async fn batch_sync(
         } else if d["sharing"].is_object() {
             d["sharing"].clone()
         } else {
-            json!({"skill":true,"memory":true,"plan":true,"session":false,"env":false})
+            json!({"skill":true,"memory":true,"plan":true,"session":false})
         };
         let mut input = json!({"path":path,"name":d["names"][path].as_str().or(project["name"].as_str()).unwrap_or(""),"sharing":sharing});
         if let Some(key) = d["matches"][path]["remoteKey"].as_str() {
@@ -1023,11 +1068,14 @@ async fn batch_sync(
                     json!({"projectId":result["id"],"status":"scanning"}),
                 )?;
                 if let Some(id) = result["id"].as_str() {
-                    let _ = apply_share(&scoped_draft(scope)?["draft"], path, id);
+                    if let Err(error) = apply_share(&scoped_draft(scope)?["draft"], path, id) {
+                        patch_project(scope, path, json!({"status":"error","error":error}))?;
+                        continue;
+                    }
                 }
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
-                        let _ = completion.send(true);
+                        completion();
                     }
                 }
             }
@@ -1077,19 +1125,7 @@ async fn batch_sync(
             }
         }
         if ids.is_empty() {
-            let failed = d["projects"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|p| selected.contains(&p["path"]) && p["status"] == "error");
-            let (owner, origin) = (scope.0.to_string(), scope.1.to_string());
-            tauri::async_runtime::spawn(async move {
-                let _ = crate::private_cloud::save_chosen(&owner, &origin).await;
-            });
-            return patch_job(
-                scope,
-                &json!({"step":if failed { failed_sync_step(&d) } else { "ready" }}),
-            );
+            return finish_first_sync(scope, &d).await;
         }
         let result = busy_retry(|| synchronize(json!({"projectIds":ids}), Some(scope))).await?;
         for row in result["projects"].as_array().into_iter().flatten() {
@@ -1142,19 +1178,44 @@ async fn batch_sync(
             }
             continue;
         }
-        let d = scoped_draft(scope)?["draft"].clone();
-        let failed = d["projects"].as_array().into_iter().flatten().any(|p| {
-            d["selected"]
-                .as_array()
-                .is_some_and(|s| s.contains(&p["path"]))
-                && p["status"] == "error"
-        });
-        return patch_job(
-            scope,
-            &json!({"step":if failed{failed_sync_step(&d)}else{"ready"}}),
-        );
+        let draft = scoped_draft(scope)?["draft"].clone();
+        return finish_first_sync(scope, &draft).await;
     }
 }
+
+async fn finish_first_sync(scope: (&str, &str), draft: &Value) -> Result<Value> {
+    let selected = draft["selected"]
+        .as_array()
+        .ok_or("Missing project selection")?;
+    let projects: Vec<_> = draft["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| selected.contains(&p["path"]))
+        .collect();
+    if projects.iter().any(|p| p["status"] == "error") {
+        return patch_job(scope, &json!({"step":failed_sync_step(draft)}));
+    }
+    let ids: Vec<_> = projects
+        .iter()
+        .filter(|p| p["status"] != "skipped")
+        .filter_map(|p| p["projectId"].as_str())
+        .collect();
+    if let Err(error) = crate::private_cloud::save_onboarding_choices(scope.0, scope.1, &ids).await
+    {
+        let step = if offline_error(&error) {
+            "offline"
+        } else {
+            "sync-error"
+        };
+        return patch_job(scope, &json!({"step":step,"error":error}));
+    }
+    patch_job(
+        scope,
+        &json!({"step":"ready","privateCopyPending":false,"error":null}),
+    )
+}
+
 fn pending_connections(saved: &Value) -> bool {
     saved["draft"]["completedAt"].is_string()
         && saved["draft"]["reviewed"] == true
@@ -1255,6 +1316,7 @@ pub(crate) fn reconcile_workspace_sync(
         Some(_) => "sync-error",
         None if pending => "syncing",
         None if failed => failed_sync_step(draft),
+        None if draft["privateCopyPending"] == true => "syncing",
         None => "ready",
     });
     draft["error"] = json!(sync_error);
@@ -1269,7 +1331,9 @@ pub fn resume_sync() {
     let draft = &saved["draft"];
     let step = draft["step"].as_str().unwrap_or("");
     if draft["reviewed"] != true
-        || (draft["completedAt"].is_string() && step == "offline")
+        || (draft["completedAt"].is_string()
+            && step == "offline"
+            && draft["privateCopyPending"] != true)
         || !["syncing", "retrying", "offline"].contains(&step)
         || RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst)
     {
@@ -1357,20 +1421,6 @@ fn create_folder(input: &Value) -> Result<Value> {
     }
 }
 
-#[tauri::command(rename = "onboarding_command")]
-pub async fn onboarding_command_view(
-    action: String,
-    input: Value,
-    context: Option<Value>,
-    on_connection_confirmed: Option<JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let completion = on_connection_confirmed
-        .filter(|_| webview.label() == "main" && action == "batch-sync" && input["retry"] != true)
-        .map(|id| id.channel_on(webview));
-    run_onboarding_command(action, input, context, completion).await
-}
-
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn onboarding_command(
     action: String,
@@ -1380,13 +1430,13 @@ pub(crate) async fn onboarding_command(
     run_onboarding_command(action, input, context, None).await
 }
 
-async fn run_onboarding_command(
+pub(crate) async fn run_onboarding_command(
     action: String,
     input: Value,
     context: Option<Value>,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1488,7 +1538,7 @@ async fn run_onboarding_command(
             "pending-invites" => runtime.block_on(pending_invites()),
             "accept-invite" => {
                 let project = input["projectId"].as_str().ok_or("Choose an invite")?;
-                runtime.block_on(commands::cloud_action_scoped(
+                runtime.block_on(projects::cloud_action_scoped(
                     "accept-invite".into(),
                     json!({"projectId": project}),
                     scope,
@@ -1598,6 +1648,89 @@ async fn run_onboarding_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_sync_reports_a_new_connection_once_and_a_failure_never() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let f = crate::tests::Fixture::new();
+        let service = "http://127.0.0.1:1";
+        db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+        crate::test_support::install_memory_keychain();
+        let owner = db::get(&f.db, "user").unwrap();
+        let scope = (owner.as_str().unwrap(), service);
+        let second = f.root.with_file_name("second");
+        fs::create_dir(&second).unwrap();
+        let folders = [f.root.clone(), second.canonicalize().unwrap()];
+        // Setup created a project for each folder, which still has to connect.
+        let ids = [
+            f.project["id"].as_str().unwrap().to_owned(),
+            uuid::Uuid::new_v4().to_string(),
+        ];
+        let (mut created, mut missing, mut sources) = (json!({}), json!({}), json!({}));
+        for (folder, id) in folders.iter().zip(&ids) {
+            let source = uuid::Uuid::new_v4();
+            let project = json!({"id":id,"name":"Folder","sources":[{"id":source,"name":"folder","path":null}]});
+            db::upsert(&f.db, "projects", id, "", &project).unwrap();
+            let key = db::digest(folder.to_string_lossy().as_bytes());
+            created[&key] = json!(id);
+            missing[&key] = json!(uuid::Uuid::new_v4());
+            sources[folder.to_str().unwrap()] = json!(source);
+        }
+        let batch = |reviewed: bool, connected: &Value| {
+            let draft = json!({
+                "step":"syncing","reviewed":reviewed,"selected":folders,"sourceChoices":sources,
+                "projects":folders.iter().map(|path| json!({"path":path,"name":"Folder"})).collect::<Vec<_>>(),
+                "sharing":{"skill":true,"memory":true,"plan":true,"session":false}
+            });
+            write_draft(&json!({"active":true,"owner":owner,"service":service,"connected":connected,"draft":draft}))
+                .unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = calls.clone();
+            let completion: Completion = Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            let result = tokio::runtime::Runtime::new().unwrap().block_on(batch_sync(
+                true,
+                true,
+                Some(scope),
+                Some(completion),
+            ));
+            (result, calls.load(Ordering::SeqCst))
+        };
+
+        let (refused, calls) = batch(false, &created);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Review what will sync before connecting projects"
+        );
+        assert_eq!(calls, 0);
+        let (failed, calls) = batch(true, &missing);
+        let failed = failed.unwrap()["projects"].clone();
+        assert!(
+            failed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["status"] == "error"),
+            "{failed}"
+        );
+        assert_eq!(calls, 0);
+        let (connected, calls) = batch(true, &created);
+        let connected = connected.unwrap()["projects"].clone();
+        assert!(
+            connected
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["projectId"].is_string()),
+            "{connected}"
+        );
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn turning_on_background_sync_names_the_login_items_refusal() {

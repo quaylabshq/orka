@@ -38,7 +38,7 @@ import {
 import type { ItemMenuAction } from "./components/ui/item-menu.js";
 import type { IconGlyph } from "./components/ui/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
-import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
+import { isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
@@ -79,10 +79,10 @@ import {
   type ReviewsView,
 } from "./components/sharing/reviews-page.js";
 import { ReviewStepper } from "./components/sharing/review-stepper.js";
+import { PrivateCaptureNotice } from "./components/settings/private-capture-notice.js";
 import { SessionFilesNotice } from "./components/sharing/session-files-notice.js";
 import { RepositoryConnections } from "./components/projects/repository-connections.js";
 import { useBackgroundRepositoryAccess } from "./components/projects/use-repositories.js";
-import { RepositoryFilter } from "./components/projects/repository-filter.js";
 import { GlobalSkillImport } from "./components/skills/global-skill-import.js";
 import {
   resourceDisplayTitle,
@@ -172,11 +172,6 @@ import {
   useToasts,
 } from "./components/ui/toasts.js";
 
-const EnvPage = lazy(() =>
-  import("./components/env/env-page.js").then(({ EnvPage }) => ({
-    default: EnvPage,
-  })),
-);
 const ResourceDetail = lazy(() =>
   import("./components/reader/resource-detail.js").then(
     ({ ResourceDetail }) => ({
@@ -187,7 +182,6 @@ const ResourceDetail = lazy(() =>
 
 const pageLabels: Record<ProjectPage, string> = {
   home: "home",
-  env: "ENVs",
   members: "Manage",
   reviews: "reviews",
   memory: "memories",
@@ -203,7 +197,6 @@ const projectUsageScreens: Record<ProjectPage, ProductScreen> = {
   skill: "resource_list_viewed:skill",
   plan: "resource_list_viewed:plan",
   reviews: "review_list_viewed",
-  env: "env_list_viewed",
   members: "project_logs_viewed",
 };
 
@@ -351,7 +344,6 @@ function WorkspaceApp({
   const reducedMotion = useReducedMotion();
   const [sidebarInstant, setSidebarInstant] = useState(false);
   const [tab, setTab] = useState<ProjectPage>("home");
-  const [envSet, setEnvSet] = useState("");
   const [resource, setResource] = useState("");
   const [comparison, setComparison] = useState<{
     resourceId: string;
@@ -563,7 +555,6 @@ function WorkspaceApp({
   const [governance, setGovernance] = useState<{
     resource: string;
     mode?: "incoming" | "outgoing";
-    env?: { title: string };
   } | null>(null);
   const openManagement = useCallback(
     (
@@ -597,16 +588,11 @@ function WorkspaceApp({
   useToastNavigation(
     useCallback(
       (destination) => {
-        if (destination === "env" && !ENV_ENABLED) return;
         const navigate = () => {
           setSettings(null);
           setGovernance(null);
           if (destination === "requests") openManagement("requests");
-          else if (destination === "sync") showSyncDetails();
-          else {
-            setInboxScope(null);
-            setTab("env");
-          }
+          else showSyncDetails();
         };
         if (settingsNavigation.current)
           settingsNavigation.current.requestExit(navigate);
@@ -655,17 +641,8 @@ function WorkspaceApp({
       label: source.name + repositoryLabelSuffix(sources, source),
     }));
   }, [selectedProject?.sources]);
-  const selectedRepositoryId = repositorySourceId(
-    selectedProject?.sources,
-    index.repository,
-  );
-  const repository =
-    selectedRepositoryId &&
-    repositories.some((source) => source.id === selectedRepositoryId)
-      ? selectedRepositoryId
-      : "all";
   const collectionFilters =
-    tab === "home" || tab === "env" || tab === "members" || tab === "reviews"
+    tab === "home" || tab === "members" || tab === "reviews"
       ? undefined
       : index.filters[tab];
   const filters = useMemo(
@@ -790,18 +767,6 @@ function WorkspaceApp({
           setup.show("join", link.href);
         } catch (error) {
           setError(String(error));
-        }
-      }
-      if (link.hostname === "env") {
-        if (!ENV_ENABLED) return;
-        const [id, setId] = link.pathname.split("/").filter(Boolean);
-        if (id) {
-          index.setRepository("all");
-          setProject(id);
-          setInboxScope(null);
-          setTab("env");
-          setEnvSet(setId ?? "");
-          setResource("");
         }
       }
       if (link.hostname === "project") {
@@ -1041,7 +1006,6 @@ function WorkspaceApp({
             async () => {
               await invoke("sign_out");
               setResource("");
-              setEnvSet("");
               setTab("home");
             },
             { errorTitle: "Couldn’t start sign-in" },
@@ -1108,15 +1072,14 @@ function WorkspaceApp({
     setResource("");
     view.setPreview("");
   };
-  const governanceSkill =
-    governance && !governance.env
-      ? state.resources.find(
-          (item) =>
-            item.resourceId === governance.resource &&
-            item.projectId === project &&
-            item.kind === "skill",
-        )
-      : undefined;
+  const governanceSkill = governance
+    ? state.resources.find(
+        (item) =>
+          item.resourceId === governance.resource &&
+          item.projectId === project &&
+          item.kind === "skill",
+      )
+    : undefined;
   const trackScreen = !(
     state.onboarding?.active ||
     setup.dialog ||
@@ -1134,7 +1097,7 @@ function WorkspaceApp({
           ? undefined
           : "project_list_viewed";
   const projectUsagePage =
-    tab === "home" || tab === "reviews" || tab === "env" || tab === "members"
+    tab === "home" || tab === "reviews" || tab === "members"
       ? tab
       : (selected?.kind ?? tab);
   const resourceLabel = pageLabels[tab];
@@ -1257,7 +1220,6 @@ function WorkspaceApp({
                   return;
                 }
                 setInboxScope(null);
-                setEnvSet("");
                 setTab(kind);
                 setReview(null);
                 setResource("");
@@ -1296,7 +1258,6 @@ function WorkspaceApp({
                       setProject(target.id);
                       setInboxScope(null);
                       setResource("");
-                      setEnvSet("");
                       setTab("home");
                     }),
                 };
@@ -1387,7 +1348,6 @@ function WorkspaceApp({
               }}
               onProjectChange={(id) => {
                 const change = () => {
-                  setEnvSet("");
                   setProject(id);
                   setResource("");
                   setReview(null);
@@ -1464,24 +1424,6 @@ function WorkspaceApp({
                 />
               )
             }
-            repositoryFilter={
-              !settings &&
-              !inboxOpen &&
-              selectedProject &&
-              !inactiveProject &&
-              repositories.length > 1 &&
-              tab === "env" ? (
-                <RepositoryFilter
-                  key={`${workspaceScope}:${project}`}
-                  repositories={repositories}
-                  value={repository}
-                  onChange={(value) => {
-                    index.setRepository(value);
-                    setResource("");
-                  }}
-                />
-              ) : undefined
-            }
             status={
               <>
                 <SyncMenu
@@ -1545,7 +1487,6 @@ function WorkspaceApp({
                 focusInactiveBack.current = id;
                 setProject(id);
                 setResource("");
-                setEnvSet("");
                 setReview(null);
                 setGovernance(null);
                 setTab("home");
@@ -1562,7 +1503,6 @@ function WorkspaceApp({
                 setInboxScope(null);
                 setProject(id);
                 setResource("");
-                setEnvSet("");
                 setTab("home");
                 setSettings(null);
                 showSyncDetails();
@@ -1571,7 +1511,6 @@ function WorkspaceApp({
                 setInboxScope(null);
                 setSettings(null);
                 setResource("");
-                setEnvSet("");
                 setTab("home");
               }}
               onClose={() => {
@@ -1656,18 +1595,6 @@ function WorkspaceApp({
                     onSection={openManagement}
                     onRefresh={refresh}
                   />
-                ) : tab === "env" ? (
-                  <EnvPage
-                    onSettings={() => openSettings("sharing")}
-                    onGovernance={(resource, title) =>
-                      setGovernance({ resource, env: { title } })
-                    }
-                    key={`${state.user}:${project}:${envSet}`}
-                    project={selectedProject}
-                    user={state.user}
-                    initialSet={envSet}
-                    repository={repository}
-                  />
                 ) : tab === "home" ? (
                   <HomeSetup
                     key={projectScope}
@@ -1681,7 +1608,7 @@ function WorkspaceApp({
                         openProjectSettings(selectedProject.id, section),
                       repository: () => setRepositorySetup(selectedProject.id),
                       sessions: () => {
-                        setEnvSet("");
+
                         setTab("session");
                         setResource("");
                       },
@@ -1702,7 +1629,7 @@ function WorkspaceApp({
                         checklist={checklist}
                         overlay={toast}
                         onNavigate={(kind) => {
-                          setEnvSet("");
+
                           setTab(kind);
                           setResource("");
                         }}
@@ -1720,7 +1647,6 @@ function WorkspaceApp({
                     accessRequest={accessRequest}
                     resource={selected}
                     displayTitle={displayTitle(selected)}
-                    skillSummary={skillSummaries[skillSummaryKey(selected)]}
                     project={selectedProject}
                     user={state.user}
                     deviceId={state.deviceId}
@@ -1893,7 +1819,6 @@ function WorkspaceApp({
             project={selectedProject}
             state={state}
             initialResource={governance.resource}
-            initialEnv={governance.env}
             onClose={() => setGovernance(null)}
             onRefresh={refresh}
           />
@@ -1906,6 +1831,16 @@ function WorkspaceApp({
             service={state.config.apiUrl}
           />
         )}
+        {!state.sessionFilesNoticePending &&
+          state.user &&
+          state.config?.apiUrl && (
+            <PrivateCaptureNotice
+              key={workspaceScope}
+              user={state.user}
+              service={state.config.apiUrl}
+              online={state.sync?.online}
+            />
+          )}
       </div>
     </ResourceMenuProvider>
   );

@@ -1,5 +1,4 @@
 import { test, expect, type Page } from "./support/test.js";
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
 
 async function expectRemovedFeatures(page: Page) {
   await expect(
@@ -90,17 +89,14 @@ for (const noProject of [false, true]) {
       const navigation = page.getByRole("navigation", {
         name: "Sidebar navigation",
       });
-      await expect(navigation.getByRole("button")).toHaveText(
-        [
-          "Home",
-          "Inbox",
-          "Memories0",
-          "Skills0",
-          "Sessions0",
-          "Plans0",
-          "ENVs",
-        ].filter((name) => ENV_ENABLED || name !== "ENVs"),
-      );
+      await expect(navigation.getByRole("button")).toHaveText([
+        "Home",
+        "Inbox",
+        "Memories0",
+        "Skills0",
+        "Sessions0",
+        "Plans0",
+      ]);
       if (noProject) {
         await expect(
           page.getByRole("heading", { name: "Your projects", exact: true }),
@@ -117,9 +113,8 @@ for (const noProject of [false, true]) {
           "Skills",
           "Sessions",
           "Plans",
-          "ENVs",
           "Home",
-        ].filter((name) => ENV_ENABLED || name !== "ENVs")) {
+        ]) {
           await navigation
             .getByRole("button", { name: new RegExp(`^${name}`) })
             .click();
