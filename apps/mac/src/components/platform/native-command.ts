@@ -34,6 +34,7 @@ export type NativeCommand =
   | "sign_in_problem"
   | "switch_service"
   | "auth_capabilities"
+  | "sign_in"
   | "begin_sign_in"
   | "pending_email_sign_in"
   | "complete_sign_in"

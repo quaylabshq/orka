@@ -448,6 +448,7 @@ fn main() {
                 commands::sign_in_problem,
                 commands::switch_service,
                 commands::auth_capabilities,
+                commands::sign_in,
                 commands::begin_sign_in,
                 commands::pending_email_sign_in,
                 commands::complete_sign_in,

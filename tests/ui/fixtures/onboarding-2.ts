@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 export interface SignedOutOptions {
   startup?: "pending" | "failed";
   /** null keeps sign-in options loading. */
-  methods?: { github?: boolean; emailCode?: boolean } | null;
+  methods?: { github?: boolean; emailCode?: boolean; password?: boolean } | null;
   selfHosted?: boolean;
   /** Each lists the problem the next call fails with; "" succeeds. */
   begin?: string;
@@ -108,7 +108,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               return {
                 version: 1,
                 auth: {
-                  password: true,
+                  password: options.methods?.password ?? false,
                   github: options.methods?.github ?? true,
                   magicLink: options.methods?.emailCode ?? true,
                   emailCode: options.methods?.emailCode ?? true,
@@ -123,6 +123,11 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
             if (command === "begin_sign_in") {
               fail(options.begin);
               return { pending: true };
+            }
+            if (command === "sign_in") {
+              fail(options.complete);
+              state.user = "alex";
+              return { signedIn: true };
             }
             if (command === "complete_sign_in") {
               fail(options.complete);

@@ -226,11 +226,22 @@ fn refresh_rejection(status: u16, response: &Value, message: &str) -> String {
     format!("Session refresh failed: {message}")
 }
 
-#[cfg(debug_assertions)]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
     let config = db::get(&db::open()?, "config")?;
+    let url = config["apiUrl"].as_str().ok_or("Configure a service first")?;
+    if config["mode"] != "self-hosted" {
+        return Err("Password sign-in is available for password-only self-hosted servers".into());
+    }
+    let methods = capabilities(url.into()).await?;
+    if methods["version"] != 1
+        || methods["auth"]["password"] != true
+        || methods["auth"]["emailCode"] == true
+        || methods["auth"]["github"] == true
+    {
+        return Err("This server does not offer password-only sign-in".into());
+    }
     let value = request(
         &config,
         "POST",

@@ -441,7 +441,7 @@ pub fn retry_sign_in_storage() -> Result<Value> {
 pub fn sign_in_problem(error: String) -> &'static str {
     auth::problem(&error)
 }
-#[cfg(debug_assertions)]
+#[tauri::command]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let r = auth::sign_in(email, password).await?;
     if r["signedIn"] == true {
