@@ -800,14 +800,24 @@ pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
 /// Takes everything delivered to this account and service off this machine,
 /// and the skill copies other accounts left behind.
 pub(crate) fn withdraw(owner: &str, origin: &str) -> Result<()> {
-    let db = check_account(owner, origin)?;
-    clear_memories(&db)?;
-    clear_failures(&db)?;
+    withdraw_from(&check_account(owner, origin)?)
+}
+
+/// Takes everything delivered off this machine as the signed-in account
+/// changes or signs out, before the next one syncs: the skill copies nobody
+/// changed, of every account, and the memories delivered to the one leaving.
+pub(crate) fn withdraw_everything() -> Result<()> {
+    withdraw_from(&db::open()?)
+}
+
+fn withdraw_from(db: &Connection) -> Result<()> {
+    clear_memories(db)?;
+    clear_failures(db)?;
     let mut ledger = read_ledger()?;
     if ledger.is_empty() {
         return Ok(());
     }
     crate::host::get().check_checkout()?;
-    sweep(&db, &scope(owner, origin), &BTreeSet::new(), &mut ledger)?;
+    sweep(db, &Value::Null, &BTreeSet::new(), &mut ledger)?;
     write_ledger(&ledger)
 }

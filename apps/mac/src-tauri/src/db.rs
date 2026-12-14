@@ -112,6 +112,7 @@ pub fn profile(id: &str) -> Result<()> {
     let changed = fs::read_to_string(r.join("account")).ok().as_deref() != Some(id);
     if changed {
         crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+        withdraw_delivered();
     }
     atomic(&r.join("account"), id.as_bytes())?;
     if changed {
@@ -122,12 +123,21 @@ pub fn profile(id: &str) -> Result<()> {
 pub fn guest() -> Result<()> {
     crate::host::get()
         .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
+    withdraw_delivered();
     let p = root()?.join("account");
     if p.exists() {
         fs::remove_file(p).map_err(|e| e.to_string())?;
     }
     crate::host::get().account_changed();
     Ok(())
+}
+/// Takes the Only me items delivered here off this machine while the account
+/// leaving is still signed in. Switching or signing out goes ahead if that
+/// fails: the next account's first sync removes what is left.
+fn withdraw_delivered() {
+    if let Err(error) = crate::private_cloud::delivery::withdraw_everything() {
+        eprintln!("Orka Only me delivery: {error}");
+    }
 }
 #[derive(PartialEq, Eq)]
 pub(crate) struct CacheScope {

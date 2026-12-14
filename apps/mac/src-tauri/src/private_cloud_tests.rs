@@ -2033,3 +2033,57 @@ async fn linked_worktrees_get_no_copy_of_a_delivered_skill() {
         assert!(!tree.join(folder).join("skills/notes").exists());
     }
 }
+
+#[tokio::test]
+async fn signing_out_or_switching_accounts_takes_delivered_items_off_this_mac() {
+    for signing_out in [true, false] {
+        let f = Fixture::new();
+        git(&f.root, &["init", "--quiet", "--template="]);
+        let service = Service::start(&f).await;
+        let (memory, read_memory) = only_me(
+            &f.project["id"],
+            "memory",
+            "Release checklist",
+            json!({ "text": RELEASE_NOTE }),
+        );
+        let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+        let (owner, origin) = (service.owner.clone(), service.origin.clone());
+        let (db, server) = service.expect(vec![
+            listed(vec![memory, notes]),
+            reads_allowed(true),
+            read_memory,
+            read_notes,
+        ]);
+        private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+            .await
+            .unwrap();
+        finished(server).await;
+        let copies = || {
+            [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes").exists())
+        };
+        let memories = || {
+            db::rows(
+                &db,
+                "SELECT json_array(key) FROM meta WHERE key LIKE 'only-me-memories:%'",
+                &[],
+            )
+            .unwrap()
+            .len()
+        };
+        assert_eq!((copies(), memories()), ([true, true], 1));
+        if signing_out {
+            crate::auth::sign_out().unwrap();
+        } else {
+            sign_in_another(&f.project);
+        }
+        assert_eq!((copies(), memories()), ([false, false], 0));
+        assert!(!db::root().unwrap().join("only-me-skills.json").exists());
+        assert_eq!(
+            git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+            ""
+        );
+        assert!(!fs::read_to_string(f.root.join(".git/info/exclude"))
+            .unwrap_or_default()
+            .contains("notes"));
+    }
+}
