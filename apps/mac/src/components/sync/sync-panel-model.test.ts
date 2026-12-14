@@ -1349,6 +1349,11 @@ describe("Recent", () => {
       receipt("skill-merge", "rejected", "skill_merge_conflict", {
         kind: "skill",
       }),
+      receipt("forbidden", "rejected", "upload_forbidden"),
+      receipt("refused-conflict", "rejected", "upload_conflict"),
+      receipt("deleted", "rejected", "project_deleted"),
+      receipt("retries", "rejected", "intake_retries_exhausted"),
+      receipt("invalid", "rejected", "invalid_upload"),
       receipt("held-later", "held", "a_later_reason"),
       receipt("dropped-later", "dropped", "a_later_reason"),
       receipt("queued", "queued"),
@@ -1358,15 +1363,51 @@ describe("Recent", () => {
     ).toEqual([
       ["receipt:kept", "Kept"],
       ["receipt:merged", "Merged with a teammate’s edit"],
-      ["receipt:review", "Waiting for the Owner"],
-      ["receipt:memory-hold", "Waiting for evidence"],
+      ["receipt:review", "Waiting on team"],
+      ["receipt:memory-hold", "Memory edit saved separately"],
       ["receipt:conflict", "Someone changed it first"],
       ["receipt:unchanged", "Already up to date"],
       ["receipt:superseded", "Another version kept"],
       ["receipt:rejected-in-review", "Rejected in review"],
       ["receipt:stale-in-review", "Changed during review"],
-      ["receipt:credential", "Upload refused"],
+      ["receipt:credential", "Refused: contains a secret"],
       ["receipt:skill-merge", "Couldn’t merge with a teammate’s edit"],
+      ["receipt:forbidden", "Refused: no permission"],
+      ["receipt:refused-conflict", "Conflicted with the team copy"],
+      ["receipt:deleted", "Project was deleted"],
+      ["receipt:retries", "Upload failed after retries"],
+      ["receipt:invalid", "Upload refused"],
+      ["receipt:held-later", "On hold"],
+      ["receipt:dropped-later", "Not stored"],
+    ]);
+  });
+
+  test("a suggestion waiting for review reads the same in Up next and Recent", () => {
+    const result = panel({
+      reviewRequests: [
+        {
+          id: "request",
+          projectId: "one",
+          resourceId: "guide",
+          title: "Team guide",
+          author: "me",
+          type: "change",
+          status: "pending",
+          canReview: false,
+          unread: false,
+          createdAt: minutes(-10),
+          baseRevision: 1,
+          policyRevision: 1,
+          previewHash: "hash",
+        },
+      ],
+      receipts: [
+        receipt("suggested", "held", "review", { resourceId: "guide" }),
+      ],
+    });
+    expect(result.upNext.map(({ pill }) => pill)).toEqual(["Waiting on team"]);
+    expect(result.recent?.map(({ reason }) => reason)).toEqual([
+      "Waiting on team",
     ]);
   });
 

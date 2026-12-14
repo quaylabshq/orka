@@ -4,8 +4,8 @@ export const needsChoice = "Needs your choice";
 
 const held = new Map([
   ["conflict", "Someone changed it first"],
-  ["review", "Waiting for the Owner"],
-  ["memory_hold", "Waiting for evidence"],
+  ["review", "Waiting on team"],
+  ["memory_hold", "Memory edit saved separately"],
 ]);
 
 const dropped = new Map([
@@ -13,6 +13,15 @@ const dropped = new Map([
   ["superseded", "Another version kept"],
   ["rejected_in_review", "Rejected in review"],
   ["stale_in_review", "Changed during review"],
+]);
+
+const refused = new Map([
+  ["skill_merge_conflict", "Couldn’t merge with a teammate’s edit"],
+  ["credential_detected", "Refused: contains a secret"],
+  ["upload_forbidden", "Refused: no permission"],
+  ["upload_conflict", "Conflicted with the team copy"],
+  ["project_deleted", "Project was deleted"],
+  ["intake_retries_exhausted", "Upload failed after retries"],
 ]);
 
 export const awaitsChoice = ({ outcome, reason }: SyncReceipt) =>
@@ -26,13 +35,11 @@ export function receiptStatus({ outcome, reason }: SyncReceipt): string | null {
     case "merged":
       return "Merged with a teammate’s edit";
     case "held":
-      return held.get(reason ?? "") ?? null;
+      return held.get(reason ?? "") ?? "On hold";
     case "dropped":
-      return dropped.get(reason ?? "") ?? null;
+      return dropped.get(reason ?? "") ?? "Not stored";
     case "rejected":
-      return reason === "skill_merge_conflict"
-        ? "Couldn’t merge with a teammate’s edit"
-        : "Upload refused";
+      return refused.get(reason ?? "") ?? "Upload refused";
     default:
       return null;
   }
