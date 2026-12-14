@@ -2230,3 +2230,36 @@ async fn a_skill_read_after_the_sign_in_expired_keeps_the_copy_and_asks_to_sign_
         Vec::<Value>::new()
     );
 }
+
+#[tokio::test]
+async fn a_home_folder_kept_in_git_gets_a_copy_only_where_git_ignores_it() {
+    let f = Fixture::new();
+    let home = crate::worktrees::home().unwrap();
+    git(&home, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes.clone(),
+        listed(vec![notes]),
+        reads_allowed(true),
+        read_notes,
+    ]);
+    let one_space = capabilities(true).3;
+    let copies =
+        || [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes").exists());
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(copies(), [false, false]);
+    // Once the home repository ignores what is in it, the skill arrives.
+    fs::write(home.join(".gitignore"), "*\n").unwrap();
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(copies(), [true, true]);
+}

@@ -359,8 +359,10 @@ hooks add to your prompts in its project, marked **Only me**. Orka doesn't
 write it into your repository or your assistants' memory files. A skill
 installs into the repository you saved it from, if that Mac has it connected,
 in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
-committed by accident. It stays in that checkout: Orka doesn't copy it into
-the repository's linked worktrees. A skill with scripts waits for you to approve its
+committed by accident. Where Orka can't add that rule, such as a folder inside
+a home folder kept in Git, the skill arrives only if Git already ignores it.
+It stays in that checkout: Orka doesn't copy it into the repository's linked
+worktrees. A skill with scripts waits for you to approve its
 scripts on that Mac, which Orka can't do yet for Only me skills, and the
 version installed before stays.
 

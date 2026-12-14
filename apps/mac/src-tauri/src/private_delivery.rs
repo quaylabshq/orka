@@ -18,7 +18,7 @@
 use super::{check_account, ACCOUNT_CHANGED, ITEMS, SETTINGS};
 use crate::{
     db::{self, Result},
-    git_artifacts::{Excludes, ProtectionError},
+    git_artifacts::{self, Excludes, ProtectionError},
     indexer, memory_context,
     onboarding::discovery,
     packages, projects, sources, sync,
@@ -499,6 +499,14 @@ async fn deliver_skill(
                 Err(ProtectionError::Failed(error)) => Err(error),
                 _ => Ok(ledger.contains_key(id)),
             };
+        }
+    } else if indexer::has_git_repository(&root) {
+        // A repository Orka keeps no exclude rules for, such as a home folder
+        // kept in Git, gets a copy only where Git already ignores it.
+        for path in &paths {
+            if !git_artifacts::ignored(&root, path)? {
+                return Ok(ledger.contains_key(id));
+            }
         }
     }
     // Recorded before the files change, so an interrupted install still
