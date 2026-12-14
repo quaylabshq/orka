@@ -357,8 +357,11 @@ when it syncs, at most once every 15 minutes, and at the next sync after you
 connect or disconnect a folder. A memory joins the context that
 hooks add to your prompts in its project, marked **Only me**. Only those
 prompts get it: when an assistant asks Orka for context itself, its session
-keeps the answer, so the answer holds your team's knowledge alone. Orka doesn't
-write it into your repository or your assistants' memory files. A skill
+keeps the answer, so the answer holds your team's knowledge alone. A session
+you share or save leaves out what hooks added. A reply in which the assistant
+quotes an Only me memory stays, though, so read such a session before you share
+it with your team. Orka doesn't write the memory into your repository or your
+assistants' memory files. A skill
 installs into the repository you saved it from, if that Mac has it connected,
 in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
 committed by accident. Where Orka can't add that rule, such as a folder inside
