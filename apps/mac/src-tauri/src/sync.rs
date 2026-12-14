@@ -2527,7 +2527,7 @@ pub(crate) fn settle_sign_in(db: &rusqlite::Connection) -> Result<()> {
 /// team item with another ID for a new item, which the service refuses to
 /// create. Such a project shares its edits only after a pull anyway. One that
 /// isn't governed sends its edits before it pulls, so its scan comes first.
-fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Result<bool> {
+pub(crate) fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Result<bool> {
     if project["governed"] != true {
         return Ok(false);
     }

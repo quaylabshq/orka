@@ -483,6 +483,11 @@ fn summary(
             if !held.is_empty() {
                 summary["held"] = json!(held);
             }
+            // A governed project that no pass pulled yet had only its folders
+            // checked, and is scanned after its first complete pull.
+            if sync::scan_awaits_pull(&db, project)? {
+                summary["waitingForFirstPull"] = json!(true);
+            }
             Ok(ProjectRun { summary, failed })
         })
         .collect()

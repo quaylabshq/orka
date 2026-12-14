@@ -1125,6 +1125,29 @@ fn copies_of_team_skills(f: &Fixture, service: &Service) -> (Value, Value) {
     (format, lint)
 }
 
+/// A pass that can't pull a governed project for the first time checks only
+/// its folders, and says that the project waits for its first pull.
+#[test]
+fn a_pass_says_a_project_waits_for_its_first_pull() {
+    governed_passes(|_, service, request| {
+        service.fail("/v2/sync/pull", 404);
+        let (_, output) = exit(&request.execute(proceed));
+        assert_eq!(
+            output["projects"][0]["waitingForFirstPull"], true,
+            "{output}"
+        );
+
+        service.failing.lock().unwrap().clear();
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(
+            output["projects"][0].get("waitingForFirstPull"),
+            None,
+            "{output}"
+        );
+    });
+}
+
 /// A fresh cache's first pass takes a checkout's copies of the team's skills
 /// for those skills: it leaves an identical copy as it is, holds an edited one
 /// for review as an edit of the team's skill, and publishes only the new one.
