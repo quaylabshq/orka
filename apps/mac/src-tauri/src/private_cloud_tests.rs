@@ -2410,6 +2410,12 @@ async fn delivery_never_rewrites_a_record_it_cannot_read() {
     );
 }
 
+/// Takes everything delivered off this Mac, as signing out does.
+fn withdraw_everything() {
+    let held = private_cloud::delivery::hold().unwrap();
+    private_cloud::delivery::withdraw_everything(&held).unwrap();
+}
+
 /// Scans `project`'s folder as another profile on this Mac, such as
 /// thencee's engine, whose ledger never had a delivered copy, and returns
 /// what it would share.
@@ -2516,7 +2522,7 @@ async fn a_record_git_carries_neither_removes_nor_holds_back_a_teammates_skill()
         .map(|queued| queued["resource"]["title"].clone())
         .collect();
     assert_eq!(shared, [json!("own")]);
-    private_cloud::delivery::withdraw_everything().unwrap();
+    withdraw_everything();
     assert!(own.join("SKILL.md").is_file());
 }
 
@@ -2666,7 +2672,7 @@ async fn only_this_profiles_ledger_lets_delivery_remove_a_folder() {
     });
     fs::write(&path, record.to_string()).unwrap();
     // Withdrawal removes the copies the ledger knows, and nothing else.
-    private_cloud::delivery::withdraw_everything().unwrap();
+    withdraw_everything();
     assert!(!f.root.join(".claude/skills/notes").exists());
     assert!(own.join("SKILL.md").is_file());
 }
@@ -2704,7 +2710,7 @@ async fn a_copied_checkout_and_a_lost_ledger_never_stop_withdrawal() {
     )
     .unwrap();
     fs::remove_file(db::root().unwrap().join("only-me-skills.json")).unwrap();
-    private_cloud::delivery::withdraw_everything().unwrap();
+    withdraw_everything();
     // Without the ledger nothing shows which folders delivery installed, so
     // every copy stays, and stays out of Team sharing.
     for root in [&f.root, &copy] {
@@ -2818,7 +2824,7 @@ async fn a_damaged_ledger_leaves_delivered_skills_in_place_and_held_back() {
     only_their_own();
     // Nothing shows those copies are delivery's own, so signing out leaves
     // them, and the damaged ledger goes.
-    private_cloud::delivery::withdraw_everything().unwrap();
+    withdraw_everything();
     assert!(!f.root.join(".claude/skills/tips").exists());
     assert!(copies.iter().all(|copy| copy.join("SKILL.md").is_file()));
     assert!(!ledger.exists());
@@ -2903,6 +2909,54 @@ async fn signing_out_or_switching_accounts_takes_delivered_items_off_this_mac() 
             .unwrap_or_default()
             .contains("notes"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_while_skills_arrive_leaves_none_of_them_here() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    // Signed out, Orka opens the data kept for no account, which names no one.
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let (notes, (read_notes, _, _, full_notes)) =
+        only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, (read_tips, _, _, full_tips)) =
+        only_me_skill(&f.project, "tips", skill_files("tips"));
+    let items = json!({ "items": [notes, tips] });
+    let answer: Answer = std::sync::Arc::new(move |route| match route {
+        "GET /v2/cloud/private-items?limit=100&cursor=" => items.clone(),
+        "GET /v2/cloud/private-cloud-settings" => json!({"allowMcpRead":true}),
+        route if route == read_notes => full_notes.clone(),
+        route if route == read_tips => full_tips.clone(),
+        _ => json!({}),
+    });
+    let (arrived, reading) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let hold = (read_tips, arrived, released);
+    let server = tokio::spawn(serve_routes(service.listener, answer, Some(hold)));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let one_space = capabilities(true).3;
+    let (delivered, ()) = tokio::join!(
+        private_cloud::reconcile(&service.db, &one_space, &owner, &origin),
+        async {
+            // The first skill is in place and the second on its way.
+            reading.await.unwrap();
+            crate::auth::sign_out().unwrap();
+            release.send(()).unwrap();
+        }
+    );
+    server.abort();
+    assert!(delivered.is_err());
+    for name in ["notes", "tips"] {
+        for folder in [".agents", ".claude"] {
+            let copy = f.root.join(folder).join("skills").join(name);
+            assert!(!copy.exists(), "{}", copy.display());
+        }
+    }
+    assert!(!db::root().unwrap().join("only-me-skills.json").exists());
+    assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+    let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
+    assert!(!exclude.contains("/skills/"), "{exclude}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

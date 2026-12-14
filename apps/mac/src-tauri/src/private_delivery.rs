@@ -43,6 +43,7 @@ const MEMORY_BYTES: usize = 64 * 1024;
 /// The skill copies delivery installed on this machine, for every account of
 /// the profile, so a sync of another account removes them too.
 const SKILLS: &str = "only-me-skills.json";
+const SKILLS_LOCK: &str = "only-me-skills.lock";
 /// How records of delivered copies name this profile.
 const PROFILE: &str = "only-me-profile";
 const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
@@ -174,6 +175,10 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
     let original = read_ledger()?;
     let mut ledger = original.clone();
     let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
+    // An account that signed out since took its copies away, and the ledger
+    // stays as that left it.
+    let _held = hold()?;
+    check_account(owner, origin)?;
     write_ledger(&original, &ledger)?;
     delivered.and(memories)
 }
@@ -432,8 +437,10 @@ async fn deliver_skills(
         }
     }
     crate::host::get().check_checkout()?;
+    let lock = hold()?;
     let db = check_account(owner, origin)?;
     sweep(&db, &scope, &kept, ledger)?;
+    drop(lock);
     clear_failures(&db)?;
     for (source, error) in failures {
         sync::record_result(&db, &source, Err(error))?;
@@ -547,6 +554,10 @@ async fn deliver_skill(
     }
     crate::host::get().check_checkout()?;
     sources::validate(&view)?;
+    // An account change waits until the copy is in place and then takes it
+    // away, or goes first, and the copy doesn't arrive.
+    let lock = hold()?;
+    check_account(owner, origin)?;
     if let Some((checkout, mut excludes)) = excludes(&root)? {
         let mut added = Vec::new();
         for path in &paths {
@@ -594,10 +605,10 @@ async fn deliver_skill(
         return Err(error);
     }
     save_ledger(ledger)?;
-    check_account(owner, origin)?;
     for path in &paths {
         packages::install(&root, path, &files)?;
     }
+    drop(lock);
     record["revision"] = json!(revision);
     record["hash"] = json!(hash);
     record["pending"] = Value::Null;
@@ -743,6 +754,24 @@ fn excludes(root: &Path) -> Result<Option<(PathBuf, Excludes)>> {
 
 fn ledger_path() -> Result<PathBuf> {
     Ok(db::root()?.join(SKILLS))
+}
+
+/// Keeps delivery from changing the ledger, or the folders it names, while
+/// held, in every process of the profile.
+pub(crate) struct Held {
+    _lock: fs::File,
+}
+
+/// Holds delivery back. Delivery holds it itself while it changes the ledger
+/// or the folders it names, after checking the account, and an account change
+/// while it withdraws and changes the account: no copy then arrives, and no
+/// ledger is saved, for an account that has gone.
+pub(crate) fn hold() -> Result<Held> {
+    let root = db::root()?;
+    let lock = lock_file(&root.join(SKILLS_LOCK), || {
+        fs::create_dir_all(&root).map_err(|error| error.to_string())
+    })?;
+    Ok(Held { _lock: lock })
 }
 
 const DAMAGED: &str = "Unreadable record of delivered Only me skills";
@@ -1007,7 +1036,7 @@ fn write_record(
         return Ok(());
     }
     let directory = place.file.parent().ok_or("Missing parent")?;
-    let _lock = hold(&place.file.with_extension("lock"), || match place.common {
+    let _lock = lock_file(&place.file.with_extension("lock"), || match place.common {
         Some(_) => fs::create_dir_all(directory).map_err(|error| error.to_string()),
         None => packages::safe_directory(root, directory),
     })?;
@@ -1053,7 +1082,7 @@ fn write_record(
 /// Holds the lock file at `path`, after `prepare` makes its folder. A holder
 /// that finds the file gone or replaced, as when the last copy's removal
 /// deleted it while it waited, starts again.
-fn hold(path: &Path, prepare: impl Fn() -> Result<()>) -> Result<fs::File> {
+fn lock_file(path: &Path, prepare: impl Fn() -> Result<()>) -> Result<fs::File> {
     loop {
         prepare()?;
         if fs::symlink_metadata(path).is_ok_and(|info| !info.is_file()) {
@@ -1261,6 +1290,7 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
 /// that still hold what delivery installed, so the team's version installs. A
 /// copy changed on this machine stays for review, as other local files do.
 pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
+    let _held = hold()?;
     let original = read_ledger()?;
     let mut ledger = original.clone();
     let folders: Vec<Value> = paths.iter().map(|path| json!(path)).collect();
@@ -1287,13 +1317,15 @@ pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
 /// Takes everything delivered to this account and service off this machine,
 /// and the skill copies other accounts left behind.
 pub(crate) fn withdraw(owner: &str, origin: &str) -> Result<()> {
+    let _held = hold()?;
     withdraw_from(&check_account(owner, origin)?)
 }
 
 /// Takes everything delivered off this machine as the signed-in account
-/// changes or signs out, before the next one syncs: the skill copies nobody
-/// changed, of every account, and the memories delivered to the one leaving.
-pub(crate) fn withdraw_everything() -> Result<()> {
+/// changes or signs out: the skill copies nobody changed, of every account,
+/// and the memories delivered to the one leaving. Delivery stays held back
+/// until the account has changed.
+pub(crate) fn withdraw_everything(_: &Held) -> Result<()> {
     withdraw_from(&db::open()?)
 }
 
