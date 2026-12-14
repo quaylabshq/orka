@@ -14,10 +14,12 @@ for binary in "$@"; do
     echo "::error::$binary loads more than the C runtime: $(paste -sd ' ' <<<"$others")"
     exit 1
   fi
-  glibc=$(readelf --version-info --wide "$binary" | grep -o 'GLIBC_[0-9][0-9.]*' | cut -d_ -f2 | sort -uV | tail -n 1)
-  if [ "$(printf '%s\n' "$glibc" "$glibc_floor" | sort -V | tail -n 1)" != "$glibc_floor" ]; then
+  # A binary without versioned glibc symbols, such as a static one, needs none.
+  glibc=$(readelf --version-info --wide "$binary" | { grep -o 'GLIBC_[0-9][0-9.]*' || true; } | cut -d_ -f2 | sort -uV | tail -n 1)
+  if [ -n "$glibc" ] && [ "$(printf '%s\n' "$glibc" "$glibc_floor" | sort -V | tail -n 1)" != "$glibc_floor" ]; then
     echo "::error::$binary needs glibc $glibc, newer than the $glibc_floor that thencee supports"
     exit 1
   fi
-  echo "$binary loads $(paste -sd ' ' <<<"$libraries") and needs glibc $glibc"
+  loaded=$(paste -sd ' ' <<<"$libraries")
+  echo "$binary loads ${loaded:-no libraries} and needs ${glibc:+glibc }${glibc:-no glibc version}"
 done
