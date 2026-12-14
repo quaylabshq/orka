@@ -975,10 +975,13 @@ test("adding locks the popover until the one request finishes", async ({
     .poll(async () =>
       (await calls(page, "record_desktop_usage")).flatMap(
         ({ args }: { args: { events: string[] } }) =>
-          args.events.filter((event) => event.startsWith("feature:")),
+          args.events.filter(
+            (event) =>
+              event === "skill_imported" || event.startsWith("feature:"),
+          ),
       ),
     )
-    .toEqual(["feature:skill_imported"]);
+    .toEqual(["skill_imported"]);
   await plans.click();
   await expect(
     page.getByRole("heading", { name: "Plans", exact: true }),

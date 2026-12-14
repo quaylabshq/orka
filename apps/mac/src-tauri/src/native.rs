@@ -1733,12 +1733,9 @@ fn hook_parent_pid(tool: &str) -> Result<Value> {
     Ok(if found { json!(pid) } else { Value::Null })
 }
 
-/// Windows has no `/bin/ps`. Starting it failed with ERROR_PATH_NOT_FOUND
-/// (3) and the hook stopped with that error, as it still does until Windows
-/// hooks are supported.
-#[cfg(not(unix))]
-fn hook_parent_pid(_tool: &str) -> Result<Value> {
-    Err(std::io::Error::from_raw_os_error(3).to_string())
+#[cfg(windows)]
+fn hook_parent_pid(tool: &str) -> Result<Value> {
+    Ok(json!(crate::windows_platform::hook_parent_pid(tool)))
 }
 
 /// Whether the process `ps` names `command` is the one that runs `tool`'s

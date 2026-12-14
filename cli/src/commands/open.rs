@@ -54,7 +54,12 @@ struct Handoff {
     details: Value,
 }
 
-pub fn open(target: String, project: Option<String>, out: Option<String>) -> Result<Output> {
+pub fn open(
+    target: String,
+    project: Option<String>,
+    out: Option<String>,
+    native: Option<String>,
+) -> Result<Output> {
     let target = parse(&target)?;
     let project = match project {
         Some(_) if matches!(target, Target::Link { .. }) => {
@@ -71,6 +76,20 @@ pub fn open(target: String, project: Option<String>, out: Option<String>) -> Res
         Ok(root) => config::link_for(&root)?.map(|link| (root, link)),
         Err(_) => None,
     };
+    if let Some(provider) = native {
+        if out.is_some() {
+            return Err(Error::usage("Choose --out or --native for this copy."));
+        }
+        let Target::Session(session) = target else {
+            return Err(Error::usage("--native needs a Team session ID."));
+        };
+        return super::native_open::open(
+            &session,
+            project.as_deref(),
+            linked.as_ref().map(|(_, link)| link),
+            &provider,
+        );
+    }
     let from_link = matches!(target, Target::Link { .. });
     let handoff = match target {
         Target::Link { origin, token } => download(&origin, &token)?,
@@ -283,7 +302,13 @@ fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Resul
 
 /// The session route's refusals in words. Services from before the route
 /// refuse it as one thencee can't use, or don't know it.
-fn refusal(status: u16, body: &Value, project: &str, session: &str, server: &str) -> Error {
+pub(super) fn refusal(
+    status: u16,
+    body: &Value,
+    project: &str,
+    session: &str,
+    server: &str,
+) -> Error {
     let said = api::server_text(body);
     match (status, body["code"].as_str().unwrap_or_default()) {
         (403, "cli_route_unavailable") => Error::failed(NOT_OFFERED),

@@ -1,11 +1,12 @@
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     fs::{self, File, Metadata, OpenOptions},
     io,
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawHandle,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
     path::{Component, Path, Prefix},
@@ -23,6 +24,10 @@ use windows_sys::Win32::{
         MOVEFILE_WRITE_THROUGH, WIN32_FIND_DATAW,
     },
     System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        },
         Threading::{OpenProcess, WaitForSingleObject, CREATE_NEW_CONSOLE, PROCESS_SYNCHRONIZE},
         WindowsProgramming::DRIVE_FIXED,
     },
@@ -66,41 +71,9 @@ fn fixed_drive(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_relative_path(relative: &str) -> io::Result<()> {
-    for part in relative.split('/') {
-        let stem = part
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(' ');
-        let stem = stem.to_ascii_uppercase();
-        let numbered_device = stem
-            .strip_prefix("COM")
-            .or_else(|| stem.strip_prefix("LPT"))
-            .is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            });
-        if part.is_empty()
-            || part.ends_with(['.', ' '])
-            || part.chars().any(|ch| {
-                ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*')
-            })
-            || matches!(
-                stem.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            )
-            || numbered_device
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Unsupported Windows file name",
-            ));
-        }
-    }
-    Ok(())
+fn validate_relative_path(relative: &str) -> io::Result<()> {
+    orka_core::paths::validate_windows_name(relative)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
 pub(crate) fn file_identity(path: &Path) -> io::Result<(u64, u64)> {
@@ -293,6 +266,76 @@ pub(crate) fn process_alive(pid: u32) -> bool {
     state != WAIT_OBJECT_0
 }
 
+pub(crate) fn hook_parent_pid(tool: &str) -> Option<u32> {
+    hook_ancestor(tool, std::process::id(), &process_snapshot())
+}
+
+fn process_snapshot() -> HashMap<u32, (u32, String)> {
+    let mut processes = HashMap::new();
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return processes;
+    }
+    // The snapshot handle is uniquely owned and closes with CloseHandle.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut present = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+    while present != 0 {
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(entry.szExeFile.len());
+        processes.insert(
+            entry.th32ProcessID,
+            (
+                entry.th32ParentProcessID,
+                String::from_utf16_lossy(&entry.szExeFile[..end]),
+            ),
+        );
+        present = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+    }
+    processes
+}
+
+fn hook_ancestor(tool: &str, mut pid: u32, processes: &HashMap<u32, (u32, String)>) -> Option<u32> {
+    for _ in 0..8 {
+        let &(parent, _) = processes.get(&pid)?;
+        if parent == 0 || parent == pid {
+            break;
+        }
+        let (_, executable) = processes.get(&parent)?;
+        if hook_executable(tool, executable) {
+            return Some(parent);
+        }
+        pid = parent;
+    }
+    None
+}
+
+fn hook_executable(tool: &str, executable: &str) -> bool {
+    let basename = executable.to_ascii_lowercase();
+    let name = basename.strip_suffix(".exe").unwrap_or(&basename);
+    name == tool
+        || matches!(
+            (tool, name),
+            (
+                "codex",
+                "codex-x86_64-pc-windows-msvc" | "codex-aarch64-pc-windows-msvc"
+            ) | (
+                "antigravity",
+                "agy"
+                    | "language_server"
+                    | "language_server_windows_x64"
+                    | "language_server_windows_amd64"
+                    | "language_server_windows_arm64"
+            )
+        )
+}
+
 pub(crate) fn launch_console(command: &mut Command) -> io::Result<()> {
     let mut child = command.creation_flags(CREATE_NEW_CONSOLE).spawn()?;
     // The new terminal belongs to its user and can remain open when Orka closes.
@@ -333,6 +376,43 @@ mod tests {
     fn running_process_is_observable() {
         assert!(process_alive(std::process::id()));
         assert!(!process_alive(0));
+    }
+
+    #[test]
+    fn process_snapshot_includes_current_process() {
+        assert!(process_snapshot().contains_key(&std::process::id()));
+    }
+
+    #[test]
+    fn hook_ancestor_uses_nearest_matching_executable_basename() {
+        let processes = HashMap::from([
+            (1, (2, "Orka.exe".into())),
+            (2, (3, "powershell.exe".into())),
+            (3, (4, "codex-wrapper.exe".into())),
+            (4, (5, "CODEX-X86_64-PC-WINDOWS-MSVC.EXE".into())),
+            (5, (0, "codex.exe".into())),
+        ]);
+        assert_eq!(hook_ancestor("codex", 1, &processes), Some(4));
+        assert_eq!(hook_ancestor("claude", 1, &processes), None);
+        assert_eq!(hook_ancestor("codex", 6, &processes), None);
+        assert!(hook_executable(
+            "antigravity",
+            "language_server_windows_x64.exe"
+        ));
+        assert!(hook_executable("antigravity", "agy.exe"));
+        assert!(!hook_executable("pi", "node.exe"));
+    }
+
+    #[test]
+    fn hook_ancestry_has_a_bounded_walk() {
+        let mut processes: HashMap<_, _> = (1..=9)
+            .map(|pid| (pid, (pid + 1, "cmd.exe".into())))
+            .collect();
+        processes.insert(10, (0, "claude.exe".into()));
+        assert_eq!(hook_ancestor("claude", 1, &processes), None);
+        assert_eq!(hook_ancestor("claude", 2, &processes), Some(10));
+        processes.insert(9, (1, "cmd.exe".into()));
+        assert_eq!(hook_ancestor("claude", 2, &processes), None);
     }
 
     #[test]

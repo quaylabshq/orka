@@ -11,6 +11,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+#[path = "private_capture.rs"]
+pub(crate) mod capture;
+
 const ITEMS: &str = "/v2/cloud/private-items";
 const FILED: &str = "/v2/cloud/private-items/projects";
 const FILED_LIMIT: usize = 500;
@@ -147,10 +150,21 @@ fn file_bytes(file: &Value) -> Result<Vec<u8>> {
     db::blob_read(file["hash"].as_str().ok_or("Missing item contents")?)
 }
 
-fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotMode {
+    Selected,
+    Bulk,
+    Automatic,
+}
+
+fn snapshot(input: &Value, mode: SnapshotMode) -> Result<Value> {
+    let bulk = mode != SnapshotMode::Selected;
     let _guard = projects::lock()?;
     let db = db::open()?;
     let project = resource_commands::context(&db, input)?;
+    if mode == SnapshotMode::Automatic && project["privateSaving"] == false {
+        return Err(SAVING_OFF.into());
+    }
     let id = input["resourceId"].as_str().ok_or("Choose an item")?;
     let id = Uuid::parse_str(id).map_err(|_| "Invalid item")?.to_string();
     let discovered_skill = if bulk {
@@ -162,7 +176,9 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
         Some(skill) => skill,
         None => local_resources::resource(&db, &id)?,
     };
-    if bulk && resource["local"] != true {
+    if bulk && resource["local"] != true
+        || (mode == SnapshotMode::Automatic && team_has(&db, &project, &resource)?)
+    {
         return Err(TEAM_ITEM.into());
     }
     if resource["projectId"] != project["id"]
@@ -191,7 +207,8 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     } else {
         kind
     };
-    let include_tools = kind == "session"
+    let include_tools = mode != SnapshotMode::Automatic
+        && kind == "session"
         && input["includeToolCalls"] == true
         && resource["source"]
             .as_str()
@@ -213,9 +230,16 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
                 .iter()
                 .map(|file| {
                     let bytes = file_bytes(file)?;
+                    if mode == SnapshotMode::Automatic {
+                        SessionRedactor::check_upload(
+                            file["path"].as_str().unwrap_or_default().as_bytes(),
+                        )?;
+                        // Also check readable credential tokens inside binary files.
+                        SessionRedactor::check_upload(String::from_utf8_lossy(&bytes).as_bytes())?;
+                    }
                     let (content, encoding) = match String::from_utf8(bytes) {
                         Ok(text) => {
-                            if bulk {
+                            if mode == SnapshotMode::Bulk {
                                 SessionRedactor::check_upload(text.as_bytes())?;
                             }
                             (text, "utf8")
@@ -258,6 +282,16 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     .chars()
     .take(300)
     .collect();
+    if mode == SnapshotMode::Automatic {
+        SessionRedactor::check_upload(title.as_bytes())?;
+        if kind == "session" {
+            for turn in content["turns"].as_array().into_iter().flatten() {
+                SessionRedactor::check_upload(
+                    turn["text"].as_str().unwrap_or_default().as_bytes(),
+                )?;
+            }
+        }
+    }
     let id = if bulk {
         resource["resourceId"].as_str().ok_or("Missing item ID")?
     } else {
@@ -300,7 +334,7 @@ fn outdated(sources: &str) -> String {
 pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     let owner = input["accountId"].as_str().ok_or("Sign in first")?;
     let origin = input["serviceOrigin"].as_str().ok_or("Choose a service")?;
-    let mut body = snapshot(input, false)?;
+    let mut body = snapshot(input, SnapshotMode::Selected)?;
     let needs = needs_capability(&body);
     // A preview asks only when the copy needs a newer service.
     let service = if action == "save-private-cloud" || needs.is_some() {
@@ -515,17 +549,19 @@ pub(crate) async fn reconcile(
     listing["listedAt"] = json!(started);
     db::set(db, LISTING, &listing)?;
     let items = saved_items(owner, origin).await?;
-    for (project, ids) in unfiled(db, &items)? {
-        for ids in ids.chunks(FILED_LIMIT) {
-            // A project that refuses leaves its items in the personal space.
-            let _ = sync::api_at(
-                owner,
-                origin,
-                "POST",
-                FILED,
-                Some(&json!({"projectId":project,"ids":ids})),
-            )
-            .await;
+    if crate::host::get().standalone_project().is_none() {
+        for (project, ids) in unfiled(db, &items)? {
+            for ids in ids.chunks(FILED_LIMIT) {
+                // A project that refuses leaves its items in the personal space.
+                let _ = sync::api_at(
+                    owner,
+                    origin,
+                    "POST",
+                    FILED,
+                    Some(&json!({"projectId":project,"ids":ids})),
+                )
+                .await;
+            }
         }
     }
     record_listing(db, owner, origin, &ids(&items), &started)
@@ -567,6 +603,7 @@ fn record_listing(
 
 const SETTINGS: &str = "/v2/cloud/private-cloud-settings";
 const ACCOUNT_CHANGED: &str = "Account or service changed. Reopen Settings.";
+static BULK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn check_account(owner: &str, origin: &str) -> Result<rusqlite::Connection> {
     let db = db::open()?;
@@ -581,7 +618,11 @@ fn check_account(owner: &str, origin: &str) -> Result<rusqlite::Connection> {
     Ok(db)
 }
 
-fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, String)>, usize)> {
+fn discover_bulk_items(
+    owner: &str,
+    origin: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<(BTreeSet<(String, String)>, usize)> {
     let _guard = projects::lock()?;
     let db = check_account(owner, origin)?;
     let mut items = BTreeSet::new();
@@ -597,7 +638,10 @@ fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, S
         if project["privateSaving"] == false {
             continue;
         }
-        for kind in ["memory", "plan", "session", "skill"] {
+        for kind in ["memory", "plan", "session", "skill"]
+            .into_iter()
+            .filter(|kind| wanted(kind))
+        {
             match crate::indexer::discover(&db, &project, kind) {
                 Ok(entries) => {
                     for entry in entries {
@@ -620,6 +664,7 @@ fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, S
         for draft in drafts {
             let resource = &draft["resource"];
             if resource["owner"] == owner
+                && resource["kind"].as_str().is_some_and(&wanted)
                 && crate::sources::for_resource(&project, resource).is_some()
             {
                 if let Some(id) = resource["resourceId"].as_str() {
@@ -682,7 +727,6 @@ pub(crate) async fn bulk_command(
         return result;
     }
 
-    static BULK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = BULK.try_lock().map_err(|_| "A save is already running.")?;
     let started = db::now();
     let mut saved_ids = ids(&saved_items(owner, origin).await?);
@@ -692,10 +736,11 @@ pub(crate) async fn bulk_command(
         == true;
     let owner_scope = owner.to_owned();
     let origin_scope = origin.to_owned();
-    let (items, scan_errors) =
-        tokio::task::spawn_blocking(move || discover_bulk_items(&owner_scope, &origin_scope))
-            .await
-            .map_err(|error| error.to_string())??;
+    let (items, scan_errors) = tokio::task::spawn_blocking(move || {
+        discover_bulk_items(&owner_scope, &origin_scope, |_| true)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let (mut saved, mut skipped, mut failed) = (0, 0, 0);
     let mut switched_off = BTreeSet::new();
     let mut outdated_sources = BTreeSet::new();
@@ -706,9 +751,10 @@ pub(crate) async fn bulk_command(
             continue;
         }
         let selection = json!({"accountId":owner,"serviceOrigin":origin,"projectId":project_id,"resourceId":id,"includeToolCalls":include_tools});
-        let snapshot = tokio::task::spawn_blocking(move || snapshot(&selection, true))
-            .await
-            .map_err(|error| error.to_string())?;
+        let snapshot =
+            tokio::task::spawn_blocking(move || snapshot(&selection, SnapshotMode::Bulk))
+                .await
+                .map_err(|error| error.to_string())?;
         let mut snapshot = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {

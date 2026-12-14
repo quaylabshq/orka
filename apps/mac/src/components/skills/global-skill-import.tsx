@@ -28,7 +28,6 @@ import * as Popover from "@radix-ui/react-popover";
 import { invoke } from "../platform/product-command.js";
 import type { Project, ResourceSource } from "../../types.js";
 import { Button } from "../ui/button.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import { Icon } from "../ui/icon.js";
 import { activeSources, repositoryLabel } from "../projects/project-sources.js";
 import { isSnapshotSource, sourceName } from "../projects/source-label.js";
@@ -230,7 +229,6 @@ function AddSkills({
 }) {
   const { notify } = useToasts();
   const connectProject = useConnectProject();
-  const startFeature = useDesktopFeature();
   const repositories = useMemo(
     () => activeSources(project.sources ?? []).filter((source) => source.path),
     [project.sources],
@@ -438,7 +436,6 @@ function AddSkills({
     if (locked || !target || !chosen.length) return;
     const record = productAction();
     record("skill_import_started");
-    const recordImported = startFeature("feature:skill_imported");
     setPending(true);
     onAdding(true);
     setRetry("");
@@ -461,7 +458,7 @@ function AddSkills({
         );
         answered = true;
         const added = results.filter((item) => item.result);
-        if (added.length) recordImported();
+        if (added.length) record("skill_imported");
         if (added.length < attempted.length) record("skill_import_failed");
         let stale = results.filter((item) => item.error === STALE_SKILL);
         const dead = results.filter(

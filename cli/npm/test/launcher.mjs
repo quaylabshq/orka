@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  readFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -16,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import {
   candidates,
   detectLibc,
+  fullPackageName,
+  fullPlatforms,
   locate,
   packageName,
   platforms,
@@ -142,27 +145,73 @@ void test("missing packages explain optional dependencies", () => {
   );
 });
 
+void test("the full package requires a companion for its platform and libc", () => {
+  const found = locate({
+    os: "linux",
+    cpu: "arm64",
+    libc: "glibc",
+    full: true,
+    resolve: installed(
+      "@thencee/cli-linux-arm64-gnu",
+      "@thencee/cli-linux-arm64-gnu-full",
+    ),
+    exists: everything,
+  });
+  assert.match(found.binary, /cli-linux-arm64-gnu-full/);
+  assert.match(
+    locate({
+      os: "linux",
+      cpu: "arm64",
+      libc: "glibc",
+      full: true,
+      resolve: installed("@thencee/cli-linux-arm64-gnu-full"),
+      exists: (path) => !path.endsWith("thencee-engine"),
+    }).error,
+    /@thencee\/cli-linux-arm64-gnu-full/,
+  );
+  assert.match(
+    locate({
+      os: "linux",
+      cpu: "arm64",
+      libc: "musl",
+      full: true,
+      resolve: installed(),
+    }).error,
+    /no @thencee\/full build .*musl/,
+  );
+});
+
 // Installs the launcher and a stand-in binary the way npm lays them out.
-function install(script) {
+function install(script, { companion } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "thencee-launcher-"));
   const modules = join(folder, "node_modules");
-  cpSync(template, join(modules, "thencee"), { recursive: true });
+  const full = companion !== undefined;
+  const root = join(modules, full ? fullPackageName : "thencee");
+  cpSync(template, root, { recursive: true });
+  if (full) {
+    const manifest = join(root, "package.json");
+    const data = JSON.parse(readFileSync(manifest, "utf8"));
+    writeFileSync(manifest, JSON.stringify({ ...data, name: fullPackageName }));
+  }
   if (script !== undefined) {
     const [platform] = candidates(process.platform, process.arch, detectLibc());
-    const target = join(modules, packageName(platform));
+    const target = join(modules, packageName(platform, full));
     mkdirSync(join(target, "bin"), { recursive: true });
     writeFileSync(join(target, "package.json"), "{}\n");
     writeFileSync(join(target, "bin", "thencee"), script);
     chmodSync(join(target, "bin", "thencee"), 0o755);
+    if (full) {
+      const engine = join(target, "bin", "thencee-engine");
+      writeFileSync(engine, companion);
+      chmodSync(engine, 0o755);
+    }
   }
   return {
     folder,
     run: (...args) =>
-      spawnSync(
-        process.execPath,
-        [join(modules, "thencee", "bin", "thencee.mjs"), ...args],
-        { encoding: "utf8" },
-      ),
+      spawnSync(process.execPath, [join(root, "bin", "thencee.mjs"), ...args], {
+        encoding: "utf8",
+      }),
   };
 }
 
@@ -200,3 +249,26 @@ void test("the launcher explains a missing platform package", (t) => {
   assert.match(result.stderr, /^thencee: Couldn't find the thencee binary/);
   assert.match(result.stderr, /--omit=optional/);
 });
+
+void test(
+  "the full launcher preserves the CLI's sibling path to the engine",
+  {
+    skip:
+      unix.skip ||
+      !fullPlatforms.includes(
+        candidates(process.platform, process.arch, detectLibc())[0],
+      ),
+  },
+  (t) => {
+    const { folder, run } = install(
+      '#!/bin/sh\nexec "${0%/*}/thencee-engine" "$@"\n',
+      {
+        companion: '#!/bin/sh\nprintf "%s|\\n" "$@"\n',
+      },
+    );
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const result = run("sync", "--engine");
+    assert.equal(result.stdout, "sync|\n--engine|\n");
+    assert.equal(result.status, 0, result.stderr);
+  },
+);

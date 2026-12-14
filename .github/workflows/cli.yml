@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - ".github/workflows/cli.yml"
+      - "apps/mac/src-tauri/crates/**"
       - "cli/**"
       - "scripts/cli-mirror.ts"
   push:
     branches: [main]
     paths:
       - ".github/workflows/cli.yml"
+      - "apps/mac/src-tauri/crates/**"
       - "cli/**"
       - "scripts/cli-mirror.ts"
   workflow_dispatch:

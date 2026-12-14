@@ -21,8 +21,9 @@ const REGISTER: &str = "POST /v2/devices";
 const REQUEST: &str = "1679091c-5a88-4faf-afb5-e6087eb1b2dc";
 const LATER: &str = "8f14e45f-ceea-467a-9575-2b1f2b5e6c9e";
 
-/// Something that happens on this Mac while the service handles a request.
-type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+/// What happens on this Mac while the service handles each of the next
+/// requests, in order.
+type Meanwhile = Arc<Mutex<VecDeque<Box<dyn FnOnce() + Send>>>>;
 
 /// A loopback service that answers each request with the next reply it was
 /// given, or 500 once there is none, and records the requests.
@@ -40,7 +41,7 @@ impl Service {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let replies = Arc::new(Mutex::new(VecDeque::new()));
-        let meanwhile: Meanwhile = Arc::new(Mutex::new(None));
+        let meanwhile: Meanwhile = Arc::new(Mutex::new(VecDeque::new()));
         let (log, queue, event) = (
             Arc::clone(&seen),
             Arc::clone(&replies),
@@ -51,12 +52,15 @@ impl Service {
                 let mut socket = BufReader::new(socket);
                 let request = read_request(&mut socket).await;
                 log.lock().unwrap().push(request);
-                if let Some(event) = event.lock().unwrap().take() {
+                let event = event.lock().unwrap().pop_front();
+                if let Some(event) = event {
                     event();
                 }
                 let next = queue.lock().unwrap().pop_front();
                 let (status, reply) = next.unwrap_or((500, json!({"error": "Unexpected request"})));
-                respond(socket, status, &reply).await;
+                if status != 0 {
+                    respond(socket, status, &reply).await;
+                }
             }
         });
         Self {
@@ -72,9 +76,10 @@ impl Service {
         self.replies.lock().unwrap().push_back((status, body));
     }
 
-    /// Makes `event` happen while the service handles the next request.
+    /// Makes `event` happen while the service handles a request. Each
+    /// request from the next one on takes the earliest event left.
     fn meanwhile(&self, event: impl FnOnce() + Send + 'static) {
-        *self.meanwhile.lock().unwrap() = Some(Box::new(event));
+        self.meanwhile.lock().unwrap().push_back(Box::new(event));
     }
 
     /// The service that takes heartbeats, as `GET /v2/instance` answers.
@@ -205,21 +210,98 @@ async fn a_service_without_heartbeats_gets_presence_only_until_it_takes_them() {
     assert_eq!(service.routes(), Vec::<String>::new());
 
     // Then the service is asked again, and an updated one gets heartbeats.
-    let (origin, takes, until) = heartbeat.service.take().unwrap();
-    assert!(!takes);
-    assert!(until >= Instant::now() + RECHECK - Duration::from_secs(60));
-    heartbeat.service = Some((origin, false, Instant::now()));
+    let advertised = heartbeat.service.as_mut().unwrap();
+    assert!(!advertised.accepts);
+    assert!(advertised.recheck >= Instant::now() + RECHECK - Duration::from_secs(60));
+    advertised.recheck = Instant::now();
     due(&mut heartbeat);
     service.takes_heartbeats();
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
 
-    // A service that takes heartbeats isn't asked again.
+    // During the next capability cache window there is only a heartbeat.
     due(&mut heartbeat);
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+#[tokio::test]
+async fn intake_receipt_acknowledgements_survive_restart_and_a_lost_reply() {
+    let (fixture, service, mut heartbeat) = signed_in().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
+    let next_token = uuid::Uuid::new_v4().to_string();
+    let mut receipt = json!({
+        "id": id,
+        "projectId": project(&fixture),
+        "requestId": uuid::Uuid::new_v4().to_string(),
+        "resourceId": uuid::Uuid::new_v4().to_string(),
+        "audience": "team",
+        "kind": "memory",
+        "outcome": "held",
+        "reason": "review",
+        "decidedAt": "2026-12-11T01:00:00Z",
+        "ackToken": token,
+    });
+    let capability = json!({"version": 1, "auth": {}, "syncHeartbeat": 1, "intake": 1});
+    let path = "POST /v2/sync/heartbeat?intake=1";
+    service.reply(200, capability.clone());
+    service.reply(200, answer(json!({"receipts": [receipt]})));
+    heartbeat.beat().await;
+    let first = service.take();
+    assert_eq!(first[0].0, INSTANCE);
+    assert_eq!(first[1].0, path);
+    assert!(first[1].1["receiptAcks"].is_null());
+    assert_eq!(
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&token)
+    );
+
+    // A reply that never confirms delivery must leave the prior token pending,
+    // including after recreating the heartbeat worker.
+    let mut heartbeat = Heartbeat::new();
+    service.reply(200, capability);
+    service.reply(0, Value::Null);
+    heartbeat.beat().await;
+    let retry = service.take();
+    assert_eq!(retry[0].0, INSTANCE);
+    assert_eq!(retry[1].0, path);
+    assert_eq!(retry[1].1["receiptAcks"], json!([token]));
+    assert_eq!(
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&token)
+    );
+
+    receipt["ackToken"] = json!(next_token);
+    receipt["outcome"] = json!("kept");
+    receipt["reason"] = Value::Null;
+    receipt["decidedAt"] = json!("2026-12-11T01:00:01Z");
+    service.reply(200, answer(json!({"receipts": [receipt]})));
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    let confirmed = service.take();
+    assert_eq!(confirmed[0].0, path);
+    assert_eq!(confirmed[0].1["receiptAcks"], json!([token]));
+    assert_eq!(
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&next_token)
+    );
+
+    service.reply(200, answer(json!({"receipts": []})));
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.take()[0].1["receiptAcks"], json!([next_token]));
+    assert!(intake_receipts::pending(&fixture.db).unwrap().is_empty());
+    let stored = db::rows(
+        &fixture.db,
+        "SELECT value FROM intake_receipts WHERE id=?1",
+        &[&id],
+    )
+    .unwrap();
+    assert_eq!(stored[0]["outcome"], "kept");
+    assert!(stored[0].get("ackToken").is_none());
 }
 
 #[tokio::test]
@@ -446,8 +528,6 @@ async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     let (f, service, mut heartbeat) = signed_in().await;
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     db::guest().unwrap();
-    // The fixture named its account before it signed in.
-    db::set(&db::open().unwrap(), "user", &Value::Null).unwrap();
     service.takes_heartbeats();
     service.quiet();
     heartbeat.beat().await;
@@ -465,6 +545,69 @@ async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     heartbeat.beat().await;
     assert_eq!(service.routes(), Vec::<String>::new());
     wait(&mut heartbeat, 60);
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+/// Signed out, the heartbeat opens no database, not even to look for a
+/// request a job finished, so it never creates the guest's.
+#[tokio::test]
+async fn signed_out_the_heartbeat_opens_no_database() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    db::guest().unwrap();
+    let guest = db::root().unwrap().join("guest");
+    std::fs::remove_dir_all(&guest).unwrap();
+    heartbeat.beat().await;
+    assert!(!guest.exists());
+    assert_eq!(service.routes(), Vec::<String>::new());
+}
+
+/// A sign-in, or a switch to another account, is heard on the next beat,
+/// however long the last heartbeat asked the next to wait.
+#[tokio::test]
+async fn a_heartbeat_goes_at_once_after_a_sign_in_or_an_account_switch() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    collect(&mut heartbeat, &service, vec![]).await;
+    db::guest().unwrap();
+    heartbeat.beat().await;
+    start_session(&owner);
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    // An account past onboarding.
+    start_session(&uuid::Uuid::new_v4().to_string());
+    db::set(&db::open().unwrap(), "onboardingComplete", &json!(true)).unwrap();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+/// A sign-in names the account before it writes the account's `user` row.
+/// A beat between the two waits for the row without pausing a minute, so
+/// the heartbeat goes on the beat after the row is written.
+#[tokio::test]
+async fn a_heartbeat_waits_for_a_sign_in_to_finish_without_pausing() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    collect(&mut heartbeat, &service, vec![]).await;
+    start_session(&uuid::Uuid::new_v4().to_string());
+    let signing_in = db::open().unwrap();
+    db::set(&signing_in, "onboardingComplete", &json!(true)).unwrap();
+    let user = db::get(&signing_in, "user").unwrap();
+    db::set(&signing_in, "user", &Value::Null).unwrap();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+
+    db::set(&signing_in, "user", &user).unwrap();
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), [HEARTBEAT]);
@@ -983,16 +1126,19 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     );
 }
 
+/// Claims `project`'s job, as the worker does when it starts one.
+fn claim(f: &Fixture, project: &str) {
+    let claim = json!(uuid::Uuid::new_v4().to_string());
+    db::set(&f.db, &format!("syncClaim:{project}"), &claim).unwrap();
+}
+
 /// A request collected while its project's job runs waits for the next job,
 /// since the running one may be past what the request asks it to sync.
 #[tokio::test]
 async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
-    let start = Start {
-        at: SyncQueue::now() - 1,
-        folder_waits: false,
-    };
+    claim(&f, &id);
     collect(
         &mut heartbeat,
         &service,
@@ -1000,11 +1146,36 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     )
     .await;
     let job = job(&id, Priority::User, REQUESTED);
-    finished(&f.db, &job, &start, &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert!(sent.get("completed").is_none(), "{sent}");
 
+    claim(&f, &id);
     record(&f.db, &job, &Ok(Outcome::Synced));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+}
+
+/// Whether a job ran before a request came is told by the job's claim, not
+/// by the clock. A clock set back since the request came doesn't make it
+/// wait for a job that never comes and report its sync as stopped.
+#[tokio::test]
+async fn a_clock_set_back_doesnt_make_a_request_report_a_stop() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    let mut requests = load(&f.db).unwrap();
+    requests.get_mut(REQUEST).unwrap().received_at += LIFETIME;
+    store(&f.db, &requests).unwrap();
+    finish(&f, &id, Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
@@ -1044,6 +1215,33 @@ fn a_failing_heartbeat_is_noted_once_with_only_how_it_failed() {
     );
 }
 
+/// Heartbeats go again only once the service takes one, so a failure stays
+/// noted while none goes, as while the service takes none.
+#[tokio::test]
+async fn a_failing_heartbeat_is_noted_as_sent_again_only_once_one_goes() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    service.takes_heartbeats();
+    service.reply(404, json!({"error": "Not found"}));
+    heartbeat.beat().await;
+    let failed = Some("the service answered 404".to_owned());
+    assert_eq!(heartbeat.failing, failed);
+
+    // The service was rolled back to one without heartbeats.
+    due(&mut heartbeat);
+    service.reply(200, json!({"version": 1, "auth": {}}));
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT, INSTANCE]);
+    assert_eq!(heartbeat.failing, failed);
+
+    due(&mut heartbeat);
+    heartbeat.service = None;
+    service.takes_heartbeats();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+    assert_eq!(heartbeat.failing, None);
+}
+
 /// Another process holding the database doesn't stop a heartbeat: it goes
 /// without the outcomes and the run it would record, which go with the next.
 #[tokio::test]
@@ -1071,6 +1269,74 @@ async fn a_heartbeat_goes_while_another_process_holds_the_database() {
         json!([{"requestId": REQUEST, "outcome": "synced"}])
     );
     assert_eq!(sent["lastRun"]["outcome"], "synced");
+}
+
+/// While another process holds the database, a heartbeat waits for it a
+/// second in all, not a second for each thing it records, and goes without
+/// what it couldn't record. The answer it couldn't record goes in with the
+/// next heartbeat. SQLite counts a wait as the time it sleeps, which a busy
+/// machine stretches, so the test reads how long each connection the
+/// heartbeat opens may wait rather than time the heartbeat.
+#[tokio::test]
+async fn a_heartbeat_waits_for_another_processs_writes_a_second_in_all() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    finish(&f, &id, Ok(Outcome::Synced));
+    let other = db::open().unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The first heartbeat can't record its answer, so the next one has
+    // something to write with each connection it opens, and each write waits
+    // as long as its connection may: that answer, then the outcomes and the
+    // run, then that answer again before its own.
+    let news = json!({"requests": [notice(LATER, &[&id], false)]});
+    next(&mut heartbeat, &service, news).await;
+    WAITS.take();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    let waits = WAITS.take();
+    assert!(sent.get("completed").is_none(), "{sent}");
+    let patience = PATIENCE.as_millis() as i64;
+    assert_eq!(waits.len(), 3, "{waits:?}");
+    assert!(waits[0] > patience / 2, "{waits:?}");
+    assert!(waits.iter().sum::<i64>() <= patience, "{waits:?}");
+
+    other.execute_batch("COMMIT").unwrap();
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
+/// A heartbeat's second of patience doesn't count the time it waits for the
+/// service. One that asks a slow service whether it takes heartbeats, then
+/// finds the database held for a moment, still records the answer.
+#[tokio::test]
+async fn a_slow_service_leaves_a_heartbeat_its_patience() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let other = db::open().unwrap();
+    service.meanwhile(move || {
+        // Another process starts a write, and the service answers after the
+        // heartbeat's second. The write ends a moment later.
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        std::thread::sleep(PATIENCE + Duration::from_millis(100));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            other.execute_batch("COMMIT").unwrap();
+        });
+    });
+    service.takes_heartbeats();
+    let news = json!({"requests": [notice(REQUEST, &[&id], false)]});
+    service.reply(200, answer(news));
+    WAITS.take();
+    heartbeat.beat().await;
+    let waits = WAITS.take();
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+    assert!(waits[1] > PATIENCE.as_millis() as i64 / 2, "{waits:?}");
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
 }
 
 /// An answer this Mac can't record while another process holds the
@@ -1158,11 +1424,13 @@ async fn an_answer_forgets_only_the_run_its_heartbeat_sent() {
 }
 
 /// The answer to a heartbeat is about the account that sent it. One that
-/// arrives after a switch to another account changes neither account.
+/// arrives after a switch to another account changes neither account, and
+/// is recorded once its account is selected again.
 #[tokio::test]
-async fn an_answer_that_arrives_after_an_account_switch_changes_nothing() {
+async fn an_answer_that_arrives_after_an_account_switch_waits_for_its_account() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     collect(&mut heartbeat, &service, vec![]).await;
     service.meanwhile(|| start_session(&uuid::Uuid::new_v4().to_string()));
     let news = json!({"requests": [notice(REQUEST, &[&id], false)], "changed": [id]});
@@ -1173,6 +1441,45 @@ async fn an_answer_that_arrives_after_an_account_switch_changes_nothing() {
         assert!(load(db).unwrap().is_empty());
         assert!(!SyncQueue::queued(db, &id).unwrap());
     }
+
+    start_session(&owner);
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
+/// An answer this Mac couldn't record before a switch to another account
+/// waits for its account through the other account's heartbeats.
+#[tokio::test]
+async fn an_answer_kept_through_an_account_switch_is_recorded_for_its_account() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    collect(&mut heartbeat, &service, vec![]).await;
+    let other = Arc::new(Mutex::new(db::open().unwrap()));
+    let holding = Arc::clone(&other);
+    service.meanwhile(move || {
+        holding
+            .lock()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+    });
+    let news = json!({"requests": [notice(REQUEST, &[&id], false)]});
+    next(&mut heartbeat, &service, news).await;
+    other.lock().unwrap().execute_batch("COMMIT").unwrap();
+
+    start_session(&uuid::Uuid::new_v4().to_string());
+    let switched = db::open().unwrap();
+    db::set(&switched, "onboardingComplete", &json!(true)).unwrap();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+    assert!(load(&switched).unwrap().is_empty());
+    assert!(!SyncQueue::queued(&switched, &id).unwrap());
+
+    start_session(&owner);
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
 }
 
 /// A request waiting on a job someone cancelled reports the stop, also when
@@ -1347,6 +1654,41 @@ async fn a_drain_ends_when_its_time_is_up() {
     assert!((1..=5).contains(&jobs.get()), "{} jobs", jobs.get());
 }
 
+/// Teammates' changes can keep jobs for them ready for good. A job the
+/// timer queued, as for this Mac's own edits it hasn't sent, still runs
+/// once it has waited a minute behind them. One the timer just queued
+/// waits its turn.
+#[tokio::test]
+async fn steady_changes_on_the_service_dont_keep_a_timed_sync_waiting() {
+    let (f, _service, _) = signed_in().await;
+    let (first, second) = (project(&f), add_project(&f, json!({})));
+    let (waited, queued) = (add_project(&f, json!({})), add_project(&f, json!({})));
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    let now = SyncQueue::now();
+    SyncQueue::enqueue(&f.db, &waited, Priority::Timer, "timer", now - 61_000).unwrap();
+    SyncQueue::enqueue(&f.db, &queued, Priority::Timer, "timer", now).unwrap();
+    hint(&f.db, &first, "remote-change").unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    let mut worker = SyncQueue::new(now);
+    let until = std::time::Instant::now() + Duration::from_millis(500);
+    crate::sync::drain_queue(&mut worker, &interval, false, until, async |_, job| {
+        ran.borrow_mut().push(job.project.clone());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let other = if job.project == first {
+            &second
+        } else {
+            &first
+        };
+        hint(&f.db, other, "remote-change")?;
+        Ok(Outcome::Synced)
+    })
+    .await;
+    let ran = ran.into_inner();
+    assert!(ran.contains(&waited), "{ran:?}");
+    assert!(!ran.contains(&queued), "{ran:?}");
+}
+
 /// A workspace sync that runs when the answer names a joined project may
 /// have listed the projects before the join, so another follows it.
 #[tokio::test]
@@ -1485,6 +1827,29 @@ async fn a_run_stops_reporting_a_failure_that_is_over() {
     assert_eq!(synced["lastRun"]["outcome"], "synced");
 }
 
+/// A sync the service timed out or turned away for too many requests may
+/// fail for its project alone, so its failure lasts until that project
+/// syncs, not until any project does.
+#[tokio::test]
+async fn a_timeout_or_rate_limit_lasts_until_its_project_syncs() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(&mut heartbeat, &service, vec![]).await;
+    let run = |project: &str, result| {
+        record(&f.db, &job(project, Priority::Timer, "timer"), &result);
+    };
+    for error in ["429: Too many requests", "408: Request timed out"] {
+        run(&id, Err(error.into()));
+        run(&other, Ok(Outcome::Synced));
+        let failed = next(&mut heartbeat, &service, json!({})).await;
+        assert_eq!(failed["lastRun"]["error"], error);
+
+        run(&id, Ok(Outcome::Synced));
+        let synced = next(&mut heartbeat, &service, json!({})).await;
+        assert_eq!(synced["lastRun"]["outcome"], "synced");
+    }
+}
+
 /// The service keeps the last run it took until a heartbeat brings another,
 /// so each run says whether a failure lasts, also one from an earlier run or
 /// before a restart.
@@ -1600,16 +1965,10 @@ fn work(queue: &mut SyncQueue, runtime: &tokio::runtime::Runtime) -> Result<bool
     runtime.block_on(queue.run_next(&interval, crate::sync::run_job))
 }
 
-/// Whether a new folder still waits for its first sync is decided when its
-/// project's job starts. A job that left the folder out doesn't finish a
-/// request, even when the wait ends while it runs, as when someone chooses
-/// Start now. The job Start now queues does.
-#[test]
-fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
-    let mut f = Fixture::new();
-    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
-    sign_in(&mut f, &service.origin);
-    let id = project(&f);
+/// Connects a second folder to the fixture's project, as newly connected on
+/// this Mac, whose first sync waits until `wait`. Returns the folder's ID.
+fn add_new_folder(f: &Fixture, wait: i64) -> String {
+    let id = project(f);
     let (folder, added) = (
         uuid::Uuid::new_v4().to_string(),
         f.root.with_file_name("added"),
@@ -1630,13 +1989,25 @@ fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
         source(&folder, &added),
     ]);
     db::upsert(&f.db, "projects", &id, &id, &value).unwrap();
-    let wait = SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS;
     db::set(
         &f.db,
         &format!("source-sync-after:{id}:{folder}"),
         &json!(wait),
     )
     .unwrap();
+    folder
+}
+
+/// A job that left a new folder out, as its first sync still waited, doesn't
+/// finish a request, even when the wait ends while it runs, as when someone
+/// chooses Start now. The job Start now queues does.
+#[test]
+fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let id = project(&f);
+    let folder = add_new_folder(&f, SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS);
     let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
     answered(&f.db, &json!({}), &handed_out).unwrap();
     let (project_id, source_id) = (id.clone(), folder.clone());
@@ -1657,6 +2028,35 @@ fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
     );
 
     assert!(work(&mut queue, &runtime).unwrap());
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        [json!({"requestId": REQUEST, "outcome": "synced"})]
+    );
+}
+
+/// A new folder's wait that ends after its project's job starts, but before
+/// the job looks at the folder, doesn't leave the folder out, so the job
+/// finishes a request for the project rather than leave it stopped.
+#[test]
+fn a_request_finishes_when_a_new_folders_wait_ends_as_its_job_starts() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let id = project(&f);
+    let folder = add_new_folder(&f, SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS);
+    let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
+    answered(&f.db, &json!({}), &handed_out).unwrap();
+
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let wait = format!("source-sync-after:{id}:{folder}");
+    let ran = runtime.block_on(queue.run_next(&interval, async |db, job| {
+        // The wait ends once the job has started.
+        db::set(db, &wait, &json!(SyncQueue::now() - 1))?;
+        crate::sync::run_job(db, job).await
+    }));
+    assert!(ran.unwrap());
     assert_eq!(
         completions(&f.db, SyncQueue::now()).unwrap(),
         [json!({"requestId": REQUEST, "outcome": "synced"})]
@@ -1710,6 +2110,103 @@ fn a_job_whose_ending_cant_be_recorded_runs_again() {
     );
 }
 
+/// Runs `ticks` ticks of the worker: each recovers the queue, as `run_mode`
+/// does, then runs jobs until none is ready or one fails to run. Each job
+/// syncs, and `ran` lists their projects.
+async fn tick(f: &Fixture, ticks: usize, ran: &std::cell::RefCell<Vec<String>>) {
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    for _ in 0..ticks {
+        SyncQueue::recover(&f.db, SyncQueue::now()).unwrap();
+        while let Ok(true) = queue
+            .run_next(&interval, async |_, job| {
+                ran.borrow_mut().push(job.project.clone());
+                Ok(Outcome::Synced)
+            })
+            .await
+        {}
+    }
+}
+
+/// A job that can't start, for a reason that doesn't pass by itself, waits
+/// as a failed job does, so it doesn't fail again at each tick ahead of the
+/// jobs after it.
+#[tokio::test]
+async fn a_job_that_cant_start_waits_and_lets_later_jobs_run() {
+    let (f, _service, _) = signed_in().await;
+    let (stuck, later) = (project(&f), add_project(&f, json!({})));
+    SyncQueue::request(&f.db, &stuck, Priority::User, "sync now").unwrap();
+    SyncQueue::request(&f.db, &later, Priority::Timer, "timer").unwrap();
+    // The project's saved value can't be read.
+    f.db.execute("INSERT OR REPLACE INTO projects VALUES(?,'{')", [&stuck])
+        .unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    tick(&f, 3, &ran).await;
+    assert_eq!(ran.into_inner(), [later]);
+    let waiting = SyncQueue::next(&f.db, i64::MAX - 1).unwrap().unwrap();
+    assert_eq!(waiting.project, stuck);
+    assert!(SyncQueue::next(&f.db, SyncQueue::now()).unwrap().is_none());
+}
+
+/// A job whose ending can't be recorded, for a reason that doesn't pass by
+/// itself, waits as a failed job does rather than run again at each tick.
+/// Its request keeps waiting.
+#[tokio::test]
+async fn a_job_whose_ending_can_never_be_recorded_waits_to_run_again() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    f.db.execute_batch(&format!(
+        "CREATE TRIGGER broken BEFORE INSERT ON meta WHEN NEW.key='{RUN}'
+         BEGIN SELECT RAISE(ABORT,'malformed'); END"
+    ))
+    .unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    tick(&f, 3, &ran).await;
+    assert_eq!(ran.into_inner(), [id]);
+    assert!(SyncQueue::next(&f.db, SyncQueue::now()).unwrap().is_none());
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        Vec::<Value>::new()
+    );
+}
+
+/// A job someone cancelled while it ran stays cancelled when its ending
+/// can't be recorded, for a reason that doesn't pass by itself: it doesn't
+/// wait to run again as a failed job does.
+#[tokio::test]
+async fn a_cancelled_job_whose_ending_can_never_be_recorded_stays_cancelled() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    f.db.execute_batch(&format!(
+        "CREATE TRIGGER broken BEFORE INSERT ON meta WHEN NEW.key='{RUN}'
+         BEGIN SELECT RAISE(ABORT,'malformed'); END"
+    ))
+    .unwrap();
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let ran = queue
+        .run_next(&interval, async |db, job| {
+            SyncQueue::cancel(db, &job.project)?;
+            Ok(Outcome::Synced)
+        })
+        .await;
+    assert!(ran.unwrap());
+    assert!(!SyncQueue::queued(&f.db, &id).unwrap());
+    assert!(!SyncQueue::running(&f.db, &id).unwrap());
+}
+
 /// A request's outcome goes as soon as a job finishes it, not with the next
 /// heartbeat a minute later, but at most one heartbeat goes early every 10
 /// seconds.
@@ -1743,11 +2240,12 @@ async fn a_job_that_finishes_a_request_sends_a_heartbeat_early() {
         json!([{"requestId": REQUEST, "outcome": "synced"}])
     );
 
+    // The clock runs on meanwhile, so each check keeps clear of the spacing.
     finish(&f, &id, Ok(Outcome::Synced));
-    wait(&mut heartbeat, 9);
+    wait(&mut heartbeat, 5);
     heartbeat.beat().await;
     assert!(service.routes().is_empty());
-    wait(&mut heartbeat, 1);
+    wait(&mut heartbeat, 5);
     service.quiet();
     heartbeat.beat().await;
     let sent = service.heartbeats();
@@ -1774,10 +2272,12 @@ async fn an_early_heartbeat_that_fails_waits_for_the_next_one() {
     heartbeat.beat().await;
     assert_eq!(service.routes(), [HEARTBEAT]);
 
-    wait(&mut heartbeat, 59);
+    // Long past the early spacing, and clear of the regular one, as the
+    // clock runs on meanwhile.
+    wait(&mut heartbeat, 50);
     heartbeat.beat().await;
     assert!(service.routes().is_empty());
-    wait(&mut heartbeat, 1);
+    wait(&mut heartbeat, 10);
     service.quiet();
     heartbeat.beat().await;
     let sent = service.heartbeats();
@@ -1895,6 +2395,153 @@ fn heartbeats_go_out_while_another_profile_holds_the_sync_slot() {
     drop(stop);
     drop(slot);
     worker.join().unwrap();
+}
+
+/// Stopping the heartbeats, as the worker does when it stops, never cuts a
+/// session refresh short. The beat that is out finishes the request it has
+/// out, so the rotated token is saved, and makes no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_a_session_refresh_still_saves_the_rotated_token() {
+    let (f, service, _) = signed_in().await;
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    // The session is about to expire, so the first request refreshes it.
+    crate::auth::test_session(&json!({
+        "user": {"id": owner},
+        "access_token": "fixture",
+        "refresh_token": "fixture",
+        "expires_at": 0
+    }))
+    .unwrap();
+    let (refreshing, refresh) = std::sync::mpsc::channel();
+    let (stopping, stop) = std::sync::mpsc::channel();
+    service.meanwhile(move || {
+        refreshing.send(()).unwrap();
+        // The service answers once the heartbeats have stopped.
+        stop.recv().unwrap();
+    });
+    service.reply(
+        200,
+        json!({
+            "access_token": "refreshed",
+            "refresh_token": "rotated",
+            "expires_in": 3600,
+            "user": {"id": owner}
+        }),
+    );
+    service.takes_heartbeats();
+    service.quiet();
+    let heartbeats = Heartbeats::start();
+    tokio::task::spawn_blocking(move || {
+        refresh.recv().unwrap();
+        heartbeats.stop.send_replace(true);
+        stopping.send(()).unwrap();
+        drop(heartbeats);
+    })
+    .await
+    .unwrap();
+    assert_eq!(crate::auth::session().unwrap()["refresh_token"], "rotated");
+    assert_eq!(
+        service.routes(),
+        ["POST /auth/token?grant_type=refresh_token", INSTANCE]
+    );
+}
+
+/// The app's installer gives Orka 30 seconds to quit before it gives up on
+/// an update (apps/mac/recovery/Installation.swift:198), so a stopping
+/// worker leaves a heartbeat that is still out well before then.
+#[test]
+fn a_stopping_worker_waits_for_a_heartbeat_well_within_the_installers_wait() {
+    let installer = Duration::from_secs(30);
+    assert!(
+        STOP_WAIT + Duration::from_secs(10) <= installer,
+        "{STOP_WAIT:?}"
+    );
+}
+
+/// A worker that stops for an update sends no presence on its way out, so a
+/// slow service can't keep the installer waiting.
+#[test]
+fn a_worker_stopping_for_an_update_sends_no_presence() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    SyncQueue::request(&f.db, &project(&f), Priority::User, "sync now").unwrap();
+    let (updates, _host) = crate::headless_sync::tests::Updates::replace();
+    // The update starts while the project syncs.
+    service.before("GET /v2/sync/pull", || {
+        updates.installing.store(true, Ordering::Relaxed);
+    });
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(crate::sync::run_mode(false));
+    let routes = service.routes();
+    assert!(
+        routes
+            .iter()
+            .any(|route| route.starts_with("GET /v2/sync/pull")),
+        "{routes:?}"
+    );
+    assert!(
+        !routes.iter().any(|route| route == "POST /v2/presence"),
+        "{routes:?}"
+    );
+}
+
+/// Once the heartbeats stop, a beat makes no new request: none at all when
+/// they stopped before it, and no heartbeat when they stopped while it asked
+/// the service whether it takes heartbeats.
+#[tokio::test]
+async fn a_stopped_heartbeat_makes_no_new_request() {
+    let (_f, service, _) = signed_in().await;
+    let (stop, stopped) = tokio::sync::watch::channel(true);
+    let mut heartbeat = Heartbeat {
+        stopped,
+        ..Heartbeat::new()
+    };
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+
+    stop.send_replace(false);
+    service.meanwhile(move || {
+        stop.send_replace(true);
+    });
+    service.takes_heartbeats();
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE]);
+}
+
+/// A heartbeat refused for a device the account didn't register registers
+/// nothing once the heartbeats stopped while it was out, and goes no further
+/// once they stopped while it registered.
+#[tokio::test]
+async fn a_heartbeat_that_stops_as_it_registers_goes_no_further() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    collect(&mut heartbeat, &service, vec![]).await;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    heartbeat.stopped = stopped;
+    service.meanwhile(move || {
+        stop.send_replace(true);
+    });
+    service.refuse();
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    heartbeat.stopped = stopped;
+    // The heartbeat is refused, then the stop comes as the device registers.
+    service.meanwhile(|| {});
+    service.meanwhile(move || {
+        stop.send_replace(true);
+    });
+    service.refuse();
+    service.register();
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT, CAPABILITIES, REGISTER]);
 }
 
 #[test]

@@ -696,6 +696,7 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         let change = &queued["value"];
         let path = crate::memory_upload_review::MemoryPush::from_capabilities(&capabilities)
             .selected_path(db, change, receipt["memoryEditedAtMs"].as_i64())?;
+        let path = crate::intake_receipts::path(&path, capabilities["intake"] == 1);
         sync::api_at(owner, &origin, "POST", &path, Some(change)).await?
     };
     if result["status"] == "approval_required"
@@ -863,6 +864,7 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
     receipt["status"] = json!(status);
     receipt["result"] = result.clone();
     receipt["result"]["status"] = json!(status);
+    crate::intake_receipts::record_summary(db, &queued["value"], &result["receipt"])?;
     db::set(db, &format!("selected-share:{id}"), &receipt)?;
     let waiting = awaiting_owner(&receipt);
     if waiting {

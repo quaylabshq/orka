@@ -254,11 +254,30 @@ impl Home {
         }
     }
 
+    pub fn approve_fixture_script(
+        &self,
+        server: &str,
+        project: &str,
+        id: &str,
+        path: &str,
+        hash: &str,
+        executable: bool,
+    ) {
+        let script = json!({(path):[hash, executable]});
+        let fingerprint = digest(script.to_string().as_bytes());
+        let key = json!([server, ACCOUNT, project, id, fingerprint, "approved"]);
+        let dir = self.path.join(".thencee/skill-approvals");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(digest(key.to_string().as_bytes())), b"yes").unwrap();
+    }
+
     pub fn run(&self, cwd: &Path, args: &[&str]) -> Run {
         self.run_with(cwd, args, &[])
     }
 
-    pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
+    /// thencee with `args` in `cwd`, with this home and none of your
+    /// settings, and the `variables` set.
+    pub fn command(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_thencee"));
         command
             .args(args)
@@ -268,6 +287,10 @@ impl Home {
             .env("XDG_CONFIG_HOME", self.path.join(".config"))
             .env_remove("THENCEE_TOKEN")
             .env_remove("THENCEE_SERVER")
+            .env_remove("THENCEE_TEST_LOCK_ERROR")
+            .env_remove("THENCEE_TEST_STOP")
+            .env_remove("THENCEE_TEST_MOVE")
+            .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
         // The run gets none of your settings, and no browser of yours.
@@ -279,6 +302,59 @@ impl Home {
         for (name, value) in variables {
             command.env(name, value);
         }
+        command
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn run_terminal(&self, args: &[&str], input: &[u8]) -> Run {
+        use std::{fs::File, os::fd::FromRawFd as _};
+
+        let mut master = -1;
+        let mut slave = -1;
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(opened, 0);
+        let mut master = unsafe { File::from_raw_fd(master) };
+        let slave = unsafe { File::from_raw_fd(slave) };
+        let mut child = self
+            .command(&self.path, args, &[])
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::from(slave))
+            .spawn()
+            .unwrap();
+        master.write_all(input).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("thencee {args:?} didn't finish on the terminal");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let mut output = String::new();
+        // After the slave closes, a Linux pty can answer EIO instead of EOF.
+        let _ = master.read_to_string(&mut output);
+        Run {
+            code: status.code().unwrap_or(1),
+            stdout: output,
+            stderr: String::new(),
+        }
+    }
+
+    pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
+        let mut command = self.command(cwd, args, variables);
         // A run that blocks fails its test instead of hanging the suite.
         let mut child = command
             .stdin(Stdio::null())

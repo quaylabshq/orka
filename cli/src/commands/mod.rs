@@ -1,22 +1,35 @@
 //! The commands and what they share: output, times and the signed-in client.
 
+mod approve;
+mod daemon;
+mod engine;
+mod hook;
 mod join;
 mod link;
 mod login;
 mod logout;
+mod native_destination;
+mod native_open;
+mod only_me;
 mod open;
 mod pull;
 mod share;
 mod status;
+mod sync;
 
+pub use approve::approve;
+pub use daemon::daemon;
+pub use hook::hook;
 pub use join::{is_invite, join};
 pub use link::link;
 pub use login::login;
 pub use logout::logout;
+pub use only_me::{only_me, OnlyMeAction};
 pub use open::open;
 pub use pull::pull;
 pub use share::share;
 pub use status::status;
+pub use sync::{sync, SyncOptions};
 
 use crate::api::Api;
 use crate::config::{self, Config};
@@ -192,6 +205,15 @@ impl Signed {
         let config = config::load()?;
         let keyring = credentials::system_keyring();
         let credential = credentials::require(&config, keyring.as_ref(), linked)?;
+        Self::from_credential(config, credential)
+    }
+
+    pub fn load_saved(config: Config, interactive: bool) -> Result<Self> {
+        let credential = credentials::require_saved(&config, interactive)?;
+        Self::from_credential(config, credential)
+    }
+
+    fn from_credential(config: Config, credential: Credential) -> Result<Self> {
         let api = Api::new(&credential.server, Some(&credential.secret))?;
         let (account, grant) = match (&config.session, credential.origin) {
             (Some(session), Origin::Stored(_)) => {
@@ -217,7 +239,17 @@ impl Signed {
     /// Asks the server for the live grant; fills in the account and grant for
     /// `THENCEE_TOKEN`.
     pub fn refresh(&mut self) -> Result<Value> {
-        let live = self.api.get("/v2/cli/credential")?;
+        let reply = self
+            .api
+            .send(reqwest::Method::GET, "/v2/cli/credential", None)
+            .map_err(|(_, error)| error)?;
+        if let Some(session) = self.saved_session() {
+            crate::hook_context::observe(session, None, &reply)?;
+        }
+        if !(200..300).contains(&reply.status) {
+            return Err(crate::api::failure(reply.status, &reply.body));
+        }
+        let live = reply.body;
         if let Some(account) = live["accountId"].as_str() {
             self.account = Some(account.to_owned());
         }
@@ -225,6 +257,13 @@ impl Signed {
             self.grant = live["grant"].clone();
         }
         Ok(live)
+    }
+
+    pub(super) fn saved_session(&self) -> Option<&config::Session> {
+        self.config
+            .session
+            .as_ref()
+            .filter(|_| matches!(self.credential.origin, Origin::Stored(_)))
     }
 
     /// The account, asking the server when only `THENCEE_TOKEN` is known.
@@ -238,12 +277,11 @@ impl Signed {
     /// This machine's device ID for the signed-in account.
     pub fn device(&mut self) -> Result<String> {
         let account = self.account()?.unwrap_or_default();
-        let known = self.config.devices.len();
-        let device = self.config.device(&self.credential.server, &account);
-        if self.config.devices.len() != known {
-            config::save(&self.config)?;
-        }
-        Ok(device)
+        config::update(|config| {
+            let known = config.devices.len();
+            let device = config.device(&self.credential.server, &account);
+            (device, config.devices.len() != known)
+        })
     }
 }
 

@@ -389,6 +389,7 @@ export function BrowserHandoffDialog({
   supportsSkills = false,
   project,
   stale,
+  onConversationStale,
   onOpenHandoffs,
   onClose,
   onCloseAutoFocus,
@@ -401,6 +402,7 @@ export function BrowserHandoffDialog({
   supportsSkills?: boolean;
   project?: Pick<Project, "id" | "name" | "knowledgeRole">;
   stale: boolean;
+  onConversationStale?: (resourceId: string) => void;
   onOpenHandoffs?: () => void;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -512,9 +514,14 @@ export function BrowserHandoffDialog({
         if (canceled || !activeRef.current) return;
         setCandidates(null);
         const { message } = parseHandoffFailure(failure);
-        if (message === SNAPSHOT_CHANGED || message === SKILL_SNAPSHOT_CHANGED)
+        if (
+          message === SNAPSHOT_CHANGED ||
+          message === SKILL_SNAPSHOT_CHANGED
+        ) {
+          if (message === SNAPSHOT_CHANGED && !sessionSelection?.conflictId)
+            onConversationStale?.(resource.resourceId);
           setSnapshotChanged(message);
-        else setLoadError(message);
+        } else setLoadError(message);
       })
       .finally(() => {
         if (!canceled && activeRef.current) setLoading(false);
@@ -530,6 +537,7 @@ export function BrowserHandoffDialog({
     serviceOrigin,
     showStale,
     supportsSkills,
+    onConversationStale,
   ]);
 
   const memories = candidates?.memories ?? [];
@@ -690,6 +698,11 @@ export function BrowserHandoffDialog({
         parsed.message === SKILL_SNAPSHOT_CHANGED
       ) {
         pendingRequestRef.current = null;
+        if (
+          parsed.message === SNAPSHOT_CHANGED &&
+          !candidates.sessionSnapshot.conflictId
+        )
+          onConversationStale?.(resource.resourceId);
         setSnapshotChanged(parsed.message);
         return;
       }

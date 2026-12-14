@@ -33,6 +33,7 @@ export async function resourceLibraryFixture(
     emptyLocal?: boolean;
     defer?: boolean;
     team?: boolean;
+    online?: boolean;
     restricted?: boolean;
     /** The project uses knowledge roles, and this person is a Member with this role. */
     knowledgeRole?: "contributor" | "consumer";
@@ -431,7 +432,7 @@ export async function resourceLibraryFixture(
               activity: [],
               outbox: [],
               errors: [],
-              sync: { online: false },
+              sync: { online: options.online ?? false },
               daemon: { running: true },
               devices: [],
               deviceId: "mac",

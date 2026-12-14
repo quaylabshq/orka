@@ -1,8 +1,8 @@
 use super::{
-    current_checkout, linked_here, now, one_line, project_named, project_summary, projects, Output,
+    current_checkout, engine, now, one_line, project_named, project_summary, projects, Output,
     Signed,
 };
-use crate::config::{self, Link};
+use crate::config::{self, CheckoutBinding, Link};
 use crate::desktop;
 use crate::error::{Error, Result};
 use crate::git;
@@ -12,8 +12,14 @@ use serde_json::{json, Value};
 
 pub fn link(project: Option<String>) -> Result<Output> {
     desktop::refuse_writes()?;
-    let mut signed = Signed::load(linked_here()?.as_deref())?;
     let root = current_checkout()?;
+    let checkout = crate::apply::hold_for_link(&root)?;
+    desktop::refuse_writes()?;
+    let mut signed = Signed::load(
+        config::link_for(&root)?
+            .as_ref()
+            .map(|link| link.server.as_str()),
+    )?;
     let account = signed.account()?;
     let available = projects(&signed.api)?;
     let remotes = git::remotes(&root);
@@ -59,6 +65,13 @@ pub fn link(project: Option<String>) -> Result<Output> {
         }
     };
     let source = sources::matching_source(chosen, &root, &remotes.keys)?;
+    let checkout_binding = git::checkout_fingerprint(&root)
+        .ok()
+        .filter(|_| remotes.keys.is_ok())
+        .map(|fingerprint| CheckoutBinding {
+            fingerprint,
+            primary_remote: remotes.primary,
+        });
     let link = Link {
         root: root.to_string_lossy().into_owned(),
         server: signed.credential.server.clone(),
@@ -70,17 +83,29 @@ pub fn link(project: Option<String>) -> Result<Output> {
             .to_owned(),
         source_id: source.and_then(|source| source["id"].as_str().map(str::to_owned)),
         source_name: source.and_then(|source| source["name"].as_str().map(str::to_owned)),
+        checkout_binding,
         linked_at: now(),
     };
+    let managed = engine::guard_relink(&root, &link, checkout.has_record_lock)?;
     config::save_link(link.clone())?;
     let repository = link
         .source_name
         .as_deref()
         .map(|name| format!(" (repository “{}”)", one_line(name)))
         .unwrap_or_default();
+    let background = if link.checkout_binding.is_some() {
+        ""
+    } else {
+        "Git could not verify this checkout for background sync. Check its Git setup, then run `thencee link` again.\n"
+    };
+    let command = if managed {
+        "thencee sync --engine"
+    } else {
+        "thencee pull"
+    };
     Ok(Output::new(
         format!(
-            "Linked {} to {}{repository}.\nRun `thencee pull` to write its shared items here.\n",
+            "Linked {} to {}{repository}.\nRun `{command}` to write its shared items here.\n{background}",
             display(&root),
             one_line(&link.project_name)
         ),
