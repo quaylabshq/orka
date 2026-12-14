@@ -690,51 +690,107 @@ mod tests {
         }
     }
 
-    /// Records a governance outcome in a new test process, after
-    /// `start_context` if `context`, and checks that it's held for
-    /// `finish_context` exactly then. Runs `outcome_case` in a new process,
-    /// because the hold lasts for the rest of a process.
-    fn check_outcome(context: bool) {
+    /// Runs `outcome_case` in a new test process, because an agent's context
+    /// call holds outcomes for the rest of its process.
+    #[cfg(unix)]
+    fn check_outcome(context_call: bool) {
         let module = module_path!().split_once("::").map_or("", |(_, path)| path);
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &format!("{module}::outcome_case")])
             .args(["--ignored", "--test-threads=1"])
-            .env("ORKA_OUTCOME_CONTEXT", context.to_string())
+            .env("ORKA_OUTCOME_CONTEXT_CALL", context_call.to_string())
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && stdout.contains("1 passed"),
-            "context {context}: {stdout}{}",
+            "context call {context_call}: {stdout}{}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
 
+    /// Runs the `context` action for a cloud account, through an agent's
+    /// `--orka-context` call or as the app does, and checks that its outcome
+    /// reaches the service. The service answers the usage capability probe
+    /// after 200 ms, so an outcome sent in the background arrives only after
+    /// the call returns, while a held one still arrives within
+    /// `finish_context`'s 750 ms.
+    #[cfg(unix)]
     #[test]
     #[ignore = "Runs in a fresh process started by the outcome tests"]
     fn outcome_case() {
-        let Ok(context) = std::env::var("ORKA_OUTCOME_CONTEXT") else {
+        let Ok(context_call) = std::env::var("ORKA_OUTCOME_CONTEXT_CALL") else {
             return;
         };
-        let context = context == "true";
-        if context {
-            start_context();
+        let f = crate::tests::Fixture::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events = received.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let mut socket = BufReader::new(socket);
+                    let (route, body) = crate::test_http::read_request(&mut socket).await;
+                    if route == "GET /v2/instance" {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        let capability = json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":3});
+                        crate::test_http::respond(socket, 200, &capability).await;
+                    } else {
+                        events.lock().unwrap().push((route, body));
+                        crate::test_http::respond(socket, 204, &Value::Null).await;
+                    }
+                }
+            })
+        });
+        db::set(&f.db, "config", &json!({ "apiUrl": origin })).unwrap();
+        crate::test_support::install_memory_keychain();
+        let account = db::get(&f.db, "user").unwrap();
+        crate::auth::test_session(
+            &json!({"user":{"id":account},"access_token":"agent","refresh_token":"unused"}),
+        )
+        .unwrap();
+        let project = f.project["id"].as_str().unwrap();
+        db::upsert(&db::open().unwrap(), "projects", project, "", &f.project).unwrap();
+        let input = json!({ "projectId": project });
+        let sent = [(
+            "POST /v2/analytics/desktop".to_owned(),
+            json!({"events":["context_retrieved"]}),
+        )];
+        if context_call == "true" {
+            crate::context_call(&json!({"action":"context","input":input}).to_string()).unwrap();
+        } else {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::governance::governance_command(
+                    "context".into(),
+                    input,
+                ))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while received.lock().unwrap().is_empty() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
-        governance_event("agent", "http://127.0.0.1:9", "context_retrieved");
-        assert_eq!(CLI_OUTCOME.get().is_some(), context);
+        assert_eq!(*received.lock().unwrap(), sent);
     }
 
-    /// `main`'s `--orka-context` branch calls `start_context` before it runs
-    /// the agent's action.
+    /// An agent's context call exits as soon as it prints its result, so it
+    /// sends the outcome before it returns.
+    #[cfg(unix)]
     #[test]
-    fn desktop_usage_holds_the_outcome_of_an_agent_context_call() {
+    fn desktop_usage_sends_an_agent_context_calls_outcome_before_it_returns() {
         check_outcome(true);
     }
 
-    /// Nothing else calls `start_context`, so the app, hooks and the plugin
-    /// send outcomes as they happen.
+    /// The app, hooks and the plugin send outcomes in the background, as they
+    /// happen.
+    #[cfg(unix)]
     #[test]
-    fn desktop_usage_sends_outcomes_at_once_outside_an_agent_context_call() {
+    fn desktop_usage_sends_other_outcomes_in_the_background() {
         check_outcome(false);
     }
 }
