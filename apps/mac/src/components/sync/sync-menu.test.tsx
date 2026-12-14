@@ -339,6 +339,57 @@ test("Stop that stays disabled moves focus to Close, never to another project's 
   );
 });
 
+test("the menu keeps the tab it opened on and marks lists that fill meanwhile", () => {
+  const receipts: Snapshot["receipts"] = [
+    {
+      id: "kept",
+      projectId: "one",
+      resourceId: "notes",
+      kind: "memory",
+      outcome: "kept",
+      reason: null,
+    },
+  ];
+  const view = render(menu({ ...state, receipts }));
+  const selected = () => screen.getByRole("tab", { selected: true });
+  expect(selected().textContent).toBe("Recent");
+  const list = screen.getByRole("tabpanel");
+  list.focus();
+  view.rerender(menu({ ...failedUpload, receipts }, [entry("three")]));
+  expect(selected().textContent).toBe("Recent");
+  expect(screen.getByRole("tab", { name: /Needs you/ }).textContent).toBe(
+    "Needs you1",
+  );
+  expect(screen.getByRole("tab", { name: /Up next/ }).textContent).toBe(
+    "Up next1",
+  );
+  expect(document.activeElement).toBe(list);
+});
+
+test("focus moves onto Stop or Cancel only from another Cancel", () => {
+  const queue = [entry("one", { state: "running" }), entry("three")];
+  const view = render(
+    menu(
+      {
+        ...uploading,
+        resources: failedUpload.resources,
+        outbox: failedUpload.outbox,
+      },
+      queue,
+    ),
+  );
+  screen
+    .getByRole("button", { name: "Retry project uploads for Docs" })
+    .focus();
+  view.rerender(menu(uploading, queue));
+  expect(screen.getByRole("tab", { selected: true }).textContent).toBe(
+    "Needs you",
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close sync status" }),
+  );
+});
+
 test("signed out shows only Sign in", () => {
   const onAction = vi.fn();
   render(

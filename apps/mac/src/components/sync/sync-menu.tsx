@@ -69,12 +69,20 @@ const tabNames: Record<SyncTab, string> = {
 };
 const expandedProjectLimit = 3;
 
-const fallbackFocus = (from: string | undefined) => [
-  ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
-  ".sync-needs-project",
-  ".sync-now-action:not(:disabled)",
-  "button[aria-label='Close sync status']",
-];
+const closeButton = "button[aria-label='Close sync status']";
+const fallbackFocus = (from: string | undefined) =>
+  from?.startsWith("queue:")
+    ? [
+        ".sync-next-cancel:not(:disabled)",
+        ".sync-needs-project",
+        ".sync-now-action:not(:disabled)",
+        closeButton,
+      ]
+    : [
+        ".sync-needs-project",
+        ".sync-now-action:not(:disabled):not([data-cancel])",
+        closeButton,
+      ];
 
 function PanelGlyph({ icon }: { icon: PanelIcon }) {
   return icon === "ring" ? (
@@ -253,18 +261,21 @@ export function SyncMenu({
   );
 
   const scrollOffsets = useRef<Partial<Record<SyncTab, number>>>({});
-  const [chosenTab, setChosenTab] = useState<SyncTab | null>(null);
+  const [shown, setShown] = useState<{ open: boolean; tab?: SyncTab }>({
+    open: false,
+  });
+  const kept = shown.open ? shown.tab : undefined;
   const tab =
-    chosenTab && panel.tabs.includes(chosenTab)
-      ? chosenTab
+    kept && panel.tabs.includes(kept)
+      ? kept
       : panel.tabs.includes(panel.defaultTab)
         ? panel.defaultTab
         : panel.tabs[0];
+  if (open ? !shown.open || shown.tab !== tab : shown.open)
+    setShown({ open, tab });
+  const chooseTab = (next: SyncTab) => setShown({ open: true, tab: next });
   const changeOpen = (next: boolean) => {
-    if (next) {
-      setChosenTab(null);
-      scrollOffsets.current = {};
-    }
+    if (next) scrollOffsets.current = {};
     setOpen(next);
   };
 
@@ -365,7 +376,7 @@ export function SyncMenu({
               : undefined;
     if (!next) return;
     event.preventDefault();
-    setChosenTab(next);
+    chooseTab(next);
     tabs.current[next]?.focus();
   };
   const counts: Record<SyncTab, number> = {
@@ -519,6 +530,7 @@ export function SyncMenu({
                     working("now") ? undefined : view.action.accessibleLabel
                   }
                   data-focus="now"
+                  data-cancel={view.action.run?.kind === "cancel" || undefined}
                   disabled={busy || !view.action.run}
                   onClick={() => run("now", view.action!.run!)}
                 >
@@ -588,7 +600,7 @@ export function SyncMenu({
                     aria-controls="sync-tab-panel"
                     tabIndex={tab === name ? 0 : -1}
                     className="sync-tab"
-                    onClick={() => setChosenTab(name)}
+                    onClick={() => chooseTab(name)}
                     onKeyDown={(event) => moveTab(event, name)}
                   >
                     {tabNames[name]}
