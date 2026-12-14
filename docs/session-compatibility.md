@@ -271,7 +271,7 @@ was and shared once the service stores it again.
 
 Sync refreshes the OpenCode and Antigravity mirrors at most once per sync
 interval; the Library still refreshes them whenever it lists sessions. With the
-default 15-minute interval, a manual sync within that window does not pick up
+default 5-minute interval, a manual sync within that window does not pick up
 new OpenCode or Antigravity turns, while a new Pi turn is sent by the next sync.
 A sync spends at most 30 seconds listing and exporting changed OpenCode
 sessions. The first export of a sync has whatever time the listing left. A

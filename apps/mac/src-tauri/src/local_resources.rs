@@ -146,9 +146,16 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         None => None,
     };
     let mut resource = if let Some(resource) = published.filter(|r| r["deleted"] != true) {
+        // A local skill never holds the operating-system metadata that the
+        // shared revision may.
+        let shared_files = if input["kind"] == "skill" {
+            crate::packages::skill_files(&resource["files"])
+        } else {
+            resource["files"].clone()
+        };
         if resource["owner"] != user
             || input["oversizedLocalSession"].is_null()
-                && (resource["files"] == input["files"]
+                && (shared_files == input["files"]
                     || shared_snapshot_is_current(db, &resource, entry)?)
         {
             return Ok(Some(resource));
@@ -321,7 +328,6 @@ fn read_catalog(
     Ok(json!({"resources":resources,"errors":errors}))
 }
 
-#[tauri::command]
 pub async fn local_resource_catalog(
     project_id: String,
     kind: String,
@@ -329,7 +335,7 @@ pub async fn local_resource_catalog(
     service_origin: String,
     refresh: Option<bool>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let refresh = refresh.unwrap_or(true);
         let lock = if refresh { projects::try_lock()? } else { None };
         let db = db::open()?;

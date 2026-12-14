@@ -55,7 +55,7 @@ impl Poll {
                     }
                     let result = reconcile_with(
                         &db,
-                        &crate::updates::executable().map_err(|e| e.to_string())?,
+                        &crate::host::get().executable().map_err(|e| e.to_string())?,
                         backoff,
                         Some(watches),
                         repos,

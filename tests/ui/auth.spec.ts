@@ -284,6 +284,28 @@ test("the server screen returns to Thencee Cloud either way", async ({
   await expect(heading(page, "Sign in to Thencee")).toBeVisible();
 });
 
+test("a password-only self-hosted server signs in with its advertised method", async ({
+  page,
+}) => {
+  await open(page);
+  await openServer(page);
+  await setOnboarding(page, {
+    methods: { github: false, emailCode: false, password: true },
+  });
+  await address(page).fill("https://thencee.acme.test");
+  await page.getByRole("button", { name: "Connect server" }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
+  await expect(github(page)).toHaveCount(0);
+  await expect(emailButton(page)).toHaveCount(0);
+  await email(page).fill("maya@acme.dev");
+  await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(heading(page, "Sign in to Thencee")).toHaveCount(0);
+  expect(await onboardingCalls(page, "sign_in")).toEqual([
+    { email: "maya@acme.dev", password: "fixture-password" },
+  ]);
+});
+
 test("a server with no supported sign-in method says so and offers another server", async ({
   page,
 }) => {

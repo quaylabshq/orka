@@ -332,12 +332,12 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
               Install the desktop Orka plugin in your assistant and connect.
             </li>
             <li>
-              Review new requests here. Orka remembers access for verified
-              assistants on this Mac.
+              Codex and Claude Code open browser sign-in when your service
+              offers Hosted MCP. Review requests from local connectors here.
             </li>
             <li>
-              After an account or service change, reconnect in your assistant
-              and review the new request here.
+              After a service change, update the plugin and reconnect in your
+              assistant.
             </li>
           </ol>
         </div>
