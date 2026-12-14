@@ -1985,7 +1985,7 @@ fn sign_in_another(project: &Value) -> (String, rusqlite::Connection) {
 }
 
 #[tokio::test]
-async fn another_accounts_capture_leaves_a_delivered_copy_on_this_mac() {
+async fn another_accounts_capture_and_save_all_leave_a_delivered_copy_on_this_mac() {
     let f = local_only();
     git(&f.root, &["init", "--quiet", "--template="]);
     let service = Service::start(&f).await;
@@ -2000,6 +2000,15 @@ async fn another_accounts_capture_leaves_a_delivered_copy_on_this_mac() {
         automatic_capabilities(),
         automatic_settings(true, true),
         listed(vec![]),
+        // Their Save all as Only me.
+        listed(vec![]),
+        capabilities(true),
+        (
+            "GET /v2/cloud/session-preferences",
+            Value::Null,
+            200,
+            json!({"includeToolCalls":false}),
+        ),
     ]);
     let one_space = capabilities(true).3;
     private_cloud::reconcile(&db, &one_space, &owner, &origin)
@@ -2021,7 +2030,15 @@ async fn another_accounts_capture_leaves_a_delivered_copy_on_this_mac() {
     private_cloud::capture::save_due(&other, &origin)
         .await
         .unwrap();
+    // Left out on purpose, so not reported as an item that couldn't be saved.
+    let result = private_cloud::bulk_command("save-all-private-cloud", &other, &origin, None)
+        .await
+        .unwrap();
     finished(server).await;
+    assert_eq!(
+        result,
+        json!({"saved":0,"skipped":1,"failed":0,"scanErrors":0})
+    );
     assert_eq!(private_cloud::saved(&theirs).unwrap(), json!([]));
 }
 

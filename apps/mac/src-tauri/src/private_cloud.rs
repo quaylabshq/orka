@@ -807,7 +807,7 @@ pub(crate) async fn bulk_command(
         let mut snapshot = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                if error == TEAM_ITEM || error == WAITING {
+                if error == TEAM_ITEM || error == WAITING || error == DELIVERED {
                     skipped += 1;
                 } else {
                     failed += 1;

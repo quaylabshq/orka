@@ -403,8 +403,9 @@ Owner turned Only me saving off and keeps manually saved copies.
 
 In **Settings → Connections**, open **Save all as Only me** to make a one-time
 copy of your items the team doesn't have, from connected projects. The bulk
-save keeps existing Only me copies and skips items waiting to be shared and
-projects where the Owner turned Only me saves off. **Allow read-only access via MCP** applies to all your Only
+save keeps existing Only me copies and skips items waiting to be shared, skills
+Orka installed from Only me items, and projects where the Owner turned Only me
+saves off. **Allow read-only access via MCP** applies to all your Only
 me items. Each agent still needs your approval before it can read them.
 
 A new Only me session copy stores the readable conversation in a compressed
