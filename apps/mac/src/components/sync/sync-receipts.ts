@@ -3,7 +3,7 @@ import type { Snapshot, SyncReceipt } from "../../types.js";
 export const needsChoice = "Needs your choice";
 
 const held = new Map([
-  ["conflict", "Someone changed it first"],
+  ["conflict", "Changed elsewhere first"],
   ["review", "Waiting on team"],
   ["memory_hold", "Memory edit saved separately"],
 ]);
@@ -19,6 +19,7 @@ const refused = new Map([
   ["skill_merge_conflict", "Couldn’t merge with a teammate’s edit"],
   ["credential_detected", "Refused: contains a secret"],
   ["upload_forbidden", "Refused: no permission"],
+  ["knowledge_role_consumer", "Refused: no permission"],
   ["upload_conflict", "Conflicted with the team copy"],
   ["project_deleted", "Project was deleted"],
   ["intake_retries_exhausted", "Upload failed after retries"],

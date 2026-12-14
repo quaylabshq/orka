@@ -1350,6 +1350,7 @@ describe("Recent", () => {
         kind: "skill",
       }),
       receipt("forbidden", "rejected", "upload_forbidden"),
+      receipt("consumer", "rejected", "knowledge_role_consumer"),
       receipt("refused-conflict", "rejected", "upload_conflict"),
       receipt("deleted", "rejected", "project_deleted"),
       receipt("retries", "rejected", "intake_retries_exhausted"),
@@ -1365,7 +1366,7 @@ describe("Recent", () => {
       ["receipt:merged", "Merged with a teammate’s edit"],
       ["receipt:review", "Waiting on team"],
       ["receipt:memory-hold", "Memory edit saved separately"],
-      ["receipt:conflict", "Someone changed it first"],
+      ["receipt:conflict", "Changed elsewhere first"],
       ["receipt:unchanged", "Already up to date"],
       ["receipt:superseded", "Another version kept"],
       ["receipt:rejected-in-review", "Rejected in review"],
@@ -1373,6 +1374,7 @@ describe("Recent", () => {
       ["receipt:credential", "Refused: contains a secret"],
       ["receipt:skill-merge", "Couldn’t merge with a teammate’s edit"],
       ["receipt:forbidden", "Refused: no permission"],
+      ["receipt:consumer", "Refused: no permission"],
       ["receipt:refused-conflict", "Conflicted with the team copy"],
       ["receipt:deleted", "Project was deleted"],
       ["receipt:retries", "Upload failed after retries"],
@@ -1569,7 +1571,7 @@ describe("Recent", () => {
     expect(settled).toEqual({
       key: "receipt:settled",
       heading: "Skill",
-      reason: "Someone changed it first",
+      reason: "Changed elsewhere first",
       decidedAt,
       action: null,
     });

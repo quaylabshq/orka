@@ -176,7 +176,7 @@ test("with nothing else listed, the menu rests on Recent and past choices have n
     "Writing guideCouldn’t merge with a teammate’s edit · 2m ago",
   );
   await expect(rows.nth(1)).toHaveText(
-    "Implementation sessionSomeone changed it first · 6m ago",
+    "Implementation sessionChanged elsewhere first · 6m ago",
   );
   await expect(dialog.getByRole("tabpanel").getByRole("button")).toHaveCount(0);
   const accessibility = await new AxeBuilder({ page })
