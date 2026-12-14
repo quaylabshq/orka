@@ -600,10 +600,18 @@ pub(crate) async fn reconcile(
     }
     record_listing(db, owner, origin, &ids(&items), &started)?;
     let delivered = delivery::deliver(owner, origin, &items).await;
-    if delivered.is_err() {
+    if let Err(error) = &delivered {
         // The listing counts once its items are delivered, so the next sync
-        // tries again. Automatic sharing knows its items meanwhile.
-        relist(db)?;
+        // tries again when the service or the sign-in failed. A failure on
+        // this Mac waits for the next listing, which listing sooner can't
+        // fix. Automatic sharing knows the items meanwhile.
+        if sync::temporary_service_failure(error)
+            || sync::signed_out(error)
+            || error == ACCOUNT_CHANGED
+            || error == crate::host::CHECKOUT_CHANGED
+        {
+            relist(db)?;
+        }
     }
     delivered
 }

@@ -2576,6 +2576,22 @@ async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
 }
 
 #[tokio::test]
+async fn a_delivery_failure_on_this_mac_waits_for_the_next_listing() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, _) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true)]);
+    // The ledger of delivered skills can't be read.
+    fs::create_dir_all(db::root().unwrap().join("only-me-skills.json")).unwrap();
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap_err();
+    finished(server).await;
+    assert!(db::get(&db, "privateItems").unwrap()["listedAt"].is_string());
+}
+
+#[tokio::test]
 async fn a_memory_that_fails_to_arrive_holds_back_no_skill_and_is_tried_again() {
     let f = Fixture::new();
     git(&f.root, &["init", "--quiet", "--template="]);
