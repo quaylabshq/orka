@@ -2352,6 +2352,164 @@ fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_beside
     assert_eq!(shared_skills(&f.db), Vec::<Value>::new());
 }
 
+/// Scans `project`'s folder as another profile on this Mac, such as
+/// thencee's engine, whose ledger never had a delivered copy, and returns
+/// what it would share.
+fn shared_by_another_profile(project: &Value) -> Vec<Value> {
+    let home = std::env::var_os("ORKA_TEST_HOME").unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::env::set_var("ORKA_TEST_HOME", elsewhere.path());
+    let other_db = db::open().unwrap();
+    db::set(&other_db, "user", &json!(uuid::Uuid::new_v4().to_string())).unwrap();
+    let mut other = project.clone();
+    other["id"] = json!(uuid::Uuid::new_v4().to_string());
+    db::upsert(
+        &other_db,
+        "projects",
+        other["id"].as_str().unwrap(),
+        "",
+        &other,
+    )
+    .unwrap();
+    indexer::scan(&other_db, &other).unwrap();
+    let shared = shared_skills(&other_db);
+    std::env::set_var("ORKA_TEST_HOME", &home);
+    shared
+}
+
+#[tokio::test]
+async fn git_never_carries_the_record_of_delivered_copies() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, read_tips) = only_me_skill(&f.project, "tips", skill_files("tips"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![notes, tips]),
+        reads_allowed(true),
+        read_tips,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    // A pull brings a record into the checkout, which Git tracks.
+    let pulled = f.root.join(".orka/only-me/copies.json");
+    fs::create_dir_all(pulled.parent().unwrap()).unwrap();
+    fs::write(&pulled, b"{}").unwrap();
+    git(&f.root, &["add", "--force", ".orka/only-me/copies.json"]);
+    // It doesn't replace the record that keeps the copies from the team.
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+    // And the next delivery writes no skill's name into it.
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(f.root.join(".claude/skills/tips/SKILL.md").is_file());
+    assert_eq!(fs::read_to_string(&pulled).unwrap(), "{}");
+}
+
+#[tokio::test]
+async fn a_record_git_carries_neither_removes_nor_holds_back_a_teammates_skill() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // How this profile names itself in a record.
+    let by = [".git/info/orka-only-me.json", ".orka/only-me/copies.json"]
+        .iter()
+        .find_map(|record| fs::read(f.root.join(record)).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|record| record.as_object()?.values().next().cloned())
+        .unwrap()["by"]
+        .clone();
+    // A teammate's own skill, never shared, which a record from a pull names
+    // as this profile's unchanged copy.
+    let own = f.root.join(".claude/skills/own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("own")).unwrap();
+    let hash = sync::live_hash(&json!({ "paths": [own] }), "skill", &f.root).unwrap();
+    let pulled = f.root.join(".orka/only-me/copies.json");
+    fs::create_dir_all(pulled.parent().unwrap()).unwrap();
+    fs::write(
+        &pulled,
+        json!({".claude/skills/own":{
+            "item":uuid::Uuid::new_v4().to_string(),"hash":hash[0],"pending":null,"by":by,
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    git(&f.root, &["add", "--force", ".orka/only-me/copies.json"]);
+    // The skill is theirs to share, and withdrawing delivered items leaves it.
+    indexer::scan(&db, &f.project).unwrap();
+    let shared: Vec<Value> = shared_skills(&db)
+        .iter()
+        .map(|queued| queued["resource"]["title"].clone())
+        .collect();
+    assert_eq!(shared, [json!("own")]);
+    private_cloud::delivery::withdraw_everything().unwrap();
+    assert!(own.join("SKILL.md").is_file());
+}
+
+#[tokio::test]
+async fn no_record_or_rule_outlives_the_copies_it_covers() {
+    for repository in [true, false] {
+        let f = Fixture::new();
+        let legacy = f.root.join(".orka/only-me");
+        if repository {
+            git(&f.root, &["init", "--quiet", "--template="]);
+            // What an earlier build of this change left in a checkout.
+            fs::create_dir_all(&legacy).unwrap();
+            fs::write(legacy.join(".gitignore"), "*\n").unwrap();
+            fs::write(legacy.join("copies.lock"), b"").unwrap();
+        }
+        let service = Service::start(&f).await;
+        let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+        let (owner, origin) = (service.owner.clone(), service.origin.clone());
+        let (db, server) = service.expect(vec![
+            listed(vec![notes]),
+            reads_allowed(true),
+            read_notes,
+            // The notes were deleted.
+            listed(vec![]),
+        ]);
+        let one_space = capabilities(true).3;
+        private_cloud::reconcile(&db, &one_space, &owner, &origin)
+            .await
+            .unwrap();
+        assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+        let exclude = || fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
+        if repository {
+            assert!(!legacy.exists(), "{repository}");
+            // Git leaves out the old place too, in case an older build writes it.
+            assert!(exclude().contains("/.orka/only-me\n"), "{}", exclude());
+        }
+        stale_listing(&db);
+        private_cloud::reconcile(&db, &one_space, &owner, &origin)
+            .await
+            .unwrap();
+        finished(server).await;
+        assert!(
+            !f.root.join(".claude/skills/notes").exists(),
+            "{repository}"
+        );
+        assert!(!legacy.exists(), "{repository}");
+        assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+        assert!(!exclude().contains("only-me"), "{}", exclude());
+    }
+}
+
 #[tokio::test]
 async fn a_damaged_ledger_of_delivered_skills_holds_them_back_and_sign_out_removes_them() {
     let f = Fixture::new();

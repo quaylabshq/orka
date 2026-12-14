@@ -10,8 +10,9 @@
 //! one stays. Delivery stops while the account keeps assistants and thencee
 //! from reading its Only me items, and what the listing no longer holds leaves
 //! again. It removes only the copies it installed that nobody changed since.
-//! Each folder it installs into records the copies there, so no account or
-//! profile on the machine shares them with its team.
+//! A record of the copies in each folder, kept where Git never carries it,
+//! keeps every account and profile on the machine from sharing them with its
+//! team.
 //!
 //! The team wins a collision. An item the team holds under the same ID, a
 //! skill whose folder a Team skill uses, and a folder delivery didn't install,
@@ -43,11 +44,14 @@ const MEMORY_BYTES: usize = 64 * 1024;
 /// the profile, so a sync of another account removes them too.
 const SKILLS: &str = "only-me-skills.json";
 const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
-/// Where each folder delivery installs skills into records the copies there,
-/// for every profile on this machine: a profile without them in its ledger,
-/// such as thencee's engine, leaves them out of Team sharing too. Each copy,
-/// by its folder relative to the record's, names its item, the version
-/// installed and the profile that installed it.
+/// Each folder delivery installs skills into has a record of the copies
+/// there, for every profile on this machine: a profile without them in its
+/// ledger, such as thencee's engine, leaves them out of Team sharing too. A
+/// checkout keeps it in its Git directory, which Git never carries, and a
+/// folder outside Git in `.orka/only-me`. Each copy, by its folder relative to
+/// the checkout or folder, names its item, the version installed and the
+/// profile that installed it.
+const GIT_RECORD: &str = "info/orka-only-me.json";
 const RECORD: &str = ".orka/only-me";
 const RECORD_FILE: &str = "copies.json";
 /// A skill that failed to arrive, as `{project}:{FAILED}:{item}:{title}` in
@@ -759,13 +763,16 @@ fn read_ledger(db: &Connection) -> Result<Map<String, Value>> {
         let Some(root) = view["path"].as_str().map(PathBuf::from) else {
             continue;
         };
-        for (key, copy) in record(&root).unwrap_or_default() {
-            let folder = root.join(&key);
+        let Ok(place) = place(&root) else {
+            continue;
+        };
+        for (key, copy) in record(&place).unwrap_or_default() {
+            let folder = place.base.join(&key);
             let Some(id) = copy["item"].as_str() else {
                 continue;
             };
             if copy["by"] != me.as_str()
-                || record_key(&root, &folder).as_deref() != Some(key.as_str())
+                || record_key(&place, &root, &folder).as_deref() != Some(key.as_str())
                 || folder
                     .to_str()
                     .is_some_and(|folder| placed.contains(folder))
@@ -827,13 +834,17 @@ fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> R
         .collect();
     for root in roots {
         let root = Path::new(root);
+        let place = place(root)?;
         let mut ours = Map::new();
         for (id, entry) in ledger {
             if entry["root"].as_str() != root.to_str() {
                 continue;
             }
             for folder in entry["paths"].as_array().into_iter().flatten() {
-                if let Some(key) = folder.as_str().and_then(|f| record_key(root, Path::new(f))) {
+                if let Some(key) = folder
+                    .as_str()
+                    .and_then(|folder| record_key(&place, root, Path::new(folder)))
+                {
                     ours.insert(
                         key,
                         json!({"item":id,"hash":entry["hash"],"pending":entry["pending"],"by":me}),
@@ -841,7 +852,7 @@ fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> R
                 }
             }
         }
-        write_record(root, &me, ours)?;
+        write_record(&place, root, &me, ours)?;
     }
     if ledger_file().as_ref() == Ok(ledger) {
         return Ok(());
@@ -861,19 +872,64 @@ fn profile() -> Result<String> {
     Ok(db::digest(db::root()?.to_string_lossy().as_bytes()))
 }
 
-/// `folder` as the record in `root` names it, when it is one of the skill
-/// folders there.
-fn record_key(root: &Path, folder: &Path) -> Option<String> {
-    let name = folder.file_name()?.to_str()?;
-    SKILL_FOLDERS
-        .iter()
-        .find(|skills| folder == root.join(skills).join(name))
-        .map(|skills| format!("{skills}/{name}"))
+/// Where the record of the copies delivered into a folder lives.
+struct Place {
+    file: PathBuf,
+    /// The checkout, or the folder outside Git, that keys are relative to.
+    base: PathBuf,
+    /// The Git directory a checkout's worktrees share, absent outside Git.
+    common: Option<PathBuf>,
 }
 
-/// The record of delivered copies in `root`, or `None` when it can't be read.
-fn record(root: &Path) -> Option<Map<String, Value>> {
-    match fs::read(root.join(RECORD).join(RECORD_FILE)) {
+/// The place of the record for skill copies in `root`: the Git directory of
+/// the working tree holding it, so each worktree has its own, or
+/// `.orka/only-me` in a folder outside Git.
+fn place(root: &Path) -> Result<Place> {
+    let Some(checkout) = root
+        .ancestors()
+        .find(|folder| fs::symlink_metadata(folder.join(".git")).is_ok())
+    else {
+        return Ok(Place {
+            file: root.join(RECORD).join(RECORD_FILE),
+            base: root.to_path_buf(),
+            common: None,
+        });
+    };
+    let (git, common) = discovery::registered_worktree(checkout)
+        .or_else(|| discovery::primary_common_dir(checkout).map(|common| (common.clone(), common)))
+        .ok_or("Cannot validate the skill folder's Git checkout")?;
+    Ok(Place {
+        file: git.join(GIT_RECORD),
+        base: checkout.to_path_buf(),
+        common: Some(common),
+    })
+}
+
+/// Whether `folder` is one of the skill folders delivery installs into in
+/// `root`.
+fn skill_folder(root: &Path, folder: &Path) -> bool {
+    folder.file_name().is_some_and(|name| {
+        SKILL_FOLDERS
+            .iter()
+            .any(|skills| folder == root.join(skills).join(name))
+    })
+}
+
+/// `folder`, a skill folder in `root`, as the record at `place` names it.
+fn record_key(place: &Place, root: &Path, folder: &Path) -> Option<String> {
+    if !skill_folder(root, folder) {
+        return None;
+    }
+    folder
+        .strip_prefix(&place.base)
+        .ok()?
+        .to_str()
+        .map(str::to_owned)
+}
+
+/// The record at `place`, or `None` when it can't be read.
+fn record(place: &Place) -> Option<Map<String, Value>> {
+    match fs::read(&place.file) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(Value::Object(record)) => Some(record),
             _ => None,
@@ -890,46 +946,141 @@ fn record(root: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-/// Replaces this profile's copies in the record in `root` with `ours`. Git
-/// ignores the record, and a record that can't be read is replaced. A folder
-/// that is gone holds no copies.
-fn write_record(root: &Path, me: &str, ours: Map<String, Value>) -> Result<()> {
-    let directory = root.join(RECORD);
-    if !root.is_dir() || ours.is_empty() && fs::symlink_metadata(&directory).is_err() {
+/// Replaces this profile's copies in the record at `place` with `ours`, the
+/// copies in `root`. A record that can't be read is replaced.
+fn write_record(place: &Place, root: &Path, me: &str, ours: Map<String, Value>) -> Result<()> {
+    if place.common.is_some() {
+        remove_legacy(place, root)?;
+    }
+    if !root.is_dir() || ours.is_empty() && fs::symlink_metadata(&place.file).is_err() {
         return Ok(());
     }
-    packages::safe_directory(root, &directory)?;
+    let directory = place.file.parent().ok_or("Missing parent")?;
+    let _lock = hold(&place.file.with_extension("lock"), || match place.common {
+        Some(_) => fs::create_dir_all(directory).map_err(|error| error.to_string()),
+        None => packages::safe_directory(root, directory),
+    })?;
     let ignore = directory.join(".gitignore");
-    if fs::symlink_metadata(&ignore).is_err() {
+    if place.common.is_none() && fs::symlink_metadata(&ignore).is_err() {
         fs::write(&ignore, "*\n").map_err(|error| error.to_string())?;
     }
-    let lock = directory.join("copies.lock");
-    if fs::symlink_metadata(&lock).is_ok_and(|info| !info.is_file()) {
-        return Err("Unsafe record of delivered Only me skills".into());
-    }
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock)
-        .map_err(|error| error.to_string())?;
-    fs2::FileExt::lock_exclusive(&lock).map_err(|error| error.to_string())?;
-    let current = record(root);
+    let current = record(place);
     let mut next = current.clone().unwrap_or_default();
     next.retain(|_, copy| copy["by"] != me);
     next.extend(ours);
     if current.as_ref() == Some(&next) {
         return Ok(());
     }
-    let path = directory.join(RECORD_FILE);
-    if !next.is_empty() {
-        return db::atomic(&path, Value::Object(next).to_string().as_bytes());
+    if place.common.is_some() {
+        exclude_legacy(root, !next.is_empty())?;
     }
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+    if !next.is_empty() {
+        return db::atomic(&place.file, Value::Object(next).to_string().as_bytes());
+    }
+    // Nothing of a folder outside Git's record stays once it names no copy.
+    let mut files = vec![place.file.clone()];
+    if place.common.is_none() {
+        files.extend([ignore, place.file.with_extension("lock")]);
+    }
+    for file in files {
+        match fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.to_string())
+            }
+            _ => {}
+        }
+    }
+    if place.common.is_none() {
+        let _ = fs::remove_dir(directory);
+    }
+    Ok(())
+}
+
+/// Holds the lock file at `path`, after `prepare` makes its folder. A holder
+/// that finds the file gone or replaced, as when the last copy's removal
+/// deleted it while it waited, starts again.
+fn hold(path: &Path, prepare: impl Fn() -> Result<()>) -> Result<fs::File> {
+    loop {
+        prepare()?;
+        if fs::symlink_metadata(path).is_ok_and(|info| !info.is_file()) {
+            return Err("Unsafe record of delivered Only me skills".into());
+        }
+        let lock = match fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+        {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        fs2::FileExt::lock_exclusive(&lock).map_err(|error| error.to_string())?;
+        if same_file(&lock, path) {
+            return Ok(lock);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn same_file(file: &fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!(
+        (file.metadata(), fs::symlink_metadata(path)),
+        (Ok(held), Ok(now)) if (held.dev(), held.ino()) == (now.dev(), now.ino())
+    )
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &fs::File, path: &Path) -> bool {
+    path.is_file()
+}
+
+/// Keeps the place in `root` where earlier builds of this feature kept the
+/// record out of Git while the record names copies, should one still write
+/// there.
+fn exclude_legacy(root: &Path, named: bool) -> Result<()> {
+    let Some((checkout, mut excludes)) = excludes(root)? else {
+        return Ok(());
+    };
+    let legacy = root.join(RECORD);
+    let relative = legacy
+        .strip_prefix(&checkout)
+        .map_err(|error| error.to_string())?;
+    if !named {
+        return excludes.release(relative);
+    }
+    match excludes.protect(&checkout, relative, false) {
+        Err(ProtectionError::Failed(error)) => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Removes what earlier builds of this feature left in a checkout once their
+/// record there names no copy: its Git ignore file and its lock. Files Git
+/// tracks stay.
+fn remove_legacy(place: &Place, root: &Path) -> Result<()> {
+    let legacy = root.join(RECORD);
+    if !fs::symlink_metadata(&legacy).is_ok_and(|info| info.is_dir())
+        || fs::symlink_metadata(legacy.join(RECORD_FILE)).is_ok()
+    {
+        return Ok(());
+    }
+    for name in [".gitignore", "copies.lock"] {
+        let file = legacy.join(name);
+        let Ok(relative) = file.strip_prefix(&place.base) else {
+            return Ok(());
+        };
+        if fs::symlink_metadata(&file).is_ok_and(|info| info.is_file()) {
+            if git_artifacts::untracked(&place.base, relative).is_err() {
+                return Ok(());
+            }
+            fs::remove_file(&file).map_err(|error| error.to_string())?;
+        }
+    }
+    let _ = fs::remove_dir(&legacy);
+    Ok(())
 }
 
 /// Whether the item `id`, or a skill folder in `folders`, is a copy delivery
@@ -946,12 +1097,16 @@ pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> bool {
 }
 
 /// Whether `folder` holds a skill copy delivery placed on this machine, as
-/// this profile's ledger or the record beside the copy says. A record that
-/// can't be read counts every skill folder beside it.
+/// this profile's ledger or the folder's record says. A record that can't be
+/// read counts every skill folder it covers.
 pub(crate) fn delivered_folder(folder: &Path) -> bool {
     let recorded = folder.ancestors().nth(3).is_some_and(|root| {
-        record_key(root, folder)
-            .is_some_and(|key| record(root).is_none_or(|record| record.contains_key(&key)))
+        skill_folder(root, folder)
+            && place(root).map_or(true, |place| {
+                record_key(&place, root, folder).is_some_and(|key| {
+                    record(&place).is_none_or(|record| record.contains_key(&key))
+                })
+            })
     });
     recorded
         || known_copies().values().any(|entry| {
