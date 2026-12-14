@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import type { Resource, ReviewRequest } from "@portable/protocol";
 import { describe, expect, test } from "vitest";
-import type { Snapshot, SyncQueueEntry } from "../../types.js";
+import type {
+  LocalDraft,
+  Snapshot,
+  SyncQueueEntry,
+  SyncReceipt,
+} from "../../types.js";
 import {
   presentNow,
   resolveSyncPanel,
@@ -1296,6 +1301,194 @@ describe("Up next", () => {
       pill: "Stopping…",
       cancel: undefined,
     });
+  });
+});
+
+describe("Recent", () => {
+  const receipt = (
+    id: string,
+    outcome: string,
+    reason: string | null = null,
+    extra: Partial<SyncReceipt> = {},
+  ): SyncReceipt => ({
+    id,
+    projectId: "one",
+    resourceId: id,
+    kind: "memory",
+    outcome: outcome as SyncReceipt["outcome"],
+    reason,
+    ...extra,
+  });
+
+  test("a service that doesn't record receipts adds nothing", () => {
+    for (const receipts of [undefined, null]) {
+      const idle = panel({ receipts });
+      expect(idle.recent).toBeNull();
+      expect(idle.tabs).toEqual([]);
+      expect(panel({ ...conflicted, receipts }).tabs).toEqual([
+        "needsYou",
+        "upNext",
+      ]);
+    }
+  });
+
+  test("each upload reads as what became of it", () => {
+    const receipts = [
+      receipt("kept", "kept"),
+      receipt("merged", "merged"),
+      receipt("review", "held", "review"),
+      receipt("memory-hold", "held", "memory_hold"),
+      receipt("conflict", "held", "conflict", { kind: "session" }),
+      receipt("unchanged", "dropped", "unchanged"),
+      receipt("superseded", "dropped", "superseded"),
+      receipt("rejected-in-review", "dropped", "rejected_in_review"),
+      receipt("stale-in-review", "dropped", "stale_in_review"),
+      receipt("credential", "rejected", "credential_detected"),
+      receipt("skill-merge", "rejected", "skill_merge_conflict", {
+        kind: "skill",
+      }),
+      receipt("memory-merge", "rejected", "skill_merge_conflict"),
+      receipt("held-later", "held", "a_later_reason"),
+      receipt("dropped-later", "dropped", "a_later_reason"),
+      receipt("queued", "queued"),
+    ];
+    expect(
+      panel({ receipts }).recent?.map((row) => [row.key, row.reason]),
+    ).toEqual([
+      ["receipt:kept", "Kept"],
+      ["receipt:merged", "Merged with a teammate’s edit"],
+      ["receipt:review", "Waiting for the Owner"],
+      ["receipt:memory-hold", "Waiting for evidence"],
+      ["receipt:conflict", "Needs your choice"],
+      ["receipt:unchanged", "Already up to date"],
+      ["receipt:superseded", "Another version kept"],
+      ["receipt:rejected-in-review", "Rejected in review"],
+      ["receipt:stale-in-review", "Changed during review"],
+      ["receipt:credential", "Upload refused"],
+      ["receipt:skill-merge", "Needs your choice"],
+      ["receipt:memory-merge", "Upload refused"],
+    ]);
+  });
+
+  test("rows name the item, its project when it's another one, or its kind", () => {
+    const draft: LocalDraft = {
+      id: "draft",
+      projectId: "two",
+      resource: resource("drafted", "two", "plan", "Launch plan"),
+      status: "local",
+      createdAt: minutes(-30),
+    };
+    const result = panel({
+      resources: [resource("guide", "one", "memory", "Release notes")],
+      outbox: [
+        {
+          id: "upload",
+          project: "one",
+          resourceId: "refused",
+          title: "Deploy keys",
+          error: "422: This item contains a GitHub token.",
+        },
+      ],
+      drafts: [draft],
+      receipts: [
+        receipt("first", "kept", null, { resourceId: "guide" }),
+        receipt("second", "rejected", "credential_detected", {
+          resourceId: "refused",
+        }),
+        receipt("third", "kept", null, {
+          projectId: "two",
+          resourceId: "drafted",
+          kind: "plan",
+        }),
+        receipt("fourth", "kept", null, { kind: "session" }),
+        receipt("hidden", "kept", null, { projectId: "gone" }),
+      ],
+    });
+    expect(result.recent?.map((row) => [row.heading, row.action])).toEqual([
+      ["Release notes", null],
+      ["Deploy keys", null],
+      ["Docs · Launch plan", null],
+      ["Session", null],
+    ]);
+  });
+
+  test("a choice opens the skill's local review or the session's conflict", () => {
+    const result = panel({
+      ...conflicted,
+      resources: [
+        ...conflicted.resources!,
+        resource("guide", "two", "skill", "Writing guide"),
+      ],
+      bindings: [
+        {
+          resourceId: "guide",
+          projectId: "two",
+          installationState: "locally_modified",
+          skillReviewFingerprint: "both-changed",
+        },
+      ],
+      receipts: [
+        receipt("skill", "rejected", "skill_merge_conflict", {
+          projectId: "two",
+          resourceId: "guide",
+          kind: "skill",
+        }),
+        receipt("session", "held", "conflict", {
+          resourceId: "session",
+          kind: "session",
+        }),
+        receipt("settled", "held", "conflict", {
+          resourceId: "settled",
+          kind: "skill",
+        }),
+      ],
+    });
+    const [skill, session, settled] = result.recent!;
+    const needs = (kind: string) =>
+      rows(result).find((row) => row.kind === kind)?.action;
+    expect(needs("skillCopies")).toMatchObject({
+      kind: "review",
+      projectId: "two",
+    });
+    expect(skill).toMatchObject({
+      heading: "Docs · Writing guide",
+      label: "Review",
+      accessibleLabel: "Review Writing guide in Docs",
+      action: needs("skillCopies"),
+    });
+    expect(session).toMatchObject({
+      heading: "Implementation session",
+      label: "Resolve",
+      accessibleLabel: "Resolve Implementation session",
+      action: needs("conflict"),
+    });
+    // Nothing is left to review for this one, so it opens the skill.
+    expect(settled).toMatchObject({
+      label: "Review",
+      action: { kind: "open", projectId: "one", resourceId: "settled" },
+    });
+    // Receipts repeat what Needs you already counts.
+    expect(result.needsYouCount).toBe(2);
+  });
+
+  test("Recent joins the lists and opens first only when nothing else is there", () => {
+    const receipts = [receipt("kept", "kept")];
+    const idle = panel({ receipts });
+    expect(idle.tabs).toEqual(["needsYou", "upNext", "recent"]);
+    expect(idle.defaultTab).toBe("recent");
+    expect(idle.chip).toMatchObject({ label: "Up to date", count: 0 });
+    expect(panel({ receipts: [] }).tabs).toEqual([]);
+    const empty = panel({ ...conflicted, receipts: [] });
+    expect(empty.tabs).toEqual(["needsYou", "upNext", "recent"]);
+    expect(empty.recent).toEqual([]);
+    expect(panel({ ...conflicted, receipts }).defaultTab).toBe("needsYou");
+    expect(panel({ receipts }, [entry("two")]).defaultTab).toBe("upNext");
+    const off = panel({ receipts, daemon: { running: false } });
+    expect(off.tabs).toEqual(["needsYou", "recent"]);
+    expect(off.defaultTab).toBe("recent");
+    const signedOut = panel({ receipts, user: null });
+    expect(signedOut.recent).toBeNull();
+    expect(signedOut.tabs).toEqual([]);
   });
 });
 

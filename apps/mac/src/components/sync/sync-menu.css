@@ -354,6 +354,10 @@
   list-style: none;
 }
 
+.sync-needs.sync-recent {
+  padding: 8px 8px 0;
+}
+
 .sync-needs-row {
   display: flex;
   align-items: center;

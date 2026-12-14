@@ -122,6 +122,14 @@ export interface SyncQueueEntry {
   notBefore: string | null;
   cancelRequested?: boolean;
 }
+export interface SyncReceipt {
+  id: string;
+  projectId: string;
+  resourceId: string;
+  kind: "memory" | "instructions" | "plan" | "skill" | "session";
+  outcome: "kept" | "merged" | "held" | "dropped" | "rejected";
+  reason: string | null;
+}
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;
   syncMinutesMigrated?: boolean;
@@ -174,6 +182,7 @@ export interface Snapshot {
     /** Native identified a temporary upload failure eligible for automatic retry. */
     transientFailure?: boolean;
   }[];
+  receipts?: SyncReceipt[] | null;
   errors: { source: string; error: string }[];
   sync: {
     online: boolean;

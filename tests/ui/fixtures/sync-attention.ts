@@ -1,5 +1,5 @@
 import type { Page } from "../support/test.js";
-import type { Snapshot } from "../../../apps/mac/src/types.js";
+import type { Snapshot, SyncReceipt } from "../../../apps/mac/src/types.js";
 
 declare global {
   interface Window {
@@ -25,6 +25,8 @@ export async function syncAttentionFixture(
     planUnavailable?: "deleted" | "missing";
     /** This user became a consumer in Product after queuing. */
     consumer?: boolean;
+    /** The service records receipts: the 20 latest uploads, or none yet. */
+    receipts?: "recent" | "empty";
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -333,6 +335,61 @@ export async function syncAttentionFixture(
           },
         ],
       });
+    }
+    if (options.receipts === "empty") fixture.state.receipts = [];
+    if (options.receipts === "recent") {
+      // Updated before the fixture's other items, which Home lists first.
+      const uploaded = [
+        resource("notes", "Release notes", "memory"),
+        resource("conventions", "Team conventions", "memory"),
+        resource("deploy", "Deploy notes", "memory"),
+        resource("glossary", "Glossary", "memory"),
+        resource(
+          "handbook",
+          "Onboarding handbook for contributors joining the desktop, service and documentation teams",
+          "memory",
+        ),
+        resource("roadmap", "Quarterly roadmap", "plan", "two"),
+      ].map((item) => ({ ...item, updatedAt: "2026-10-01T10:00:00Z" }));
+      fixture.state.resources.push(...uploaded);
+      const items = new Map(
+        fixture.state.resources.map((r) => [r.resourceId, r]),
+      );
+      const decided: [string, SyncReceipt["outcome"], string | null][] = [
+        ["skill", "rejected", "skill_merge_conflict"],
+        ["session", "held", "conflict"],
+        ["notes", "merged", null],
+        ["handbook", "held", "review"],
+        ["foreign-plan", "kept", null],
+        ["plan", "kept", null],
+        ["conventions", "held", "memory_hold"],
+        ["notes", "dropped", "unchanged"],
+        ["deploy", "rejected", "credential_detected"],
+        ["glossary", "dropped", "rejected_in_review"],
+        ["roadmap", "dropped", "stale_in_review"],
+        ["conventions", "dropped", "superseded"],
+        ["notes", "kept", null],
+        ["plan", "merged", null],
+        ["handbook", "kept", null],
+        ["skill", "kept", null],
+        ["session", "kept", null],
+        ["notes", "kept", null],
+        ["conventions", "kept", null],
+        ["plan", "kept", null],
+      ];
+      fixture.state.receipts = decided.map(
+        ([resourceId, outcome, reason], i) => {
+          const item = items.get(resourceId)!;
+          return {
+            id: `receipt-${i}`,
+            projectId: item.projectId,
+            resourceId,
+            kind: item.kind,
+            outcome,
+            reason,
+          };
+        },
+      );
     }
     if (options.planUploadReview) fixture.state.outbox[0].reviewable = true;
     if (options.planUnavailable === "deleted") plan.deleted = true;

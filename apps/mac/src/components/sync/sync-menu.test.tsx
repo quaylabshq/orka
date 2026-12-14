@@ -229,6 +229,54 @@ test("an empty tab is a quiet empty state", () => {
   render(menu(failedUpload));
   fireEvent.click(screen.getByRole("tab", { name: /Up next/ }));
   expect(screen.getByRole("tabpanel").textContent).toBe("Nothing queued");
+  expect(screen.queryByRole("tab", { name: "Recent" })).toBeNull();
+  cleanup();
+  render(menu({ ...failedUpload, receipts: [] }));
+  fireEvent.click(screen.getByRole("tab", { name: "Recent" }));
+  expect(screen.getByRole("tabpanel").textContent).toBe("No recent uploads");
+});
+
+test("Recent says what became of each upload, and a choice opens its review", () => {
+  const onAction = vi.fn();
+  const receipts: Snapshot["receipts"] = [
+    {
+      id: "kept",
+      projectId: "one",
+      resourceId: "notes",
+      kind: "memory",
+      outcome: "kept",
+      reason: null,
+    },
+    {
+      id: "choice",
+      projectId: "two",
+      resourceId: "guide",
+      kind: "skill",
+      outcome: "rejected",
+      reason: "skill_merge_conflict",
+    },
+  ];
+  render(menu({ ...failedUpload, receipts }, [], onAction));
+  const needsYou = screen.getByRole("tab", { name: /Needs you/ });
+  expect(needsYou.getAttribute("aria-selected")).toBe("true");
+  fireEvent.keyDown(needsYou, { key: "End" });
+  const recent = screen.getByRole("tab", { name: "Recent" });
+  expect(recent.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(recent);
+  const list = within(screen.getByRole("tabpanel")).getByRole("list", {
+    name: "Recent uploads",
+  });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual(["MemoryKept", "Docs · Writing guideNeeds your choiceReview"]);
+  fireEvent.click(
+    within(list).getByRole("button", { name: "Review Writing guide in Docs" }),
+  );
+  expect(onAction).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "review", projectId: "two" }),
+  );
 });
 
 test("Cancel targets its project and focus moves on when the row leaves", () => {
@@ -361,4 +409,49 @@ test("the closed chip reuses attention across progress polls and updates after a
     screen.getByRole("button", { name: "Needs you, 1 item" }),
   ).toBeTruthy();
   expect(reads).toBeGreaterThan(initialReads);
+});
+
+test("progress polls reuse the receipts' titles", () => {
+  let reads = 0;
+  const resource = {
+    ...failedUpload.resources[0],
+    get title() {
+      reads++;
+      return "Writing guide";
+    },
+  };
+  const snapshot: Snapshot = {
+    ...state,
+    resources: [resource],
+    receipts: [
+      {
+        id: "kept",
+        projectId: "two",
+        resourceId: "guide",
+        kind: "skill",
+        outcome: "kept",
+        reason: null,
+      },
+    ],
+  };
+  const props = {
+    projectId: "one",
+    busy: false,
+    open: true,
+    onAction: vi.fn(),
+    onSettings: vi.fn(),
+  };
+  const view = render(<SyncMenu {...props} state={snapshot} />);
+  expect(screen.getByRole("tabpanel").textContent).toBe(
+    "Docs · Writing guideKept",
+  );
+  const initialReads = reads;
+  view.rerender(
+    <SyncMenu
+      {...props}
+      state={{ ...snapshot, syncProgress: uploading.syncProgress }}
+    />,
+  );
+  expect(nowBlock().textContent).toContain("Uploading changes");
+  expect(reads).toBe(initialReads);
 });

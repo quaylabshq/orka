@@ -44,9 +44,11 @@ import {
   resolveSyncPanel,
   type ChipIndicator,
   type PanelIcon,
+  type PanelRow,
   type SyncPanelAction,
   type SyncTab,
 } from "./sync-panel-model.js";
+import { receiptTitles } from "./sync-receipts.js";
 
 const glyphs: Record<Exclude<PanelIcon, "ring">, IconGlyph> = {
   upload: CircleFadingArrowUpIcon,
@@ -63,6 +65,7 @@ const glyphs: Record<Exclude<PanelIcon, "ring">, IconGlyph> = {
 const tabNames: Record<SyncTab, string> = {
   needsYou: "Needs you",
   upNext: "Up next",
+  recent: "Recent",
 };
 const expandedProjectLimit = 3;
 
@@ -165,7 +168,15 @@ export function SyncMenu({
     errors,
     reviewRequests,
     drafts,
+    receipts,
   } = state;
+  const receiptTitle = useMemo(
+    () =>
+      receipts
+        ? receiptTitles(receipts, { resources, outbox, drafts })
+        : undefined,
+    [receipts, resources, outbox, drafts],
+  );
   const attention = useMemo(
     () =>
       indexSyncPanelAttention({
@@ -211,10 +222,12 @@ export function SyncMenu({
           },
         },
         attention,
+        receiptTitle,
       ),
     [
       state,
       attention,
+      receiptTitle,
       projectId,
       queue,
       now,
@@ -358,7 +371,35 @@ export function SyncMenu({
   const counts: Record<SyncTab, number> = {
     needsYou: panel.needsYouCount,
     upNext: panel.upNext.length,
+    recent: 0,
   };
+  const actionRow = (row: PanelRow, reasonClassName?: string) => (
+    <li key={row.key} className="sync-needs-row">
+      <div className="sync-needs-copy">
+        <strong title={row.heading}>{row.heading}</strong>
+        <span title={row.reason} className={reasonClassName}>
+          {row.reason}
+        </span>
+      </div>
+      {row.action && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="sync-row-action"
+          data-focus={row.key}
+          aria-label={
+            working(row.key)
+              ? undefined
+              : (row.accessibleLabel ?? `${row.label} ${row.heading}`)
+          }
+          disabled={busy}
+          onClick={() => run(row.key, row.action!)}
+        >
+          {working(row.key) ? "Working…" : row.label}
+        </Button>
+      )}
+    </li>
+  );
 
   const { chip } = panel;
   return (
@@ -667,46 +708,13 @@ export function SyncMenu({
                                     />
                                   </li>
                                 ) : (
-                                  <li key={row.key} className="sync-needs-row">
-                                    <div className="sync-needs-copy">
-                                      <strong title={row.heading}>
-                                        {row.heading}
-                                      </strong>
-                                      <span
-                                        title={row.reason}
-                                        className={
-                                          row.kind === "actionError" ||
-                                          row.kind === "refreshError"
-                                            ? "sync-recovery-error"
-                                            : undefined
-                                        }
-                                      >
-                                        {row.reason}
-                                      </span>
-                                    </div>
-                                    {row.action && (
-                                      <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        className="sync-row-action"
-                                        data-focus={row.key}
-                                        aria-label={
-                                          working(row.key)
-                                            ? undefined
-                                            : (row.accessibleLabel ??
-                                              `${row.label} ${row.heading}`)
-                                        }
-                                        disabled={busy}
-                                        onClick={() =>
-                                          run(row.key, row.action!)
-                                        }
-                                      >
-                                        {working(row.key)
-                                          ? "Working…"
-                                          : row.label}
-                                      </Button>
-                                    )}
-                                  </li>
+                                  actionRow(
+                                    row,
+                                    row.kind === "actionError" ||
+                                      row.kind === "refreshError"
+                                      ? "sync-recovery-error"
+                                      : undefined,
+                                  )
                                 ),
                               )}
                           </ul>
@@ -717,6 +725,20 @@ export function SyncMenu({
                     <p className="sync-empty">
                       <Icon icon={CircleCheckIcon} size="md" />
                       Nothing needs you
+                    </p>
+                  )
+                ) : tab === "recent" ? (
+                  panel.recent?.length ? (
+                    <ul
+                      className="sync-needs sync-recent"
+                      aria-label="Recent uploads"
+                    >
+                      {panel.recent.map((row) => actionRow(row))}
+                    </ul>
+                  ) : (
+                    <p className="sync-empty">
+                      <Icon icon={CircleFadingArrowUpIcon} size="md" />
+                      No recent uploads
                     </p>
                   )
                 ) : panel.upNext.length ? (

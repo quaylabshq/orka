@@ -1,4 +1,9 @@
-import type { Project, Snapshot, SyncQueueEntry } from "../../types.js";
+import type {
+  Project,
+  Snapshot,
+  SyncQueueEntry,
+  SyncReceipt,
+} from "../../types.js";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 import { homeRelativePath } from "../projects/project-sources.js";
@@ -22,6 +27,7 @@ import {
   retryIn,
   queueScheduleTitle,
 } from "./sync-queue.js";
+import { needsChoice, receiptStatus, receiptTitles } from "./sync-receipts.js";
 
 export type NowState =
   | { kind: "signedOut" }
@@ -414,14 +420,18 @@ const rowKinds: {
 };
 const kindOrder = Object.keys(rowKinds) as RowKind[];
 
-export interface NeedsYouRow {
+export interface PanelRow {
   key: string;
-  kind: RowKind;
   heading: string;
   reason: string;
-  label: string;
+  label?: string;
   accessibleLabel?: string;
   action: SyncPanelAction | null;
+}
+
+export interface NeedsYouRow extends PanelRow {
+  kind: RowKind;
+  label: string;
 }
 
 export interface SessionRecoveryRow {
@@ -477,13 +487,14 @@ export interface ChipState {
   count: number;
 }
 
-export type SyncTab = "needsYou" | "upNext";
+export type SyncTab = "needsYou" | "upNext" | "recent";
 
 export interface SyncPanel {
   now: NowState;
   needsYou: NeedsYouGroup[];
   needsYouCount: number;
   upNext: UpNextRow[];
+  recent: PanelRow[] | null;
   tabs: SyncTab[];
   defaultTab: SyncTab;
   chip: ChipState;
@@ -910,9 +921,63 @@ export function indexSyncPanelAttention(
   );
 }
 
+function recentRows(
+  receipts: SyncReceipt[],
+  {
+    projectId,
+    projects,
+    attention,
+    title,
+  }: {
+    projectId?: string;
+    projects: Map<string, Project>;
+    attention: ReturnType<typeof indexSyncPanelAttention>;
+    title: ReturnType<typeof receiptTitles>;
+  },
+): PanelRow[] {
+  return receipts.flatMap((receipt): PanelRow[] => {
+    const project = projects.get(receipt.projectId);
+    const reason = receiptStatus(receipt);
+    if (!project || !reason) return [];
+    const name = title(receipt);
+    const elsewhere = project.id !== projectId;
+    const row: PanelRow = {
+      key: `receipt:${receipt.id}`,
+      heading: elsewhere ? `${projectLabel(project)} · ${name}` : name,
+      reason,
+      action: null,
+    };
+    if (reason !== needsChoice) return [row];
+    const label = receipt.kind === "skill" ? "Review" : "Resolve";
+    const item =
+      receipt.kind === "skill"
+        ? attention
+            .find((entry) => entry.project.id === project.id)
+            ?.items.find((entry) => entry.resourceId === receipt.resourceId)
+        : undefined;
+    return [
+      {
+        ...row,
+        label,
+        accessibleLabel: elsewhere
+          ? `${label} ${name} in ${projectLabel(project)}`
+          : `${label} ${name}`,
+        action: item
+          ? { kind: "review", projectId: project.id, item }
+          : {
+              kind: "open",
+              projectId: project.id,
+              resourceId: receipt.resourceId,
+            },
+      },
+    ];
+  });
+}
+
 export function resolveSyncPanel(
   input: SyncPanelInput,
   indexedAttention?: ReturnType<typeof indexSyncPanelAttention>,
+  receiptTitle?: ReturnType<typeof receiptTitles>,
 ): SyncPanel {
   const { state, queue, now } = input;
   const projects = new Map(state.projects.map((p) => [p.id, p]));
@@ -1022,21 +1087,32 @@ export function resolveSyncPanel(
         ),
       ];
 
-  const tabs: SyncTab[] = hideQueue
-    ? needsYouCount
-      ? ["needsYou"]
-      : []
-    : needsYouCount || upNext.length
-      ? ["needsYou", "upNext"]
-      : [];
+  const receipts = signedOut ? null : state.receipts;
+  const recent = receipts
+    ? recentRows(receipts, {
+        projectId: input.projectId,
+        projects,
+        attention,
+        title: receiptTitle ?? receiptTitles(receipts, state),
+      })
+    : null;
+  const lists: SyncTab[] = hideQueue ? ["needsYou"] : ["needsYou", "upNext"];
+  if (recent) lists.push("recent");
+  const tabs = needsYouCount || upNext.length || recent?.length ? lists : [];
   return {
     now: nowState,
     needsYou,
     needsYouCount,
     upNext,
+    recent,
     tabs,
-    defaultTab:
-      needsYouCount || !tabs.includes("upNext") ? "needsYou" : "upNext",
+    defaultTab: needsYouCount
+      ? "needsYou"
+      : upNext.length
+        ? "upNext"
+        : recent?.length
+          ? "recent"
+          : "needsYou",
     chip: resolveChip(nowState, needsYouCount),
   };
 }
