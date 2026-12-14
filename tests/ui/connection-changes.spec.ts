@@ -626,6 +626,7 @@ test("a review reaches changes past thousands of skips and can list every one", 
   await expect(showFewer).toHaveAttribute("aria-expanded", "true");
   await expect(edited).toHaveCount(2_100);
   await expect(edited.last()).toHaveText("Edited memory 2100Memory · Orka");
+  await edited.last().scrollIntoViewIfNeeded();
   await capture(page, "dialog-skips-all");
   await page.keyboard.press("Enter");
   await expect(edited).toHaveCount(3);
