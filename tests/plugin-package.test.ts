@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { desktopHandoffTools } from "../scripts/connector-catalog.mjs";
 
 const run = promisify(execFile);
 const historicalContextWarning =
@@ -263,8 +264,6 @@ await test("desktop shared-tool catalog matches the bundled service contract", a
   const service = JSON.parse(
     await readFile("server/internal/server/mcp-tools.json", "utf8"),
   ) as { name: string }[];
-  // The desktop defines its browser handoff tools in plugin_mcp/handoff_tools.rs.
-  const desktopHandoffTools = new Set(["list_handoffs", "create_handoff"]);
   assert.deepEqual(
     native.filter((tool) => tool.name !== "get_profile"),
     service.filter((tool) => !desktopHandoffTools.has(tool.name)),
