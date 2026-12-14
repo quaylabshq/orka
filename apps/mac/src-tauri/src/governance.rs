@@ -951,8 +951,11 @@ pub fn install_preview(db: &Connection, id: &str) -> Result<Value> {
         copies.push(json!({"path":path,"files":files,"manifest":manifest}));
     }
     let before = first_existing.and_then(|i| copies.get(i));
+    // An install never writes a skill's operating-system metadata.
     let (after, after_manifest) = preview_files(&if r["deleted"] == true {
         json!([])
+    } else if r["kind"] == "skill" {
+        packages::skill_files(&r["files"])
     } else {
         r["files"].clone()
     })?;

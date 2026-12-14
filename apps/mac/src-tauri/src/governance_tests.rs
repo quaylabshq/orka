@@ -170,6 +170,30 @@ fn operating_system_metadata_never_drafts_a_governed_skill() {
 }
 
 #[test]
+fn an_install_preview_shows_no_metadata_that_the_install_never_writes() {
+    let f = governed_fixture();
+    let mut r = shared(&f, "skill", "preview-skill", "Approved skill\n");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    // As an older app shared the next revision, with Finder's file.
+    let finder = b"Finder";
+    r["revision"] = json!(2);
+    r["files"].as_array_mut().unwrap().insert(
+        0,
+        json!({"path":".DS_Store","hash":db::blob(finder).unwrap(),"size":finder.len(),"executable":false}),
+    );
+    persist(&f, &r);
+    let preview = command(&f, "preview-install", json!({"resourceId":r["resourceId"]})).unwrap();
+    assert_eq!(preview["after"], preview["before"]);
+    assert!(!preview["afterManifest"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|file| file["path"] == ".DS_Store"));
+    assert_eq!(preview["dirty"], false);
+}
+
+#[test]
 fn install_preview_identifies_binary_only_updates_without_confusing_literal_text() {
     let f = governed_fixture();
     let mut r = shared(&f, "skill", "binary-preview", "Unchanged instructions\n");
