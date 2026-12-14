@@ -78,6 +78,8 @@ pub(crate) fn consumer_refusal(project: &Value) -> String {
 pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
+/// Why a pull left an item's local files, which no binding names, as they are.
+pub(crate) const UNINDEXED_FILES: &str = "Unindexed local files preserved; incoming version staged. Review or index the local files in Orka before applying this update.";
 pub(crate) const DESKTOP_VERSION_HEADER: &str = "X-Orka-Desktop-Version";
 
 pub async fn api(method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
@@ -1500,7 +1502,7 @@ fn guard_unbound_destinations(
         .iter()
         .any(|hash| hash != &empty && hash != &incoming)
     {
-        return Err("Unindexed local files preserved; incoming version staged. Review or index the local files in Orka before applying this update.".into());
+        return Err(UNINDEXED_FILES.into());
     }
     Ok(())
 }

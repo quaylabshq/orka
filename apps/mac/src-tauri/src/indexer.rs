@@ -1089,6 +1089,25 @@ fn collect_with_session(
         if project["knowledgeRole"] == "consumer" {
             return Ok(());
         }
+        // A pull leaves a checkout's copy of a team plan that differs from
+        // it, so the copy is an edit of the revision pulled, the only one the
+        // service takes an edit of.
+        if kind == "plan"
+            && b["paths"].is_null()
+            && existing["deleted"] != true
+            && existing["revision"]
+                .as_u64()
+                .is_some_and(|revision| revision > 0)
+        {
+            b["paths"] = json!(&paths);
+            b["base"] = existing.clone();
+            b["lastSeenHash"] = json!(manifest_hash(&existing["files"]));
+            db.execute(
+                "DELETE FROM errors WHERE source=? AND error=?",
+                params![id, crate::sync::UNINDEXED_FILES],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     if kind == "session"
         && !paths.is_empty()
