@@ -15,13 +15,22 @@ const DEVICE: &str = "6fd621bd-5551-40d4-87a8-f8cedfb8d2cf";
 const CONNECTION: &str = "088d6608-5042-4336-9ed1-d2857748b4f0";
 
 fn setup(home: &Home, server: &str) {
+    setup_for(
+        home,
+        server,
+        std::path::Path::new(env!("CARGO_BIN_EXE_thencee")),
+    );
+}
+
+/// What `thencee daemon enable` saves, for a scheduler that runs `binary`.
+fn setup_for(home: &Home, server: &str, binary: &std::path::Path) {
     let file = home.state("daemon/setup.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(
         file,
         json!({
             "server":server,"account":ACCOUNT,"device":DEVICE,
-            "binary":canonical(std::path::Path::new(env!("CARGO_BIN_EXE_thencee"))),
+            "binary":canonical(binary),
         })
         .to_string(),
     )
@@ -95,6 +104,83 @@ fn scheduled_sync_retries_failures_inside_the_live_grant_and_uses_the_saved_sign
     assert_eq!(paused.code, 4);
     assert_eq!(paused.json()["error"]["code"], "desktop_owns_sync");
     assert_eq!(server.requests().len(), requests);
+}
+
+#[test]
+fn a_pass_stops_when_a_newer_thencee_is_pinned_so_the_scheduler_starts_that_one() {
+    let home = Home::new();
+    let pinned_once = Arc::new(AtomicUsize::new(0));
+    let server = Server::start({
+        let home = home.path.clone();
+        let pinned_once = pinned_once.clone();
+        move |request| match request.path() {
+            "/v2/projects" => reply(
+                200,
+                json!([
+                    {"id":PROJECT,"name":"Work","role":"owner","sources":[]},
+                    {"id":REMOVED,"name":"Other","role":"owner","sources":[]}
+                ]),
+            ),
+            "/v2/cli/credential" => reply(
+                200,
+                json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT,REMOVED]}}),
+            ),
+            "/v2/sync/pull" => {
+                // npm runs a newer thencee while the first checkout syncs.
+                if pinned_once.fetch_add(1, Ordering::Relaxed) == 0 {
+                    let newer = std::process::Command::new(env!("CARGO_BIN_EXE_thencee"))
+                        .args(["install", "--force"])
+                        .env("THENCEE_TEST_HOME", &home)
+                        .env("HOME", &home)
+                        .env("THENCEE_TEST_VERSION", "9.0.0")
+                        .env_remove("THENCEE_LAUNCHER")
+                        .output()
+                        .unwrap();
+                    assert!(newer.status.success(), "{newer:?}");
+                }
+                reply(200, json!({"events":[]}))
+            }
+            "/v2/instance" => reply(200, json!({})),
+            _ => reply(404, json!({"error":"Unexpected request"})),
+        }
+    });
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT,REMOVED]}));
+    let first = Checkout::new("first", None);
+    let second = Checkout::new("second", None);
+    for (root, project) in [(&first.root, PROJECT), (&second.root, REMOVED)] {
+        let link = home.run(root, &["link", "--project", project]);
+        assert_eq!(link.code, 0, "{}{}", link.stdout, link.stderr);
+    }
+    let pinned = home.run(&home.path, &["install"]);
+    assert_eq!(pinned.code, 0, "{}{}", pinned.stdout, pinned.stderr);
+    setup_for(&home, &server.origin, &home.pinned());
+
+    // The scheduler runs the pinned copy. It stops before the next checkout
+    // with the code that systemd restarts it on; launchd and Task Scheduler
+    // start it on their interval whatever the code.
+    let stopped = home.run_program(&home.pinned(), &["daemon", "run", "--json"], &[]);
+    assert_eq!(stopped.code, 7, "{}{}", stopped.stdout, stopped.stderr);
+    let json = stopped.json();
+    assert_eq!(json["outcome"], "updated");
+    assert_eq!(json["error"]["code"], "updated");
+    assert_eq!(json["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(json["projects"][0]["outcome"], "synced");
+    assert_eq!(
+        home.read_state("daemon/last-run.json")["outcome"],
+        "updated"
+    );
+    assert_eq!(
+        home.read_state("bin/version.json")["thencee"]["version"],
+        "9.0.0"
+    );
+    let synced = |checkout: &Checkout| checkout.root.join(".thencee/memory/index.md").is_file();
+    assert!(synced(&first) != synced(&second));
+
+    // The next start runs the new copy, which syncs every checkout.
+    let next = home.run_program(&home.pinned(), &["daemon", "run", "--json"], &[]);
+    assert_eq!(next.code, 0, "{}{}", next.stdout, next.stderr);
+    assert_eq!(next.json()["projects"].as_array().unwrap().len(), 2);
+    assert!(synced(&first) && synced(&second));
 }
 
 #[test]
