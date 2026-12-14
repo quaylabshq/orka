@@ -1238,6 +1238,174 @@ fn a_warm_cache_scans_before_it_pulls_and_sends_an_edit_of_a_team_skill() {
     });
 }
 
+/// The IDs that the paths of the skills `names` give in the fixture's project,
+/// which a scan gives them while the cache doesn't know the team's skills.
+fn path_ids(f: &Fixture, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| crate::sources::resource_id(&f.project, "skill", name).unwrap())
+        .collect()
+}
+
+/// The drafts, uploads, items and bindings of this cache that name one of `ids`.
+fn rows_naming(db: &rusqlite::Connection, ids: &[String]) -> Vec<Value> {
+    ids.iter()
+        .flat_map(|id| {
+            db::rows(
+                db,
+                "SELECT value FROM drafts WHERE json_extract(value,'$.resource.resourceId')=?1
+                 UNION ALL SELECT value FROM outbox WHERE json_extract(value,'$.resource.resourceId')=?1
+                 UNION ALL SELECT value FROM resources WHERE id=?1
+                 UNION ALL SELECT value FROM bindings WHERE id=?1",
+                &[id],
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+/// Scans the fixture's governed project as a pass did before its first pull
+/// until now: it takes the checkout's skills for new skills, which sharing
+/// queues after the pull.
+fn scan_before_the_first_pull(f: &Fixture) {
+    let project = f.project["id"].as_str().unwrap();
+    db::set(
+        &f.db,
+        &format!("governance:{project}"),
+        &json!({"owner": true, "policyRevision": 1, "requests": []}),
+    )
+    .unwrap();
+    let mut view = f.project.clone();
+    view["deferAutomaticSharing"] = json!(true);
+    crate::indexer::scan_with_progress(&f.db, &view).unwrap();
+}
+
+/// Asserts that a pass took the checkout's copies of the team's skills
+/// `format`, identical, and `lint`, edited, for those skills, sent neither,
+/// and left nothing that names the IDs their paths give.
+fn assert_copies_taken(f: &Fixture, service: &Service, format: &Value, lint: &Value) {
+    let id = |skill: &Value| skill["resourceId"].as_str().unwrap().to_owned();
+    let state = |skill: &Value| {
+        crate::indexer::binding(&f.db, &id(skill)).unwrap()["installationState"].clone()
+    };
+    assert_eq!(state(format), "current");
+    assert_eq!(state(lint), "locally_modified");
+    let ids = path_ids(f, &["format", "lint"]);
+    let sent = uploaded_skills(service);
+    assert!(
+        sent.iter()
+            .all(|(name, id, _)| name == "release" && !ids.contains(id)),
+        "{sent:?}"
+    );
+    assert_eq!(rows_naming(&f.db, &ids), Vec::<Value>::new());
+}
+
+/// A cache that scanned a governed project before its first pull, as passes
+/// did until now, and never pulled it, holds the checkout's copies of team
+/// skills as new skills. Its pass takes them for the team's skills instead.
+#[test]
+fn a_cache_that_scanned_before_its_first_pull_sends_no_copy_of_a_team_skill() {
+    governed_passes(|f, service, request| {
+        let (format, lint) = copies_of_team_skills(f, service);
+        scan_before_the_first_pull(f);
+        let ids = path_ids(f, &["format", "lint"]);
+        assert!(!rows_naming(&f.db, &ids).is_empty());
+
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+        let sent = uploaded_skills(service);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!((sent[0].0.as_str(), sent[0].2), ("release", 0));
+        assert_copies_taken(f, service, &format, &lint);
+    });
+}
+
+/// Makes the fixture's cache one that sent the checkout's copies of the
+/// team's skills `format`, identical, and `lint`, edited, as new skills, and
+/// holds the service's refusals of them, which named the project failed in
+/// every pass. Returns the team's skills.
+fn hold_refused_copies(f: &Fixture, service: &Service) -> (Value, Value) {
+    let project = f.project["id"].as_str().unwrap();
+    let format = team_skill(project, "format", "# Format\nRun the formatter.\n");
+    let lint = team_skill(project, "lint", "# Lint\nRun the linter.\n");
+    checkout_skill(f, "format", "# Format\nRun the formatter.\n");
+    checkout_skill(f, "lint", "# Lint\nRun the linter, then fix it.\n");
+    scan_before_the_first_pull(f);
+    crate::context_sharing::queue_waiting(&f.db, &f.project).unwrap();
+    for skill in [&format, &lint] {
+        service.team_has(skill);
+        let id = skill["resourceId"].as_str().unwrap();
+        db::upsert(&f.db, "resources", id, project, skill).unwrap();
+    }
+    f.db.execute("INSERT INTO cursors VALUES(?,2)", [project])
+        .unwrap();
+    db::set(&f.db, &format!("policyRevision:{project}"), &json!(1)).unwrap();
+    let refusal = "409: Resource path already exists; edit the accepted resource";
+    f.db.execute("UPDATE outbox SET error=?", [refusal])
+        .unwrap();
+    assert_eq!(
+        crate::sync::project_failures(&f.db, project).unwrap(),
+        [refusal, refusal]
+    );
+    (format, lint)
+}
+
+/// A cache holding the service's refusals of copies of team skills drops them
+/// in its next pass and takes the copies for the team's skills.
+#[test]
+fn a_cache_holding_refused_copies_of_team_skills_drops_them() {
+    governed_passes(|f, service, request| {
+        let (format, lint) = hold_refused_copies(f, service);
+
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+        assert_copies_taken(f, service, &format, &lint);
+        assert!(uploaded_skills(service).is_empty());
+    });
+}
+
+/// The app drops such refusals in its next sync too.
+#[test]
+fn the_app_drops_refused_copies_of_team_skills() {
+    let (f, service, _) = governed_fixture();
+    let (format, lint) = hold_refused_copies(&f, &service);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(crate::sync::once()).unwrap();
+    let project = f.project["id"].as_str().unwrap();
+    assert_eq!(
+        crate::sync::project_failures(&f.db, project).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_copies_taken(&f, &service, &format, &lint);
+    assert!(uploaded_skills(&service).is_empty());
+}
+
+/// A teammate can publish a skill after a warm cache scans and before it
+/// pulls, so the scan takes the checkout's copy of it for a new skill. The
+/// pass takes the copy for the team's skill once the pull brings it.
+#[test]
+fn a_skill_published_while_a_warm_cache_scans_is_taken_for_the_team_s() {
+    governed_passes(|f, service, request| {
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        let project = f.project["id"].as_str().unwrap();
+        let format = team_skill(project, "format", "# Format\nRun the formatter.\n");
+        let lint = team_skill(project, "lint", "# Lint\nRun the linter.\n");
+        checkout_skill(f, "format", "# Format\nRun the formatter.\n");
+        checkout_skill(f, "lint", "# Lint\nRun the linter, then fix it.\n");
+        service.teammate_publishes(&format);
+        service.teammate_publishes(&lint);
+
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+        assert_copies_taken(f, service, &format, &lint);
+        assert!(uploaded_skills(service).is_empty());
+    });
+}
+
 /// Queues an upload of `logical_path`, a shared memory or instructions.
 fn queue_upload(db: &rusqlite::Connection, project: &str, logical_path: &str) {
     let id = Uuid::new_v4().to_string();

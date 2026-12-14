@@ -2538,9 +2538,11 @@ fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Result<bool> 
 }
 
 /// Scans `project` for edits to share after the pull, or with `check_only`
-/// only checks its folders.
+/// only checks its folders. A scan first drops the creates of items the team
+/// has under another ID, so it takes their files for the team's items.
 fn preflight_project(db: &rusqlite::Connection, project: &Value, check_only: bool) -> Result<()> {
     if !check_only {
+        crate::governance::retire_shadowed_creates(db, project)?;
         let mut discovery = project.clone();
         discovery["deferAutomaticSharing"] = json!(true);
         return indexer::scan_with_progress(db, &discovery);
@@ -3841,6 +3843,9 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
+        // The pull can bring an item the team has at the path of a create a
+        // scan made before, which the service would refuse.
+        let retired = crate::governance::retire_shadowed_creates(db, p)?;
         if !retry_only {
             record_result(
                 db,
@@ -3940,8 +3945,9 @@ impl<'a> SyncPass<'a> {
         }
         crate::host::get().check_checkout()?;
         // This cache knows the team's items now, so the scan that waited for
-        // the first pull takes a checkout's copy of one for that item.
-        if scan_after_pull {
+        // the first pull, or one after creates were dropped, takes a
+        // checkout's copy of one for that item.
+        if !retry_only && (scan_after_pull || retired > 0) {
             progress(
                 db,
                 "Checking local files",
