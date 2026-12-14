@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import {
   drawnAt,
   history,
+  openLink,
   setOnboarding,
   signedOut,
   type SignedOutOptions,
@@ -160,6 +161,40 @@ function prompting(
     await then(page);
   };
 }
+function inviting(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+): StateOpener {
+  return async (page) => {
+    const names = ["acme-web", "design-system", "mobile-app"];
+    await signedOut(page, {
+      step: "syncing",
+      draft: {
+        setup: "team",
+        at: "invite",
+        reviewed: true,
+        projects: names.map((name) => ({
+          ...history[0],
+          name,
+          path: folder(name),
+          projectId: name,
+        })),
+        selected: names.map(folder),
+        share: usual,
+      },
+      ...options,
+    });
+    await heading(page, "Who’s on your team?");
+    if (options.team?.invited?.length)
+      await page.getByRole("heading", { name: "Invited" }).waitFor();
+    await then(page);
+  };
+}
+const emails = (page: Page) => page.getByRole("textbox", { name: "Emails" });
+const rest = (page: Page) =>
+  page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+const pair = ["maya@acme.com", "sam@acme.com"];
+const trio = "maya@acme.com, sam@acme.com, lee@acme.com,";
 const pill = (name: string) => (page: Page) =>
   page.getByRole("status").filter({ hasText: name }).waitFor();
 
@@ -181,6 +216,10 @@ const options = async (page: Page) => {
     .waitFor();
 };
 
+/** Stands in where the exported photo is absent, so the state still has a photo. */
+const plainPhoto =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 /** The sample photo the Profile frames show; exported with the Figma references. */
 function samplePhoto() {
   const path = fileURLToPath(
@@ -191,7 +230,7 @@ function samplePhoto() {
   );
   return existsSync(path)
     ? `data:image/png;base64,${readFileSync(path).toString("base64")}`
-    : null;
+    : plainPhoto;
 }
 const alex = () => ({
   displayName: "Alex Levinson",
@@ -226,7 +265,157 @@ const invites = [
   },
 ];
 
+function home(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = async () => {},
+): StateOpener {
+  return async (page) => {
+    await page.clock.setFixedTime(drawnAt);
+    await signedOut(page, {
+      plugins: { claude: "installed", codex: "installed" },
+      ...options,
+      home: {
+        ...options.home,
+        draft: { backgroundAsked: true, ...options.home?.draft },
+      },
+    });
+    await page.locator(".ob-home__progress").getByText(/of \d/).waitFor();
+    await page.locator('[data-step="agent"] img').waitFor();
+    await then(page);
+  };
+}
+const nothing = {
+  session: off("private"),
+  skill: off("team"),
+  memory: off("team"),
+};
+const backgroundModal =
+  (name = "Always have the latest from your team?") =>
+  async (page: Page) => {
+    await page.getByRole("dialog", { name }).waitFor();
+    await rest(page);
+  };
+function asking(
+  options: SignedOutOptions = {},
+  then: (page: Page) => Promise<unknown> = backgroundModal(),
+): StateOpener {
+  return home(
+    {
+      ...options,
+      home: {
+        ...options.home,
+        draft: { backgroundAsked: false, ...options.home?.draft },
+      },
+    },
+    then,
+  );
+}
+const turnOn = async (page: Page) => {
+  await backgroundModal()(page);
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await page.mouse.move(0, 0);
+};
+const joinLink = `orka://join/${"8f2c".repeat(12)}`;
+const maya = {
+  status: "available",
+  projectName: "acme-web",
+  expiresAt: "2026-12-16T12:00:00Z",
+  invitedBy: "Maya",
+  teammates: 4,
+};
+const joining = (
+  options: SignedOutOptions,
+  then: (page: Page) => Promise<unknown>,
+) =>
+  projects({ ...listed(["acme-web"]), ...options }, async (page) => {
+    await openLink(page, joinLink);
+    await then(page);
+    await rest(page);
+  });
+
 export const states: Record<string, StateOpener> = {
+  "09 Welcome": async (page) => {
+    await signedOut(page, {
+      step: "syncing",
+      draft: {
+        setup: "team",
+        at: "welcome",
+        reviewed: true,
+        projects: history,
+        selected: [folder("acme-web")],
+        share: usual,
+      },
+    });
+    await page
+      .getByRole("heading", { name: "Welcome to Thencee", level: 1 })
+      .waitFor();
+    await rest(page);
+  },
+  "10 Home · First run": home(),
+  "10 Home · Sharing off": home({
+    home: {
+      sharing: { session: false, skill: false, memory: false, plan: false },
+      draft: { share: nothing },
+    },
+  }),
+  "10 Home · Sync · 01 Syncing": home({ home: { draft: { step: "syncing" } } }),
+  "10 Home · Sync · 02 Needs attention": home({
+    home: { draft: { step: "sync-error" } },
+  }),
+  "11 Background sync · 01 Ask": asking(),
+  "11 Background sync · 02 Turning on": asking(
+    { background: "pending" },
+    async (page) => {
+      await turnOn(page);
+      await page.getByRole("button", { name: "Turning on…" }).waitFor();
+    },
+  ),
+  "11 Background sync · 03 Allow in System Settings": asking(
+    { background: "login-item" },
+    async (page) => {
+      await turnOn(page);
+      await page
+        .getByRole("dialog", { name: "Allow Thencee in System Settings" })
+        .waitFor();
+      await rest(page);
+    },
+  ),
+  "11 Background sync · 04 Couldn’t turn on": asking(
+    { background: "fail" },
+    async (page) => {
+      await turnOn(page);
+      await page.getByText("Couldn’t turn on background sync.").waitFor();
+      await rest(page);
+    },
+  ),
+  "11 Background sync · 05 Turned on": asking(
+    { background: "on" },
+    async (page) => {
+      await turnOn(page);
+      await page.getByText("Background sync is on.").waitFor();
+      await page.locator('[data-step="background"] img').waitFor();
+    },
+  ),
+  "11 Background sync · 06 Just for me": asking(
+    { home: { draft: { setup: "solo" } } },
+    backgroundModal("Always have the latest in every agent?"),
+  ),
+  "Join link · 01 Join dialog over a step": joining({ preview: maya }, (page) =>
+    page.getByRole("dialog", { name: "Join acme-web?" }).waitFor(),
+  ),
+  "Join link · 02 Joining": joining(
+    { preview: maya, join: "pending" },
+    async (page) => {
+      await page.getByRole("button", { name: "Join acme-web" }).click();
+      await page.getByRole("button", { name: "Joining" }).waitFor();
+      await page.mouse.move(0, 0);
+    },
+  ),
+  "Join link · 03 Invite expired": joining(
+    { preview: { status: "unavailable", invitedBy: "Maya" } },
+    (page) =>
+      page.getByRole("dialog", { name: "This invite has expired" }).waitFor(),
+  ),
   "02 Profile · 01 Empty": signIn({ step: "profile" }, profile),
   "02 Profile · 02 Name prefilled": signIn(
     { step: "profile", profile: alex() },
@@ -446,6 +635,114 @@ export const states: Record<string, StateOpener> = {
   "07 Try a prompt · 05 Agent sign-in expired": prompting(
     { hosted: { expired: ["claude"] } },
     pill("Agent sign-in expired"),
+  ),
+  "08 Invite team · 01 Empty · focused": inviting(),
+  "08 Invite team · 02 Typing": inviting({}, (page) =>
+    emails(page).fill("maya@acme"),
+  ),
+  "08 Invite team · 03 One email": inviting({}, (page) =>
+    emails(page).fill("maya@acme.com,"),
+  ),
+  "08 Invite team · 04 Several emails": inviting({}, (page) =>
+    emails(page).fill(trio),
+  ),
+  "08 Invite team · 05 Invalid email": inviting({}, async (page) => {
+    await emails(page).fill("maya@acme.com, sam@acme,");
+    await page.getByText("sam@acme isn’t a full email address.").waitFor();
+  }),
+  "08 Invite team · 06 Already invited": inviting(
+    { team: { invited: pair } },
+    async (page) => {
+      await emails(page).fill("maya@acme.com, lee@acme.com,");
+      await page.getByText("maya@acme.com is already invited.").waitFor();
+    },
+  ),
+  "08 Invite team · 07 Sending": inviting(
+    { team: { send: "pending" } },
+    async (page) => {
+      await emails(page).fill(trio);
+      await page.getByRole("button", { name: "Send 3 invites" }).click();
+      await page.getByText("Sending", { exact: true }).waitFor();
+    },
+  ),
+  "08 Invite team · 08 Invited": inviting({ team: { invited: pair } }, rest),
+  "08 Invite team · 09 Several invited": inviting(
+    {
+      team: {
+        invited: [
+          "kai@acme.com",
+          "noor@acme.com",
+          "priya@acme.com",
+          "lee@acme.com",
+          ...pair,
+        ],
+      },
+    },
+    rest,
+  ),
+  "08 Invite team · 10 Couldn’t send": inviting(
+    { team: { send: "fail" } },
+    async (page) => {
+      await emails(page).fill(trio);
+      await page.getByRole("button", { name: "Send 3 invites" }).click();
+      await page.getByText("Couldn’t send the invites.").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 11 Project selector open": inviting(
+    { team: { invited: pair } },
+    async (page) => {
+      await page
+        .getByRole("button", { name: "Invite to all projects" })
+        .click();
+      await page.getByRole("menu").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 12 One project": inviting(
+    {
+      team: {
+        invited: pair.map((email) => ({
+          email,
+          projectIds: ["design-system"],
+        })),
+      },
+    },
+    async (page) => {
+      await page
+        .getByRole("button", { name: "Invite to all projects" })
+        .click();
+      await page.getByRole("menuitemradio", { name: "acme-web" }).click();
+      await emails(page).fill("maya@acme.com,");
+    },
+  ),
+  "08 Invite team · 13 Link copied": inviting(
+    { team: { invited: pair } },
+    async (page) => {
+      await page.getByRole("button", { name: "Copy link" }).click();
+      await page.getByText("Link copied").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 14 Couldn’t copy": inviting(
+    {
+      team: { invited: pair, link: "https://thencee.com/j/8fK2…" },
+      clipboard: false,
+    },
+    async (page) => {
+      await page.getByRole("button", { name: "Copy link" }).click();
+      await page.getByText("Couldn’t copy.").waitFor();
+      await rest(page);
+    },
+  ),
+  "08 Invite team · 15 Link only": inviting(
+    {
+      team: {
+        email: false,
+        link: "https://thencee.app/join?code=x7Kp2mQ4v9",
+      },
+    },
+    (page) => page.getByText("https://thencee.app/join").waitFor(),
   ),
   "06 Connect agents · Sync · 01 Syncing": agents("syncing", pill("Syncing")),
   "06 Connect agents · Sync · 02 Synced": agents("ready", pill("Synced")),
