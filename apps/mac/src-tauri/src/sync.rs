@@ -2539,6 +2539,39 @@ pub(crate) fn scan_awaits_pull(db: &rusqlite::Connection, project: &Value) -> Re
     .map_err(|error| error.to_string())
 }
 
+/// Scans `p` for edits to share, or with `check_only` only checks its
+/// folders, and records how that went. Returns whether it finished.
+async fn scan_project(
+    db: &mut rusqlite::Connection,
+    p: &Value,
+    check_only: bool,
+    reconcile: bool,
+) -> Result<bool> {
+    let label = if check_only {
+        "Checking local files"
+    } else {
+        "Checking for new local changes"
+    };
+    progress(db, label, crate::projects::display_name(p), 0, None)?;
+    let scan = scan_off_runtime(db, p, move |db, p| {
+        run_preflight_scan(db, p, check_only, reconcile)
+    })
+    .await;
+    let scanned = scan.is_ok();
+    record_result(db, p["id"].as_str().ok_or("Missing project")?, scan)?;
+    Ok(scanned)
+}
+
+/// Queues the memories and skills of `p` that a scan marked for sharing.
+fn queue_marked(db: &rusqlite::Connection, p: &Value) -> Result<()> {
+    let project = p["id"].as_str().ok_or("Missing project")?;
+    record_result(
+        db,
+        &format!("{project}:sharing"),
+        crate::context_sharing::queue_waiting(db, p),
+    )
+}
+
 /// Notes that `project` was scanned in full, which onboarding waits for.
 fn note_first_scan(db: &rusqlite::Connection, project: &str) -> Result<()> {
     db::set(db, &format!("firstScan:{project}"), &json!(db::now()))
@@ -3804,24 +3837,12 @@ impl<'a> SyncPass<'a> {
                 .get(project)
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
             && validate_preflight_folders(p);
-        let scan = if preflight_fresh {
-            Ok(())
+        let scanned = if preflight_fresh {
+            record_result(db, project, Ok(()))?;
+            true
         } else {
-            progress(
-                db,
-                "Checking for new local changes",
-                crate::projects::display_name(p),
-                0,
-                None,
-            )?;
-            let check_only = retry_only || scan_after_pull;
-            scan_off_runtime(db, p, move |db, p| {
-                run_preflight_scan(db, p, check_only, reconcile_on_pull)
-            })
-            .await
+            scan_project(db, p, retry_only || scan_after_pull, reconcile_on_pull).await?
         };
-        let scanned = scan.is_ok();
-        record_result(db, project, scan)?;
         if !scanned {
             return Ok(Continue(()));
         }
@@ -3872,11 +3893,7 @@ impl<'a> SyncPass<'a> {
         // scan made before, which the service would refuse.
         let retired = crate::governance::retire_shadowed_creates(db, p)?;
         if !retry_only {
-            record_result(
-                db,
-                &format!("{project}:sharing"),
-                crate::context_sharing::queue_waiting(db, p),
-            )?;
+            queue_marked(db, p)?;
         }
         if db::get(&db::open()?, "user")? != owner {
             return Err("Account changed; sync will restart with its own cache".into());
@@ -3973,28 +3990,12 @@ impl<'a> SyncPass<'a> {
         // the first pull, or one after creates were dropped, takes a
         // checkout's copy of one for that item.
         if !retry_only && (scan_after_pull || retired > 0) {
-            progress(
-                db,
-                "Checking local files",
-                crate::projects::display_name(p),
-                0,
-                None,
-            )?;
-            let scan = scan_off_runtime(db, p, move |db, p| {
-                run_preflight_scan(db, p, false, reconcile_on_pull)
-            })
-            .await;
-            let scanned = scan.is_ok();
-            record_result(db, project, scan)?;
+            let scanned = scan_project(db, p, false, reconcile_on_pull).await?;
             if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
                 return Ok(Break(()));
             }
             if scanned {
-                record_result(
-                    db,
-                    &format!("{project}:sharing"),
-                    crate::context_sharing::queue_waiting(db, p),
-                )?;
+                queue_marked(db, p)?;
                 self.rescanned.insert(project.to_owned());
                 if self.first_scans.remove(project) {
                     note_first_scan(db, project)?;
@@ -4205,8 +4206,9 @@ async fn sync_one_project(
     .next()
     .ok_or("Missing project")?;
     if let Err(error) = connection {
-        // Unconnected, it still queues the project's local edits, as the
-        // daemon's job does before it reaches the service.
+        // Unconnected, it still checks the project's files and queues their
+        // edits, as the daemon's job does before it reaches the service. A
+        // governed project this cache hasn't pulled has its folders checked.
         let (p, waiting) = sync_ready_view(pass.db, &p)?;
         return match pass.check_files(&p, waiting).await? {
             Break(()) => Ok(WorkspaceSync::Yielded),
