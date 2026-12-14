@@ -1,7 +1,12 @@
 //! Register one user job with the operating system. The job runs one bounded
 //! sync pass. The system scheduler waits before it tries again.
+//!
+//! A pass that stops because another thencee was pinned exits with
+//! `Kind::Updated`'s code. launchd and Task Scheduler start the job on their
+//! interval whatever its code was, so the next pass runs the new copy;
+//! systemd also restarts the service on that code at once.
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Kind, Result};
 use crate::paths;
 use std::{
     ffi::OsString,
@@ -18,13 +23,30 @@ const TASK: &str = r"\Orka Thencee Sync";
 const INTERVAL_SECONDS: u64 = 300;
 
 pub enum Scheduler {
-    Launchd { domain: String, plist: PathBuf },
-    Systemd { directory: PathBuf },
+    Launchd {
+        domain: String,
+        plist: PathBuf,
+    },
+    Systemd {
+        directory: PathBuf,
+    },
     Windows,
+    /// Debug builds with a test home write the job's program to a file there
+    /// and leave the system's service manager alone.
+    #[cfg(any(debug_assertions, test))]
+    Recorded {
+        file: PathBuf,
+    },
 }
 
 impl Scheduler {
     pub fn user() -> Result<Self> {
+        #[cfg(any(debug_assertions, test))]
+        if let Some(home) = paths::test_home() {
+            return Ok(Self::Recorded {
+                file: home.join("scheduled-job"),
+            });
+        }
         match std::env::consts::OS {
             "macos" => Ok(Self::Launchd {
                 domain: format!("gui/{}", unix_user()?),
@@ -48,6 +70,8 @@ impl Scheduler {
             Self::Launchd { .. } => "launchd",
             Self::Systemd { .. } => "systemd",
             Self::Windows => "Task Scheduler",
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { .. } => "recorded",
         }
     }
 
@@ -56,6 +80,8 @@ impl Scheduler {
             Self::Launchd { domain, .. } => launchctl(["print", &format!("{domain}/{LABEL}")]),
             Self::Systemd { .. } => systemctl(["is-enabled", TIMER]),
             Self::Windows => windows_tool("schtasks", ["/Query", "/TN", TASK]),
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { file } => return Ok(file.is_file()),
         }?;
         Ok(result.status.success())
     }
@@ -63,6 +89,8 @@ impl Scheduler {
     pub fn install(&self, binary: &Path) -> Result<()> {
         let binary = configured_path(binary)?;
         match self {
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { file } => paths::write_private(file, format!("{binary}\n").as_bytes()),
             Self::Launchd { domain, plist } => {
                 if self.registered()? {
                     if !managed_file(plist)? {
@@ -133,6 +161,8 @@ impl Scheduler {
 
     pub fn uninstall(&self) -> Result<()> {
         match self {
+            #[cfg(any(debug_assertions, test))]
+            Self::Recorded { file } => paths::remove_file(file)?,
             Self::Launchd { domain, plist } => {
                 if managed_file(plist)? {
                     if self.registered()? {
@@ -228,10 +258,13 @@ fn systemd_units(binary: &str) -> (String, String) {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('%', "%%");
+    let updated = Kind::Updated.exit_code();
     let service = format!(
         "# {MARKER}\n[Unit]\nDescription=Refresh thencee linked checkouts\n\
          [Service]\nType=oneshot\nExecStart=:\"{binary}\" daemon run\n\
-         UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER\nTimeoutStartSec=20min\n"
+         UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER\nTimeoutStartSec=20min\n\
+         # A pass that stopped for an updated thencee starts again on it.\n\
+         RestartForceExitStatus={updated}\n"
     );
     let timer = format!(
         "# {MARKER}\n[Unit]\nDescription=Refresh thencee linked checkouts periodically\n\
@@ -405,6 +438,10 @@ mod tests {
             unit.contains(r#"ExecStart=:"/home/My Folder/50%%/$app\\name\"thencee" daemon run"#)
         );
         assert!(unit.contains("UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER"));
+        // A pass that stopped for an updated thencee restarts on the new copy
+        // without waiting for the timer.
+        assert!(unit.contains("\nRestartForceExitStatus=7\n"));
+        assert!(!unit.contains("SuccessExitStatus"));
         assert!(timer.contains("OnUnitInactiveSec=300s"));
         let agent = launch_agent("/Users/A & B/<Orka>/thencee");
         assert!(agent.contains("/Users/A &amp; B/&lt;Orka&gt;/thencee"));

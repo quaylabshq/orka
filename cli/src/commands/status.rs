@@ -7,6 +7,7 @@ use crate::credentials::{self, Origin, SIGN_IN};
 use crate::desktop::{self, Found};
 use crate::error::{Error, Kind, Result};
 use crate::paths::display;
+use crate::pin;
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -208,7 +209,12 @@ pub fn status() -> Result<Output> {
     })
 }
 
-fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&Found>) -> Output {
+fn finish(
+    mut lines: Vec<String>,
+    mut json: Value,
+    links: &[Link],
+    desktop: Option<&Found>,
+) -> Output {
     if links.is_empty() {
         lines.push("Linked checkouts: none".into());
     } else {
@@ -240,7 +246,59 @@ fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&
         ),
         None => format!("{app}: not installed"),
     });
+    let (line, pinned) = pinned();
+    lines.push(line);
+    json["pinned"] = pinned;
     let mut text = lines.join("\n");
     text.push('\n');
     Output::new(text, json)
+}
+
+/// The copy of thencee that prompt hooks and background sync run, and
+/// whether `thencee install` would update or repair it.
+fn pinned() -> (String, Value) {
+    let status = match pin::status() {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            return (
+                "Pinned copy: none. thencee install, hook install and daemon enable pin one in ~/.thencee/bin.".into(),
+                Value::Null,
+            )
+        }
+        Err(error) => return (format!("Pinned copy: {}", error.message), Value::Null),
+    };
+    let path = display(&status.binary);
+    let version = status
+        .record
+        .as_ref()
+        .map(|record| record.thencee.version.as_str());
+    let running = &status.running;
+    let engine = status
+        .record
+        .as_ref()
+        .and_then(|record| record.engine.as_ref())
+        .map(|engine| engine.version.as_str());
+    let with_engine = engine.map_or_else(String::new, |engine| format!(", with engine {engine}"));
+    let line = match (version, status.intact, status.pending) {
+        (Some(version), true, false) => {
+            format!("Pinned copy: thencee {version} at {path}{with_engine}")
+        }
+        (Some(version), true, true) => format!(
+            "Pinned copy: thencee {version} at {path}{with_engine}. Run thencee install to update it to {running}."
+        ),
+        (_, _, true) => format!("Pinned copy: damaged, at {path}. Run thencee install."),
+        (_, _, false) => format!(
+            "Pinned copy: damaged, at {path}. Run thencee install with thencee {} or later, or thencee install --force.",
+            version.unwrap_or(running)
+        ),
+    };
+    let json = json!({
+        "path":path,
+        "version":version,
+        "engine":engine,
+        "intact":status.intact,
+        "running":running,
+        "updatePending":status.pending,
+    });
+    (line, json)
 }

@@ -8,7 +8,7 @@ use crate::{
     daemon_service::Scheduler,
     desktop,
     error::{Error, Kind, Result},
-    git, paths, sources,
+    git, paths, pin, sources,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,7 +21,7 @@ use uuid::Uuid;
 const RELINK_CHECKOUT: &str =
     "The checkout or its repository binding changed. Run `thencee link` in the intended checkout.";
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Setup {
     server: String,
@@ -144,12 +144,22 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
     } else {
         None
     };
-    let binary = current_binary()?;
+    // The scheduler runs the pinned copy, which stays where it is when npm
+    // moves or removes the copy it ran.
+    let pinned = pin::ensure()?;
+    if engine {
+        engine::check_companion(pinned.engine.clone().ok_or_else(|| {
+            Error::failed(format!(
+                "The thencee pinned in {} has no engine. Run thencee-full install --force.",
+                paths::display(&pinned.binary)
+            ))
+        })?)?;
+    }
     let settings = Setup {
         server: signed.credential.server.clone(),
         account,
         device: signed.device()?,
-        binary,
+        binary: pinned.binary,
         engine,
         publish,
         engine_connection,
@@ -169,6 +179,54 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
         "Background sync is installed for your linked checkouts.\n",
         json!({"scheduler":scheduler.name(),"registered":true,"configuration":settings}),
     ))
+}
+
+/// What `retarget` did to background sync.
+pub(crate) enum Retarget {
+    NotInstalled,
+    /// It runs the pinned copy already.
+    Current,
+    Moved,
+    /// It runs the engine, which the pinned copy lacks.
+    NeedsEngine,
+}
+
+/// Points background sync that runs another thencee, such as one an earlier
+/// thencee set up with npm's copy, at the pinned copy, keeping its settings.
+pub(crate) fn retarget(pinned: &pin::Pinned) -> Result<Retarget> {
+    let root = paths::state_root()?.join("daemon");
+    let setup = root.join("setup.json");
+    if !setup.exists() {
+        return Ok(Retarget::NotInstalled);
+    }
+    let _lock =
+        lock(&root, "setup.lock")?.ok_or("Another background sync setup is in progress.")?;
+    let Some(previous): Option<Setup> = paths::read_json(&setup)? else {
+        return Ok(Retarget::NotInstalled);
+    };
+    if previous.binary == pinned.binary {
+        return Ok(Retarget::Current);
+    }
+    if previous.engine && pinned.engine.is_none() {
+        return Ok(Retarget::NeedsEngine);
+    }
+    let scheduler = Scheduler::user()?;
+    let settings = Setup {
+        binary: pinned.binary.clone(),
+        ..previous.clone()
+    };
+    paths::write_json(&setup, &settings)?;
+    if let Err(error) = scheduler.install(&settings.binary) {
+        paths::write_json(&setup, &previous)?;
+        return Err(error);
+    }
+    Ok(Retarget::Moved)
+}
+
+/// Whether background sync runs `binary`.
+pub(crate) fn runs(binary: &Path) -> Result<bool> {
+    let setup = paths::state_root()?.join("daemon/setup.json");
+    Ok(paths::read_json::<Setup>(&setup)?.is_some_and(|setup| setup.binary == binary))
 }
 
 fn current_binary() -> Result<PathBuf> {
@@ -199,6 +257,9 @@ fn lock(root: &Path, name: &str) -> Result<Option<File>> {
 }
 
 fn run(root: &Path, setup_path: &Path, last: &Path) -> Result<Output> {
+    // The pinned copy as this pass found it. When another lands, the pass
+    // stops so the scheduler starts it again on that one.
+    let pinned = pin::Watch::start();
     let Some(_lock) = lock(root, "worker.lock")? else {
         return Ok(Output::new(
             "Background sync is already running.\n",
@@ -217,7 +278,8 @@ fn run(root: &Path, setup_path: &Path, last: &Path) -> Result<Output> {
         ));
     }
 
-    let result = refresh(&setup, setup_path);
+    let pinned_here = setup.binary == pin::binary()?;
+    let result = refresh(&setup, setup_path, &|| pinned_here && pinned.changed());
     let mut summary = match &result {
         Ok(output) => output.json.clone(),
         Err(error) => json!({"outcome":"failed","code":error.kind.code()}),
@@ -231,7 +293,9 @@ fn run(root: &Path, setup_path: &Path, last: &Path) -> Result<Output> {
     result
 }
 
-fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
+/// One pass over the linked checkouts. It stops before the next checkout
+/// once `updated` says another thencee was pinned.
+fn refresh(setup: &Setup, setup_path: &Path, updated: &dyn Fn() -> bool) -> Result<Output> {
     desktop::refuse_writes()?;
     let config = config::load()?;
     setup.check_sign_in(&config)?;
@@ -272,6 +336,16 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
     let mut failure = None;
     let mut report_supported = None;
     for link in links {
+        if updated() {
+            return Ok(Output::new(
+                "thencee was updated, so background sync stopped. The scheduler starts it again on the new version.\n",
+                json!({"outcome":"updated","projects":reports}),
+            )
+            .failing(Error {
+                kind: Kind::Updated,
+                message: "thencee was updated. The scheduler starts background sync again on the new version.".into(),
+            }));
+        }
         let Some(project) = catalog
             .iter()
             .find(|project| project["id"] == link.project_id)

@@ -232,11 +232,14 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
     let (scope, _) = Scope::current(link)?.ok_or_else(|| {
         Error::failed("Sign in with a stored account that can read memory in the linked project.")
     })?;
+    // The hook runs the pinned copy, which stays where it is when npm moves
+    // or removes the copy it ran.
+    let executable = crate::pin::ensure()?.binary;
     let base = hook_context::checkout_state(root)?;
     let _lock = hold(&base)?;
     protect(root, provider)?;
     let previous = existing(root, provider)?;
-    let mut config = read_config(previous.as_deref())?;
+    let config = read_config(previous.as_deref())?;
     if command_hooks(&config).any(|command| {
         ["--orka-hook", "--workspace-hook"]
             .iter()
@@ -247,7 +250,6 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
         ));
     }
 
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let earlier = registration(&base, provider)?;
     let id = earlier
         .as_ref()
@@ -269,8 +271,44 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
             return Ok(false);
         }
     }
+    let hook = Hook {
+        id,
+        scope,
+        executable,
+        command,
+    };
+    put(
+        root,
+        &base,
+        provider,
+        earlier.as_ref(),
+        hook,
+        previous.as_deref(),
+        config,
+    )?;
+    Ok(true)
+}
+
+/// A thencee hook for one checkout and provider.
+struct Hook {
+    id: String,
+    scope: Scope,
+    executable: PathBuf,
+    command: String,
+}
+
+/// Puts `hook` in the provider's file in place of the one `earlier` records.
+fn put(
+    root: &Path,
+    base: &Path,
+    provider: Provider,
+    earlier: Option<&Registration>,
+    hook: Hook,
+    previous: Option<&[u8]>,
+    mut config: Value,
+) -> Result<()> {
     let mut owned = Vec::new();
-    if let Some(old) = &earlier {
+    if let Some(old) = earlier {
         owned.extend(
             old.commands
                 .iter()
@@ -281,10 +319,10 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
         );
         strip_ours(&mut config, &old.commands);
     }
-    if !owned.contains(&command) {
-        owned.push(command.clone());
+    if !owned.contains(&hook.command) {
+        owned.push(hook.command.clone());
     }
-    add(&mut config, &command);
+    add(&mut config, &hook.command);
     let path = root.join(provider.config());
     files::safe_directory(root, path.parent().ok_or("Missing provider folder")?)?;
     crate::exclude::protect_prompt_hook(root, provider.config(), true)?;
@@ -293,11 +331,11 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
     // retry after any interruption can still identify exactly what it owns.
     let created_file = earlier.map_or(previous.is_none(), |old| old.created_file);
     let recorded = paths::write_json(
-        &record(&base, provider),
+        &record(base, provider),
         &Registration {
-            id,
-            scope,
-            executable,
+            id: hook.id,
+            scope: hook.scope,
+            executable: hook.executable,
             commands: owned,
             created_file,
         },
@@ -306,7 +344,117 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
         let _ = crate::exclude::protect_prompt_hook(root, provider.config(), false);
     }
     recorded?;
-    write_config(root, provider, previous.as_deref(), &config)?;
+    write_config(root, provider, previous, &config)
+}
+
+/// Every recorded prompt hook: the folder that holds its record, its
+/// provider and the record.
+fn registrations() -> Result<Vec<(PathBuf, Provider, Registration)>> {
+    let folder = paths::state_root()?.join("prompt-hooks");
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(Error::failed(format!(
+                "Can't read {}: {}",
+                paths::display(&folder),
+                paths::said(&error)
+            )))
+        }
+    };
+    let mut found = Vec::new();
+    for base in entries.flatten().map(|entry| entry.path()) {
+        for provider in [Provider::Claude, Provider::Codex] {
+            if let Ok(Some(registration)) = registration(&base, provider) {
+                found.push((base.clone(), provider, registration));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The checkouts whose prompt hooks run `executable`.
+pub(crate) fn running(executable: &Path) -> Result<Vec<(PathBuf, Provider)>> {
+    Ok(registrations()?
+        .into_iter()
+        .filter(|(_, _, registration)| registration.executable == executable)
+        .map(|(_, provider, registration)| (PathBuf::from(registration.scope.root()), provider))
+        .collect())
+}
+
+/// A prompt hook that `retarget` moved, or couldn't, with why.
+pub(crate) struct Moved {
+    pub root: PathBuf,
+    pub provider: Provider,
+    pub error: Option<String>,
+}
+
+/// Points each prompt hook that runs another thencee, such as one an earlier
+/// thencee installed from npm's copy, at `executable`, the pinned copy. Each
+/// keeps its ID and scope. A hook removed from the provider's file stays
+/// removed.
+pub(crate) fn retarget(executable: &Path) -> Result<Vec<Moved>> {
+    let mut moved = Vec::new();
+    for (base, provider, registration) in registrations()? {
+        if registration.executable == executable {
+            continue;
+        }
+        let root = PathBuf::from(registration.scope.root());
+        match move_hook(&base, &root, provider, executable) {
+            Ok(false) => {}
+            Ok(true) => moved.push(Moved {
+                root,
+                provider,
+                error: None,
+            }),
+            Err(error) => moved.push(Moved {
+                root,
+                provider,
+                error: Some(error.message),
+            }),
+        }
+    }
+    Ok(moved)
+}
+
+fn move_hook(base: &Path, root: &Path, provider: Provider, executable: &Path) -> Result<bool> {
+    // A hook lives in its checkout, so one whose checkout is gone never runs.
+    if !root.is_dir() {
+        return Ok(false);
+    }
+    if hook_context::checkout_state(root)? != base {
+        return Err(Error::failed(
+            "The prompt hook's record doesn't match its checkout.",
+        ));
+    }
+    let _lock = hold(base)?;
+    let Some(earlier) = registration(base, provider)? else {
+        return Ok(false);
+    };
+    protect(root, provider)?;
+    let previous = existing(root, provider)?;
+    let config = read_config(previous.as_deref())?;
+    if earlier.executable == executable
+        || !command_hooks(&config)
+            .any(|existing| earlier.commands.iter().any(|own| own == existing))
+    {
+        return Ok(false);
+    }
+    let hook = Hook {
+        command: command(executable, root, provider, &earlier.id)?,
+        id: earlier.id.clone(),
+        scope: earlier.scope.clone(),
+        executable: executable.to_owned(),
+    };
+    put(
+        root,
+        base,
+        provider,
+        Some(&earlier),
+        hook,
+        previous.as_deref(),
+        config,
+    )?;
     Ok(true)
 }
 
@@ -402,8 +550,10 @@ fn response(words: &[OsString]) -> Option<Value> {
     )
     .ok()??;
     let installed = registration(&base, provider).ok()??;
+    let executable = std::env::current_exe().ok()?;
     if Uuid::parse_str(&installed.id).ok()? != install
-        || std::env::current_exe().ok()? != installed.executable
+        || (executable != installed.executable
+            && paths::canonical(&executable).ok()? != installed.executable)
     {
         return None;
     }
