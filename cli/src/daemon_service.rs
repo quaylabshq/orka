@@ -2,9 +2,11 @@
 //! sync pass. The system scheduler waits before it tries again.
 //!
 //! A pass that stops because another thencee was pinned exits with
-//! `Kind::Updated`'s code. launchd and Task Scheduler start the job on their
-//! interval whatever its code was, so the next pass runs the new copy;
-//! systemd also restarts the service on that code at once.
+//! `Kind::Updated`'s code. launchd, the systemd timer and Task Scheduler
+//! start the job on their interval whatever its code was, so the next pass
+//! runs the new copy. systemd counts that code as success, so the stop
+//! doesn't leave the unit failed. It refuses `RestartForceExitStatus=` for
+//! a oneshot service, so it can't restart the service on that code.
 
 use crate::error::{Error, Kind, Result};
 use crate::paths;
@@ -263,8 +265,9 @@ fn systemd_units(binary: &str) -> (String, String) {
         "# {MARKER}\n[Unit]\nDescription=Refresh thencee linked checkouts\n\
          [Service]\nType=oneshot\nExecStart=:\"{binary}\" daemon run\n\
          UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER\nTimeoutStartSec=20min\n\
-         # A pass that stopped for an updated thencee starts again on it.\n\
-         RestartForceExitStatus={updated}\n"
+         # A pass that stopped for an updated thencee didn't fail: the timer\n\
+         # starts the next one on the new copy.\n\
+         SuccessExitStatus={updated}\n"
     );
     let timer = format!(
         "# {MARKER}\n[Unit]\nDescription=Refresh thencee linked checkouts periodically\n\
@@ -438,10 +441,10 @@ mod tests {
             unit.contains(r#"ExecStart=:"/home/My Folder/50%%/$app\\name\"thencee" daemon run"#)
         );
         assert!(unit.contains("UnsetEnvironment=THENCEE_TOKEN THENCEE_SERVER"));
-        // A pass that stopped for an updated thencee restarts on the new copy
-        // without waiting for the timer.
-        assert!(unit.contains("\nRestartForceExitStatus=7\n"));
-        assert!(!unit.contains("SuccessExitStatus"));
+        // A pass that stopped for an updated thencee didn't fail. systemd
+        // refuses to load a oneshot service that sets RestartForceExitStatus.
+        assert!(unit.contains("\nSuccessExitStatus=7\n"));
+        assert!(!unit.contains("Restart"));
         assert!(timer.contains("OnUnitInactiveSec=300s"));
         let agent = launch_agent("/Users/A & B/<Orka>/thencee");
         assert!(agent.contains("/Users/A &amp; B/&lt;Orka&gt;/thencee"));
