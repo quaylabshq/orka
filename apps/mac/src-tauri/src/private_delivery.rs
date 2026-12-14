@@ -438,7 +438,7 @@ async fn deliver_skills(
     crate::host::get().check_checkout()?;
     let lock = hold()?;
     let db = check_account(owner, origin)?;
-    sweep(&db, &scope, &kept, ledger)?;
+    let swept = sweep(&db, &scope, &kept, ledger);
     drop(lock);
     clear_failures(&db)?;
     for (source, error) in failures {
@@ -447,7 +447,7 @@ async fn deliver_skills(
     if !held.is_empty() {
         db::set(&db, HELD, &json!({"scope":scope,"items":held}))?;
     }
-    Ok(())
+    swept
 }
 
 /// Delivers one listed skill, and returns whether this machine keeps the copy
@@ -1219,13 +1219,17 @@ pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
 }
 
 /// Removes the copies the account no longer keeps here: every copy of another
-/// account or service, and this account's copies of items not in `kept`.
+/// account or service, and this account's copies of items not in `kept`. An
+/// item whose copies can't be removed, as in a checkout whose Git folder
+/// moved away, stays in the ledger, and the others are removed all the same;
+/// the first such failure is returned.
 fn sweep(
     db: &Connection,
     scope: &Value,
     kept: &BTreeSet<String>,
     ledger: &mut Map<String, Value>,
 ) -> Result<()> {
+    let mut swept = Ok(());
     let ids: Vec<String> = ledger.keys().cloned().collect();
     for id in ids {
         let Some(entry) = ledger.get_mut(&id) else {
@@ -1234,7 +1238,13 @@ fn sweep(
         if entry["scope"] == *scope && kept.contains(&id) {
             continue;
         }
-        let remaining = remove_copies(db, entry)?;
+        let remaining = match remove_copies(db, entry) {
+            Ok(remaining) => remaining,
+            Err(error) => {
+                swept = swept.and(Err(error));
+                continue;
+            }
+        };
         if remaining.is_empty() {
             ledger.remove(&id);
         } else {
@@ -1242,7 +1252,7 @@ fn sweep(
             entry["held"] = Value::Null;
         }
     }
-    Ok(())
+    swept
 }
 
 /// Removes an item's delivered copies that still hold what delivery installed,
@@ -1333,9 +1343,11 @@ fn withdraw_from(db: &Connection) -> Result<()> {
     clear_failures(db)?;
     let original = read_ledger()?;
     let mut ledger = original.clone();
+    let mut swept = Ok(());
     if !original.is_empty() {
         crate::host::get().check_checkout()?;
-        sweep(db, &Value::Null, &BTreeSet::new(), &mut ledger)?;
+        swept = sweep(db, &Value::Null, &BTreeSet::new(), &mut ledger);
     }
-    write_ledger(&original, &ledger)
+    write_ledger(&original, &ledger)?;
+    swept
 }

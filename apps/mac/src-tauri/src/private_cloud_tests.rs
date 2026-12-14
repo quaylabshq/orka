@@ -2584,6 +2584,58 @@ async fn a_checkout_that_cant_keep_its_record_stops_delivery_there_only() {
 }
 
 #[tokio::test]
+async fn a_checkout_that_cant_be_found_stops_no_withdrawal_elsewhere() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let other = f.root.with_file_name("other");
+    fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "--quiet", "--template="]);
+    let id = |project: &Value, name: &str| {
+        indexer::resource_id(project["id"].as_str().unwrap(), "skill", name)
+    };
+    // Withdrawal comes to the other checkout's copy first.
+    let second = loop {
+        let mut second = f.project.clone();
+        second["id"] = json!(uuid::Uuid::new_v4().to_string());
+        second["name"] = json!("other");
+        second["path"] = json!(other);
+        if id(&second, "deploy") < id(&f.project, "notes") {
+            break second;
+        }
+    };
+    let service = Service::start(&f).await;
+    service.project(&second);
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (deploy, read_deploy) = only_me_skill(&second, "deploy", skill_files("deploy"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes, deploy]),
+        reads_allowed(true),
+        read_notes,
+        read_deploy,
+    ]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(other.join(".claude/skills/deploy/SKILL.md").is_file());
+    // The other checkout's repository moves away.
+    fs::rename(other.join(".git"), f.root.with_file_name("moved")).unwrap();
+    fs::write(other.join(".git"), "gitdir: ../moved/missing\n").unwrap();
+    let held = private_cloud::delivery::hold().unwrap();
+    let withdrawn = private_cloud::delivery::withdraw_everything(&held);
+    drop(held);
+    // The copies elsewhere still leave, and the failure is still reported.
+    assert!(withdrawn.is_err());
+    assert!(!f.root.join(".claude/skills/notes").exists());
+    let ledger: Value =
+        serde_json::from_slice(&fs::read(db::root().unwrap().join("only-me-skills.json")).unwrap())
+            .unwrap();
+    let left: Vec<&String> = ledger.as_object().unwrap().keys().collect();
+    assert_eq!(left, [&id(&second, "deploy")]);
+}
+
+#[tokio::test]
 async fn a_skill_whose_record_cant_be_written_is_neither_installed_nor_listed() {
     let f = Fixture::new();
     // Something else holds the place the record of a folder outside Git goes.
