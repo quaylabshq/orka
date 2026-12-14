@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { settled } from "./fixtures/design-measure.js";
+import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 import {
   inboxAgents,
   inboxChart,
@@ -20,10 +21,19 @@ import {
   settingsFixture,
 } from "./fixtures/settings.js";
 import {
+  skillFixture,
+  type SkillFixtureOptions,
+} from "./fixtures/skill-detail.js";
+import {
   skillsIndexFixture,
   type SkillsScene,
 } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
+import {
+  connectionRevertFixture,
+  revertScene,
+  type RevertService,
+} from "./fixtures/connection-reverts.js";
 
 type Kind = "dialog" | "empty" | "error" | "loading" | "menu";
 type State = {
@@ -58,8 +68,102 @@ const projectPicker = (page: Page) =>
   page.getByRole("combobox", { name: "Select project" });
 const repositoryPanel = (page: Page) =>
   page.getByRole("region", { name: "Project repositories" });
+const reviewRoles = (page: Page) =>
+  page.getByRole("button", { name: "Review roles", exact: true });
+const inviteMember = (page: Page) =>
+  page.getByRole("button", { name: "Invite member", exact: true });
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
+const consumerNotice =
+  "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+
+const reviewLocalEdits = (page: Page) =>
+  page.getByRole("button", { name: "Review local edits", exact: true });
+const skillReview = async (page: Page, options: SkillFixtureOptions) => {
+  await skillFixture(page, {
+    role: "member",
+    installation: "modified",
+    draft: "local",
+    ...options,
+  });
+  await reviewLocalEdits(page).click();
+  const dialog = page.getByRole("dialog", { name: "Review local edits" });
+  await expect(dialog.locator(".review-footer")).toBeVisible();
+  // The diff draws after "Loading changes…" goes, once highlighting loads.
+  // Its height brings in the scroll fade, so audits wait for it.
+  await expect(
+    dialog.locator("diffs-container [data-diff]").first(),
+  ).toBeVisible();
+  await expect(dialog.getByText("Loading changes…")).toHaveCount(0);
+  return dialog;
+};
+const refusedSkillReview = async (page: Page) => {
+  const dialog = await skillReview(page, {
+    access: "suggest",
+    submitFailure: "consumer",
+  });
+  await dialog.getByRole("button", { name: "Send for approval" }).click();
+  await expect(dialog.locator(".review-footer").getByRole("status")).toHaveText(
+    consumerNotice,
+  );
+  return dialog;
+};
+
+const queuedUploads = {
+  plan: { title: "Release checklist", text: "Queued milestone" },
+  memory: { title: "Release notes", text: "rollback steps" },
+};
+const queuedUpload = (resourceId: keyof typeof queuedUploads) => (page: Page) =>
+  page.locator(`button[data-resource-id="${resourceId}"]`);
+async function reviewQueuedUpload(
+  page: Page,
+  resourceId: keyof typeof queuedUploads,
+  { consumer = false, failed = false } = {},
+) {
+  await syncAttentionFixture(
+    page,
+    resourceId === "plan"
+      ? { planUploadReview: true, consumer }
+      : { memoryUploadReview: "held", consumer },
+  );
+  await page.goto("/");
+  if (failed)
+    await page.evaluate(() => {
+      window.attentionFixture.failUploadPreview = true;
+    });
+  await page.locator(".workspace-header .sync-status").click();
+  const { title, text } = queuedUploads[resourceId];
+  await page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .getByRole("button", { name: `Review ${title}`, exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review queued upload",
+    exact: true,
+  });
+  if (failed)
+    await expect(dialog.getByRole("alert")).toContainText(
+      "A sync or project operation is in progress.",
+    );
+  else await expect(dialog).toContainText(text);
+  return dialog;
+}
+
+async function conflictPanel(
+  page: Page,
+  kind: "memory" | "session",
+  consumer = false,
+) {
+  const view = await detailGalleryFixture(page, {
+    kind,
+    conflict: true,
+    consumer,
+  });
+  const panel = view.locator(".conflict");
+  await expect(panel).toBeVisible();
+  if (consumer) await expect(panel).toContainText(consumerNotice);
+  return panel;
+}
 
 const openInboxChart = async (page: Page, imageRead?: "error" | "loading") => {
   await inboxFixture(page, { sampleImage: true, imageRead });
@@ -75,6 +179,58 @@ const inboxChartPreview = async (page: Page) => {
   await viewInboxChart(page).click();
   return page.getByRole("dialog", { name: inboxChart.name });
 };
+
+const connectionChanges = (page: Page) =>
+  page.getByRole("region", {
+    name: "Changes from cloud connections",
+    exact: true,
+  });
+const revertCursor = (page: Page) =>
+  connectionChanges(page)
+    .getByRole("listitem")
+    .filter({ hasText: "Orka, Website" })
+    .getByRole("button", { name: "Revert changes…" });
+const connectionReview = (page: Page) =>
+  page.getByRole("dialog", { name: "Revert connection changes" });
+async function openConnectionChanges(
+  page: Page,
+  service: RevertService,
+  section: "Connections" | "Members" = "Connections",
+) {
+  await connectionRevertFixture(page, service);
+  const settings = await settingsFixture(page);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  return connectionChanges(page);
+}
+async function reviewConnectionChanges(page: Page, service = revertScene()) {
+  await openConnectionChanges(page, service);
+  await revertCursor(page).click();
+  const dialog = connectionReview(page);
+  await expect(dialog.getByRole("status")).toContainText("can be reverted");
+  return dialog;
+}
+/** The same Settings page on a service without connection reverts. */
+async function settingsWithoutReverts(
+  page: Page,
+  section: "Connections" | "Members" = "Connections",
+) {
+  const settings = await settingsFixture(page);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  await expect(
+    section === "Connections"
+      ? settings.getByRole("heading", { name: "Connect or reconnect" })
+      : settings.getByText("Jamie Rivera").first(),
+  ).toBeVisible();
+  return settings;
+}
+async function confirmConnectionRevert(page: Page, service = revertScene()) {
+  const dialog = await reviewConnectionChanges(page, service);
+  await dialog.getByRole("button", { name: "Revert 5 changes…" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Confirm revert" }),
+  ).toBeFocused();
+  return dialog;
+}
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -229,6 +385,21 @@ const states: Record<string, State> = {
       const dialog = await connectorConsent(page);
       await page.emulateMedia({ colorScheme: "light" });
       return dialog;
+    },
+  },
+  "connector: connection approved": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await dialog.getByRole("button", { name: "Allow connection" }).click();
+      const confirmation = page.getByRole("dialog", {
+        name: "Connection approved",
+      });
+      await expect(
+        confirmation.getByRole("button", { name: "Done" }),
+      ).toBeFocused();
+      return confirmation;
     },
   },
   "connector: advanced permissions": {
@@ -544,6 +715,102 @@ const states: Record<string, State> = {
         .click();
       await page.getByRole("menuitem", { name: "Merge source…" }).click();
       return page.getByRole("dialog", { name: "Merge source folders?" });
+    },
+  },
+  "settings: review knowledge roles": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: reviewRoles,
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        long: true,
+        manySeats: true,
+        pendingInvites: [
+          {
+            email: "invited-without-a-role@example.com",
+            expiresAt: "2026-11-14T12:00:00Z",
+          },
+        ],
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      return page.getByRole("dialog", { name: "Review roles" });
+    },
+  },
+  "settings: review knowledge roles after a change": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: reviewRoles,
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        policyFailure: "conflict",
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      const dialog = page.getByRole("dialog", { name: "Review roles" });
+      await dialog.getByRole("checkbox").check();
+      await dialog.getByRole("button", { name: "Confirm roles" }).click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Members or permissions changed.",
+      );
+      return dialog;
+    },
+  },
+  "settings: review knowledge roles after a lost confirmation": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: reviewRoles,
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        policyFailure: "drop",
+        operationCheck: "offline",
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      const dialog = page.getByRole("dialog", { name: "Review roles" });
+      await dialog.getByRole("checkbox").check();
+      await dialog.getByRole("button", { name: "Confirm roles" }).click();
+      await expect(
+        dialog.getByRole("combobox", { name: "Role for Jamie Rivera" }),
+      ).toBeDisabled();
+      return dialog;
+    },
+  },
+  "settings: review knowledge roles offline": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("heading", { name: "Permissions", exact: true }),
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        long: true,
+        manySeats: true,
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      const dialog = page.getByRole("dialog", { name: "Review roles" });
+      await dialog.getByRole("checkbox").check();
+      await page.evaluate(() => {
+        (
+          window as unknown as { settingsState: { sync: { online: boolean } } }
+        ).settingsState.sync.online = false;
+      });
+      await expect(
+        dialog.getByText("You’re offline. Reconnect to confirm roles."),
+      ).toBeVisible({ timeout: 10000 });
+      return dialog;
     },
   },
   "connect repository: GitHub authorization": {
@@ -1134,10 +1401,15 @@ function disableAnnotationTools(page: Page) {
 
 test.beforeEach(({ page }) => disableAnnotationTools(page));
 
-async function openBrowserHandoff(page: Page, supportsProjects: boolean) {
+async function openBrowserHandoff(
+  page: Page,
+  supportsProjects: boolean,
+  knowledgeRole?: "consumer",
+) {
   await resourceLibraryFixture(page, {
     browserHandoffs: true,
     browserHandoffProjects: supportsProjects,
+    knowledgeRole,
   });
   await page.getByRole("button", { name: /^Sessions/ }).click();
   await page
@@ -1173,38 +1445,449 @@ const projectHandoffState: State = {
   },
 };
 
-async function handoffAudit(page: Page) {
+async function settledAudit(page: Page) {
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 0);
   return settled(page);
 }
 
-for (const [size, viewport] of Object.entries(sizes)) {
-  test(`browser handoff: project members selected at ${size} size holds`, async ({
-    page,
-    context,
-  }) => {
-    const reference = await context.newPage();
-    await disableAnnotationTools(reference);
-    for (const tab of [reference, page]) {
-      await tab.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
-      await tab.setViewportSize(viewport);
-    }
+const consumerHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await openBrowserHandoff(page, true, "consumer");
+    await expect(restrictHandoff(dialog)).toBeDisabled();
+    return dialog;
+  },
+};
+const consumerHandoffRefusal =
+  "You’re a consumer in this project. You can share an unlisted link, but not add a handoff to the project.";
+// The person became a consumer after the dialog opened, so the service
+// refuses the project handoff.
+const refusedHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await projectHandoffState.open(page);
+    await page.evaluate((message) => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (command: string, args?: unknown) => Promise<unknown>;
+        };
+      };
+      const invoke = host.__TAURI_INTERNALS__.invoke;
+      host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command === "create_handoff")
+          throw { kind: "general", message, preserveRequestId: false };
+        return invoke(command, args);
+      };
+    }, consumerHandoffRefusal);
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
+    await expect(restrictHandoff(dialog)).toBeDisabled();
+    await expect(restrictHandoff(dialog)).not.toBeChecked();
+    return dialog;
+  },
+};
 
-    const existing = await openBrowserHandoff(reference, false);
-    await expect(restrictHandoff(existing)).toHaveCount(0);
-    const referenceAudit = await handoffAudit(reference);
-    const selected = await projectHandoffState.open(page);
-    const selectedAudit = await handoffAudit(page);
-    for (const [category, values] of Object.entries(selectedAudit)) {
-      expect(
-        values.filter((value) => !referenceAudit[category]?.includes(value)),
-        category,
-      ).toEqual([]);
-    }
-    expect(await behavior(page, projectHandoffState, selected)).toEqual([]);
+async function openInvite(page: Page, knowledgeRoles: boolean) {
+  const settings = await settingsFixture(page, {
+    emailInvites: true,
+    ...(knowledgeRoles && { knowledgeRoles: "converted" as const }),
   });
+  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await inviteMember(page).click();
+  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await expect(dialog.getByLabel("Email address")).toBeFocused();
+  return dialog;
 }
+const inviteRoleState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: inviteMember,
+  open: async (page) => {
+    const dialog = await openInvite(page, true);
+    await expect(
+      dialog.getByRole("combobox", { name: "Role", exact: true }),
+    ).toHaveText("Choose a role");
+    return dialog;
+  },
+};
+
+// These states add to a dialog that predates the state gate, so they may not
+// render anything the same dialog doesn't render today.
+/** Permissions after this Owner confirms roles for 16 people. */
+const confirmRoles = async (
+  page: Page,
+  options: Parameters<typeof settingsFixture>[1] = {},
+  before?: (page: Page) => Promise<unknown>,
+) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    long: true,
+    manySeats: true,
+    ...options,
+  });
+  await settings
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  await reviewRoles(page).click();
+  const dialog = page.getByRole("dialog", { name: "Review roles" });
+  await dialog.getByRole("checkbox").check();
+  await before?.(page);
+  await dialog.getByRole("button", { name: "Confirm roles" }).click();
+  await expect(dialog).toHaveCount(0);
+  const notice = settings.locator(".settings-page-status");
+  await expect(notice).not.toBeEmpty();
+  return notice;
+};
+const permissionsPage = async (
+  page: Page,
+  knowledgeRoles: "unconverted" | "converted",
+) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles,
+    long: true,
+    manySeats: true,
+  });
+  await settings
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  return settings;
+};
+
+const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
+  await syncAttentionFixture(page, { receipts });
+  await page.goto("/");
+  await syncStatus(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Sync status and notifications",
+  });
+  await dialog.getByRole("tab", { name: "Recent", exact: true }).click();
+  return dialog;
+};
+
+const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "settings: connection changes preview",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: (page) => reviewConnectionChanges(page),
+    },
+  ],
+  [
+    "settings: connection changes confirm",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: (page) => confirmConnectionRevert(page),
+    },
+  ],
+  [
+    "settings: connection changes revert unconfirmed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: async (page) => {
+        const dialog = await confirmConnectionRevert(
+          page,
+          revertScene({ loseFirstApply: true }),
+        );
+        await dialog
+          .getByRole("button", { name: "Revert 5 changes", exact: true })
+          .click();
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Couldn’t confirm the revert",
+        );
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: connection changes preview failed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: revertCursor,
+      open: async (page) => {
+        await openConnectionChanges(
+          page,
+          revertScene({ previewError: "503: Service unavailable" }),
+        );
+        await revertCursor(page).click();
+        const dialog = connectionReview(page);
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Couldn’t check the changes",
+        );
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: no connection changes",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "empty",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ connections: {} }),
+        );
+        await expect(section).toContainText(
+          "No cloud connections changed Team items in your projects.",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "settings: connection changes check failed",
+    (page) => settingsWithoutReverts(page),
+    {
+      kind: "error",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ listError: "Service unavailable" }),
+        );
+        await expect(section.getByRole("alert")).toContainText(
+          "Couldn’t check cloud connections",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "settings: no member connection changes",
+    (page) => settingsWithoutReverts(page, "Members"),
+    {
+      kind: "empty",
+      open: async (page) => {
+        const section = await openConnectionChanges(
+          page,
+          revertScene({ connections: {} }),
+          "Members",
+        );
+        await expect(section).toContainText(
+          "No cloud connections changed Team items in this project.",
+        );
+        return section;
+      },
+    },
+  ],
+  [
+    "sync menu: recent uploads",
+    (page) => states["sync menu: needs you"].open(page),
+    {
+      kind: "dialog",
+      opener: syncStatus,
+      open: async (page) => {
+        const dialog = await recentUploads(page, "recent");
+        await expect(
+          dialog.getByRole("list", { name: "Recent uploads" }),
+        ).toBeVisible();
+        return dialog;
+      },
+    },
+  ],
+  [
+    "sync menu: no recent uploads",
+    (page) => states["sync menu: needs you"].open(page),
+    {
+      kind: "empty",
+      open: async (page) =>
+        (await recentUploads(page, "empty")).getByRole("tabpanel"),
+    },
+  ],
+  [
+    "browser handoff: project members selected",
+    async (page) => {
+      const existing = await openBrowserHandoff(page, false);
+      await expect(restrictHandoff(existing)).toHaveCount(0);
+      return existing;
+    },
+    projectHandoffState,
+  ],
+  [
+    "browser handoff: a consumer shares an unlisted link",
+    (page) => openBrowserHandoff(page, false),
+    consumerHandoffState,
+  ],
+  [
+    "browser handoff: a refused project handoff",
+    (page) => projectHandoffState.open(page),
+    refusedHandoffState,
+  ],
+  [
+    "settings: invite with a role",
+    (page) => openInvite(page, false),
+    inviteRoleState,
+  ],
+  [
+    "memory: a consumer reads a conflict",
+    (page) => conflictPanel(page, "memory"),
+    { kind: "error", open: (page) => conflictPanel(page, "memory", true) },
+  ],
+  [
+    "session: a consumer reads a conflict",
+    (page) => conflictPanel(page, "session"),
+    { kind: "error", open: (page) => conflictPanel(page, "session", true) },
+  ],
+  [
+    "review queued upload: a consumer reads a queued plan",
+    (page) => reviewQueuedUpload(page, "plan"),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: queuedUpload("plan"),
+      open: (page) => reviewQueuedUpload(page, "plan", { consumer: true }),
+    },
+  ],
+  [
+    "review queued upload: a consumer reads a queued memory",
+    (page) => reviewQueuedUpload(page, "memory"),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: queuedUpload("memory"),
+      open: (page) => reviewQueuedUpload(page, "memory", { consumer: true }),
+    },
+  ],
+  [
+    "review queued upload: a consumer’s review fails to load",
+    (page) => reviewQueuedUpload(page, "memory", { failed: true }),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: queuedUpload("memory"),
+      open: (page) =>
+        reviewQueuedUpload(page, "memory", { consumer: true, failed: true }),
+    },
+  ],
+  [
+    "skill review: a consumer reviews local edits",
+    (page) => skillReview(page, { access: "suggest" }),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: reviewLocalEdits,
+      open: async (page) => {
+        const dialog = await skillReview(page, {
+          access: "read",
+          knowledgeRole: "consumer",
+        });
+        await expect(
+          dialog.locator(".review-footer").getByRole("status"),
+        ).toHaveText(consumerNotice);
+        return dialog;
+      },
+    },
+  ],
+  [
+    "settings: a conversion notice under the Permissions heading",
+    (page) => permissionsPage(page, "converted"),
+    { kind: "error", open: (page) => confirmRoles(page) },
+  ],
+  [
+    "settings: an Owner who lost the role while confirming reads why",
+    (page) => permissionsPage(page, "unconverted"),
+    {
+      kind: "error",
+      open: (page) =>
+        confirmRoles(page, {}, (page) =>
+          page.evaluate(() => {
+            (
+              window as unknown as { settingsCatalog: { role: string } }
+            ).settingsCatalog.role = "admin";
+          }),
+        ),
+    },
+  ],
+  [
+    "settings: a conversion whose roles couldn’t load says so",
+    (page) => permissionsPage(page, "unconverted"),
+    {
+      kind: "error",
+      open: async (page) => {
+        const settings = await settingsFixture(page, {
+          knowledgeRoles: "unconverted",
+          long: true,
+          manySeats: true,
+          policyFailure: "drop",
+          operationCheck: "not_found",
+        });
+        await settings
+          .getByRole("button", { name: "Permissions", exact: true })
+          .click();
+        await reviewRoles(page).click();
+        const dialog = page.getByRole("dialog", { name: "Review roles" });
+        await dialog.getByRole("checkbox").check();
+        const confirm = dialog.getByRole("button", { name: "Confirm roles" });
+        await confirm.click();
+        await expect(dialog.getByRole("alert")).toBeVisible();
+        await dialog
+          .getByRole("combobox", { name: "Role for Jamie Rivera" })
+          .click();
+        await page.getByRole("option", { name: "Contributor" }).click();
+        await page.evaluate(() => {
+          const { settingsControls } = window as unknown as {
+            settingsControls: Record<string, boolean>;
+          };
+          settingsControls.operationChecksOffline = true;
+          settingsControls.failRefresh = true;
+        });
+        await confirm.click();
+        await expect(dialog).toHaveCount(0);
+        const notice = settings.locator(".settings-page-status");
+        await expect(notice).toContainText("couldn’t load the roles");
+        return notice;
+      },
+    },
+  ],
+  [
+    "skill review: a submission refused because the role changed",
+    (page) => skillReview(page, { access: "suggest" }),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: reviewLocalEdits,
+      open: refusedSkillReview,
+    },
+  ],
+];
+
+for (const [name, openReference, state] of referencedStates)
+  for (const [size, viewport] of Object.entries(sizes))
+    test(`${name} at ${size} size holds`, async ({ page, context }) => {
+      const reference = await context.newPage();
+      await disableAnnotationTools(reference);
+      for (const tab of [reference, page]) {
+        await tab.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
+        await tab.setViewportSize(viewport);
+      }
+
+      await openReference(reference);
+      const referenceAudit = await settledAudit(reference);
+      const surface = await state.open(page);
+      const audit = await settledAudit(page);
+      for (const [category, values] of Object.entries(audit)) {
+        expect(
+          values.filter((value) => !referenceAudit[category]?.includes(value)),
+          category,
+        ).toEqual([]);
+      }
+      expect(await behavior(page, state, surface)).toEqual([]);
+    });
 
 for (const [name, state] of Object.entries(states))
   for (const [size, viewport] of Object.entries(sizes))

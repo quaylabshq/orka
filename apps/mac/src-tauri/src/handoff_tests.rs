@@ -122,7 +122,7 @@ impl Service {
 /// Bind the fixture to a service before any blob is written: blobs are scoped by service.
 pub(super) fn signed_in(f: &mut Fixture, url: &str) -> Value {
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap();
     crate::auth::test_session(&json!({
         "user":{"id":owner},"access_token":"handoff-test","refresh_token":"unused",
@@ -140,8 +140,7 @@ pub(super) fn signed_in(f: &mut Fixture, url: &str) -> Value {
 fn save_project(f: &mut Fixture, governed: bool) {
     f.project["governed"] = json!(governed);
     f.project["role"] = json!("owner");
-    f.project["sharing"] =
-        json!({"memory":true,"skill":false,"plan":false,"session":true,"env":false});
+    f.project["sharing"] = json!({"memory":true,"skill":false,"plan":false,"session":true});
     db::upsert(
         &f.db,
         "projects",
@@ -1379,6 +1378,67 @@ async fn browser_handoff_project_receipt_preserves_the_reviewed_audience_on_retr
     );
 }
 
+/// A consumer can't add a handoff to a project with knowledge roles. The
+/// refusal's code says so, and the person reads that an unlisted link works.
+/// The refusal is final, so the unlisted link isn't held to the refused bytes.
+#[tokio::test]
+async fn a_consumers_refused_project_handoff_says_an_unlisted_link_still_works() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let refusal = "Only contributors can share a handoff with the project.";
+    let handoff_id = uuid::Uuid::new_v4().to_string();
+    // An unlisted link carries its key, not the handoff's ID.
+    let link = format!("{browser}/handoff/{}", "a".repeat(64));
+    let receipt = json!({"id":handoff_id,"url":link,"createdAt":"2026-11-28T00:00:00Z","expiresAt":"2026-12-05T00:00:00Z"});
+    for (body, expected, consumer) in [
+        (
+            json!({"error":refusal,"code":"knowledge_role_consumer"}),
+            handoffs::CONSUMER_PROJECT_HANDOFF,
+            true,
+        ),
+        // Any other refusal keeps the service's message and the request.
+        (json!({"error":refusal}), refusal, false),
+    ] {
+        let mut capabilities = instance(browser);
+        capabilities.2["browserHandoffProjects"] = json!(1);
+        let service = Service::start(
+            vec![
+                capabilities,
+                ("POST /v2/handoffs".into(), 403, body),
+                ("POST /v2/handoffs".into(), 201, receipt.clone()),
+            ],
+            None,
+        )
+        .await;
+        let mut input = signed_in(&mut f, &service.url);
+        save_project(&mut f, false);
+        let (_, records) = claude_records(&[
+            user(json!("Continue")),
+            assistant(json!([{"type":"text","text":"Ok"}])),
+        ]);
+        input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+        input["projectId"] = f.project["id"].clone();
+        input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        review(&f.db, &mut input);
+        let error = handoffs::create_outcome(input.clone()).await.unwrap_err();
+        assert_eq!(error.message, expected);
+        assert_eq!(error.preserve_request_id, !consumer);
+        assert_eq!(
+            service.body("POST /v2/handoffs").unwrap()["projectId"],
+            f.project["id"]
+        );
+        if !consumer {
+            continue;
+        }
+        let mut unlisted = input;
+        unlisted.as_object_mut().unwrap().remove("projectId");
+        assert_eq!(handoffs::create(unlisted).await.unwrap()["url"], link);
+        let sent = service.raw_bodies("POST /v2/handoffs");
+        assert_eq!(sent.len(), 2);
+        assert!(serde_json::from_slice::<Value>(&sent[1]).unwrap()["projectId"].is_null());
+    }
+}
+
 #[tokio::test]
 async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_the_service() {
     use crate::plugin_connection;
@@ -1466,6 +1526,97 @@ async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_t
         serde_json::from_slice::<Value>(&requests[1]).unwrap(),
         json!({"name":"create_handoff","arguments":create_args})
     );
+}
+
+#[tokio::test]
+async fn claude_handoffs_need_only_a_project_and_a_goal() {
+    use crate::plugin_connection;
+    use crate::plugin_process::{AssistantApp, Peer, ProcessIdentity};
+    use uuid::Uuid;
+
+    let mut f = Fixture::new();
+    let project_id = f.project["id"].clone();
+    let source_id = Uuid::new_v4().to_string();
+    let decision_id = Uuid::new_v4().to_string();
+    let envelope = |content: Value| json!({"structuredContent":content,"content":[{"type":"text","text":content.to_string()}]});
+    let excerpt = crate::memory_context::format_decision("Keep the fixture.", "It is synthetic.");
+    let decision = json!({"id":decision_id,"sourceId":source_id,"kind":"memory","revision":1});
+    let mut item = decision.clone();
+    item["scope"] = json!("");
+    item["truncated"] = json!(false);
+    item["excerpt"] = json!(excerpt);
+    let decisions = envelope(json!({"items":[item],"nextCursor":null}));
+    let handoff = envelope(json!({"sources":[]}));
+    let decided = envelope(json!({"sources":[decision]}));
+    let mut capabilities = instance("http://localhost:3000");
+    capabilities.2["desktopConnector"] = json!(1);
+    let tools = "POST /v2/connector/tools";
+    let service = Service::start(
+        vec![
+            capabilities,
+            (tools.into(), 200, handoff.clone()),
+            (tools.into(), 200, decisions.clone()),
+            (tools.into(), 200, decided.clone()),
+            (tools.into(), 200, decisions),
+        ],
+        None,
+    )
+    .await;
+    signed_in(&mut f, &service.url);
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let (id, secret) = (Uuid::new_v4().to_string(), "d".repeat(64));
+    let request = plugin_connection::initialize_session(
+        &id,
+        &secret,
+        "Fixture",
+        &peer,
+        Some(AssistantApp::ClaudeCode),
+    )
+    .unwrap();
+    plugin_connection::plugin_authorization(
+        "approve".into(),
+        json!({"requestId":request["requestId"],"scopes":["orka.read"]}),
+    )
+    .await
+    .unwrap();
+
+    // The service defaults both selection lists to empty.
+    let minimal = json!({"projectId":project_id,"goal":"Continue the fixture."});
+    let result = crate::plugin_mcp::call_session(&id, &secret, "prepare_claude_handoff", &minimal)
+        .await
+        .unwrap();
+    assert_eq!(result, handoff);
+    // A decision source's decisions join the empty resource selection.
+    let mut with_decisions = minimal.clone();
+    with_decisions["decisionSourceId"] = json!(source_id);
+    let result =
+        crate::plugin_mcp::call_session(&id, &secret, "prepare_claude_handoff", &with_decisions)
+            .await
+            .unwrap();
+    assert_eq!(result, decided);
+    let calls: Vec<Value> = service
+        .raw_bodies(tools)
+        .iter()
+        .map(|body| serde_json::from_slice(body).unwrap())
+        .collect();
+    let mut selected = minimal.clone();
+    selected["resourceIds"] = json!([decision_id]);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(
+        calls[0],
+        json!({"name":"prepare_claude_handoff","arguments":minimal})
+    );
+    assert_eq!(
+        calls[2],
+        json!({"name":"prepare_claude_handoff","arguments":selected})
+    );
+    for check in [&calls[1], &calls[3]] {
+        assert_eq!(check["name"], "get_project_context");
+    }
 }
 
 #[tokio::test]

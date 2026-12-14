@@ -127,6 +127,12 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
   const methods = account.capabilities?.auth;
   const offersCode = methods?.emailCode === true;
   const offersGitHub = methods?.github === true;
+  const offersPassword =
+    account.mode === "self-hosted" &&
+    account.capabilities?.version === 1 &&
+    methods?.password === true &&
+    !offersCode &&
+    !offersGitHub;
   const pending = account.pending;
   const inviteElsewhere =
     !inviteDismissed &&
@@ -146,7 +152,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
             ? "code"
             : view === "server"
               ? "server"
-              : methods && !offersCode && !offersGitHub
+              : methods && !offersCode && !offersGitHub && !offersPassword
                 ? "no_methods"
                 : "entry";
 
@@ -238,6 +244,33 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         } else if (problem === "unreachable" && account.mode === "self-hosted")
           setView("unreachable");
         else saveFailed(() => begin(method));
+      },
+    );
+  };
+  const signInWithPassword = () => {
+    if (!emailShape.test(account.email.trim())) {
+      setEmailInvalid(true);
+      toast.show({
+        kind: "invalid_email",
+        message: "Enter a valid email address",
+        sticky: true,
+      });
+      return;
+    }
+    if (!account.password) return;
+    void attempt(
+      async () => {
+        await account.signIn();
+        step.completed();
+      },
+      (problem) => {
+        if (problem === "unreachable") setView("unreachable");
+        else
+          toast.show({
+            kind: "other",
+            message: "Couldn’t sign in. Check your email and password.",
+            sticky: true,
+          });
       },
     );
   };
@@ -627,7 +660,8 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         onSubmit={(event) => {
           event.preventDefault();
           used("email_continue");
-          begin("magic-link");
+          if (offersPassword) signInWithPassword();
+          else begin("magic-link");
         }}
       >
         <div className="signin-methods">
@@ -651,7 +685,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
               or
             </div>
           )}
-          {(!methods || offersCode) && (
+          {(!methods || offersCode || offersPassword) && (
             <>
               <input
                 className="ob-input"
@@ -669,16 +703,37 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
                   toast.clear("invalid_email");
                 }}
               />
+              {offersPassword && (
+                <input
+                  className="ob-input"
+                  type="password"
+                  aria-label="Password"
+                  placeholder="Password"
+                  autoComplete="current-password"
+                  value={account.password}
+                  disabled={busy}
+                  onChange={(event) => {
+                    account.setPassword(event.target.value);
+                    toast.clear("other");
+                  }}
+                />
+              )}
               <OnboardingButton
                 type="submit"
                 variant={
                   typed || (methods && !offersGitHub) ? "primary" : "secondary"
                 }
                 wide
-                disabled={busy}
+                disabled={busy || (offersPassword && !account.password)}
               >
-                <MailIcon size={16} strokeWidth={1.75} aria-hidden="true" />
-                Continue with email
+                {offersPassword ? (
+                  "Sign in"
+                ) : (
+                  <>
+                    <MailIcon size={16} strokeWidth={1.75} aria-hidden="true" />
+                    Continue with email
+                  </>
+                )}
               </OnboardingButton>
             </>
           )}

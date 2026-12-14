@@ -1,9 +1,9 @@
+import { productAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot } from "../../types.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import { defaultSharing } from "../projects/project-sharing.js";
 import {
   destinationCandidates,
@@ -16,6 +16,7 @@ import {
   type PendingInvite,
   defaultShare,
   shareFor,
+  sharingPaths,
   suggestedSource,
   type ShareChoice,
   type OnboardingPlace,
@@ -117,7 +118,6 @@ export function useOnboarding(
   refresh: () => Promise<void>,
   onComplete: (projectId: string) => void,
 ) {
-  const startFeature = useDesktopFeature();
   const scope = useRef({ user: state.user, service: state.config?.apiUrl });
   const command = useCallback(
     <T>(
@@ -343,7 +343,11 @@ export function useOnboarding(
         (saved) => {
           if (active.current) applyJob(saved);
         },
-        () => {},
+        () => {
+          if (active.current && current.current.step === "retrying") {
+            applyDraft({ ...current.current, step: "offline" });
+          }
+        },
       );
     };
     const timer = setInterval(retry, 15_000);
@@ -621,7 +625,7 @@ export function useOnboarding(
     });
   };
   const sync = () => {
-    const recordConnected = startFeature("feature:source_connected");
+    const recordConnected = productAction();
     void run(async () => {
       const selected = readableSelection(current.current).map(
         (project) => project.path,
@@ -635,7 +639,7 @@ export function useOnboarding(
         sharing: { ...current.current.sharing, env: false },
       });
       const connected = new Channel<boolean>((confirmed) => {
-        if (confirmed) recordConnected();
+        if (confirmed) recordConnected("source_connected");
       });
       void command<OnboardingDraft>("batch-sync", { retry: false }, connected)
         .then(async (next) => {
@@ -692,7 +696,14 @@ export function useOnboarding(
         const choice = shareFor(value, path);
         const next = { ...choice, [kind]: { ...choice[kind], ...change } };
         return value.perProject && path
-          ? { shareEach: { ...value.shareEach, [path]: next } }
+          ? {
+              shareEach: {
+                ...value.shareEach,
+                ...Object.fromEntries(
+                  sharingPaths(value, path).map((folder) => [folder, next]),
+                ),
+              },
+            }
           : { share: next };
       }),
     setPerProject: (perProject: boolean) =>

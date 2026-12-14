@@ -174,6 +174,30 @@ const returning = {
   },
 };
 
+test("folders sharing one project use one effective sharing choice", async ({ page }) => {
+  await open(page, {
+    draft: {
+      selected: [web.path, api.path],
+      catalog: returning.catalog,
+      choices: { [web.path]: "p-web", [api.path]: "p-web" },
+    },
+  });
+  await page.getByRole("button", { name: "Set per project" }).click();
+  await toggle(page, "Share sessions for acme-api").click();
+  await expect(toggle(page, "Share sessions for acme-web")).not.toBeChecked();
+  await expect(toggle(page, "Share sessions for acme-api")).not.toBeChecked();
+  await place(page, "Where skills go for acme-api", "Private cloud").click();
+  await expect(
+    place(page, "Where skills go for acme-web", "Private cloud"),
+  ).toBeChecked();
+  await expect
+    .poll(async () => (await saved(page))?.shareEach)
+    .toMatchObject({
+      [web.path]: { skill: { on: true, to: "private" } },
+      [api.path]: { skill: { on: true, to: "private" } },
+    });
+});
+
 test("a returning account sees where each folder goes and is never asked to choose", async ({
   page,
 }) => {

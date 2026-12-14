@@ -233,6 +233,7 @@ fn unrelated_hooks_are_ignored_and_preserved_even_in_a_shared_group() {
 }
 
 #[test]
+#[cfg(unix)]
 fn antigravity_hooks_belong_to_its_cli_or_language_server() {
     for command in [
         "/Users/someone/.local/bin/agy",

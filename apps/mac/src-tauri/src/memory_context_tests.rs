@@ -262,8 +262,7 @@ fn memory_scanner_reports_progress_for_allowed_nested_instructions() {
     instruction_git(&nested, &["init", "--quiet"]);
     write_instruction_ignore_fixture(&nested);
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":true,"skill":false,"plan":false,"session":false,"env":false});
+    project["sharing"] = json!({"memory":true,"skill":false,"plan":false,"session":false});
 
     indexer::scan_with_progress(&f.db, &project).unwrap();
 
