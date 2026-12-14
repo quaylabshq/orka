@@ -737,11 +737,13 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
 }
 /// Drops this Mac's creates of items that the team of governed `project` has
 /// under another ID, at the same kind, path and source: their local drafts,
-/// their uploads, unsent or refused, and the placeholders and bindings a scan
-/// made for them. The service refuses to create a second item there. A scan
-/// made them before this cache knew the team's item, and the next scan takes
-/// the files for that item. An explicit share and an upload the service is
-/// already processing stay. Returns how many items it dropped.
+/// their uploads, unsent or refused, the placeholders and bindings a scan made
+/// for them, and their errors. The service refuses to create a second item
+/// there. A scan made them before this cache knew the team's item, and the
+/// next scan takes the files for that item. Only two uploads stay: an explicit
+/// share's and one the service is already processing. Their item's local
+/// drafts, revision-0 placeholder, binding and errors are dropped all the
+/// same. Returns how many items it dropped.
 pub(crate) fn retire_shadowed_creates(db: &Connection, project: &Value) -> Result<usize> {
     if !governed(project) {
         return Ok(0);
