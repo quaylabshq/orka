@@ -353,7 +353,6 @@ fn apply_share(draft: &Value, path: &str, id: &str) -> Result<()> {
         if next != project["sharing"] {
             project["sharing"] = next;
             db::upsert(&db, "projects", id, id, &project)?;
-            crate::env::clear();
         }
     }
     crate::private_cloud::choose(&db, id, &private)
