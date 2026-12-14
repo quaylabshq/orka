@@ -2548,19 +2548,29 @@ async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
             {"path":".env","content":"TOKEN=fixture\n","encoding":"utf8"},
         ]),
     );
+    // A file that can't be decoded fails for a reason the reader can't fix.
+    let (garbled, read_garbled) = only_me_skill(
+        &f.project,
+        "garbled",
+        json!([
+            {"path":"SKILL.md","content":skill_text("garbled"),"encoding":"utf8"},
+            {"path":"logo.png","content":"not base64!","encoding":"base64"},
+        ]),
+    );
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
     let (db, server) = service.expect(vec![
-        listed(vec![broken, secrets]),
+        listed(vec![broken, secrets, garbled]),
         reads_allowed(true),
         read_broken,
         read_secrets,
+        read_garbled,
     ]);
     private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
         .await
         .unwrap();
     finished(server).await;
     // Each is a sync issue, named by the skill in setup as in the Sync panel.
-    assert_eq!(sync::Summary::read(&db, false).unwrap().issues, 2);
+    assert_eq!(sync::Summary::read(&db, false).unwrap().issues, 3);
     let setup =
         crate::onboarding::project_sync_status(&db, f.project["id"].as_str().unwrap(), None)
             .unwrap();
@@ -2570,6 +2580,7 @@ async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
         issues,
         [
             json!({"item":"broken","error":"This Only me skill has no SKILL.md, so Orka can’t install it."}),
+            json!({"item":"garbled","error":"Orka couldn’t install this Only me skill on this Mac."}),
             json!({"item":"secrets","error":"This Only me skill holds a secrets file, which Orka doesn’t install."}),
         ]
     );

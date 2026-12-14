@@ -1140,8 +1140,7 @@ describe("Needs you", () => {
   });
 
   test("an Only me skill that didn't arrive says why without offering a retry", () => {
-    const failed =
-      "Orka couldn’t install this Only me skill on this Mac, and tries again later.";
+    const failed = "Orka couldn’t install this Only me skill on this Mac.";
     const result = panel({
       projects: [base.projects[0]],
       errors: [
@@ -1613,8 +1612,7 @@ describe("Recent", () => {
   });
 
   test("an Only me skill lends Recent no row and no button", () => {
-    const failed =
-      "Orka couldn’t install this Only me skill on this Mac, and tries again later.";
+    const failed = "Orka couldn’t install this Only me skill on this Mac.";
     const result = panel({
       onlyMeHeld: [
         { projectId: "one", id: "deploy-id", title: "deploy", installed: true },

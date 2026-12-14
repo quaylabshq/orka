@@ -357,7 +357,7 @@ fn didnt_arrive(error: &str) -> &'static str {
         error if error == packages::env_file_error() => {
             "This Only me skill holds a secrets file, which Orka doesn’t install."
         }
-        _ => "Orka couldn’t install this Only me skill on this Mac, and tries again later.",
+        _ => "Orka couldn’t install this Only me skill on this Mac.",
     }
 }
 
