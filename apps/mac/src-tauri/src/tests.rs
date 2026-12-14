@@ -4337,7 +4337,7 @@ fn invites_go_out_in_one_action_and_fall_back_to_one_at_a_time_on_an_older_servi
     let service = format!("http://{}", listener.local_addr().unwrap());
     let user = db::get(&f.db, "user").unwrap();
     db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     crate::auth::test_session(
         &json!({"user":{"id":user},"access_token":"fixture","refresh_token":"fixture"}),
     )
