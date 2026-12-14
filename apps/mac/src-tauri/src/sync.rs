@@ -2894,9 +2894,10 @@ struct SyncPass<'a> {
     /// What a headless pass moved, by project. Only headless passes count.
     moved: Option<&'a mut HashMap<String, Moved>>,
     project_feed_read: bool,
-    /// The uploads this pass has tried, which a later drain of it leaves to
-    /// the next pass.
-    tried: HashSet<Value>,
+    /// The uploads this pass has tried, by project. A later drain of the
+    /// pass leaves them to the next pass, and sends only as many more as the
+    /// project's batch has room for.
+    tried: HashMap<String, HashSet<Value>>,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2988,7 +2989,7 @@ impl<'a> SyncPass<'a> {
             reconciliation_progress: HashMap::new(),
             moved: None,
             project_feed_read: false,
-            tried: HashSet::new(),
+            tried: HashMap::new(),
         }
     }
 
@@ -3313,7 +3314,7 @@ impl<'a> SyncPass<'a> {
             return Ok(Continue(()));
         }
         let blocked_projects = &mut self.blocked;
-        let tried = &mut self.tried;
+        let tried = self.tried.entry(project.to_owned()).or_default();
         let mut outbox = ProjectOutbox::open(db, project)?;
         let mut queued = outbox.eligible(db, p)?;
         let origin = db::get(db, "config")?["apiUrl"]
@@ -3334,11 +3335,7 @@ impl<'a> SyncPass<'a> {
                 })
                 .map(|q| q["id"].clone()),
         );
-        let uploads: Vec<_> = outbox
-            .batch(&queued)
-            .into_iter()
-            .filter(|q| !tried.contains(&q["id"]))
-            .collect();
+        let uploads = outbox.batch(&queued, tried);
         let mut team_session_capabilities = None;
         if !uploads.is_empty() {
             self.preflight_at.remove(project);
@@ -3582,6 +3579,8 @@ impl<'a> SyncPass<'a> {
                 api_as(owner, "POST", path, Some(&input)).await.map(Some)
             }
             .await;
+            // Sending a session can queue it again under a new ID.
+            tried.insert(q["id"].clone());
             crate::host::get().check_checkout()?;
             if let (Ok(Some(receipt)), Some(status)) = (&result, q["memoryDecisionStatus"].as_str())
             {
@@ -3733,18 +3732,26 @@ impl<'a> SyncPass<'a> {
     /// Sends the uploads of `p` that a headless pass queued but hasn't tried
     /// once it has pulled, such as the memories and skills that sharing queues
     /// after the pull. The pass may be the last, as a CI job's is. The app's
-    /// worker sends them with the project's next job.
+    /// worker sends them with the project's next job. It drains again only
+    /// for an upload the drain would send, within the project's batch.
     async fn drain_untried(&mut self, p: &Value) -> Stage {
         if self.moved.is_none() {
             return Ok(Continue(()));
         }
         let project = p["id"].as_str().ok_or("Missing project")?;
-        let queued = db::rows(
-            self.db,
-            &format!("SELECT json_quote(o.id) FROM outbox o WHERE o.project=?1 AND {UNSENT}"),
-            &[&project, &crate::memory_upload_review::LOCAL_REVIEW],
-        )?;
-        if queued.iter().all(|id| self.tried.contains(id)) {
+        let outbox = ProjectOutbox::open(self.db, project)?;
+        // An upload held for a memory review waits, as the drain's check of
+        // the reviews leaves it, since no decision came in the first drain.
+        let queued: Vec<_> = outbox
+            .eligible(self.db, p)?
+            .into_iter()
+            .map(|mut q| {
+                q["waitForMemoryReview"] = json!(crate::memory_upload_review::held(&q));
+                q
+            })
+            .collect();
+        let tried = self.tried.get(project).cloned().unwrap_or_default();
+        if outbox.batch(&queued, &tried).is_empty() {
             return Ok(Continue(()));
         }
         self.drain_outbox(p).await
@@ -4699,8 +4706,15 @@ impl<'p> ProjectOutbox<'p> {
             .collect())
     }
 
-    fn batch<'q>(&self, queued: &'q [Value]) -> Vec<&'q Value> {
-        select_uploads(queued, self.cursor)
+    /// The uploads of `queued` to send next, leaving out those the pass has
+    /// `tried`, which count toward its batch.
+    fn batch<'q>(&self, queued: &'q [Value], tried: &HashSet<Value>) -> Vec<&'q Value> {
+        select_uploads(
+            queued,
+            self.cursor,
+            tried,
+            UPLOAD_BATCH.saturating_sub(tried.len()),
+        )
     }
 
     fn advance(&mut self, db: &rusqlite::Connection, sequence: &Value) -> Result<()> {
@@ -4734,7 +4748,18 @@ pub(crate) fn project_held_error(error: &str) -> bool {
     SyncError(error).holds()
 }
 
-fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
+/// The most uploads of a project that a pass sends.
+const UPLOAD_BATCH: usize = 100;
+
+/// At most `limit` uploads of `queued` to send, from the one after `cursor`:
+/// the first queued for each item, unless it waits for a memory review or is
+/// one of the `tried`.
+fn select_uploads<'q>(
+    queued: &'q [Value],
+    cursor: i64,
+    tried: &HashSet<Value>,
+    limit: usize,
+) -> Vec<&'q Value> {
     let mut resources = HashSet::new();
     let mut uploads: Vec<_> = queued
         .iter()
@@ -4744,12 +4769,14 @@ fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
                 .as_str()
                 .or_else(|| input["resourceId"].as_str())
                 .or_else(|| q["id"].as_str());
-            resources.insert((q["project"].as_str(), resource)) && q["waitForMemoryReview"] != true
+            resources.insert((q["project"].as_str(), resource))
+                && q["waitForMemoryReview"] != true
+                && !tried.contains(&q["id"])
         })
         .collect();
     let start = uploads.partition_point(|q| q["sequence"].as_i64().unwrap_or(0) <= cursor);
     uploads.rotate_left(start);
-    uploads.truncate(100);
+    uploads.truncate(limit);
     uploads
 }
 
@@ -5890,17 +5917,37 @@ mod queue_tests {
         let mut queue: Vec<_> = (1..=101)
             .map(|sequence| queued(sequence, &format!("memory-{sequence}")))
             .collect();
-        let first = select_uploads(&queue, 0);
+        fn select(queue: &[Value], cursor: i64) -> Vec<&Value> {
+            select_uploads(queue, cursor, &HashSet::new(), UPLOAD_BATCH)
+        }
+        let first = select(&queue, 0);
         assert_eq!(first.len(), 100);
         let cursor = first.last().unwrap()["sequence"].as_i64().unwrap();
         assert_eq!(cursor, 100);
-        assert_eq!(select_uploads(&queue, cursor)[0]["sequence"], 101);
+        assert_eq!(select(&queue, cursor)[0]["sequence"], 101);
         queue.retain(|q| q["sequence"] != cursor);
-        let next = select_uploads(&queue, cursor);
+        let next = select(&queue, cursor);
         assert_eq!(next.len(), 100);
         assert_eq!(next[0]["sequence"], 101);
         assert_eq!(next[1]["sequence"], 1);
-        assert_eq!(select_uploads(&queue, 1000)[0]["sequence"], 1);
+        assert_eq!(select(&queue, 1000)[0]["sequence"], 1);
+    }
+
+    /// A drain leaves out the uploads its pass tried before it fills the
+    /// batch, and a tried upload still claims its item.
+    #[test]
+    fn batches_leave_out_tried_uploads_before_they_are_capped() {
+        let mut queue: Vec<_> = (1..=150)
+            .map(|sequence| queued(sequence, &format!("memory-{sequence}")))
+            .collect();
+        queue.push(queued(151, "memory-1"));
+        let tried: HashSet<_> = queue[..100].iter().map(|q| q["id"].clone()).collect();
+        let rest = select_uploads(&queue, 100, &tried, 100);
+        assert_eq!(rest.len(), 50);
+        assert!(rest
+            .iter()
+            .all(|q| (101..=150).contains(&q["sequence"].as_i64().unwrap())));
+        assert_eq!(select_uploads(&queue, 100, &tried, 20).len(), 20);
     }
 
     fn outbox_db(projects: &[&str]) -> (tempfile::TempDir, rusqlite::Connection) {
@@ -6303,7 +6350,7 @@ mod queue_tests {
         let outbox = ProjectOutbox::open(db, project).unwrap();
         let queued = outbox.queued(db).unwrap();
         outbox
-            .batch(&queued)
+            .batch(&queued, &HashSet::new())
             .iter()
             .map(|q| q["sequence"].as_i64().unwrap())
             .collect()
@@ -6429,7 +6476,7 @@ mod queue_tests {
         later["path"] = json!("/v2/sessions/resolve");
         later["value"] = json!({"resourceId":"blocked"});
         let queue = vec![queued(1, "blocked"), queued(2, "independent"), later];
-        let batch = select_uploads(&queue, 1);
+        let batch = select_uploads(&queue, 1, &HashSet::new(), UPLOAD_BATCH);
         assert_eq!(
             batch
                 .iter()

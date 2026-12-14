@@ -1479,6 +1479,69 @@ fn queue_upload(db: &rusqlite::Connection, project: &str, logical_path: &str) {
     .unwrap();
 }
 
+/// A pass drains a project again after its pull only for an upload it would
+/// send: an upload held for the owner's decision, or of a kind this Mac
+/// doesn't share, doesn't make it check the project's reviews again.
+#[test]
+fn a_pass_drains_again_only_for_an_upload_it_would_send() {
+    let mut f = Fixture::new();
+    f.project["sharing"] = json!({"memory": true, "skill": true});
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    queue_upload(&f.db, &project, "knowledge/launch.md");
+    f.db.execute(
+        "UPDATE outbox SET error=?",
+        [crate::selective_sharing::OWNER_DECISION_PENDING],
+    )
+    .unwrap();
+    let id = Uuid::new_v4().to_string();
+    let plan = json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": "plan", "source": "codex", "logicalPath": "codex/files/rollout.md", "title": "Rollout", "deleted": false, "files": []});
+    f.db.execute(
+        "INSERT INTO outbox(id,project,path,value) VALUES(?1,?2,'/v2/sync/push',?3)",
+        rusqlite::params![
+            id,
+            project,
+            json!({"id": id, "projectId": project, "resource": plan}).to_string()
+        ],
+    )
+    .unwrap();
+
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (_, output) = exit(&request.execute(proceed));
+    let reviews = service
+        .received
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, path, body)| {
+            method == "POST" && path == "/v2/governance/action" && body["action"] == "requests"
+        })
+        .count();
+    assert_eq!(reviews, 1, "{output}");
+    assert!(uploaded_kinds(&service).is_empty(), "{output}");
+}
+
+/// A pass sends at most a batch of a project's uploads, also when it drains
+/// the project again after its pull.
+#[test]
+fn a_pass_sends_at_most_a_batch_of_uploads() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    for index in 0..150 {
+        queue_upload(&f.db, &project, &format!("knowledge/launch-{index}.md"));
+    }
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(uploaded_kinds(&service).len(), 100, "{output}");
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(uploaded_kinds(&service).len(), 150, "{output}");
+}
+
 #[test]
 fn a_pass_sends_an_upload_queued_while_it_pulls_but_no_upload_twice() {
     let mut f = Fixture::new();
