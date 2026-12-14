@@ -285,21 +285,52 @@ async fn review(input: Value) -> Result<Value> {
 /// What the Sharing step chose for one folder: what its project shares with
 /// the team, and the kinds it keeps in the private cloud instead.
 fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>)> {
-    let each = &draft["shareEach"][path];
-    let choice = if draft["perProject"] == true && each.is_object() {
-        each
-    } else {
-        &draft["share"]
+    let choice_for = |folder: &str| {
+        let each = &draft["shareEach"][folder];
+        if draft["perProject"] == true && each.is_object() {
+            each
+        } else {
+            &draft["share"]
+        }
     };
+    let choice = choice_for(path);
     if !choice.is_object() {
         return None;
+    }
+    let destination = |folder: &str| {
+        if let Some(id) = draft["choices"][folder]
+            .as_str()
+            .filter(|id| !id.is_empty())
+        {
+            return (id != "new").then_some(id);
+        }
+        draft["projects"]
+            .as_array()?
+            .iter()
+            .find(|project| project["path"] == folder)?["projectId"]
+            .as_str()
+    };
+    let mut choices = vec![choice];
+    if draft["perProject"] == true {
+        if let Some(project) = destination(path) {
+            choices.extend(
+                draft["selected"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|folder| *folder != path && destination(folder) == Some(project))
+                    .map(choice_for),
+            );
+        }
     }
     let mut sharing = json!({"plan":false,"env":false});
     let mut private = vec![];
     for kind in ["session", "skill", "memory"] {
-        let on = choice[kind]["on"] == true;
-        sharing[kind] = json!(on && choice[kind]["to"] == "team");
-        if on && choice[kind]["to"] == "private" && draft["privateCloud"] != false {
+        let on = choices.iter().all(|choice| choice[kind]["on"] == true);
+        let team = choices.iter().all(|choice| choice[kind]["to"] == "team");
+        sharing[kind] = json!(on && team);
+        if on && !team && draft["privateCloud"] != false {
             private.push(kind);
         }
     }

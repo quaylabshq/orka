@@ -17,6 +17,7 @@ import {
   type PendingInvite,
   defaultShare,
   shareFor,
+  sharingPaths,
   suggestedSource,
   type ShareChoice,
   type ShareKind,
@@ -675,7 +676,14 @@ export function useOnboarding(
         const choice = shareFor(value, path);
         const next = { ...choice, [kind]: { ...choice[kind], ...change } };
         return value.perProject && path
-          ? { shareEach: { ...value.shareEach, [path]: next } }
+          ? {
+              shareEach: {
+                ...value.shareEach,
+                ...Object.fromEntries(
+                  sharingPaths(value, path).map((folder) => [folder, next]),
+                ),
+              },
+            }
           : { share: next };
       }),
     setPerProject: (perProject: boolean) =>
