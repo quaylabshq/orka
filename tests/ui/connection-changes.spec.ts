@@ -509,6 +509,36 @@ test("seat rows keep members' names whole in the smallest window", async ({
   await capture(page, "members-seats-compact");
 });
 
+test("a former member's seat says so and its changes stay reviewable", async ({
+  page,
+}) => {
+  const former = "f0e1a2b3-0000-4000-8000-00000000000f";
+  const formerCursor = "c0ffee05-0000-4000-8000-000000000005";
+  const scene = revertScene();
+  scene.connections.one?.push({
+    connectionId: formerCursor,
+    authorId: former,
+    revoked: true,
+    client: "Cursor",
+  });
+  scene.changes[`one/${formerCursor}`] = manyChanges(1);
+  await settingsPage(page, "Members", scene);
+  const seat = changes(page)
+    .getByRole("listitem")
+    .filter({ hasText: "Former member" });
+  await expect(seat).toContainText("1 connection · ID f0e1a2b3");
+  await changes(page).evaluate((node) =>
+    node.scrollIntoView({ block: "center" }),
+  );
+  await capture(page, "members-former");
+  await seat.getByRole("button", { name: "Revert changes…" }).click();
+  const dialog = review(page);
+  await expect(dialog).toContainText("Former member · Orka");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "1 change can be reverted · 0 skipped",
+  );
+});
+
 test("a Member reverts only their own connection's changes", async ({
   page,
 }) => {

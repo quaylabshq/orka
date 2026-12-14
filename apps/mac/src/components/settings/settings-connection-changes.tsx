@@ -281,26 +281,32 @@ export function ProjectConnectionChanges({
             aria-label="Members with connection changes"
           >
             {seats.map((seat) => {
-              const formerMember = {
+              const current = members.find(
+                (candidate) => candidate.id === seat.authorId,
+              );
+              const member = current ?? {
                 id: seat.authorId,
                 role: "member" as const,
+                name: "Former member",
               };
-              const member =
-                members.find((candidate) => candidate.id === seat.authorId) ??
-                formerMember;
               const email = state.accountProfile?.email;
               const name = memberName(member, state.user, email);
+              const count = countLabel(
+                seat.connections.length,
+                "connection",
+                "connections",
+              );
               return (
                 <li key={seat.authorId} className="settings-member-row">
                   <MemberIdentity
                     member={member}
                     user={state.user}
                     userEmail={email}
-                    detail={countLabel(
-                      seat.connections.length,
-                      "connection",
-                      "connections",
-                    )}
+                    detail={
+                      current
+                        ? count
+                        : `${count} · ID ${seat.authorId.slice(0, 8)}`
+                    }
                   />
                   <div className="settings-member-controls">
                     <Button
