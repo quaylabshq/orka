@@ -180,21 +180,22 @@ pub(crate) fn recent(db: &Connection, origin: &str, projects: &str) -> Result<Va
     if !supported(db, origin)? {
         return Ok(Value::Null);
     }
-    // A decision carries the service's time in microseconds; a summary only
-    // the second this Mac saw it.
-    db::rows(
-        db,
-        &format!(
-            "SELECT json_object('id',id,'projectId',project,
-                'resourceId',json_extract(value,'$.resourceId'),'kind',json_extract(value,'$.kind'),
-                'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'))
-             FROM intake_receipts
-             WHERE project IN ({projects}) AND json_extract(value,'$.outcome')<>'queued'
-             ORDER BY coalesce(decided_at,seen_at*1000000) DESC,rowid DESC LIMIT {RECENT}"
-        ),
-        &[],
+    db::rows(db, &recent_query(projects), &[]).map(Value::from)
+}
+
+/// The snapshot runs this every few seconds, so it walks the
+/// `intake_receipts_recent` index newest first instead of sorting the table. A
+/// decision carries the service's time in microseconds; a summary only the
+/// second this Mac saw it.
+fn recent_query(projects: &str) -> String {
+    format!(
+        "SELECT json_object('id',id,'projectId',project,
+            'resourceId',json_extract(value,'$.resourceId'),'kind',json_extract(value,'$.kind'),
+            'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'))
+         FROM intake_receipts
+         WHERE project IN ({projects}) AND json_extract(value,'$.outcome')<>'queued'
+         ORDER BY coalesce(decided_at,seen_at*1000000) DESC,rowid DESC LIMIT {RECENT}"
     )
-    .map(Value::from)
 }
 
 /// The next oldest bounded batch of durable acknowledgements. A server that
@@ -515,6 +516,33 @@ mod tests {
                 "outcome": "kept",
                 "reason": null,
             })
+        );
+    }
+
+    #[test]
+    fn recent_walks_an_index_instead_of_sorting_every_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let mut plan = db
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                recent_query("SELECT id FROM projects")
+            ))
+            .unwrap();
+        let steps = plan
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            steps
+                .iter()
+                .any(|step| step == "SCAN intake_receipts USING INDEX intake_receipts_recent"),
+            "{steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|step| step.contains("TEMP B-TREE")),
+            "{steps:?}"
         );
     }
 
