@@ -922,8 +922,8 @@ struct Place {
     file: PathBuf,
     /// The checkout, or the folder outside Git, that keys are relative to.
     base: PathBuf,
-    /// The Git directory a checkout's worktrees share, absent outside Git.
-    common: Option<PathBuf>,
+    /// Whether the record is in the checkout's Git directory.
+    git: bool,
 }
 
 /// The place of the record for skill copies in `root`: the Git directory of
@@ -937,16 +937,17 @@ fn place(root: &Path) -> Result<Place> {
         return Ok(Place {
             file: root.join(RECORD).join(RECORD_FILE),
             base: root.to_path_buf(),
-            common: None,
+            git: false,
         });
     };
-    let (git, common) = discovery::registered_worktree(checkout)
-        .or_else(|| discovery::primary_common_dir(checkout).map(|common| (common.clone(), common)))
+    let directory = discovery::registered_worktree(checkout)
+        .map(|(directory, _)| directory)
+        .or_else(|| discovery::primary_common_dir(checkout))
         .ok_or("Cannot validate the skill folder's Git checkout")?;
     Ok(Place {
-        file: git.join(GIT_RECORD),
+        file: directory.join(GIT_RECORD),
         base: checkout.to_path_buf(),
-        common: Some(common),
+        git: true,
     })
 }
 
@@ -1028,19 +1029,22 @@ fn write_record(
     before: &Map<String, Value>,
     ours: Map<String, Value>,
 ) -> Result<()> {
-    if place.common.is_some() {
+    if place.git {
         remove_legacy(place, root)?;
     }
     if !root.is_dir() || ours.is_empty() && fs::symlink_metadata(&place.file).is_err() {
         return Ok(());
     }
     let directory = place.file.parent().ok_or("Missing parent")?;
-    let _lock = lock_file(&place.file.with_extension("lock"), || match place.common {
-        Some(_) => fs::create_dir_all(directory).map_err(|error| error.to_string()),
-        None => packages::safe_directory(root, directory),
+    let _lock = lock_file(&place.file.with_extension("lock"), || {
+        if place.git {
+            fs::create_dir_all(directory).map_err(|error| error.to_string())
+        } else {
+            packages::safe_directory(root, directory)
+        }
     })?;
     let ignore = directory.join(".gitignore");
-    if place.common.is_none() && fs::symlink_metadata(&ignore).is_err() {
+    if !place.git && fs::symlink_metadata(&ignore).is_err() {
         fs::write(&ignore, "*\n").map_err(|error| error.to_string())?;
     }
     let current = record(place).ok_or(UNREADABLE_RECORD)?;
@@ -1053,7 +1057,7 @@ fn write_record(
     if current == next {
         return Ok(());
     }
-    if place.common.is_some() {
+    if place.git {
         exclude_legacy(root, !next.is_empty())?;
     }
     if !next.is_empty() {
@@ -1061,7 +1065,7 @@ fn write_record(
     }
     // Nothing of a folder outside Git's record stays once it names no copy.
     let mut files = vec![place.file.clone()];
-    if place.common.is_none() {
+    if !place.git {
         files.extend([ignore, place.file.with_extension("lock")]);
     }
     for file in files {
@@ -1072,7 +1076,7 @@ fn write_record(
             _ => {}
         }
     }
-    if place.common.is_none() {
+    if !place.git {
         let _ = fs::remove_dir(directory);
     }
     Ok(())
