@@ -368,7 +368,13 @@ async fn signing_in_or_out_waits_for_a_token_refresh_in_flight() {
     let f = Fixture::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
+    // A password-only self-hosted service, which offers password sign-in.
+    db::set(
+        &f.db,
+        "config",
+        &json!({"apiUrl":origin,"mode":"self-hosted"}),
+    )
+    .unwrap();
     crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     // Tools refresh the session holding no lock, so a sign-out can come while
@@ -393,6 +399,13 @@ async fn signing_in_or_out_waits_for_a_token_refresh_in_flight() {
                 "fixture".into(),
             ))
     });
+    let instance = next_request(&listener, "GET /v2/instance").await;
+    respond(
+        instance,
+        200,
+        &json!({"version":1,"auth":{"password":true,"github":false,"emailCode":false}}),
+    )
+    .await;
     let password = next_request(&listener, "POST /auth/token?grant_type=password").await;
     respond(password, 200, &session(&other, "signed in")).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
