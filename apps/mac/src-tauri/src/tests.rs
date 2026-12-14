@@ -2099,7 +2099,7 @@ fn a_skill_deleted_before_its_first_revision_installs_is_deleted() {
     assert!(!directory.exists());
 }
 #[test]
-fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_shared() {
+fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_queued() {
     let f = Fixture::new();
     let skill = f.root.join(".agents/skills/release/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap()).unwrap();
@@ -2116,6 +2116,11 @@ fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_shared() {
     sync::apply_event(&f.db, &json!({"resource":edited,"conflicts":[]})).unwrap();
     fs::write(&skill, "First").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
+    // This checks only that the revert is queued and no pull overwrites it.
+    // The upload carries base revision 1, because only a pull moves a skill's
+    // base, so the service merges it with the edit and drops it as unchanged,
+    // and the next pull restores the edit. That end-to-end result depends on a
+    // separate follow-up.
     assert_eq!(queued_skill(&f), [(json!(false), "First".to_string())]);
     assert!(sync::materialize(&f.db, &f.project, &edited).is_err());
     assert_eq!(fs::read_to_string(&skill).unwrap(), "First");
