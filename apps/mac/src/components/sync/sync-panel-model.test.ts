@@ -1305,6 +1305,7 @@ describe("Up next", () => {
 });
 
 describe("Recent", () => {
+  const decidedAt = minutes(-5);
   const receipt = (
     id: string,
     outcome: string,
@@ -1317,6 +1318,7 @@ describe("Recent", () => {
     kind: "memory",
     outcome: outcome as SyncReceipt["outcome"],
     reason,
+    decidedAt,
     ...extra,
   });
 
@@ -1440,6 +1442,7 @@ describe("Recent", () => {
         key: "receipt:refused",
         heading: "Writing guide",
         reason: "Needs your choice",
+        decidedAt,
         label: "View",
         accessibleLabel: "View Writing guide",
         action: needs.action,
@@ -1459,12 +1462,14 @@ describe("Recent", () => {
         key: "receipt:later",
         heading: "Writing guide",
         reason: "Kept",
+        decidedAt,
         action: null,
       },
       {
         key: "receipt:refused",
         heading: "Writing guide",
         reason: "Couldn’t merge with a teammate’s edit",
+        decidedAt,
         action: null,
       },
     ]);
@@ -1524,6 +1529,7 @@ describe("Recent", () => {
       key: "receipt:settled",
       heading: "Skill",
       reason: "Someone changed it first",
+      decidedAt,
       action: null,
     });
     // Receipts repeat what Needs you already counts.
@@ -1544,6 +1550,7 @@ describe("Recent", () => {
         key: "receipt:held",
         heading: "Docs · a",
         reason: "Needs your choice",
+        decidedAt,
         label: "Resolve",
         accessibleLabel: "Resolve a in Docs",
         action: { kind: "open", projectId: "two", resourceId: "a" },

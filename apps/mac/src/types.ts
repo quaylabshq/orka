@@ -129,6 +129,7 @@ export interface SyncReceipt {
   kind: "memory" | "instructions" | "plan" | "skill" | "session";
   outcome: "kept" | "merged" | "held" | "dropped" | "rejected";
   reason: string | null;
+  decidedAt: string;
 }
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;

@@ -36,22 +36,29 @@ test("Recent says what became of the latest uploads, and the keyboard opens a ch
 
   const list = dialog.getByRole("list", { name: "Recent uploads" });
   const rows = list.getByRole("listitem");
-  await expect(rows).toHaveCount(20);
-  await expect(rows.locator(".sync-needs-copy span")).toHaveText([
-    "Needs your choice",
-    "Needs your choice",
-    "Merged with a teammate’s edit",
-    "Waiting for the Owner",
-    "Kept",
-    "Kept",
-    "Waiting for evidence",
-    "Already up to date",
-    "Upload refused",
-    "Rejected in review",
-    "Changed during review",
-    "Another version kept",
-    ...Array(8).fill(/^(Kept|Merged with a teammate’s edit)$/),
-  ]);
+  await expect(rows).toHaveCount(15);
+  await expect(rows.locator(".sync-needs-copy span")).toHaveText(
+    [
+      "Needs your choice",
+      "Needs your choice",
+      "Merged with a teammate’s edit",
+      "Waiting for the Owner",
+      "Kept",
+      "Kept",
+      "Waiting for evidence",
+      "Upload refused",
+      "Rejected in review",
+      "Changed during review",
+      "Another version kept",
+      "Already up to date",
+      "Upload refused",
+      "Couldn’t merge with a teammate’s edit",
+      "Upload refused",
+    ].map((status) => new RegExp(`^${status} · \\d+[mhd] ago$`)),
+  );
+  const decided = rows.first().locator("time");
+  await expect(decided).toHaveText("2m ago");
+  await expect(decided).toHaveAttribute("title", /^Decided /);
   await expect(rows.nth(4).locator("strong")).toHaveText(
     "Docs · Docs migration",
   );
@@ -112,7 +119,7 @@ for (const [width, height] of [
     const showRecent = async () => {
       await dialog.getByRole("tab", { name: "Recent" }).click();
       const list = dialog.getByRole("list", { name: "Recent uploads" });
-      await expect(list.getByRole("listitem")).toHaveCount(20);
+      await expect(list.getByRole("listitem")).toHaveCount(15);
       return {
         box: await dialog.boundingBox(),
         overflow: await list.evaluate(
@@ -132,6 +139,35 @@ for (const [width, height] of [
       height,
     );
   });
+
+test("with nothing else listed, the menu rests on Recent and past choices have no button", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await syncAttentionFixture(page, { receipts: "idle" });
+  await page.goto("/");
+  await expect(chip(page)).toHaveAttribute("aria-label", "Up to date");
+  await chip(page).click();
+  const dialog = panel(page);
+  await expect(dialog.getByRole("tab", { selected: true })).toHaveText(
+    "Recent",
+  );
+  const rows = dialog
+    .getByRole("list", { name: "Recent uploads" })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(15);
+  await expect(rows.nth(0)).toHaveText(
+    "Writing guideCouldn’t merge with a teammate’s edit · 2m ago",
+  );
+  await expect(rows.nth(1)).toHaveText(
+    "Implementation sessionSomeone changed it first · 6m ago",
+  );
+  await expect(dialog.getByRole("tabpanel").getByRole("button")).toHaveCount(0);
+  const accessibility = await new AxeBuilder({ page })
+    .include(".sync-menu")
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+});
 
 test("Recent is quiet before the first upload and absent without receipts", async ({
   page,

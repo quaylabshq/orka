@@ -25,8 +25,11 @@ export async function syncAttentionFixture(
     planUnavailable?: "deleted" | "missing";
     /** This user became a consumer in Product after queuing. */
     consumer?: boolean;
-    /** The service records receipts: the 20 latest uploads, or none yet. */
-    receipts?: "recent" | "empty";
+    /**
+     * The service records receipts: the latest upload of each item, none yet,
+     * or the latest uploads while nothing else needs you or waits to sync.
+     */
+    receipts?: "recent" | "empty" | "idle";
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -337,7 +340,7 @@ export async function syncAttentionFixture(
       });
     }
     if (options.receipts === "empty") fixture.state.receipts = [];
-    if (options.receipts === "recent") {
+    if (options.receipts === "recent" || options.receipts === "idle") {
       // Updated before the fixture's other items, which Home lists first.
       const uploaded = [
         resource("notes", "Release notes", "memory"),
@@ -350,35 +353,37 @@ export async function syncAttentionFixture(
           "memory",
         ),
         resource("roadmap", "Quarterly roadmap", "plan", "two"),
+        resource("style", "API style guide", "memory"),
+        resource("changelog", "Changelog", "memory"),
+        resource("runbook", "Incident runbook", "memory"),
+        resource("release", "Release script", "skill"),
+        resource("checklist", "Onboarding checklist", "plan"),
       ].map((item) => ({ ...item, updatedAt: "2026-10-01T10:00:00Z" }));
       fixture.state.resources.push(...uploaded);
       const items = new Map(
         fixture.state.resources.map((r) => [r.resourceId, r]),
       );
-      const decided: [string, SyncReceipt["outcome"], string | null][] = [
-        ["skill", "rejected", "skill_merge_conflict"],
-        ["session", "held", "conflict"],
-        ["notes", "merged", null],
-        ["handbook", "held", "review"],
-        ["foreign-plan", "kept", null],
-        ["plan", "kept", null],
-        ["conventions", "held", "memory_hold"],
-        ["notes", "dropped", "unchanged"],
-        ["deploy", "rejected", "credential_detected"],
-        ["glossary", "dropped", "rejected_in_review"],
-        ["roadmap", "dropped", "stale_in_review"],
-        ["conventions", "dropped", "superseded"],
-        ["notes", "kept", null],
-        ["plan", "merged", null],
-        ["handbook", "kept", null],
-        ["skill", "kept", null],
-        ["session", "kept", null],
-        ["notes", "kept", null],
-        ["conventions", "kept", null],
-        ["plan", "kept", null],
-      ];
+      // Each item's latest upload, newest first, with its age in minutes.
+      const decided: [string, SyncReceipt["outcome"], string | null, number][] =
+        [
+          ["skill", "rejected", "skill_merge_conflict", 2],
+          ["session", "held", "conflict", 6],
+          ["notes", "merged", null, 12],
+          ["handbook", "held", "review", 20],
+          ["foreign-plan", "kept", null, 35],
+          ["plan", "kept", null, 50],
+          ["conventions", "held", "memory_hold", 60],
+          ["deploy", "rejected", "credential_detected", 2 * 60],
+          ["glossary", "dropped", "rejected_in_review", 3 * 60],
+          ["roadmap", "dropped", "stale_in_review", 5 * 60],
+          ["style", "dropped", "superseded", 8 * 60],
+          ["changelog", "dropped", "unchanged", 26 * 60],
+          ["runbook", "rejected", "intake_retries_exhausted", 50 * 60],
+          ["release", "rejected", "skill_merge_conflict", 74 * 60],
+          ["checklist", "rejected", "upload_conflict", 98 * 60],
+        ];
       fixture.state.receipts = decided.map(
-        ([resourceId, outcome, reason], i) => {
+        ([resourceId, outcome, reason, minutes], i) => {
           const item = items.get(resourceId)!;
           return {
             id: `receipt-${i}`,
@@ -387,10 +392,21 @@ export async function syncAttentionFixture(
             kind: item.kind,
             outcome,
             reason,
+            decidedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
           };
         },
       );
     }
+    if (options.receipts === "idle")
+      Object.assign(fixture.state, {
+        errors: [],
+        outbox: [],
+        conflicts: [],
+        bindings: [],
+        drafts: [],
+        reviewRequests: [],
+        activity: [],
+      });
     if (options.planUploadReview) fixture.state.outbox[0].reviewable = true;
     if (options.planUnavailable === "deleted") plan.deleted = true;
     if (options.planUnavailable === "missing")

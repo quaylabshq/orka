@@ -3,6 +3,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 const SERVICE: &str = "intakeService";
@@ -10,6 +11,9 @@ const QUEUE_SERVICE: &str = "intakeQueueService";
 const MAX_ACKS: usize = 200;
 const RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
 const RECENT: usize = 20;
+/// The newest receipts read for the latest upload of each of `RECENT` items,
+/// so an item that uploads often can't fill the list alone.
+const RECENT_WINDOW: usize = 200;
 
 /// Remember support only for the service that supplied the capability.
 pub(crate) fn remember_service(db: &Connection, origin: &str, enabled: bool) -> Result<()> {
@@ -174,13 +178,18 @@ pub(crate) fn record_summary(db: &Connection, change: &Value, reply: &Value) -> 
     .map_err(|error| error.to_string())
 }
 
-/// The latest decided uploads in `projects`, a query of project IDs, newest
-/// first. Null while the configured service doesn't record receipts.
+/// The latest decided upload of each item in `projects`, a query of project
+/// IDs, newest first. Null while the configured service doesn't record receipts.
 pub(crate) fn recent(db: &Connection, origin: &str, projects: &str) -> Result<Value> {
     if !supported(db, origin)? {
         return Ok(Value::Null);
     }
-    db::rows(db, &recent_query(projects), &[]).map(Value::from)
+    let mut items = HashSet::new();
+    Ok(db::rows(db, &recent_query(projects), &[])?
+        .into_iter()
+        .filter(|row| items.insert(format!("{}:{}", row["projectId"], row["resourceId"])))
+        .take(RECENT)
+        .collect())
 }
 
 /// The snapshot runs this every few seconds, so it walks the
@@ -191,10 +200,12 @@ fn recent_query(projects: &str) -> String {
     format!(
         "SELECT json_object('id',id,'projectId',project,
             'resourceId',json_extract(value,'$.resourceId'),'kind',json_extract(value,'$.kind'),
-            'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'))
+            'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'),
+            'decidedAt',strftime('%Y-%m-%dT%H:%M:%SZ',
+                coalesce(decided_at,seen_at*1000000)/1000000,'unixepoch'))
          FROM intake_receipts
          WHERE project IN ({projects}) AND json_extract(value,'$.outcome')<>'queued'
-         ORDER BY coalesce(decided_at,seen_at*1000000) DESC,rowid DESC LIMIT {RECENT}"
+         ORDER BY coalesce(decided_at,seen_at*1000000) DESC,rowid DESC LIMIT {RECENT_WINDOW}"
     )
 }
 
@@ -487,8 +498,17 @@ mod tests {
         let listed = recent(&db, origin, projects).unwrap();
         let listed = listed.as_array().unwrap();
         assert_eq!(listed.len(), RECENT);
+        // A summary carries the time this Mac saw it.
+        let mut summary = listed[0].clone();
+        let seen = summary
+            .as_object_mut()
+            .unwrap()
+            .remove("decidedAt")
+            .unwrap();
+        let seen = chrono::DateTime::parse_from_rfc3339(seen.as_str().unwrap()).unwrap();
+        assert!((chrono::Utc::now() - seen.to_utc()).num_seconds() < 60);
         assert_eq!(
-            listed[0],
+            summary,
             json!({
                 "id": unchanged_id,
                 "projectId": visible,
@@ -515,7 +535,73 @@ mod tests {
                 "kind": "session",
                 "outcome": "kept",
                 "reason": null,
+                "decidedAt": "2026-12-11T01:00:20Z",
             })
+        );
+    }
+
+    #[test]
+    fn recent_shows_each_item_once_at_its_latest_upload() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let origin = "https://service.example";
+        remember_service(&db, origin, true).unwrap();
+        let project = Uuid::new_v4().to_string();
+        db::upsert(&db, "projects", &project, "", &json!({"id": project})).unwrap();
+        let (quiet, busy) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let upload = |resource: &str, outcome: &str, reason: Value, decided: String| {
+            let mut decision = receipt();
+            decision["projectId"] = json!(project);
+            decision["resourceId"] = json!(resource);
+            decision["kind"] = json!("skill");
+            decision["outcome"] = json!(outcome);
+            decision["reason"] = reason;
+            decision["decidedAt"] = json!(decided);
+            decision
+        };
+        let refused = upload(
+            &quiet,
+            "rejected",
+            json!("skill_merge_conflict"),
+            "2026-12-11T01:00:00Z".into(),
+        );
+        let merged = upload(&quiet, "merged", Value::Null, "2026-12-11T01:00:01Z".into());
+        // An item that uploads more often than the list is long.
+        let busy_uploads: Vec<Value> = (0..RECENT * 2)
+            .map(|minute| {
+                upload(
+                    &busy,
+                    "kept",
+                    Value::Null,
+                    format!("2026-12-11T02:{minute:02}:00Z"),
+                )
+            })
+            .collect();
+        answered(&db, &Value::Null, &json!({"receipts": [refused, merged]})).unwrap();
+        answered(&db, &Value::Null, &json!({"receipts": busy_uploads})).unwrap();
+
+        assert_eq!(
+            recent(&db, origin, "SELECT id FROM projects").unwrap(),
+            json!([
+                {
+                    "id": busy_uploads[RECENT * 2 - 1]["id"],
+                    "projectId": project,
+                    "resourceId": busy,
+                    "kind": "skill",
+                    "outcome": "kept",
+                    "reason": null,
+                    "decidedAt": "2026-12-11T02:39:00Z",
+                },
+                {
+                    "id": merged["id"],
+                    "projectId": project,
+                    "resourceId": quiet,
+                    "kind": "skill",
+                    "outcome": "merged",
+                    "reason": null,
+                    "decidedAt": "2026-12-11T01:00:01Z",
+                },
+            ])
         );
     }
 

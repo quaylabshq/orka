@@ -429,6 +429,7 @@ interface ListRow {
   key: string;
   heading: string;
   reason: string;
+  decidedAt?: string;
 }
 
 export interface ActionRow extends ListRow {
@@ -954,15 +955,18 @@ function recentRows(
     const elsewhere = project.id !== projectId;
     const key = `receipt:${receipt.id}`;
     const heading = elsewhere ? `${projectLabel(project)} · ${name}` : name;
+    const { decidedAt } = receipt;
     const choice = awaitsChoice(receipt)
       ? live.get(`${project.id}:${receipt.resourceId}`)
       : undefined;
-    if (!choice) return [{ key, heading, reason: status, action: null }];
+    if (!choice)
+      return [{ key, heading, reason: status, decidedAt, action: null }];
     return [
       {
         key,
         heading,
         reason: needsChoice,
+        decidedAt,
         label: choice.label,
         accessibleLabel:
           choice.accessibleLabel ??

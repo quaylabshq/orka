@@ -29,6 +29,7 @@ import { useProductView } from "../platform/desktop-usage.js";
 import { IconButton } from "../ui/icon-button.js";
 import { Icon } from "../ui/icon.js";
 import type { IconGlyph } from "../ui/icons.js";
+import { UpdatedTime } from "../ui/updated-time.js";
 import { useMemberLabel } from "../access/member-names.js";
 import { memberLabel } from "../access/project-permissions.js";
 import { useQueuedUploadReview } from "../library/resource-menu.js";
@@ -390,6 +391,16 @@ export function SyncMenu({
         <strong title={row.heading}>{row.heading}</strong>
         <span title={row.reason} className={reasonClassName}>
           {row.reason}
+          {row.decidedAt && (
+            <>
+              {" · "}
+              <UpdatedTime
+                value={row.decidedAt}
+                now={new Date(now)}
+                label="Decided"
+              />
+            </>
+          )}
         </span>
       </div>
       {row.action && (

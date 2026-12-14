@@ -109,6 +109,8 @@ function menu(
 
 const nowBlock = () => screen.getByRole("region", { name: "Current sync" });
 
+const decidedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -258,6 +260,7 @@ test("Recent says what became of each upload, and a choice acts like its Needs y
       kind: "memory",
       outcome: "kept",
       reason: null,
+      decidedAt,
     },
     {
       id: "choice",
@@ -266,6 +269,7 @@ test("Recent says what became of each upload, and a choice acts like its Needs y
       kind: "skill",
       outcome: "rejected",
       reason: "skill_merge_conflict",
+      decidedAt,
     },
   ];
   render(menu({ ...refused, receipts }, [], onAction));
@@ -285,7 +289,14 @@ test("Recent says what became of each upload, and a choice acts like its Needs y
     within(list)
       .getAllByRole("listitem")
       .map((row) => row.textContent),
-  ).toEqual(["MemoryKept", "Docs · Writing guideNeeds your choiceView"]);
+  ).toEqual([
+    "MemoryKept · 5m ago",
+    "Docs · Writing guideNeeds your choice · 5m agoView",
+  ]);
+  const time = within(list).getAllByText("5m ago")[0];
+  expect(time.tagName).toBe("TIME");
+  expect(time.getAttribute("datetime")).toBe(decidedAt);
+  expect(time.getAttribute("title")).toMatch(/^Decided /);
   fireEvent.click(
     within(list).getByRole("button", { name: "View Writing guide in Docs" }),
   );
@@ -365,6 +376,7 @@ test("the menu keeps the tab it opened on and marks lists that fill meanwhile", 
       kind: "memory",
       outcome: "kept",
       reason: null,
+      decidedAt,
     },
   ];
   const view = render(menu({ ...state, receipts }));
@@ -499,6 +511,7 @@ test("progress polls reuse the receipts' titles", () => {
         kind: "skill",
         outcome: "kept",
         reason: null,
+        decidedAt,
       },
     ],
   };
@@ -511,7 +524,7 @@ test("progress polls reuse the receipts' titles", () => {
   };
   const view = render(<SyncMenu {...props} state={snapshot} />);
   expect(screen.getByRole("tabpanel").textContent).toBe(
-    "Docs · Writing guideKept",
+    "Docs · Writing guideKept · 5m ago",
   );
   const initialReads = reads;
   view.rerender(
