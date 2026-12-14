@@ -426,6 +426,29 @@ test("a fading action popover holds neither focus, the pointer nor the accessibi
   expect(await motionState(overlay)).toEqual({ opacity: "1", animations: [] });
 });
 
+test("fading popover buttons leave the tab order without inert support", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "inert");
+  });
+  const { trigger, overlay } = await filesPopover(page);
+  await stretchFadeOut(page);
+  await trigger.press("Enter");
+  await expect(overlay.getByRole("button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused({ timeout: 1000 });
+  const fading = page.getByRole("dialog", { includeHidden: true });
+  const buttons = fading.getByRole("button", { includeHidden: true });
+  await expect(buttons.first()).toHaveAttribute("tabindex", "-1");
+  expect(
+    await buttons.evaluateAll((items) =>
+      items.every((item) => item.getAttribute("tabindex") === "-1"),
+    ),
+  ).toBe(true);
+  await expectFadingWithoutPointer(page, fading);
+});
+
 test("reduced motion closes menus and action popovers at once", async ({
   page,
 }) => {
