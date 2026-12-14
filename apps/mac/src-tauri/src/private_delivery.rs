@@ -52,8 +52,7 @@ const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 /// ledger, such as thencee's engine, leaves them out of Team sharing too. A
 /// checkout keeps it in its Git directory, which Git never carries, and a
 /// folder outside Git in `.orka/only-me`. Each copy, by its folder relative to
-/// the checkout or folder, names its item, the version installed and the
-/// profile that installed it.
+/// the checkout or folder, names its item and the profile that installed it.
 const GIT_RECORD: &str = "info/orka-only-me.json";
 const RECORD: &str = ".orka/only-me";
 const RECORD_FILE: &str = "copies.json";
