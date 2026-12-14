@@ -374,6 +374,50 @@ test("Settings asks before closing while a revert is in flight", async ({
   await expect.poll(finished).toEqual([true]);
 });
 
+test("Settings dims the review behind its guard and closes once the revert finishes", async ({
+  page,
+}) => {
+  await settingsPage(page, "Connections", revertScene({ pending: "apply" }));
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await dialog.getByRole("button", { name: /^Revert \d+ changes…$/ }).click();
+  await dialog.getByRole("button", { name: /^Revert \d+ changes$/ }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Reverting changes…" }),
+  ).toBeDisabled();
+  await page.evaluate(() =>
+    (window as any).settingsEmit("settings-close-requested", "close"),
+  );
+  const guard = page.getByRole("dialog", {
+    name: "Leave before the revert finishes?",
+  });
+  await expect(guard).toBeVisible();
+  // The guard's scrim lies between the review and the guard.
+  const [reviewLayer, scrimLayer, guardLayer] = await page.evaluate(() => {
+    const guardFrame = document.querySelector(".settings-confirm")!;
+    return [
+      document.querySelector(".connection-changes-dialog")!,
+      guardFrame.previousElementSibling!,
+      guardFrame,
+    ].map((element) => Number(getComputedStyle(element).zIndex));
+  });
+  expect(scrimLayer).toBeGreaterThan(reviewLayer);
+  expect(guardLayer).toBeGreaterThan(scrimLayer);
+  await capture(page, "dialog-leave-guard");
+  await page.evaluate(() =>
+    (window as any).connectionReverts.controls.release(),
+  );
+  // The guard no longer applies, so the close it held back goes ahead.
+  await expect(guard).toHaveCount(0);
+  await expect
+    .poll(async () =>
+      (await settingsCalls(page))
+        .filter((call) => call.command === "finish_settings_close")
+        .map((call) => call.args.quit),
+    )
+    .toEqual([false]);
+});
+
 test("a refused preview explains itself without a retry that can't help", async ({
   page,
 }) => {

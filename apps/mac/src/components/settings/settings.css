@@ -551,8 +551,11 @@
   .settings-project-row p {
     @apply mt-1 text-body-xs;
   }
-  .settings-confirm {
+  .modal.settings-confirm {
     @apply z-40;
+  }
+  .overlay-backdrop:has(+ .settings-confirm) {
+    @apply z-30;
   }
   .settings-confirm-member {
     @apply grid gap-1;

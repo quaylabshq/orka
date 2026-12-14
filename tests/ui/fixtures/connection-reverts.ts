@@ -40,7 +40,7 @@ export interface RevertService {
   failApply?: { after: number; error: string; once?: boolean };
   /** The service applies the first revert, but its answer is lost. */
   loseFirstApply?: boolean;
-  /** Lists, previews or reverts never finish. */
+  /** Lists or previews never finish; reverts wait for `controls.release()`. */
   pending?: "list" | "preview" | "apply";
   /** Milliseconds each revert takes. */
   applyDelay?: number;
@@ -195,7 +195,15 @@ export async function connectionRevertFixture(
     let applyLost = false;
     let appliedCount = 0;
     let applyFailedOnce = false;
-    const controls = { listError: fixture.listError ?? "" };
+    const held: (() => void)[] = [];
+    let released = false;
+    const controls = {
+      listError: fixture.listError ?? "",
+      release: () => {
+        released = true;
+        held.splice(0).forEach((resume) => resume());
+      },
+    };
     const pageOf = <T>(items: T[], after: unknown, id: (item: T) => string) => {
       const start = after
         ? items.findIndex((item) => id(item) === after) + 1
@@ -269,7 +277,8 @@ export async function connectionRevertFixture(
             );
             return { items: slice, nextAfterResourceId: next };
           }
-          if (fixture.pending === "apply") return never();
+          if (fixture.pending === "apply" && !released)
+            await new Promise<void>((resume) => held.push(resume));
           await new Promise((done) =>
             setTimeout(done, fixture.applyDelay ?? 0),
           );

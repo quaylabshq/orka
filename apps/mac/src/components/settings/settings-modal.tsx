@@ -163,9 +163,6 @@ export const SettingsModal = forwardRef<
   const [pending, setPending] = useState<Destination | null>(null);
   const [leavingRevert, setLeavingRevert] = useState(false);
   const revertInFlight = useRef(false);
-  const markReverting = useCallback((reverting: boolean) => {
-    revertInFlight.current = reverting;
-  }, []);
   const [focusTarget, setFocusTarget] = useState<{
     section: SettingsSection;
   } | null>(() =>
@@ -397,8 +394,18 @@ export const SettingsModal = forwardRef<
       else if (next !== section) setFocusTarget({ section: next });
     },
   }));
-  const exitGuard = useRef({ dirty, request, close: onClose });
-  exitGuard.current = { dirty, request, close: onClose };
+  const settleRevert = () => {
+    if (!leavingRevert || pending === null) return;
+    setLeavingRevert(false);
+    if (!dirty()) navigate(pending);
+  };
+  const exitGuard = useRef({ dirty, request, close: onClose, settleRevert });
+  exitGuard.current = { dirty, request, close: onClose, settleRevert };
+  const markReverting = useCallback((reverting: boolean) => {
+    const finished = revertInFlight.current && !reverting;
+    revertInFlight.current = reverting;
+    if (finished) exitGuard.current.settleRevert();
+  }, []);
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => {
       if (exitGuard.current.dirty()) {
