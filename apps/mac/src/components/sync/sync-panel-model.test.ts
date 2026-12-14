@@ -1346,7 +1346,6 @@ describe("Up next", () => {
         "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now.",
       ],
     ]);
-    expect(result.defaultTab).toBe("upNext");
   });
 
   test("a stopping project shown outside the Now block cannot be cancelled again", () => {
@@ -1742,6 +1741,20 @@ describe("Recent", () => {
     const signedOut = panel({ receipts, user: null });
     expect(signedOut.recent).toBeNull();
     expect(signedOut.tabs).toEqual([]);
+  });
+
+  test("a held Only me skill never chooses where the menu opens", () => {
+    const onlyMeHeld = [
+      { projectId: "one", id: "deploy-id", title: "deploy", installed: false },
+    ];
+    const receipts = [receipt("kept", "kept")];
+    expect(panel({ receipts, onlyMeHeld }).defaultTab).toBe("recent");
+    const quiet = panel({ onlyMeHeld });
+    expect(quiet.tabs).toEqual(["needsYou", "upNext"]);
+    expect(quiet.defaultTab).toBe("needsYou");
+    expect(panel({ receipts, onlyMeHeld }, [entry("two")]).defaultTab).toBe(
+      "upNext",
+    );
   });
 });
 

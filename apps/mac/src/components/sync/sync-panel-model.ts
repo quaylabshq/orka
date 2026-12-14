@@ -1092,6 +1092,25 @@ export function resolveSyncPanel(
     nowState.kind === "stopping" ||
     nowState.kind === "transfer" ||
     nowState.kind === "checking";
+  const held: UpNextRow[] = (state.onlyMeHeld ?? []).flatMap((skill) => {
+    const project = projects.get(skill.projectId);
+    return project
+      ? [
+          {
+            key: `only-me:${project.id}:${skill.id}`,
+            name:
+              project.id === input.projectId
+                ? skill.title
+                : `${projectLabel(project)} · ${skill.title}`,
+            pill: skill.installed ? "Earlier version" : "Not installed",
+            tone: "neutral" as const,
+            title: skill.installed
+              ? "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now."
+              : "This Only me skill has scripts, so it isn’t installed on this Mac yet.",
+          },
+        ]
+      : [];
+  });
   const upNext: UpNextRow[] = hideQueue
     ? []
     : [
@@ -1127,25 +1146,7 @@ export function resolveSyncPanel(
             tone: "neutral" as const,
           })),
         ),
-        ...(state.onlyMeHeld ?? []).flatMap((skill) => {
-          const project = projects.get(skill.projectId);
-          return project
-            ? [
-                {
-                  key: `only-me:${project.id}:${skill.id}`,
-                  name:
-                    project.id === input.projectId
-                      ? skill.title
-                      : `${projectLabel(project)} · ${skill.title}`,
-                  pill: skill.installed ? "Earlier version" : "Not installed",
-                  tone: "neutral" as const,
-                  title: skill.installed
-                    ? "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now."
-                    : "This Only me skill has scripts, so it isn’t installed on this Mac yet.",
-                },
-              ]
-            : [];
-        }),
+        ...held,
       ];
 
   const receipts = signedOut ? null : state.receipts;
@@ -1169,7 +1170,7 @@ export function resolveSyncPanel(
     tabs,
     defaultTab: needsYouCount
       ? "needsYou"
-      : upNext.length
+      : upNext.length > held.length
         ? "upNext"
         : recent?.length
           ? "recent"
