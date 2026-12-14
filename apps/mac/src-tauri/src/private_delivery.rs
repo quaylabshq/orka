@@ -10,6 +10,8 @@
 //! one stays. Delivery stops while the account keeps assistants and thencee
 //! from reading its Only me items, and what the listing no longer holds leaves
 //! again. It removes only the copies it installed that nobody changed since.
+//! Each folder it installs into records the copies there, so no account or
+//! profile on the machine shares them with its team.
 //!
 //! The team wins a collision. An item the team holds under the same ID, a
 //! skill whose folder a Team skill uses, and a folder delivery didn't install,
@@ -41,6 +43,13 @@ const MEMORY_BYTES: usize = 64 * 1024;
 /// the profile, so a sync of another account removes them too.
 const SKILLS: &str = "only-me-skills.json";
 const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
+/// Where each folder delivery installs skills into records the copies there,
+/// for every profile on this machine: a profile without them in its ledger,
+/// such as thencee's engine, leaves them out of Team sharing too. Each copy,
+/// by its folder relative to the record's, names its item, the version
+/// installed and the profile that installed it.
+const RECORD: &str = ".orka/only-me";
+const RECORD_FILE: &str = "copies.json";
 /// A skill that failed to arrive, or whose scripts wait for approval, as
 /// `{project}:{FAILED}:{item}:{title}` in errors. The Sync panel heads the
 /// row with the title.
@@ -148,12 +157,10 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
         return memories;
     }
     // A memory that fails to arrive holds back no skill.
-    let original = read_ledger()?;
+    let original = ledger_file()?;
     let mut ledger = original.clone();
     let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
-    if ledger != original {
-        write_ledger(&ledger)?;
-    }
+    write_ledger(&original, &ledger)?;
     delivered.and(memories)
 }
 
@@ -526,8 +533,9 @@ async fn deliver_skill(
     record["paths"] = json!(paths);
     record["pending"] = json!(hash);
     record["held"] = Value::Null;
+    let previous = ledger.clone();
     ledger.insert(id.to_owned(), record.clone());
-    write_ledger(ledger)?;
+    write_ledger(&previous, ledger)?;
     check_account(owner, origin)?;
     for path in &paths {
         packages::install(&root, path, &files)?;
@@ -679,11 +687,14 @@ fn ledger_path() -> Result<PathBuf> {
     Ok(db::root()?.join(SKILLS))
 }
 
-fn read_ledger() -> Result<Map<String, Value>> {
+const DAMAGED: &str = "Unreadable record of delivered Only me skills";
+
+/// The ledger as its file holds it.
+fn ledger_file() -> Result<Map<String, Value>> {
     match fs::read(ledger_path()?) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(Value::Object(ledger)) => Ok(ledger),
-            _ => Err("Unreadable record of delivered Only me skills".into()),
+            _ => Err(DAMAGED.into()),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
         Err(error) => Err(error.to_string()),
@@ -692,8 +703,8 @@ fn read_ledger() -> Result<Map<String, Value>> {
 
 /// The ledger as passes that check many items read it: a scan asks about each
 /// item it finds, so the file is parsed again only once it changes. A ledger
-/// that can't be read counts as delivering nothing there, and says so once,
-/// so a damaged file never stops indexing.
+/// that can't be read counts as delivering nothing there, and says so once;
+/// the records beside the copies still hold them back from the team.
 fn known_copies() -> std::sync::Arc<Map<String, Value>> {
     type Stamp = (PathBuf, u64, std::time::SystemTime);
     type Read = (Option<Stamp>, std::sync::Arc<Map<String, Value>>);
@@ -710,7 +721,7 @@ fn known_copies() -> std::sync::Arc<Map<String, Value>> {
             return ledger.clone();
         }
     }
-    let ledger = std::sync::Arc::new(read_ledger().unwrap_or_else(|error| {
+    let ledger = std::sync::Arc::new(ledger_file().unwrap_or_else(|error| {
         eprintln!("Orka Only me delivery: {error}; treating it as empty");
         Map::new()
     }));
@@ -718,17 +729,36 @@ fn known_copies() -> std::sync::Arc<Map<String, Value>> {
     ledger
 }
 
-/// The skill folders delivery placed on this machine, for any account, as
-/// passes that leave them alone read them.
-pub(crate) fn delivered_folders() -> BTreeSet<PathBuf> {
-    known_copies()
+/// Saves the ledger, after the record in each folder it or `previous` names,
+/// so a copy is never missing from its record.
+fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> Result<()> {
+    let me = profile()?;
+    let roots: BTreeSet<&str> = previous
         .values()
-        .flat_map(|entry| entry["paths"].as_array().cloned().unwrap_or_default())
-        .filter_map(|path| path.as_str().map(PathBuf::from))
-        .collect()
-}
-
-fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
+        .chain(ledger.values())
+        .filter_map(|entry| entry["root"].as_str())
+        .collect();
+    for root in roots {
+        let root = Path::new(root);
+        let mut ours = Map::new();
+        for (id, entry) in ledger {
+            if entry["root"].as_str() != root.to_str() {
+                continue;
+            }
+            for folder in entry["paths"].as_array().into_iter().flatten() {
+                if let Some(key) = folder.as_str().and_then(|f| record_key(root, Path::new(f))) {
+                    ours.insert(
+                        key,
+                        json!({"item":id,"hash":entry["hash"],"pending":entry["pending"],"by":me}),
+                    );
+                }
+            }
+        }
+        write_record(root, &me, ours)?;
+    }
+    if ledger_file().as_ref() == Ok(ledger) {
+        return Ok(());
+    }
     let path = ledger_path()?;
     if !ledger.is_empty() {
         return db::atomic(&path, Value::Object(ledger.clone()).to_string().as_bytes());
@@ -739,28 +769,111 @@ fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
     }
 }
 
-/// Whether delivery placed a copy of an item on this machine, for any account.
-/// Such a copy reaches the team only when someone shares it.
-pub(crate) fn delivered(id: &str) -> bool {
+/// This profile, as records of delivered copies name it.
+fn profile() -> Result<String> {
+    Ok(db::digest(db::root()?.to_string_lossy().as_bytes()))
+}
+
+/// `folder` as the record in `root` names it, when it is one of the skill
+/// folders there.
+fn record_key(root: &Path, folder: &Path) -> Option<String> {
+    let name = folder.file_name()?.to_str()?;
+    SKILL_FOLDERS
+        .iter()
+        .find(|skills| folder == root.join(skills).join(name))
+        .map(|skills| format!("{skills}/{name}"))
+}
+
+/// The record of delivered copies in `root`, or `None` when it can't be read.
+fn record(root: &Path) -> Option<Map<String, Value>> {
+    match fs::read(root.join(RECORD).join(RECORD_FILE)) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(Value::Object(record)) => Some(record),
+            _ => None,
+        },
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Some(Map::new())
+        }
+        Err(_) => None,
+    }
+}
+
+/// Replaces this profile's copies in the record in `root` with `ours`. Git
+/// ignores the record, and a record that can't be read is replaced. A folder
+/// that is gone holds no copies.
+fn write_record(root: &Path, me: &str, ours: Map<String, Value>) -> Result<()> {
+    let directory = root.join(RECORD);
+    if !root.is_dir() || ours.is_empty() && fs::symlink_metadata(&directory).is_err() {
+        return Ok(());
+    }
+    packages::safe_directory(root, &directory)?;
+    let ignore = directory.join(".gitignore");
+    if fs::symlink_metadata(&ignore).is_err() {
+        fs::write(&ignore, "*\n").map_err(|error| error.to_string())?;
+    }
+    let lock = directory.join("copies.lock");
+    if fs::symlink_metadata(&lock).is_ok_and(|info| !info.is_file()) {
+        return Err("Unsafe record of delivered Only me skills".into());
+    }
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock)
+        .map_err(|error| error.to_string())?;
+    fs2::FileExt::lock_exclusive(&lock).map_err(|error| error.to_string())?;
+    let current = record(root);
+    let mut next = current.clone().unwrap_or_default();
+    next.retain(|_, copy| copy["by"] != me);
+    next.extend(ours);
+    if current.as_ref() == Some(&next) {
+        return Ok(());
+    }
+    let path = directory.join(RECORD_FILE);
+    if !next.is_empty() {
+        return db::atomic(&path, Value::Object(next).to_string().as_bytes());
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the item `id`, or a skill folder in `folders`, is a copy delivery
+/// placed on this machine, for any account or profile. Such a copy reaches
+/// the team only when someone shares it. Another account's project can give
+/// the same folder another item ID, and another profile keeps another
+/// ledger, so the folders count too.
+pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> bool {
     known_copies().get(id).is_some_and(|entry| {
         entry["paths"]
             .as_array()
             .is_some_and(|paths| !paths.is_empty())
-    })
+    }) || folders.iter().any(|folder| delivered_folder(folder))
 }
 
-/// Whether the item `id`, or a folder in `paths`, is a copy delivery placed on
-/// this machine, for any account. Another account's project can give the same
-/// folder another item ID, so the folders count too.
-pub(crate) fn delivered_copy(id: &str, paths: &Value) -> Result<bool> {
-    let paths = paths.as_array().map(Vec::as_slice).unwrap_or_default();
-    Ok(read_ledger()?.iter().any(|(item, entry)| {
-        let copies = entry["paths"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        (item == id && !copies.is_empty()) || copies.iter().any(|copy| paths.contains(copy))
-    }))
+/// Whether `folder` holds a skill copy delivery placed on this machine, as
+/// this profile's ledger or the record beside the copy says. A record that
+/// can't be read counts every skill folder beside it.
+pub(crate) fn delivered_folder(folder: &Path) -> bool {
+    let recorded = folder.ancestors().nth(3).is_some_and(|root| {
+        record_key(root, folder)
+            .is_some_and(|key| record(root).is_none_or(|record| record.contains_key(&key)))
+    });
+    recorded
+        || known_copies().values().any(|entry| {
+            entry["paths"].as_array().is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.as_str().is_some_and(|path| Path::new(path) == folder))
+            })
+        })
 }
 
 /// Removes the copies the account no longer keeps here: every copy of another
@@ -834,7 +947,7 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
 /// that still hold what delivery installed, so the team's version installs. A
 /// copy changed on this machine stays for review, as other local files do.
 pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
-    let original = read_ledger()?;
+    let original = ledger_file()?;
     let mut ledger = original.clone();
     let folders: Vec<Value> = paths.iter().map(|path| json!(path)).collect();
     for (id, entry) in &original {
@@ -852,7 +965,7 @@ pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
         }
     }
     if ledger != original {
-        write_ledger(&ledger)?;
+        write_ledger(&original, &ledger)?;
     }
     Ok(())
 }
@@ -873,11 +986,12 @@ pub(crate) fn withdraw_everything() -> Result<()> {
 fn withdraw_from(db: &Connection) -> Result<()> {
     clear_memories(db)?;
     clear_failures(db)?;
-    let mut ledger = read_ledger()?;
-    if ledger.is_empty() {
+    let original = ledger_file()?;
+    if original.is_empty() {
         return Ok(());
     }
     crate::host::get().check_checkout()?;
+    let mut ledger = original.clone();
     sweep(db, &Value::Null, &BTreeSet::new(), &mut ledger)?;
-    write_ledger(&ledger)
+    write_ledger(&original, &ledger)
 }

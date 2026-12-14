@@ -1000,8 +1000,9 @@ fn collect_with_session(
         return db::upsert(db, "local_resources", &id, project_id, &entry);
     }
     // An item its author keeps as Only me reaches the team only when they share it.
+    let folders: &[PathBuf] = if kind == "skill" { &paths } else { &[] };
     if b["base"]["revision"].as_u64().unwrap_or(0) == 0
-        && crate::private_cloud::kept_only_me(db, &id)?
+        && crate::private_cloud::kept_only_me(db, &id, folders)?
         && !crate::private_cloud::team_has(
             db,
             project,
@@ -1256,7 +1257,7 @@ pub(crate) fn may_share_automatically(
         .into_iter()
         .next()
         .unwrap_or(Value::Null);
-    if crate::private_cloud::kept_only_me(db, id)?
+    if crate::private_cloud::kept_only_me(db, id, &[])?
         && !crate::private_cloud::team_has(
             db,
             project,

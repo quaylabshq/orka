@@ -8,7 +8,10 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 use uuid::Uuid;
 
 #[path = "private_capture.rs"]
@@ -187,7 +190,13 @@ fn snapshot(input: &Value, mode: SnapshotMode) -> Result<Value> {
     {
         return Err(TEAM_ITEM.into());
     }
-    if resource["kind"] == "skill" && delivery::delivered_copy(&id, &resource["paths"])? {
+    let folders: Vec<PathBuf> = resource["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(PathBuf::from))
+        .collect();
+    if resource["kind"] == "skill" && delivery::delivered_copy(&id, &folders) {
         return Err(DELIVERED.into());
     }
     if resource["projectId"] != project["id"]
@@ -444,10 +453,11 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
 
 /// Whether the signed-in account keeps an item as Only me, as the service last
 /// listed its items or this Mac saved one since. Until a service that keeps
-/// Only me items has listed them once, any item may be one of them. A copy that
-/// delivery placed here stays Only me too, for whichever account signs in.
-pub(crate) fn kept_only_me(db: &Connection, id: &str) -> Result<bool> {
-    if delivery::delivered(id) {
+/// Only me items has listed them once, any item may be one of them. A skill
+/// copy that delivery placed here, under the item's ID or in one of its
+/// `folders`, stays Only me too, for whichever account or profile scans it.
+pub(crate) fn kept_only_me(db: &Connection, id: &str, folders: &[PathBuf]) -> Result<bool> {
+    if delivery::delivered_copy(id, folders) {
         return Ok(true);
     }
     let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);

@@ -994,7 +994,7 @@ async fn save_all_lists_each_item_as_soon_as_it_is_saved() {
     }
     // A sync while the second plan saves leaves the first one out.
     let db = db::open().unwrap();
-    assert!(private_cloud::kept_only_me(&db, &ids[0]).unwrap());
+    assert!(private_cloud::kept_only_me(&db, &ids[0], &[]).unwrap());
     release.send(()).unwrap();
     let result = bulk.await;
     server.abort();
@@ -2117,8 +2117,10 @@ async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
         let skill = f.root.join(folder).join("skills/notes/SKILL.md");
         assert_eq!(fs::read_to_string(skill).unwrap(), shared);
     }
-    assert!(!private_cloud::delivery::delivered(
-        notes["id"].as_str().unwrap()
+    let folders = [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes"));
+    assert!(!private_cloud::delivery::delivered_copy(
+        notes["id"].as_str().unwrap(),
+        &folders
     ));
 }
 
@@ -2238,6 +2240,98 @@ async fn another_accounts_capture_and_save_all_leave_a_delivered_copy_on_this_ma
         json!({"saved":0,"skipped":1,"failed":0,"scanErrors":0})
     );
     assert_eq!(private_cloud::saved(&theirs).unwrap(), json!([]));
+}
+
+#[tokio::test]
+async fn no_project_account_or_profile_here_shares_a_delivered_copy_with_its_team() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (draft, read_draft) = only_me_skill(&f.project, "draft", skill_files("draft"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes, draft]),
+        reads_allowed(true),
+        read_notes,
+        read_draft,
+    ]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let copy = |folder: &str, name: &str| f.root.join(folder).join("skills").join(name);
+    // Finder's metadata is no part of a skill, so that copy is unchanged.
+    fs::write(
+        copy(".claude", "notes").join(".DS_Store"),
+        b"\0\0\0\x01Bud1",
+    )
+    .unwrap();
+    let changed = copy(".claude", "draft");
+    fs::write(
+        changed.join("SKILL.md"),
+        "---\nname: draft\n---\n\nChanged here.\n",
+    )
+    .unwrap();
+
+    // Another account signs in, which removes the copies nobody changed, and
+    // its project connects the same folder under another ID, with automatic
+    // skill sharing on.
+    let mut theirs = f.project.clone();
+    theirs["id"] = json!(uuid::Uuid::new_v4().to_string());
+    let (_, their_db) = sign_in_another(&theirs);
+    for folder in [".agents", ".claude"] {
+        assert!(!copy(folder, "notes").exists(), "{folder}");
+    }
+    assert!(!copy(".agents", "draft").exists() && changed.exists());
+    indexer::scan(&their_db, &theirs).unwrap();
+    assert_eq!(shared_skills(&their_db), Vec::<Value>::new());
+
+    // So does another profile, such as thencee's engine, whose own ledger
+    // never had the copy.
+    let home = std::env::var_os("ORKA_TEST_HOME").unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::env::set_var("ORKA_TEST_HOME", elsewhere.path());
+    let other_db = db::open().unwrap();
+    db::set(&other_db, "user", &json!(uuid::Uuid::new_v4().to_string())).unwrap();
+    let mut other = f.project.clone();
+    other["id"] = json!(uuid::Uuid::new_v4().to_string());
+    db::upsert(
+        &other_db,
+        "projects",
+        other["id"].as_str().unwrap(),
+        "",
+        &other,
+    )
+    .unwrap();
+    indexer::scan(&other_db, &other).unwrap();
+    let shared = shared_skills(&other_db);
+    // Its Only me saves refuse the copy too.
+    let saved = indexer::resource_id(other["id"].as_str().unwrap(), "skill", "draft");
+    let refused = private_cloud::delivery::delivered_copy(&saved, std::slice::from_ref(&changed));
+    std::env::set_var("ORKA_TEST_HOME", &home);
+    assert_eq!(shared, Vec::<Value>::new());
+    assert!(refused);
+
+    // A skill of their own in that folder is theirs to share.
+    let own = copy(".agents", "notes");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("notes")).unwrap();
+    indexer::scan(&their_db, &theirs).unwrap();
+    let shared = shared_skills(&their_db);
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0]["resource"]["title"], "notes");
+}
+
+#[test]
+fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_beside_it() {
+    let f = Fixture::new();
+    let skill = f.root.join(".claude/skills/release");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), skill_text("release")).unwrap();
+    fs::create_dir_all(f.root.join(".orka/only-me")).unwrap();
+    fs::write(f.root.join(".orka/only-me/copies.json"), b"{damaged").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(shared_skills(&f.db), Vec::<Value>::new());
 }
 
 #[test]

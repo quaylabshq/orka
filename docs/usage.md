@@ -375,8 +375,13 @@ original skill on the Mac you saved it from. A Team skill replaces a delivered
 copy you haven't changed. Delivered items leave when you remove them, while
 **Allow read-only access via MCP** is off, and when you sign out or another
 account signs in on that Mac. Orka removes only skill copies you haven't
-changed; a changed copy stays, and it isn't shared or saved automatically.
-Another account never receives your items.
+changed; a changed copy stays. Another account never receives your items.
+
+Orka records the skill copies it delivers to a folder in `.orka/only-me` there,
+which Git ignores. Every account and Orka profile on that Mac, including
+thencee's engine, reads that record, so none of them shares a delivered copy
+with its team automatically or saves it as its own Only me item, changed or
+not. Someone who can open that folder can still share a copy on purpose.
 
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A
