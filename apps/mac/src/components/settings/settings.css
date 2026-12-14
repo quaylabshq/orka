@@ -573,9 +573,6 @@
   .modal.settings-migration p {
     @apply text-body-sm text-secondary;
   }
-  .settings-confirm-actions {
-    @apply flex flex-wrap justify-end gap-2;
-  }
   .modal.project-lifecycle-confirm .ui-field__support p {
     @apply text-body-xs text-muted;
   }
@@ -803,9 +800,7 @@
     @apply truncate;
   }
   .settings-member-identity strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    @apply truncate;
   }
   .settings-member-role {
     @apply inline-flex h-8 items-center rounded-lg border border-line px-3 text-label-xs text-foreground;
