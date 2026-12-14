@@ -52,6 +52,17 @@ pub fn current() -> &'static str {
     CURRENT.get().map(String::as_str).unwrap_or("default")
 }
 
+/// Tells the engine where Orka keeps its data and where the selected
+/// profile's data lives. Call once at startup, after `initialize`.
+pub fn set_data_roots() {
+    if let Some(path) = db::default_base_root() {
+        db::set_base_root(path);
+    }
+    if let Ok(path) = root(current()) {
+        db::set_root(path);
+    }
+}
+
 pub fn root(name: &str) -> Result<PathBuf> {
     validate(name)?;
     let base = db::base_root()?;
@@ -98,10 +109,6 @@ pub fn credential_service() -> Result<String> {
     } else {
         "com.orka.v1".into()
     })
-}
-
-pub fn background_default() -> bool {
-    cfg!(target_os = "macos") && current() == "default"
 }
 
 pub fn instance_lock(name: &str) -> Result<fs::File> {
@@ -293,6 +300,92 @@ pub fn profile_events(app: tauri::AppHandle) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::db;
+    use std::path::{Path, PathBuf};
+
+    /// Runs `case` of `data_roots_case` in a new test process, since each
+    /// process sets its data folders once.
+    fn in_a_fresh_process(case: &str, test_home: Option<&Path>) {
+        let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let home = tempfile::tempdir().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", &format!("{module}::data_roots_case")])
+            .args(["--ignored", "--test-threads=1"])
+            .env("ORKA_DATA_ROOTS_CASE", case)
+            .env("HOME", home.path())
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("ORKA_PROFILE")
+            .env_remove("ORKA_TEST_HOME");
+        if let Some(test_home) = test_home {
+            command.env("ORKA_TEST_HOME", test_home);
+        }
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{case}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "Runs in a fresh process started by the data folder tests"]
+    fn data_roots_case() {
+        let Ok(case) = std::env::var("ORKA_DATA_ROOTS_CASE") else {
+            return;
+        };
+        let work = || {
+            super::initialize(&mut vec!["orka".into(), "--profile".into(), "work".into()]).unwrap();
+            super::set_data_roots();
+        };
+        let test_home = || PathBuf::from(std::env::var_os("ORKA_TEST_HOME").unwrap()).join("orka");
+        match case.as_str() {
+            "named profile" => {
+                work();
+                let base = db::default_base_root().unwrap();
+                assert_eq!(db::base_root().unwrap(), base);
+                assert_eq!(db::root().unwrap(), base.join("profiles").join("work"));
+            }
+            "named profile in a test home" => {
+                work();
+                assert_eq!(db::base_root().unwrap(), test_home());
+                assert_eq!(
+                    db::root().unwrap(),
+                    test_home().join("profiles").join("work")
+                );
+            }
+            "profile root over a test home" => {
+                let base = std::env::temp_dir().join("orka-base");
+                db::set_base_root(base.clone());
+                db::set_root(base.join("profiles").join("work"));
+                assert_eq!(db::base_root().unwrap(), test_home());
+                assert_eq!(db::root().unwrap(), base.join("profiles").join("work"));
+            }
+            "base root only" => {
+                db::set_base_root(std::env::temp_dir().join("orka-base"));
+                assert_eq!(
+                    db::root().unwrap_err(),
+                    "Set the profile's data folder before reading Orka data"
+                );
+            }
+            _ => panic!("Unknown case: {case}"),
+        }
+    }
+
+    #[test]
+    fn a_host_that_sets_only_the_base_root_cannot_read_profile_data() {
+        in_a_fresh_process("base root only", None);
+    }
+
+    #[test]
+    fn a_named_profile_keeps_its_own_folder_under_the_base_or_test_home() {
+        in_a_fresh_process("named profile", None);
+        let home = tempfile::tempdir().unwrap();
+        in_a_fresh_process("named profile in a test home", Some(home.path()));
+        in_a_fresh_process("profile root over a test home", Some(home.path()));
+    }
+
     #[test]
     fn a_focus_request_is_taken_once() {
         let root = tempfile::tempdir().unwrap();

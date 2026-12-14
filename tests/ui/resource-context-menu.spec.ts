@@ -5,6 +5,7 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 import { skillFixture } from "./fixtures/skill-detail.js";
+import { settled } from "./fixtures/preview-card.js";
 import type { SessionLaunchOption } from "../../apps/mac/src/components/library/use-resource-actions.js";
 import type { AccessMode } from "@portable/protocol";
 import type { Snapshot, SyncProgress } from "../../apps/mac/src/types.js";
@@ -1066,13 +1067,14 @@ for (const [kind, label, kindName] of [
           (window as unknown as MenuWindow).library.calls
             .filter(({ command }) => command === "record_desktop_usage")
             .flatMap(({ args }) =>
-              (args.events as string[]).filter((event) =>
-                event.startsWith("feature:"),
+              (args.events as string[]).filter(
+                (event) =>
+                  event.endsWith("_shared") || event.startsWith("feature:"),
               ),
             ),
         ),
       )
-      .toEqual([`feature:${kind}_shared`]);
+      .toEqual([`${kind}_shared`]);
   });
 
 for (const viewport of [
@@ -1098,6 +1100,7 @@ for (const viewport of [
       await resourceMenu(page, "Private session notes", "Share with team…");
       const dialog = page.getByRole("dialog");
       await page.evaluate(() => document.fonts.ready);
+      await settled(dialog);
       const geometry = () =>
         dialog.evaluate((el) =>
           [
