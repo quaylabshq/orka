@@ -1077,6 +1077,77 @@ fn a_consumer_publishes_nothing() {
     }
 }
 
+/// The account keeps `ids` as Only me, as the service last listed them.
+fn keep_only_me(f: &Fixture, owner: &str, ids: Value) {
+    let origin = db::get(&f.db, "config").unwrap()["apiUrl"]
+        .as_str()
+        .unwrap()
+        .trim_end_matches('/')
+        .to_owned();
+    let listing = json!({"scope": [owner, origin], "ids": ids});
+    db::set(&f.db, "privateItems", &listing).unwrap();
+}
+
+/// An item the account keeps as Only me never reaches the service, also once
+/// a teammate publishes an item at its path, which gives the file that item's
+/// ID: a plan, a skill or a Claude memory.
+#[test]
+fn an_only_me_item_stays_on_this_mac_when_a_teammate_publishes_at_its_path() {
+    let items = [
+        ("plan", "codex", "codex/files/rollout.md", "content.md"),
+        ("skill", "shared", "rollout", "SKILL.md"),
+        ("memory", "claude", "claude/MEMORY.md", "content.md"),
+    ];
+    for (kind, source, logical, package) in items {
+        for governed in [false, true] {
+            let mut f = Fixture::new();
+            f.project["governed"] = json!(governed);
+            f.project["sharing"] = json!({"memory": true, "skill": true, "plan": true});
+            let service = Service::start(vec![f.project.clone()]);
+            service.answer(
+                "POST /v2/governance/action",
+                json!({"owner": true, "policyRevision": 1, "requests": []}),
+            );
+            let owner = sign_in(&mut f, &service.origin);
+            let project = f.project["id"].as_str().unwrap().to_owned();
+            let mine = "# Rollout\nMy own notes on who to ask.\n";
+            match kind {
+                "plan" => {
+                    let plans = f.root.join(".codex/plans");
+                    fs::create_dir_all(&plans).unwrap();
+                    fs::write(plans.join("rollout.md"), mine).unwrap();
+                }
+                "skill" => checkout_skill(&f, "rollout", mine),
+                _ => {
+                    let memory = crate::indexer::claude_memory(&f.root).unwrap();
+                    fs::create_dir_all(&memory).unwrap();
+                    fs::write(memory.join("MEMORY.md"), mine).unwrap();
+                }
+            }
+            let own = crate::sources::resource_id(&f.project, kind, logical).unwrap();
+            keep_only_me(&f, &owner, json!([own]));
+            let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+            exit(&request.execute(proceed));
+
+            let theirs = "# Rollout\nShip on Monday.\n";
+            service.teammate_publishes(&json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": kind, "source": source, "logicalPath": logical, "title": "rollout", "revision": 1, "deleted": false, "access": {"mode": "publish"}, "files": [{"path": package, "hash": db::blob(theirs.as_bytes()).unwrap(), "size": theirs.len(), "executable": false}]}));
+            for _ in 0..2 {
+                exit(&request.execute(proceed));
+            }
+            let sent = db::digest(mine.as_bytes());
+            let routes = service.routes();
+            assert!(
+                !routes.iter().any(|route| route.ends_with(&sent)),
+                "{kind}, governed {governed}: {routes:?}"
+            );
+            assert!(
+                !uploaded_kinds(&service).contains(&kind.to_owned()),
+                "{kind}, governed {governed}: {routes:?}"
+            );
+        }
+    }
+}
+
 /// A skill called `name` that the team has, published from elsewhere with an
 /// ID that a checkout's path doesn't give.
 fn team_skill(project: &str, name: &str, text: &str) -> Value {
