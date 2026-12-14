@@ -2800,7 +2800,7 @@ async fn no_record_or_rule_outlives_the_copies_it_covers() {
         assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
         let exclude = || fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
         if repository {
-            assert!(!legacy.exists(), "{repository}");
+            assert!(!f.root.join(".orka").exists(), "{repository}");
             // Git leaves out the old place too, in case an older build writes it.
             assert!(exclude().contains("/.orka/only-me\n"), "{}", exclude());
         }
@@ -2813,7 +2813,7 @@ async fn no_record_or_rule_outlives_the_copies_it_covers() {
             !f.root.join(".claude/skills/notes").exists(),
             "{repository}"
         );
-        assert!(!legacy.exists(), "{repository}");
+        assert!(!f.root.join(".orka").exists(), "{repository}");
         let left: Vec<_> = fs::read_dir(f.root.join(".git/info"))
             .into_iter()
             .flatten()

@@ -1081,9 +1081,19 @@ fn write_record(
         }
     }
     if !place.git {
-        let _ = fs::remove_dir(directory);
+        remove_record_folders(root);
     }
     Ok(())
+}
+
+/// Removes `.orka/only-me` in `root`, and then `.orka`, each only while it's
+/// empty.
+fn remove_record_folders(root: &Path) {
+    let folder = root.join(RECORD);
+    let _ = fs::remove_dir(&folder);
+    if let Some(parent) = folder.parent() {
+        let _ = fs::remove_dir(parent);
+    }
 }
 
 /// Holds the lock file at `path`, after `prepare` makes its folder. A holder
@@ -1148,8 +1158,8 @@ fn exclude_legacy(root: &Path, named: bool) -> Result<()> {
 }
 
 /// Removes what earlier builds of this feature left in a checkout once their
-/// record there names no copy: its Git ignore file and its lock. Files Git
-/// tracks stay.
+/// record there names no copy: its Git ignore file, its lock, and the folders
+/// that held them once they're empty. Files Git tracks stay.
 fn remove_legacy(place: &Place, root: &Path) -> Result<()> {
     let legacy = root.join(RECORD);
     if !fs::symlink_metadata(&legacy).is_ok_and(|info| info.is_dir())
@@ -1169,7 +1179,7 @@ fn remove_legacy(place: &Place, root: &Path) -> Result<()> {
             fs::remove_file(&file).map_err(|error| error.to_string())?;
         }
     }
-    let _ = fs::remove_dir(&legacy);
+    remove_record_folders(root);
     Ok(())
 }
 
