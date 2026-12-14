@@ -112,7 +112,32 @@ const engineBuild = ["headless_sync", "standalone_engine"];
 type File = { module: string; path: string; depth: number; code: string };
 
 const testGate = /#\[cfg\(\s*(?:all\(\s*)?test\b[^\]]*\]/;
-const desktopGate = /#\[cfg\(\s*(?:all\(\s*)?feature\s*=\s*"desktop"/;
+/** The comma-separated terms of a cfg list such as the inside of `all(...)`. */
+const terms = (list: string) => {
+  const found: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < list.length; index++) {
+    if (list[index] === "(") depth++;
+    else if (list[index] === ")") depth--;
+    else if (list[index] === "," && depth === 0) {
+      found.push(list.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return [...found, list.slice(start)];
+};
+/** Whether a cfg predicate holds only with the desktop feature, directly or as a term of `all(...)`. */
+const needsDesktop = (predicate: string): boolean => {
+  const all = /^\s*all\s*\(([\s\S]*)\)\s*$/.exec(predicate);
+  return all
+    ? terms(all[1]).some(needsDesktop)
+    : /^\s*feature\s*=\s*"desktop"\s*$/.test(predicate);
+};
+const desktopGated = (attributes: string) =>
+  [...attributes.matchAll(/#\[cfg\(([\s\S]*?)\)\]/g)].some(([, predicate]) =>
+    needsDesktop(predicate),
+  );
 const declarations =
   /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
@@ -308,7 +333,7 @@ export function check(source: string, boundary: Boundary) {
     if (
       desktopModules.has(module) &&
       !boundary.engineBuild.includes(module) &&
-      !desktopGate.test(attributes)
+      !desktopGated(attributes)
     )
       problems.push(
         `${module} is a desktop module, so main.rs must declare it with #[cfg(feature = "desktop")].`,

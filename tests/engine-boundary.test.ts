@@ -179,11 +179,20 @@ await test("the crate root declares desktop modules only for the desktop build",
   const ungated = [
     'profiles is a desktop module, so main.rs must declare it with #[cfg(feature = "desktop")].',
   ];
-  for (const gate of [desktopGate, '#[cfg(all(feature = "desktop", unix))]\n'])
+  for (const gate of [
+    desktopGate,
+    '#[cfg(all(feature = "desktop", unix))]\n',
+    '#[cfg(all(unix, feature = "desktop"))]\n',
+    '#[cfg(all(unix, all(target_os = "macos", feature = "desktop")))]\n',
+    '#[allow(dead_code)]\n#[cfg(feature = "desktop")]\n',
+  ])
     assert.deepEqual(problems("", { "main.rs": root(gate) }), [], gate);
   for (const gate of [
     "",
     '#[cfg(not(feature = "desktop"))]\n',
+    '#[cfg(any(unix, feature = "desktop"))]\n',
+    '#[cfg(all(unix, not(feature = "desktop")))]\n',
+    '#[cfg(all(unix, any(windows, feature = "desktop")))]\n',
     '// #[cfg(feature = "desktop")]\n',
   ])
     assert.deepEqual(problems("", { "main.rs": root(gate) }), ungated, gate);
