@@ -2290,3 +2290,116 @@ async fn a_home_folder_kept_in_git_gets_a_copy_only_where_git_ignores_it() {
     finished(server).await;
     assert_eq!(copies(), [true, true]);
 }
+
+#[tokio::test]
+async fn delivered_skills_stay_through_a_service_failure_and_leave_on_a_refusal_or_an_older_service(
+) {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let mut revised = notes.clone();
+    revised["revision"] = json!(2);
+    let unavailable = (
+        read_notes.0,
+        Value::Null,
+        503,
+        json!({"error":"Unavailable"}),
+    );
+    let refused = (
+        "GET /v2/cloud/private-items?limit=100&cursor=",
+        Value::Null,
+        403,
+        json!({"error":"Only me items aren't available to this account"}),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes.clone(),
+        // A newer version can't be read for now.
+        listed(vec![revised]),
+        reads_allowed(true),
+        unavailable,
+        // The next sync lists again, and the service refuses the account.
+        refused,
+        // Delivered again, before a service without Only me items.
+        listed(vec![notes]),
+        reads_allowed(true),
+        read_notes,
+    ]);
+    let one_space = capabilities(true).3;
+    let copies = || {
+        [".agents", ".claude"]
+            .map(|folder| f.root.join(folder).join("skills/notes/SKILL.md").is_file())
+    };
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(copies(), [true, true]);
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap_err();
+    assert_eq!(copies(), [true, true]);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap_err();
+    assert_eq!(copies(), [false, false]);
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(copies(), [true, true]);
+    private_cloud::reconcile(&db, &capabilities(false).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(copies(), [false, false]);
+    assert!(!db::root().unwrap().join("only-me-skills.json").exists());
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn a_project_gets_its_newest_128_only_me_memories_of_up_to_64_kib() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let text = |index: usize| match index {
+        0 => "x".repeat(64 * 1024 + 1),
+        1 => "y".repeat(64 * 1024),
+        _ => format!("Memory {index}"),
+    };
+    // Newest first, as the service lists them.
+    let memories: Vec<_> = (0..129)
+        .map(|index| {
+            only_me(
+                &f.project["id"],
+                "memory",
+                &format!("Memory {index}"),
+                json!({ "text": text(index) }),
+            )
+        })
+        .collect();
+    let mut requests = vec![
+        listed(memories.iter().map(|(item, _)| item.clone()).collect()),
+        reads_allowed(true),
+    ];
+    // The oldest is never read.
+    requests.extend(memories.iter().take(128).map(|(_, read)| read.clone()));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(requests);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let delivered: Vec<String> = private_cloud::delivery::memories(&db, &f.project)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.resource["title"].as_str().unwrap().to_owned())
+        .collect();
+    let expected: Vec<String> = (1..128).map(|index| format!("Memory {index}")).collect();
+    assert_eq!(delivered, expected);
+}
