@@ -1609,6 +1609,38 @@ describe("Recent", () => {
     ]);
   });
 
+  test("an Only me skill lends Recent no row and no button", () => {
+    const failed =
+      "Orka couldn’t install this Only me skill on this Mac, and tries again later.";
+    const result = panel({
+      onlyMeHeld: [
+        { projectId: "one", id: "deploy-id", title: "deploy", installed: true },
+      ],
+      errors: [{ source: "one:only-me-skill:tools-id:tools", error: failed }],
+      receipts: [
+        receipt("refused", "rejected", "skill_merge_conflict", {
+          resourceId: "deploy-id",
+          kind: "skill",
+        }),
+        receipt("held", "held", "conflict", {
+          resourceId: "tools-id",
+          kind: "skill",
+        }),
+      ],
+    });
+    expect(result.needsYouCount).toBe(1);
+    expect(rows(result).map((row) => [row.kind, row.action])).toEqual([
+      ["onlyMeSkill", null],
+    ]);
+    expect(result.upNext.map((row) => row.key)).toEqual([
+      "only-me:one:deploy-id",
+    ]);
+    expect(result.recent?.map((row) => [row.key, row.action])).toEqual([
+      ["receipt:refused", null],
+      ["receipt:held", null],
+    ]);
+  });
+
   test("a choice opens the skill's local review or the session's conflict", () => {
     const result = panel({
       ...conflicted,
