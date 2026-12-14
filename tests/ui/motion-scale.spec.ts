@@ -136,37 +136,16 @@ test("menu item highlights appear at once, fade out over 150ms and never hold a 
       },
     ]);
 
-  await open.hover();
-  await page.evaluate(() => {
-    let pressed = 0;
-    // The window's capture listener runs before the menu's own Escape handling.
-    window.addEventListener(
-      "keydown",
-      () => {
-        pressed ||= performance.now();
-      },
-      { capture: true },
-    );
-    const state = window as unknown as { closedAfter: Promise<number> };
-    state.closedAfter = new Promise((resolve) => {
-      new MutationObserver((_, observer) => {
-        if (!pressed || document.querySelector('[role="menu"]')) return;
-        observer.disconnect();
-        resolve(performance.now() - pressed);
-      }).observe(document.body, { childList: true, subtree: true });
-    });
+  // Make an item's fade outlast the timeout. It must not delay closing the live menu.
+  await menu.evaluate((element) => {
+    element.style.setProperty("--motion-duration-150", "3s");
   });
+  await open.hover();
   await page.keyboard.press("Escape");
-  // A menu waits only for its own animations, never for an item's fade.
-  expect(
-    await page.evaluate(
-      () => (window as unknown as { closedAfter: Promise<number> }).closedAfter,
-    ),
-  ).toBeLessThan(150);
-  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(menu).toHaveCount(0, { timeout: 1000 });
   await expect(
     row.getByRole("button", { name: "code-review", exact: true }),
-  ).toBeFocused();
+  ).toBeFocused({ timeout: 1000 });
 });
 
 for (const motion of ["no-preference", "reduce"] as const)
@@ -424,6 +403,29 @@ test("a fading action popover holds neither focus, the pointer nor the accessibi
   await trigger.click();
   await expect(overlay).toBeVisible();
   expect(await motionState(overlay)).toEqual({ opacity: "1", animations: [] });
+});
+
+test("fading popover buttons leave the tab order without inert support", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "inert");
+  });
+  const { trigger, overlay } = await filesPopover(page);
+  await stretchFadeOut(page);
+  await trigger.press("Enter");
+  await expect(overlay.getByRole("button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused({ timeout: 1000 });
+  const fading = page.getByRole("dialog", { includeHidden: true });
+  const buttons = fading.getByRole("button", { includeHidden: true });
+  await expect(buttons.first()).toHaveAttribute("tabindex", "-1");
+  expect(
+    await buttons.evaluateAll((items) =>
+      items.every((item) => item.getAttribute("tabindex") === "-1"),
+    ),
+  ).toBe(true);
+  await expectFadingWithoutPointer(page, fading);
 });
 
 test("reduced motion closes menus and action popovers at once", async ({

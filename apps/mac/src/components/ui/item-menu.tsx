@@ -144,6 +144,15 @@ function fadeOutClosedOverlays(records: MutationRecord[]) {
       copy.setAttribute("aria-hidden", "true");
       for (const element of copy.querySelectorAll("[id]"))
         element.removeAttribute("id");
+      if (!("inert" in HTMLElement.prototype)) {
+        // The fade is visual only, including on older WebKit without inert.
+        for (const element of copy.querySelectorAll<HTMLElement>(
+          "[tabindex], [autofocus], [contenteditable], a[href], button, input, select, textarea",
+        )) {
+          element.removeAttribute("autofocus");
+          element.tabIndex = -1;
+        }
+      }
       const after = previous?.parentNode === document.body;
       document.body.insertBefore(copy, after ? previous.nextSibling : null);
       const fading = copy.firstElementChild!;

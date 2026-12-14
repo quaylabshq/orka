@@ -80,7 +80,7 @@ export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
           className={["fluid-hover-highlight", className]
             .filter(Boolean)
             .join(" ")}
-          initial={{ opacity: 0, ...toTarget(from ?? rect) }}
+          initial={{ opacity: 1, ...toTarget(from ?? rect) }}
           animate={{ opacity: 1, ...toTarget(rect) }}
           exit={{ opacity: 0, transition: fadeOut }}
           transition={resolveHighlightTransition(transition, reduced)}

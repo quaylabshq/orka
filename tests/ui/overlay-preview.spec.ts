@@ -220,6 +220,32 @@ test.describe("add skills preview", () => {
     expect(await latency(page)).toBeLessThan(hover / 2);
   });
 
+  test("scrolling during the hover delay cancels the preview", async ({
+    page,
+  }) => {
+    const popover = await addSkills(page);
+    const list = popover.getByRole("list", { name: "Global skills" });
+    const control = skill(page, "Writing guide");
+    const hover = await hoverOpen(page, control, null);
+    await page.mouse.move(0, 0);
+    await expect(previewCard(page)).toHaveCount(0);
+    await control.evaluate((element) => {
+      const row = element.closest(".add-skills-row")!;
+      const list = row.closest("ul")!;
+      row.addEventListener(
+        "pointerenter",
+        () => window.setTimeout(() => list.scrollBy(0, 2)),
+        { once: true },
+      );
+    });
+    await control.hover();
+    await expect
+      .poll(() => list.evaluate((element) => element.scrollTop))
+      .toBe(2);
+    await outwait(page, hover);
+    await expect(previewCard(page)).toHaveCount(0);
+  });
+
   test("closes when the pointer leaves, the list scrolls, or Escape closes the popover", async ({
     page,
   }) => {
