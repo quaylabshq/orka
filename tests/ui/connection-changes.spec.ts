@@ -1,0 +1,480 @@
+import { join } from "node:path";
+import { expect, test, type Page } from "./support/test.js";
+import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import {
+  claude,
+  connectionRevertFixture,
+  cursor,
+  deleted,
+  jamieCursor,
+  manyChanges,
+  resourceId,
+  revertRequests,
+  revertScene,
+  type RevertService,
+} from "./fixtures/connection-reverts.js";
+
+async function capture(page: Page, state: string) {
+  const directory = process.env.ORKA_CAPTURE_DIR;
+  const helper = process.env.ORKA_CAPTURE_HELPER;
+  if (!directory || !helper) return;
+  const revision = process.env.ORKA_CAPTURE_REVISION ?? "";
+  const side = process.env.ORKA_CAPTURE_SIDE ?? "";
+  const { capturePage } = await import(helper);
+  await capturePage(page, {
+    path: join(
+      directory,
+      `desktop-${side}-${revision.slice(0, 12)}-${state}.png`,
+    ),
+    side,
+    revision,
+    surface: "desktop",
+    state,
+    fixture: "synthetic-connection-reverts-v1",
+    theme: "desktop-dark",
+    expectedVisible: [
+      state.includes("dialog")
+        ? ".connection-changes-dialog"
+        : ".settings-panel",
+    ],
+  });
+}
+
+async function settingsPage(
+  page: Page,
+  section: "Connections" | "Members",
+  service?: RevertService,
+  options: Parameters<typeof settingsFixture>[1] = {},
+) {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  if (service) await connectionRevertFixture(page, service);
+  const settings = await settingsFixture(page, options);
+  await settings.getByRole("button", { name: section, exact: true }).click();
+  return settings;
+}
+
+const changes = (page: Page) =>
+  page.getByRole("region", {
+    name: "Changes from cloud connections",
+    exact: true,
+  });
+const review = (page: Page) =>
+  page.getByRole("dialog", { name: "Revert connection changes" });
+const reviewRow = (page: Page, name: string) =>
+  changes(page)
+    .getByRole("listitem")
+    .filter({ hasText: name })
+    .getByRole("button", { name: "Revert changes…" });
+const applied = async (page: Page) =>
+  (await revertRequests(page)).filter((request) => request.action === "apply");
+
+/**
+ * Waits three frames, so effects the last render scheduled have checked the
+ * service and rendered. A section that should stay hidden would show by then.
+ */
+const settle = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+      ),
+  );
+
+async function scrollToEnd(page: Page) {
+  await page
+    .locator(".settings-panel")
+    .evaluate((panel) => panel.scrollTo(0, panel.scrollHeight));
+}
+
+test("Connections and Members pages before and after", async ({ page }) => {
+  await settingsPage(page, "Connections", revertScene());
+  await scrollToEnd(page);
+  await capture(page, "connections-page");
+  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await expect(page.getByText("Jamie Rivera").first()).toBeVisible();
+  await scrollToEnd(page);
+  await capture(page, "members-page");
+});
+
+test("a service without connection reverts shows nothing new", async ({
+  page,
+}) => {
+  const settings = await settingsPage(page, "Connections");
+  await expect(
+    settings.getByRole("heading", { name: "Connect or reconnect" }),
+  ).toBeVisible();
+  await settle(page);
+  await expect(changes(page)).toHaveCount(0);
+  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await expect(settings.getByText("Jamie Rivera").first()).toBeVisible();
+  await settle(page);
+  await expect(changes(page)).toHaveCount(0);
+  expect(
+    (await settingsCalls(page)).filter(
+      (call) => call.args?.action === "connection-revert",
+    ),
+  ).toEqual([]);
+});
+
+test("Settings → Connections reverts this account's connection changes and lists the skips", async ({
+  page,
+}) => {
+  await settingsPage(page, "Connections", revertScene());
+  const section = changes(page);
+  await expect(section).toContainText("Only me items aren’t included.");
+  const rows = section.getByRole("listitem");
+  // Jamie's connection is left to project settings.
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Cursor");
+  await expect(rows.nth(0)).toContainText("Orka, Website");
+  await expect(rows.nth(1)).toContainText("ClaudeOrka · Revoked");
+  // The service keeps a deleted connection's changes without its name.
+  await expect(rows.nth(2)).toContainText("ConnectionOrka · Revoked");
+
+  const opener = reviewRow(page, "Orka, Website");
+  await opener.click();
+  const dialog = review(page);
+  await expect(
+    dialog.getByRole("heading", { name: "Preview changes" }),
+  ).toBeVisible();
+  await expect(dialog).toContainText("Cursor · Orka, Website");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "5 changes can be reverted · 2 skipped",
+  );
+  const ready = dialog.getByRole("list", { name: "Changes to revert" });
+  await expect(ready.getByRole("checkbox", { checked: true })).toHaveCount(5);
+  const long = ready.getByText(/^Release checklist/);
+  await expect(long).toHaveAttribute("title", /needs truncating/);
+  expect(
+    await long.evaluate((title) => title.scrollWidth > title.clientWidth),
+  ).toBe(true);
+  await expect(
+    ready.getByRole("listitem").filter({ hasText: "Website copy" }),
+  ).toContainText("Memory · Restore revision 2 · Website");
+  await expect(
+    ready.getByRole("listitem").filter({ hasText: "Onboarding plan" }),
+  ).toContainText("Plan · Remove the created item · Orka");
+  const skipped = dialog.getByRole("list", { name: "Skipped changes" });
+  await expect(skipped.getByRole("listitem")).toHaveText([
+    /Team conventionsInstructions · Someone edited this item after the connection’s change\./,
+    /Launch retroMemory · Resolve the open conflict before reverting\./,
+  ]);
+
+  await ready.getByRole("checkbox", { name: /Website copy/ }).uncheck();
+  await capture(page, "dialog-preview");
+  await dialog.getByRole("button", { name: "Revert 4 changes…" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Confirm revert" }),
+  ).toBeFocused();
+  await expect(dialog).toContainText(
+    "Revert 4 selected changes in Orka? The service skips items edited or made unavailable after this preview.",
+  );
+  await expect(dialog.locator(".connection-changes-effects li")).toHaveText([
+    "2 items go back to an earlier version",
+    "1 item the connection created is removed",
+    "1 deleted item is restored",
+  ]);
+  await capture(page, "dialog-confirm");
+  await dialog
+    .getByRole("button", { name: "Revert 4 changes", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("heading", { name: "Revert results" }),
+  ).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText("3 reverted · 1 skipped");
+  const outcomes = dialog.getByRole("list", { name: "Revert outcomes" });
+  // Someone edited it after the preview, so the service skipped it.
+  await expect(
+    outcomes.getByRole("listitem").filter({ hasText: "Pricing notes" }),
+  ).toContainText("Someone edited this item after the connection’s change.");
+  await expect(
+    outcomes.getByRole("listitem").filter({ hasText: "Deploy skill" }),
+  ).toContainText("Skill · Reverted");
+  await capture(page, "dialog-results");
+  expect(await applied(page)).toEqual([
+    {
+      action: "apply",
+      projectId: "one",
+      connectionId: cursor,
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      items: [1, 2, 3, 4].map((n) => ({
+        resourceId: resourceId(n),
+        expectedRevision: n === 3 ? 5 : 3,
+      })),
+    },
+  ]);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test("trying again after an unanswered revert replays it instead of reverting twice", async ({
+  page,
+}) => {
+  await settingsPage(
+    page,
+    "Connections",
+    revertScene({ loseFirstApply: true }),
+  );
+  // The connection was revoked; its changes can still be reverted.
+  await reviewRow(page, "Claude").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "1 change can be reverted · 0 skipped",
+  );
+  await dialog.getByRole("button", { name: "Revert 1 change…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 1 change", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn’t confirm the revert: The service didn’t answer. Try again. Changes already reverted aren’t reverted twice.",
+  );
+  // The lost request may have reverted them, so the preview is out of date.
+  await expect(
+    dialog.getByRole("button", { name: "Back", exact: true }),
+  ).toBeDisabled();
+  await capture(page, "dialog-unconfirmed");
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("1 reverted · 0 skipped");
+  const [first, retry] = await applied(page);
+  expect(retry).toEqual(first);
+  expect(first).toMatchObject({ connectionId: claude });
+});
+
+test("one review offers at most 500 changes and reverts them 100 at a time", async ({
+  page,
+}) => {
+  const scene = revertScene();
+  scene.changes[`one/${cursor}`] = manyChanges(650);
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "500 changes can be reverted · 0 skipped",
+  );
+  await expect(dialog).toContainText(
+    "There are more changes than one review shows. Revert these, then review again for the rest.",
+  );
+  await capture(page, "dialog-limit");
+  await dialog.getByRole("button", { name: "Revert 500 changes…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 500 changes", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "500 reverted · 0 skipped",
+  );
+  const requests = await applied(page);
+  expect(requests.map((request) => request.items.length)).toEqual([
+    100, 100, 100, 100, 100,
+  ]);
+  expect(new Set(requests.map((request) => request.requestId)).size).toBe(5);
+
+  // The next review reaches the rest; the reverted ones now show as edited.
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await reviewRow(page, "Orka, Website").click();
+  await expect(review(page).getByRole("status")).toHaveText(
+    "150 changes can be reverted · 500 skipped",
+  );
+});
+
+for (const role of ["owner", "admin"] as const)
+  test(`an ${role} reverts a member's connection changes from project settings`, async ({
+    page,
+  }) => {
+    await settingsPage(page, "Members", revertScene(), { role });
+    const seats = changes(page).getByRole("listitem");
+    await expect(seats).toHaveCount(2);
+    await expect(seats.filter({ hasText: "Morgan Taylor" })).toContainText(
+      "3 connections",
+    );
+    const jamie = seats.filter({ hasText: "Jamie Rivera" });
+    await expect(jamie).toContainText("1 connection");
+    if (role === "owner") await capture(page, "members-seats");
+    await jamie.getByRole("button", { name: "Revert changes…" }).click();
+    const dialog = review(page);
+    await expect(dialog).toContainText("Jamie Rivera · Orka");
+    await expect(dialog.getByRole("status")).toHaveText(
+      "2 changes can be reverted · 0 skipped",
+    );
+    await dialog.getByRole("button", { name: "Revert 2 changes…" }).click();
+    await dialog
+      .getByRole("button", { name: "Revert 2 changes", exact: true })
+      .click();
+    await expect(dialog.getByRole("status")).toHaveText(
+      "2 reverted · 0 skipped",
+    );
+    expect(await applied(page)).toMatchObject([
+      { projectId: "one", connectionId: jamieCursor },
+    ]);
+  });
+
+test("a Member reverts only their own connection's changes", async ({
+  page,
+}) => {
+  const settings = await settingsPage(page, "Members", revertScene(), {
+    role: "member",
+  });
+  await expect(settings.getByText("Jamie Rivera").first()).toBeVisible();
+  await settle(page);
+  await expect(changes(page)).toHaveCount(0);
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const rows = changes(page).getByRole("listitem");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("CursorOrka");
+  await rows.first().getByRole("button", { name: "Revert changes…" }).click();
+  await expect(review(page).getByRole("status")).toHaveText(
+    "2 changes can be reverted · 0 skipped",
+  );
+  expect(
+    (await revertRequests(page))
+      .filter((request) => request.action === "preview")
+      .map((request) => request.connectionId),
+  ).toEqual([jamieCursor]);
+});
+
+test("connection changes say when there are none, and when the check failed", async ({
+  page,
+}) => {
+  await settingsPage(
+    page,
+    "Connections",
+    revertScene({ connections: {}, listError: "Service unavailable" }),
+  );
+  const section = changes(page);
+  const alert = section.getByRole("alert");
+  await expect(alert).toHaveText(
+    "Couldn’t check cloud connections: Service unavailable. Retry",
+  );
+  await alert.scrollIntoViewIfNeeded();
+  await capture(page, "connections-failed");
+  await page.evaluate(() => {
+    (window as any).connectionReverts.controls.listError = "";
+  });
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(section).toContainText(
+    "No cloud connections changed Team items in your projects.",
+  );
+});
+
+test("connection changes show a skeleton while they load", async ({ page }) => {
+  await settingsPage(page, "Connections", revertScene({ pending: "list" }));
+  const region = changes(page).locator(".loading-region");
+  await expect(region).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByText("Checking cloud connections…")).toBeAttached();
+});
+
+test("a deleted connection's changes stay revertible, and a review of only skips can't revert", async ({
+  page,
+}) => {
+  await settingsPage(
+    page,
+    "Connections",
+    revertScene({ previewError: "503: Service unavailable" }),
+  );
+  await reviewRow(page, "Connection").click();
+  const dialog = review(page);
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toHaveText(
+    "Couldn’t check the changes: Service unavailable. Try again",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Revert changes…" }),
+  ).toBeDisabled();
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "1 change can be reverted · 1 skipped",
+  );
+  await expect(
+    dialog.getByRole("list", { name: "Skipped changes" }),
+  ).toContainText("Archived planPlan · The earlier version is unavailable.");
+  await dialog.getByRole("button", { name: "Revert 1 change…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 1 change", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("1 reverted · 0 skipped");
+  expect(await applied(page)).toMatchObject([
+    { connectionId: deleted, items: [{ resourceId: resourceId(9) }] },
+  ]);
+
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await reviewRow(page, "Connection").click();
+  await expect(review(page).getByRole("status")).toHaveText(
+    "0 changes can be reverted · 2 skipped",
+  );
+  await expect(
+    review(page).getByRole("button", { name: "Revert changes…" }),
+  ).toBeDisabled();
+});
+
+test("the revert flow works from the keyboard and keeps focus while busy", async ({
+  page,
+}) => {
+  await settingsPage(page, "Connections", revertScene({ applyDelay: 1500 }));
+  const opener = reviewRow(page, "Orka, Website");
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const dialog = review(page);
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "5 changes can be reverted · 2 skipped",
+  );
+  // The last change in the list comes just before the footer.
+  await page.keyboard.press("Shift+Tab");
+  const last = dialog.getByRole("checkbox", { name: /Website copy/ });
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(last).not.toBeChecked();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const next = dialog.getByRole("button", { name: "Revert 4 changes…" });
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+  const heading = dialog.getByRole("heading", { name: "Confirm revert" });
+  await expect(heading).toBeFocused();
+  // A second Enter doesn't confirm by accident.
+  await page.keyboard.press("Enter");
+  await expect(heading).toBeVisible();
+  expect(await applied(page)).toEqual([]);
+  await page.keyboard.press("Tab");
+  await expect(
+    dialog.getByRole("button", { name: "Back", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(
+    dialog.getByRole("button", { name: "Reverting changes…" }),
+  ).toBeDisabled();
+  await expect(heading).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("heading", { name: "Revert results" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test("the review fits the smallest window and truncates long titles", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await settingsPage(page, "Connections", revertScene());
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toBeVisible();
+  const box = (await dialog.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(640);
+  expect(box.x + box.width).toBeLessThanOrEqual(900);
+  const list = dialog.getByRole("list", { name: "Changes to revert" });
+  expect(
+    await list.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await capture(page, "dialog-compact");
+});
