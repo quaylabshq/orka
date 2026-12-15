@@ -827,14 +827,14 @@ export async function settingsFixture(
               pendingCount: controls.pluginRequestId ? 1 : 0,
               reason:
                 options.pluginAccount === null
-                  ? "Sign in to Orka desktop, then reconnect the connector in your assistant."
+                  ? "Sign in to Thencee desktop, then reconnect the connector in your assistant."
                   : controls.pluginRequestId
                     ? "Review the request below to allow access."
                     : controls.pluginState === "linked"
                       ? null
                       : controls.pluginState === "idle"
                         ? "No active assistant sessions. Saved access resumes when the assistant connects."
-                        : "Reconnect the Orka connector in your assistant, then approve the new session in Orka.",
+                        : "Reconnect the Thencee connector in your assistant, then approve the new session in Thencee.",
               reconnectRequired: controls.pluginState === "reconnect_required",
             };
             await pluginChecks.get("connection");

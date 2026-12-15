@@ -5944,9 +5944,12 @@ mod queue_tests {
         pi["value"]["resource"]["source"] = json!("pi");
         let upgrade = crate::agent_sessions::service_upgrade("pi").unwrap();
         let upgrade = upgrade.as_str();
+        let legacy_upgrade = upgrade.replacen("Thencee", "Orka", 1);
         assert!(defer_upload(&pi, upgrade));
+        assert!(defer_upload(&pi, &legacy_upgrade));
         pi["value"]["resource"]["source"] = json!("opencode");
         assert!(!defer_upload(&pi, upgrade));
+        assert!(!defer_upload(&pi, &legacy_upgrade));
         let opencode = crate::agent_sessions::service_upgrade("opencode").unwrap();
         assert!(defer_upload(&pi, &opencode));
         // A compact snapshot waits on the same message.
