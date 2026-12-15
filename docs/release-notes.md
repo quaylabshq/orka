@@ -8,7 +8,8 @@ Onboarding is rebuilt, from sign-in to your first Home screen. Its screens use
 the name Thencee, which Orka is moving to.
 
 - **Sign in** is one screen for new and returning people: continue with GitHub,
-  or enter your email address and a 6-digit code.
+  or enter your email address and a 6-digit code. A self-hosted server that
+  offers only passwords asks for your email address and password.
 - **Profile** asks for your name, role and the agents you use. **Setup** lets
   you set up for a team or just for yourself, and shows invitations waiting for
   you.
@@ -22,13 +23,15 @@ the name Thencee, which Orka is moving to.
   **Needs attention**, and no sync problem blocks a step.
 - **Connect agents** connects Claude Code and Codex on this Mac in one click,
   and Claude Code on the web and Codex cloud through your server's hosted
-  address. Other agents offer **Set up**. **Try a prompt** comes next.
+  address. Other agents offer **Set up** on a service with a Hosted MCP
+  address, and read **Not on this server** otherwise. **Try a prompt** comes
+  next.
 - **Invite team** sends invitations to a list of email addresses, or copies an
   invite link.
 - **Home** shows a setup checklist, and Orka offers to turn on background sync.
   An invite link opened during onboarding offers to join its project.
 
-**Set up later** and the Sync panel's **Resume setup** are gone. If a project
+**Set up later** and the Sync panel's **Resume** for a paused setup are gone. If a project
 from setup doesn't sync, choose **Sync now**. The smallest window is now
 1160 × 800, up from 900 × 640.
 
@@ -40,7 +43,8 @@ hooks add to prompts in its project, marked **Only me**. A skill installs into
 the repository you saved it from, and Git ignores the copy. Orka doesn't share a
 delivered copy with your team automatically. The team's items win over yours.
 Pausing **Allow read-only access via MCP** takes your delivered items off your
-Macs, and signing out or switching accounts takes them off that Mac. See
+Macs, and signing out or switching accounts takes them off that Mac. Skill
+copies you changed stay. See
 [Only me items](usage.md#only-me-items).
 
 A session you share leaves out what hooks added, but not a reply in which the
@@ -55,8 +59,8 @@ services that report those decisions.
 
 ### Changes from cloud connections
 
-**Settings → Connections** lists the changes your cloud assistant connections
-made to Team items. **Revert changes…** previews them, lets you choose which to
+**Settings → Connections** lists the cloud assistant connections that changed
+Team items. **Revert changes…** previews their changes, lets you choose which to
 revert, and reports what was reverted and what was skipped. Project Owners and
 Admins can do the same for every member under **Project settings → Members**.
 This needs a service that offers connection reverts. On a self-hosted server,
@@ -76,11 +80,16 @@ it's the only place to revert them.
 
 ### Fixes
 
-- Assistants' Orka tools no longer answer busy while a sync runs. Tools the
-  service answers run during syncs, and tools that work on this Mac wait up to
-  five seconds before answering busy.
-- Background sync sends new memories and skills that are shared automatically
-  in the same pass that finds them. Before, they waited for the next pass.
+- Assistants' Orka tools that the service answers now work while a sync runs.
+  Tools that work on this Mac wait up to five seconds for the sync before
+  answering busy, so listing and previewing memories, sessions and plans can
+  still answer busy during a long sync.
+- A [headless sync](usage.md#headless-sync) now sends new memories and skills
+  that are shared automatically in the same run, so a single run, as in a CI
+  job, publishes them. Before, they waited for a next run.
+- An Only me plan, skill or Claude memory now stays on this Mac when a teammate
+  publishes an item at the same path. Before, Orka could upload it under the
+  teammate's item.
 - Operating-system files such as `.DS_Store`, `Thumbs.db` and `__MACOSX/` no
   longer count as part of a skill.
 
@@ -108,25 +117,28 @@ The public server in `server/` is now the v0.7.36 backend.
 
 You can't roll back to 0.3.36 from the updater. Orka 0.3.37 delivers Only me
 skills to your other Macs as Git-ignored copies, and 0.3.36 could share those
-copies with your team. To use 0.3.36 again, restore a complete backup of Orka's
-app data taken before you updated.
+copies with your team. To use 0.3.36 again, first sign out of Orka 0.3.37,
+which removes the delivered copies you haven't changed, and delete any you
+changed. Then restore a complete backup of Orka's app data taken before you
+updated.
 
 After the update, expect each shared session that held context from Orka's hooks
 to upload once more, as a new revision without that context.
 
 ### Known issues
 
-- Orka can't approve scripts in Only me skills yet, so on your other Macs a
-  version with scripts that Mac hasn't run before isn't installed. The Sync
-  panel notes it under **Up next**.
+- Orka can't approve scripts in Only me skills yet, so your other Macs keep the
+  version they have instead of installing one with new scripts. The Sync panel
+  notes it under **Up next**.
 - On Orka Cloud, the Claude Code on the web and Codex cloud rows in **Connect
   agents** read **Not on this server** until the service is updated. Claude
   Code and Codex on this Mac connect as usual.
 - If you already use Orka's OpenCode integration, **Set up** for OpenCode during
   onboarding adds a second server, `thencee`, next to the existing `orka`.
 - On a self-hosted service, Codex and Claude Code on this Mac use the local
-  connector even with Hosted MCP turned on. A later server release lets the
-  service offer Hosted MCP to them.
+  connector even with Hosted MCP turned on, and the Claude Code on the web and
+  Codex cloud rows read **Not on this server**. Both need a service that lists
+  them for Hosted MCP, which the server in `server/` doesn't yet.
 - Orka offers 0.3.37 as an in-app update only after it's approved for release.
   Until then, install it from the DMG on GitHub.
 

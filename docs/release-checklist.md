@@ -15,7 +15,7 @@
 - [ ] Make the complete corresponding source for every distributed GPLv3 binary, including alpha builds, available using the exact release revision and its build scripts.
 - [ ] Collect and distribute upstream license notices and applicable corresponding-source information for the dependencies actually shipped.
 
-## Desktop session storage update
+## Desktop data updates
 
 - [ ] Upgrade a disposable profile populated by the released desktop. Confirm preserved catalog reads, pending work, and approved snapshot bytes after upgrade.
 - [ ] Run the [session snapshot cleanup](desktop-updates.md#reclaiming-old-session-snapshots) on the upgraded fixture. Verify the dry-run counts, the applied removals, readable pinned bytes, and a repeat apply with zero removals.
