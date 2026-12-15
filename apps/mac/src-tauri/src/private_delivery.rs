@@ -51,8 +51,11 @@ const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 /// there, for every profile on this machine: a profile without them in its
 /// ledger, such as thencee's engine, leaves them out of Team sharing too. A
 /// checkout keeps it in its Git directory, which Git never carries, and a
-/// folder outside Git in `.orka/only-me`. Each copy, by its folder relative to
-/// the checkout or folder, names its item and the profile that installed it.
+/// folder outside Git in `.orka/only-me`. A folder that becomes a checkout
+/// keeps the record it had until the next write moves it into the Git
+/// directory, and every profile reads both meanwhile. Each copy, by its folder
+/// relative to the checkout or folder, names its item and the profile that
+/// installed it.
 const GIT_RECORD: &str = "info/orka-only-me.json";
 const RECORD: &str = ".orka/only-me";
 const RECORD_FILE: &str = "copies.json";
@@ -979,11 +982,7 @@ fn place(root: &Path) -> Result<Place> {
         .ancestors()
         .find(|folder| fs::symlink_metadata(folder.join(".git")).is_ok())
     else {
-        return Ok(Place {
-            file: root.join(RECORD).join(RECORD_FILE),
-            base: root.to_path_buf(),
-            git: false,
-        });
+        return Ok(outside(root));
     };
     let (directory, _) = discovery::git_directories(checkout)
         .ok_or("Cannot validate the skill folder's Git checkout")?;
@@ -992,6 +991,29 @@ fn place(root: &Path) -> Result<Place> {
         base: checkout.to_path_buf(),
         git: true,
     })
+}
+
+/// The place of the record for skill copies in `root` while it's outside Git.
+fn outside(root: &Path) -> Place {
+    Place {
+        file: root.join(RECORD).join(RECORD_FILE),
+        base: root.to_path_buf(),
+        git: false,
+    }
+}
+
+/// The copies the record `root` had outside Git names, now that it's in a
+/// checkout, until the next write of the checkout's record moves them there.
+/// `None` when there's no such record, or when Git tracks it, as one a pull
+/// brought.
+fn moved_copies(root: &Path) -> Result<Option<Map<String, Value>>> {
+    let earlier = outside(root);
+    if fs::symlink_metadata(&earlier.file).is_err() || tracked(root, &earlier.file)? {
+        return Ok(None);
+    }
+    record(&earlier)
+        .map(Some)
+        .ok_or_else(|| UNREADABLE_RECORD.to_owned())
 }
 
 /// Whether `folder` is one of the skill folders delivery installs into in
@@ -1064,7 +1086,9 @@ fn record(place: &Place) -> Option<Map<String, Value>> {
 /// `ours`, the copies in `root` now. A copy the record names as this profile's
 /// that neither does, as after its ledger was lost, stays named while its
 /// folder is there: no ledger shows it is delivery's to remove, and it still
-/// stays out of Team sharing. A record that can't be read stays as it is.
+/// stays out of Team sharing. A record that can't be read stays as it is. In
+/// a folder that has become a checkout, the record it had outside Git moves
+/// into the checkout's, and goes once that names its copies.
 fn write_record(
     place: &Place,
     root: &Path,
@@ -1075,7 +1099,9 @@ fn write_record(
     if place.git {
         remove_legacy(place, root)?;
     }
-    if !root.is_dir() || ours.is_empty() && fs::symlink_metadata(&place.file).is_err() {
+    let earlier = outside(root).file;
+    let moving = place.git && fs::symlink_metadata(&earlier).is_ok();
+    if !root.is_dir() || ours.is_empty() && !moving && fs::symlink_metadata(&place.file).is_err() {
         return Ok(());
     }
     let directory = place.file.parent().ok_or("Missing parent")?;
@@ -1092,25 +1118,43 @@ fn write_record(
     }
     let current = record(place).ok_or(UNREADABLE_RECORD)?;
     let mut next = current.clone();
+    let moved = if moving { moved_copies(root)? } else { None };
+    for (key, copy) in moved.iter().flatten() {
+        if let Some(key) = record_key(place, root, &root.join(key)) {
+            next.entry(key).or_insert_with(|| copy.clone());
+        }
+    }
     next.retain(|key, copy| {
         copy["by"] != me
             || !before.contains_key(key) && fs::symlink_metadata(place.base.join(key)).is_ok()
     });
     next.extend(ours);
-    if current == next {
-        return Ok(());
+    if current != next {
+        if place.git {
+            exclude_legacy(root, !next.is_empty())?;
+        }
+        save_record(place, root, next)?;
     }
-    if place.git {
-        exclude_legacy(root, !next.is_empty())?;
+    if moved.is_some() {
+        match fs::remove_file(&earlier) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.to_string())
+            }
+            _ => remove_legacy(place, root)?,
+        }
     }
-    if !next.is_empty() {
-        return db::atomic(&place.file, Value::Object(next).to_string().as_bytes());
+    Ok(())
+}
+
+/// Saves `record` at `place`. Nothing of the record stays once it names no
+/// copy, and a pass waiting on its lock then starts again with a new one.
+fn save_record(place: &Place, root: &Path, record: Map<String, Value>) -> Result<()> {
+    if !record.is_empty() {
+        return db::atomic(&place.file, Value::Object(record).to_string().as_bytes());
     }
-    // Nothing of the record stays once it names no copy. A pass waiting on
-    // its lock then starts again with a new one.
     let mut files = vec![place.file.clone(), place.file.with_extension("lock")];
     if !place.git {
-        files.push(ignore);
+        files.push(place.file.with_file_name(".gitignore"));
     }
     for file in files {
         match fs::remove_file(file) {
@@ -1273,7 +1317,14 @@ pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
         return Ok(false);
     };
     let record = record(&place).ok_or(UNREADABLE_RECORD)?;
-    Ok(record.contains_key(&key))
+    if record.contains_key(&key) || !place.git {
+        return Ok(record.contains_key(&key));
+    }
+    // The record the folder had outside Git counts until it moves.
+    let moved = moved_copies(root).map_err(|_| UNREADABLE_RECORD.to_owned())?;
+    Ok(moved
+        .zip(record_key(&outside(root), root, folder))
+        .is_some_and(|(copies, key)| copies.contains_key(&key)))
 }
 
 /// Removes the copies the account no longer keeps here: every copy of another
@@ -1313,14 +1364,12 @@ fn sweep(
     swept
 }
 
-/// Whether Git tracks anything in `folder`, a skill folder in `root`.
-fn tracked(root: &Path, folder: &Path) -> Result<bool> {
+/// Whether Git tracks anything at `path`, in `root`.
+fn tracked(root: &Path, path: &Path) -> Result<bool> {
     if !indexer::has_git_repository(root) {
         return Ok(false);
     }
-    let relative = folder
-        .strip_prefix(root)
-        .map_err(|error| error.to_string())?;
+    let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
     match git_artifacts::untracked(root, relative) {
         Ok(()) => Ok(false),
         Err(ProtectionError::Refused(_)) => Ok(true),

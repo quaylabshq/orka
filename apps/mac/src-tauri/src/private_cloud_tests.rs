@@ -2240,6 +2240,48 @@ async fn delivered_copies_stay_out_of_git_once_their_folder_becomes_a_repository
 }
 
 #[tokio::test]
+async fn no_profile_shares_a_copy_whose_folder_becomes_a_repository() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        listed(vec![notes]),
+        reads_allowed(true),
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    let relist = || async {
+        stale_listing(&db);
+        private_cloud::reconcile(&db, &one_space, &owner, &origin)
+            .await
+            .unwrap();
+    };
+    // Before this profile lists again, another profile on this Mac finds the
+    // copies in the record the folder had outside Git.
+    git(&f.root, &["init", "--quiet", "--template="]);
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+    // The next listing moves that record into the checkout's Git folder.
+    relist().await;
+    assert!(!f.root.join(".orka").exists());
+    assert!(f.root.join(".git/info/orka-only-me.json").is_file());
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+    // The same holds when the repository is deleted and made again.
+    fs::remove_dir_all(f.root.join(".git")).unwrap();
+    relist().await;
+    git(&f.root, &["init", "--quiet", "--template="]);
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+    finished(server).await;
+}
+
+#[tokio::test]
 async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
     let f = Fixture::new();
     let service = Service::start(&f).await;
