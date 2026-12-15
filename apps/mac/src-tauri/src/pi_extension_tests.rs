@@ -1577,6 +1577,18 @@ fn a_move_left_partway_waits_only_while_orkas_server_is_in_place() {
         // Then the person changed it.
         fs::write(s.mcp(), json!({"mcpServers": servers}).to_string()).unwrap();
         assert_eq!(hosted.inspect(None).status, Status::UpToDate, "{case}");
+
+        // Nor does an update of the extension alone announce a move.
+        let mut sidecar = s.sidecar();
+        sidecar["version"] = json!("0.3.0");
+        fs::write(s.agent.join(SIDECAR), sidecar.to_string()).unwrap();
+        let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+        assert_eq!(waiting.status, Status::AppLocationRequired, "{case}");
+        assert!(!waiting.switch_held, "{case}");
+        let updated = hosted.check_or_update(true, None);
+        assert_eq!(updated.status, Status::Updated, "{case}");
+        assert!(!updated.transport_changed, "{case}");
+        assert_eq!(s.servers(), servers, "{case}");
     }
 }
 
