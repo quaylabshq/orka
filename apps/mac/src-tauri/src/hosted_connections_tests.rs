@@ -26,7 +26,8 @@ fn instance(mode: &str, browser_origin: Option<&str>, hosted: bool) -> Value {
     }
     if hosted {
         instance["hostedMcp"] = json!(1);
-        instance["hostedMcpServer"] = json!({"url": "https://mcp.example.test/mcp", "cliLogin": true});
+        instance["hostedMcpServer"] =
+            json!({"url": "https://mcp.example.test/mcp", "cliLogin": true});
     }
     instance
 }
