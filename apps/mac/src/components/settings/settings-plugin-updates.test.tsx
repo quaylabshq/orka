@@ -305,7 +305,7 @@ test("each direction of a switch has its own next step", async () => {
     report(
       "0.4.4",
       { host: "codex", status: "update_available", transport: "local" },
-      { host: "opencode", status: "update_available", transport: "hosted" },
+      { host: "pi", status: "update_available", transport: "hosted" },
     ),
     report(
       "0.4.4",
@@ -316,7 +316,7 @@ test("each direction of a switch has its own next step", async () => {
         transportChanged: true,
       },
       {
-        host: "opencode",
+        host: "pi",
         status: "updated",
         transport: "hosted",
         transportChanged: true,
@@ -328,7 +328,7 @@ test("each direction of a switch has its own next step", async () => {
   );
   expect(
     await screen.findByText(
-      "OpenCode now connects to Orka directly. Sign in once from OpenCode. Choose the projects it can use. Actions that only work on this Mac stay in the Orka app.",
+      "Pi now connects to Orka directly. Sign in once from Pi. Choose the projects it can use. Actions that only work on this Mac stay in the Orka app.",
     ),
   ).toBeTruthy();
   expect(
@@ -336,4 +336,7 @@ test("each direction of a switch has its own next step", async () => {
       "Codex now connects through the Orka app on this Mac. Approve its request here when it connects.",
     ),
   ).toBeTruthy();
+  expect(
+    (await row("Pi")).querySelector(".connector-plugin-mode")?.textContent,
+  ).toBe("Hosted MCP · Sign in with pi mcp login orka");
 });
