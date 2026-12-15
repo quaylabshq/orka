@@ -191,7 +191,14 @@ impl Antigravity {
             shared_connector: false,
         };
         let ours = antigravity.connector();
-        antigravity.shared_connector = connector(&global) == Some(Some(ours.clone()));
+        antigravity.shared_connector = match (connector(&global), &ours) {
+            // At the service's endpoint, compared as the duplicate check
+            // compares other servers.
+            (Some(Some(Connector::Hosted(theirs))), Connector::Hosted(url)) => {
+                global::same_endpoint(theirs.as_str(), url)
+            }
+            (theirs, ours) => theirs == Some(Some(ours.clone())),
+        };
         if !antigravity.shared_connector {
             let server = match &ours {
                 Connector::Local(command) => json!({"command": command[0], "args": command[1..]}),
@@ -248,11 +255,28 @@ impl Assistant for Antigravity {
             return Some(Some(Connector::Local(command)));
         }
         let plugin = connector(&self.setup.folder.join(CONNECTOR));
-        let unrecorded = matches!(self.recorded(), global::Recorded::Missing);
+        let unrecorded = !matches!(self.recorded(), global::Recorded::Found(_));
         if unrecorded && plugin != Some(Some(self.connector())) {
             return None;
         }
         plugin
+    }
+
+    /// `agy mcp remove` needs the CLI and refuses a file with comments, so
+    /// either stops the move before the plugin's connector changes, while
+    /// Antigravity still has the global server.
+    fn can_register(&self, cli: &Path, _: &Connector) -> std::result::Result<(), Problem> {
+        if self.global_orka().is_none() {
+            return Ok(());
+        }
+        let global = self.setup.folder.join(MCP);
+        let strict = std::fs::read_to_string(&global)
+            .is_ok_and(|text| serde_json::from_str::<Value>(&text).is_ok());
+        if cli.is_file() && strict {
+            Ok(())
+        } else {
+            Err(Problem::LocalConnector(global))
+        }
     }
 
     /// The plugin's `mcp_config.json` is one of the files an install writes.
@@ -268,8 +292,7 @@ impl Assistant for Antigravity {
         let left = || Problem::LocalConnector(global.clone());
         // Antigravity's own folder, `~/.gemini/config`, is two levels below
         // the home folder `agy` reads it from.
-        let home = self.setup.folder.parent().and_then(Path::parent);
-        let (true, Some(home)) = (cli.is_file(), home) else {
+        let Some(home) = self.setup.folder.parent().and_then(Path::parent) else {
             return Err(left());
         };
         let mut process = Command::new(cli);

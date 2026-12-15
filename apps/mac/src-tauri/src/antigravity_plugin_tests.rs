@@ -21,7 +21,9 @@ struct Setup {
 /// A temporary `~/.gemini/config`, as Antigravity creates it when it first
 /// runs, and an `agy` CLI that records each call and, like `agy mcp remove`,
 /// takes the `orka` server out of `$HOME/.gemini/config/mcp_config.json`. It
-/// fails when there is none, or when the file has comments.
+/// fails when there is none, or when the file has comments. With an
+/// `agy-keeps` file in the home folder, it reports success and changes
+/// nothing.
 fn setup() -> Setup {
     let home = tempfile::tempdir().unwrap();
     let base = home.path().canonicalize().unwrap();
@@ -40,6 +42,8 @@ with open({calls:?}, "a") as calls:
     calls.write(os.environ.get("HOME", "") + "|" + " ".join(arguments) + "\n")
 if arguments != ["mcp", "remove", "orka"]:
     sys.exit(2)
+if os.path.exists(os.path.join(os.environ["HOME"], "agy-keeps")):
+    sys.exit(0)
 path = os.path.join(os.environ["HOME"], ".gemini/config/mcp_config.json")
 try:
     config = json.load(open(path))
@@ -96,6 +100,15 @@ impl Setup {
 
     fn sidecar(&self) -> Value {
         serde_json::from_slice(&fs::read(self.config.join(SIDECAR)).unwrap()).unwrap()
+    }
+
+    /// The message Install and Update give while a global `orka` server
+    /// that runs Orka is in the way.
+    fn left(&self) -> String {
+        format!(
+            "Antigravity still has an “orka” server that runs Orka’s local connector. Remove “orka” from {}, then try again.",
+            self.config.join("mcp_config.json").display()
+        )
     }
 
     fn json(&self, path: &str) -> Value {
@@ -769,6 +782,7 @@ fn a_global_server_at_the_service_url_gets_no_second_connector() {
         format!(r#"{{"serverUrl": "{HOSTED}"}}"#),
         // Antigravity also reads `url` as `serverUrl`.
         format!(r#"{{"url": "{HOSTED}"}}"#),
+        r#"{"serverUrl": "https://ORKA.example.test:443/mcp/hosted/"}"#.to_owned(),
     ] {
         let s = setup();
         let path = s.config.join("mcp_config.json");
@@ -824,27 +838,28 @@ fn moving_to_hosted_mcp_takes_away_a_global_server_that_runs_orka() {
 }
 
 #[test]
-fn a_global_server_that_runs_orka_and_cant_be_taken_away_stops_the_move() {
+fn a_global_server_that_runs_orka_and_cant_be_taken_away_stops_the_move_first() {
     let s = setup();
     let path = s.config.join("mcp_config.json");
-    let left = format!(
-        "Antigravity still has an “orka” server that runs Orka’s local connector. Remove “orka” from {}, then try again.",
-        path.display()
-    );
     // `agy mcp` refuses a file with comments.
     let config = global(&format!(
         r#"{{"command": "{ORKA}", "args": ["--orka-plugin"]}}"#
     ));
     fs::write(&path, &config).unwrap();
     s.antigravity(ORKA).install(None);
+    let recorded = s.sidecar();
     let failed = s.hosted(HOSTED).check_or_update(true, None);
     assert_eq!(failed.status, Status::Error);
-    assert_eq!(failed.message.as_deref(), Some(left.as_str()));
+    assert_eq!(failed.message, Some(s.left()));
+    // Nothing changed, so the global server is still the only connector.
     assert_eq!(fs::read_to_string(&path).unwrap(), config);
-    // Orka didn't move the connector, so it doesn't refuse the local one.
-    assert_eq!(s.sidecar().get("url"), None);
+    assert!(!s.plugin("mcp_config.json").exists());
+    assert_eq!(s.sidecar(), recorded);
 
     // Without the `agy` CLI, as with only the app installed.
+    let plain =
+        json!({"mcpServers": {"orka": {"command": ORKA, "args": ["--orka-plugin"]}}}).to_string();
+    fs::write(&path, &plain).unwrap();
     let app = Antigravity::new(
         Some(s.config.clone()),
         s.config.clone(),
@@ -855,13 +870,49 @@ fn a_global_server_that_runs_orka_and_cant_be_taken_away_stops_the_move() {
     .unwrap();
     let failed = app.check_or_update(true, None);
     assert_eq!(failed.status, Status::Error);
-    assert_eq!(failed.message.as_deref(), Some(left.as_str()));
+    assert_eq!(failed.message, Some(s.left()));
+    assert!(!s.plugin("mcp_config.json").exists());
+    assert_eq!(s.sidecar(), recorded);
+    assert!(s.calls().is_empty());
 
     // Once the person removes it, the next update finishes the move.
     fs::remove_file(&path).unwrap();
     let hosted = s.hosted(HOSTED);
-    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+    assert_eq!(hosted.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
     assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
+    assert_eq!(s.sidecar()["url"], HOSTED);
+    assert!(s.calls().is_empty());
+}
+
+#[test]
+fn a_global_server_agy_leaves_in_place_fails_the_move() {
+    let s = setup();
+    let path = s.config.join("mcp_config.json");
+    let config =
+        json!({"mcpServers": {"orka": {"command": ORKA, "args": ["--orka-plugin"]}}}).to_string();
+    fs::write(&path, &config).unwrap();
+    s.antigravity(ORKA).install(None);
+    fs::write(
+        s.config
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("agy-keeps"),
+        "",
+    )
+    .unwrap();
+    let failed = s.hosted(HOSTED).check_or_update(true, None);
+    assert_eq!(failed.status, Status::Error);
+    assert_eq!(failed.message, Some(s.left()));
+    assert_eq!(s.calls().len(), 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), config);
+    // The plugin's files are written by then, so Antigravity lists both until
+    // the global server goes. Orka hasn't recorded the move, so it doesn't
+    // refuse the local connector.
+    assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
+    assert_eq!(s.sidecar().get("url"), None);
 }
 
 #[test]
@@ -892,6 +943,37 @@ fn a_global_server_orka_doesnt_run_stays_on_a_hosted_service() {
         assert_eq!(fs::read_to_string(&path).unwrap(), config);
         assert!(s.calls().is_empty(), "{server}");
     }
+}
+
+#[test]
+fn an_unreadable_record_doesnt_stop_the_update_at_orkas_own_connector() {
+    let s = setup();
+    s.hosted("https://other.example.test/mcp/hosted")
+        .install(None);
+    fs::write(s.config.join(SIDECAR), "not json").unwrap();
+    let antigravity = s.hosted(HOSTED);
+    assert_eq!(antigravity.inspect(None).status, Status::UpdateAvailable);
+    let updated = antigravity.check_or_update(true, None);
+    assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
+    assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
+    assert_eq!(s.sidecar()["url"], HOSTED);
+}
+
+#[test]
+fn another_server_at_the_service_url_stops_a_move_from_the_local_connector() {
+    let s = setup();
+    s.antigravity(ORKA).install(None);
+    let local = s.json("mcp_config.json");
+    let recorded = s.sidecar();
+    let path = s.config.join("mcp_config.json");
+    let config = json!({"mcpServers": {"thencee": {"serverUrl": HOSTED}}}).to_string();
+    fs::write(&path, &config).unwrap();
+    let failed = s.hosted(HOSTED).check_or_update(true, None);
+    assert_eq!(failed.status, Status::Error);
+    assert!(failed.message.unwrap().contains("through “thencee”"));
+    assert_eq!(s.json("mcp_config.json"), local);
+    assert_eq!(s.sidecar(), recorded);
+    assert_eq!(fs::read_to_string(&path).unwrap(), config);
 }
 
 #[test]

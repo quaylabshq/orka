@@ -1047,6 +1047,8 @@ async fn antigravity_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp
             json!({"serverUrl":hosted,"disabled":true}),
             Ok(()),
         ),
+        // The plugin's server runs Orka again, whatever the record says.
+        (json!(["antigravity"]), Some(hosted), local.clone(), Ok(())),
         // The service no longer accepts Antigravity, so Orka moves it back.
         (json!(["codex"]), Some(hosted), remote(hosted), Ok(())),
     ] {

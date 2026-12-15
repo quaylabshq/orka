@@ -896,6 +896,9 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             def antigravity_setup(operation):
                 return native({"action": "antigravity-plugin", "operation": operation})["value"]
 
+            def plugin_servers():
+                return json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]
+
             plugin = home / ".gemini/config/plugins/orka"
             sidecar = plugin / "orka-hook.json"
             hosted = origin + "/mcp/hosted"
@@ -905,11 +908,13 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             hosted_assistants = ["antigravity"]
             status = antigravity_setup("install")
             assert (status["status"], status.get("transport")) == ("installed", "hosted"), status
-            plugin_servers = lambda: json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]
             assert plugin_servers() == {"orka": {"serverUrl": hosted}}, plugin_servers()
             assert json.loads(global_config.read_text())["mcpServers"] == {}
             assert json.loads(sidecar.read_text())["url"] == hosted
             assert antigravity_setup("status")["status"] == "up_to_date"
+            # So Antigravity loads one Orka server, the plugin's.
+            [listed] = json.loads(agy("plugin", "list", "--json"))
+            assert (listed["name"], listed["enabled"], listed["mcpServers"]) == ("orka", True, ["orka"]), listed
             # Another server at the same URL, then the service stops offering
             # it: the plugin runs this Orka again.
             agy("mcp", "add", "thencee", hosted)

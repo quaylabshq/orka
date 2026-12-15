@@ -62,7 +62,8 @@ enum Transport {
 
 /// The transport of each assistant that Orka can connect to Hosted MCP.
 /// Codex and Claude Code read the shared plugin package, each its own MCP
-/// manifest. OpenCode's and Pi's CLIs register their `orka` server.
+/// manifest. OpenCode's and Pi's CLIs register their `orka` server, and
+/// Antigravity's plugin carries it.
 #[derive(Clone, Debug, PartialEq)]
 struct Transports {
     codex: Transport,
@@ -316,8 +317,7 @@ impl HostStatus {
         }
     }
 
-    /// Records how Orka connects Codex, Claude Code, OpenCode or Pi on the
-    /// current service.
+    /// Records how Orka connects the assistant on the current service.
     fn with_transport(mut self, transports: &Transports) -> Self {
         self.transport = Some(transports.of(self.host).clone());
         self

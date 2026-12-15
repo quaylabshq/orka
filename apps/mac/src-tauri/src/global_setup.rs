@@ -285,6 +285,16 @@ pub(super) trait Assistant {
     /// Adds the `orka` connector, or replaces it.
     fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem>;
 
+    /// Why `register` can't succeed, found before an install or update
+    /// writes anything, for an assistant that can tell.
+    fn can_register(
+        &self,
+        _cli: &Path,
+        _connector: &Connector,
+    ) -> std::result::Result<(), Problem> {
+        Ok(())
+    }
+
     /// Every other server in the assistant's configuration that it reaches at
     /// a URL, by name, for an assistant Orka can connect to Hosted MCP. The
     /// configuration is only read.
@@ -666,6 +676,9 @@ pub(super) trait Assistant {
         // Decided before anything is written, so that a server in the way
         // stops the install with nothing changed.
         let registration = self.registration(recorded.as_ref())?;
+        if let Some(connector) = &registration {
+            self.can_register(cli, connector)?;
+        }
         let previous = recorded.as_ref().map(|recorded| &recorded.files);
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
         // The record starts as what is on disk now: each file Orka will
@@ -909,7 +922,7 @@ fn in_kept(kept: &BTreeSet<String>, path: &str) -> bool {
 
 /// Whether `other` names the endpoint at `url`. The case of the scheme and
 /// host, a default port and a trailing slash don't matter.
-fn same_endpoint(other: &str, url: &reqwest::Url) -> bool {
+pub(super) fn same_endpoint(other: &str, url: &reqwest::Url) -> bool {
     reqwest::Url::parse(other).is_ok_and(|other| {
         other.scheme() == url.scheme()
             && other.host() == url.host()
