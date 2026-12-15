@@ -53,7 +53,7 @@ Every command takes `--json` and then prints one JSON object with `"ok"`. Every 
 
 | Command                                                                                                 | What it does                                                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]`                      | Exchanges a ticket for a 30-day credential. The default server is `https://api.thencee.com`.                                                                                                                                      |
+| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]`                      | Exchanges a ticket for a 30-day credential. The default server is `https://api.thencee.com`.                                                                                                                                     |
 | `thencee logout`                                                                                        | Revokes and removes the credential.                                                                                                                                                                                              |
 | `thencee status`                                                                                        | Shows the server, account, access, expiry, linked checkouts, the pinned copy and whether the Orka desktop app is installed. Offline, it shows the last known state and says so; with `THENCEE_TOKEN` there is none, so it fails. |
 | `thencee install [--force]`                                                                             | Pins this thencee in `~/.thencee/bin` for prompt hooks and background sync, and moves those that an earlier thencee set up to it.                                                                                                |
@@ -198,7 +198,7 @@ Debug builds and unit tests also read `THENCEE_TEST_CREATE_ERROR` to fail every 
 
 ## Releasing
 
-The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
+The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review or manual publication. On `main`, also select `sign_macos` to use Developer ID signing in a build-only run. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
 
 Before the first release, the repository owner sets up:
 
