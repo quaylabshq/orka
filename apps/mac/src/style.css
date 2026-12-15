@@ -743,6 +743,9 @@
   .resource-discovery-title > .ui-icon {
     @apply mt-0.5 shrink-0;
   }
+  .resource-discovery-message {
+    @apply m-0 mt-1;
+  }
   .index-toolbar {
     @apply mb-4 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2;
   }
