@@ -588,7 +588,9 @@ async fn deliver_skill(
             // Git would offer the copy for a commit, so it isn't delivered, and
             // the rules added for it go again.
             for relative in added {
-                excludes.release(relative)?;
+                if !copy_elsewhere(&checkout, relative) {
+                    excludes.release(relative)?;
+                }
             }
             return match protected {
                 Err(ProtectionError::Failed(error)) => Err(error),
@@ -807,6 +809,52 @@ fn exclude(root: &Path, copies: &[&Path]) -> Result<()> {
     Ok(())
 }
 
+/// Another working tree's record of delivered copies, `None` when it can't be
+/// read, and that working tree, when it can be found.
+type Elsewhere = (Option<Map<String, Value>>, Option<PathBuf>);
+
+/// The records of the other working trees of the repository at `checkout`,
+/// which share its Git excludes. `None` if they can't be listed.
+fn records_elsewhere(checkout: &Path) -> Option<Vec<Elsewhere>> {
+    let (own, common) = discovery::git_directories(checkout)?;
+    let linked = discovery::worktree_admin_dirs(&common).ok()?;
+    let records = std::iter::once(common.clone())
+        .chain(linked)
+        .filter(|directory| *directory != own)
+        .map(|directory| {
+            let tree = if directory == common {
+                common
+                    .parent()
+                    .filter(|_| common.ends_with(".git"))
+                    .map(Path::to_path_buf)
+            } else {
+                discovery::registered_checkout(&directory)
+            };
+            (record(&directory.join(GIT_RECORD)), tree)
+        });
+    Some(records.collect())
+}
+
+/// Whether another working tree sharing the Git excludes of `checkout` keeps
+/// a delivered copy at `relative`, which the same rule leaves out of Git
+/// there. A record that can't be read, or a working tree that can't be found,
+/// counts.
+fn copy_elsewhere(checkout: &Path, relative: &Path) -> bool {
+    let Some(key) = relative.to_str() else {
+        return true;
+    };
+    records_elsewhere(checkout).is_none_or(|records| {
+        records.iter().any(|(record, tree)| {
+            record.as_ref().is_none_or(|record| {
+                record.contains_key(key)
+                    && tree
+                        .as_ref()
+                        .is_none_or(|tree| fs::symlink_metadata(tree.join(relative)).is_ok())
+            })
+        })
+    })
+}
+
 fn ledger_path() -> Result<PathBuf> {
     Ok(db::root()?.join(SKILLS))
 }
@@ -1015,8 +1063,8 @@ fn outside(root: &Path) -> Place {
 /// `None` when there's no such record, or when Git tracks it, as one a pull
 /// brought.
 fn moved_copies(root: &Path) -> Result<Option<Map<String, Value>>> {
-    let earlier = outside(root);
-    if fs::symlink_metadata(&earlier.file).is_err() || tracked(root, &earlier.file)? {
+    let earlier = outside(root).file;
+    if fs::symlink_metadata(&earlier).is_err() || tracked(root, &earlier)? {
         return Ok(None);
     }
     record(&earlier)
@@ -1071,9 +1119,9 @@ fn copies_in(
     copies
 }
 
-/// The record at `place`, or `None` when it can't be read.
-fn record(place: &Place) -> Option<Map<String, Value>> {
-    match fs::read(&place.file) {
+/// The record in `file`, or `None` when it can't be read.
+fn record(file: &Path) -> Option<Map<String, Value>> {
+    match fs::read(file) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(Value::Object(record)) => Some(record),
             _ => None,
@@ -1124,7 +1172,7 @@ fn write_record(
     if !place.git && fs::symlink_metadata(&ignore).is_err() {
         fs::write(&ignore, "*\n").map_err(|error| error.to_string())?;
     }
-    let current = record(place).ok_or(UNREADABLE_RECORD)?;
+    let current = record(&place.file).ok_or(UNREADABLE_RECORD)?;
     let mut next = current.clone();
     let moved = if moving { moved_copies(root)? } else { None };
     for (key, copy) in moved.iter().flatten() {
@@ -1230,8 +1278,8 @@ fn same_file(_: &fs::File, path: &Path) -> bool {
 }
 
 /// Keeps the place in `root` where earlier builds of this feature kept the
-/// record out of Git while the record names copies, should one still write
-/// there.
+/// record out of Git while the record, or another working tree's, names
+/// copies, should one still write there.
 fn exclude_legacy(root: &Path, named: bool) -> Result<()> {
     let Some((checkout, mut excludes)) = excludes(root)? else {
         return Ok(());
@@ -1241,7 +1289,16 @@ fn exclude_legacy(root: &Path, named: bool) -> Result<()> {
         .strip_prefix(&checkout)
         .map_err(|error| error.to_string())?;
     if !named {
-        return excludes.release(relative);
+        let elsewhere = records_elsewhere(&checkout).is_none_or(|records| {
+            records
+                .iter()
+                .any(|(record, _)| record.as_ref().is_none_or(|record| !record.is_empty()))
+        });
+        return if elsewhere {
+            Ok(())
+        } else {
+            excludes.release(relative)
+        };
     }
     match excludes.protect(&checkout, relative, false) {
         Err(ProtectionError::Failed(error)) => Err(error),
@@ -1324,7 +1381,7 @@ pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
     let Some(key) = record_key(&place, root, folder) else {
         return Ok(false);
     };
-    let record = record(&place).ok_or(UNREADABLE_RECORD)?;
+    let record = record(&place.file).ok_or(UNREADABLE_RECORD)?;
     if record.contains_key(&key) || !place.git {
         return Ok(record.contains_key(&key));
     }
@@ -1426,10 +1483,13 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     for path in &removed {
         fs::remove_dir_all(path).map_err(|error| error.to_string())?;
     }
+    // A rule another working tree's copy needs stays, as they share it.
     if let Some((checkout, excludes)) = &mut git {
         for path in &released {
             if let Ok(relative) = path.strip_prefix(checkout.as_path()) {
-                excludes.release(relative)?;
+                if !copy_elsewhere(checkout, relative) {
+                    excludes.release(relative)?;
+                }
             }
         }
     }

@@ -3112,6 +3112,56 @@ async fn a_linked_worktree_keeps_its_own_record_of_delivered_copies() {
 }
 
 #[tokio::test]
+async fn a_rule_another_worktree_still_needs_stays_when_a_copy_leaves() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let tree = crate::worktrees::home().unwrap().join("only-me");
+    super::worktree_tests::worktree(&f.root, &tree);
+    let mut linked = f.project.clone();
+    linked["id"] = json!(uuid::Uuid::new_v4().to_string());
+    linked["name"] = json!("linked");
+    linked["path"] = json!(tree);
+    let service = Service::start(&f).await;
+    service.project(&linked);
+    // Each working tree of the repository gets a skill of the same name.
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (theirs, read_theirs) = only_me_skill(&linked, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes, theirs]),
+        reads_allowed(true),
+        read_notes,
+        read_theirs,
+    ]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The worktree's copy is changed, so it stays when the user signs out,
+    // and the rule both working trees share keeps it out of Git.
+    let changed = tree.join(".claude/skills/notes/SKILL.md");
+    fs::write(
+        &changed,
+        "---\nname: notes\ndescription: Changed here.\n---\n",
+    )
+    .unwrap();
+    withdraw_everything();
+    assert!(!f.root.join(".claude/skills/notes").exists());
+    assert!(changed.is_file());
+    for root in [&f.root, &tree] {
+        assert_eq!(
+            git(root, &["status", "--porcelain", "--untracked-files=all"]),
+            "",
+            "{}",
+            root.display()
+        );
+    }
+    // No rule outlives the copies it covered.
+    let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap();
+    assert!(!exclude.contains("/.agents/skills/notes"), "{exclude}");
+}
+
+#[tokio::test]
 async fn a_linked_worktree_moved_since_delivery_shares_only_its_own_skills() {
     let f = Fixture::new();
     super::worktree_tests::init(&f.root);
