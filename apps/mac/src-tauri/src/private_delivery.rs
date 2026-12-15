@@ -805,15 +805,16 @@ fn exclude_copies(ledger: &Map<String, Value>) {
 
 /// Gives the copies the ledger keeps the record and exclude rules their
 /// folders lack, as after a folder became a repository, was made one again,
-/// or moved into or out of another since the copies arrived. Each sync does
-/// this first, whether or not it reaches the service, so from then on Git
+/// or moved into or out of another since the copies arrived. Each full sync
+/// does this first, whether or not it reaches the service, so from then on Git
 /// and every profile on this machine leave the copies out. A profile that
 /// delivered nothing takes no lock.
 pub(crate) fn protect_copies() {
     if known_copies().is_empty() {
         return;
     }
-    let protected = hold().and_then(|_held| {
+    let protected = crate::host::get().check_checkout().and_then(|()| {
+        let _held = hold()?;
         let ledger = read_ledger()?;
         for (root, error) in write_records(&ledger, &ledger)? {
             eprintln!("Orka Only me delivery: {}: {error}", root.display());
