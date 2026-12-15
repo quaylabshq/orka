@@ -58,6 +58,7 @@ pub(crate) const SECRET_CODE: &str = "HANDOFF_SECRET";
 const SESSION_UNAVAILABLE: &str = "This session is no longer available.";
 const SENT_LIMIT: usize = 4;
 const MAX_MEMORIES: usize = 50;
+pub(crate) const MAX_LIST_PAGES: usize = 50;
 pub(crate) const REVIEW_CHANGED: &str =
     "The session or a selected memory changed. Reopen the handoff to review it again.";
 
@@ -1563,57 +1564,112 @@ async fn list(scope: Scope) -> Result<Value> {
     let Some(service) = scope.handoff_service().await? else {
         return Ok(json!({"supported":false,"handoffs":[]}));
     };
-    let value = scope
-        .api("GET", "/v2/handoffs", None)
-        .await
-        .map_err(service_error)?;
     let invalid =
         "The Orka service returned an invalid list of active handoffs. Refresh to try again.";
-    let items = value["items"].as_array().ok_or(invalid)?;
-    let mut handoffs = Vec::with_capacity(items.len());
-    for handoff in items {
-        // An absent ID can confirm an ambiguous revoke. Never silently drop
-        // an unidentifiable row or judge expiry using this Mac's clock.
-        let id = Uuid::parse_str(handoff["id"].as_str().ok_or(invalid)?).map_err(|_| invalid)?;
-        let revoked = Option::<bool>::deserialize(&handoff["revoked"]).map_err(|_| invalid)?;
-        let revoked_at =
-            Option::<chrono::DateTime<chrono::FixedOffset>>::deserialize(&handoff["revokedAt"])
-                .map_err(|_| invalid)?;
-        if revoked == Some(true) || revoked_at.is_some() {
-            continue;
-        }
-        let mut entry = json!({"id":id.to_string()});
-        for key in [
-            "title",
-            "source",
-            "createdAt",
-            "expiresAt",
-            "includeToolCalls",
-            "messageCount",
-            "toolCallCount",
-            "memoryCount",
-        ] {
-            let field = &handoff[key];
-            if field.is_null() {
+    let mut handoffs = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let mut seen_cursors = HashSet::new();
+    let mut cursor: Option<String> = None;
+    for page in 0..MAX_LIST_PAGES {
+        let path = match cursor.as_deref() {
+            None => "/v2/handoffs".to_owned(),
+            Some(cursor) => {
+                let query =
+                    reqwest::Url::parse_with_params("https://localhost/", [("cursor", cursor)])
+                        .map_err(|_| invalid)?
+                        .query()
+                        .unwrap_or_default()
+                        .to_owned();
+                format!("/v2/handoffs?{query}")
+            }
+        };
+        let value = scope.api("GET", &path, None).await.map_err(service_error)?;
+        let items = value["items"].as_array().ok_or(invalid)?;
+        handoffs.reserve(items.len());
+        for handoff in items {
+            // An absent ID can confirm an ambiguous revoke. Never silently drop
+            // an unidentifiable row or judge expiry using this Mac's clock.
+            let id =
+                Uuid::parse_str(handoff["id"].as_str().ok_or(invalid)?).map_err(|_| invalid)?;
+            let revoked = Option::<bool>::deserialize(&handoff["revoked"]).map_err(|_| invalid)?;
+            let revoked_at =
+                Option::<chrono::DateTime<chrono::FixedOffset>>::deserialize(&handoff["revokedAt"])
+                    .map_err(|_| invalid)?;
+            if revoked == Some(true) || revoked_at.is_some() {
                 continue;
             }
-            let valid = match key {
-                "messageCount" | "toolCallCount" | "memoryCount" => field.is_u64(),
-                "includeToolCalls" => field.is_boolean(),
-                _ => field.is_string(),
-            };
-            if !valid {
-                return Err(invalid.into());
+            let id_str = id.to_string();
+            let mut entry = json!({"id":id_str});
+            let mut project_id: Option<Uuid> = None;
+            for key in [
+                "title",
+                "source",
+                "createdAt",
+                "expiresAt",
+                "includeToolCalls",
+                "messageCount",
+                "toolCallCount",
+                "memoryCount",
+                "skillCount",
+                "projectId",
+                "projectName",
+            ] {
+                let field = &handoff[key];
+                if field.is_null() {
+                    continue;
+                }
+                match key {
+                    "messageCount" | "toolCallCount" | "memoryCount" | "skillCount" => {
+                        if !field.is_u64() {
+                            return Err(invalid.into());
+                        }
+                        entry[key] = field.clone();
+                    }
+                    "includeToolCalls" => {
+                        if !field.is_boolean() {
+                            return Err(invalid.into());
+                        }
+                        entry[key] = field.clone();
+                    }
+                    "projectId" => {
+                        let parsed = field
+                            .as_str()
+                            .and_then(|value| Uuid::parse_str(value).ok())
+                            .ok_or(invalid)?;
+                        project_id = Some(parsed);
+                        entry[key] = json!(parsed.to_string());
+                    }
+                    _ => {
+                        if !field.is_string() {
+                            return Err(invalid.into());
+                        }
+                        entry[key] = field.clone();
+                    }
+                }
             }
-            entry[key] = field.clone();
+            entry["url"] = handoff["url"]
+                .as_str()
+                .and_then(|url| {
+                    checked_link(url, &service.origin, project_id.map(|_| id_str.as_str())).ok()
+                })
+                .map_or(Value::Null, Value::String);
+            if seen_ids.insert(id) {
+                handoffs.push(entry);
+            }
         }
-        entry["url"] = handoff["url"]
-            .as_str()
-            .and_then(|url| checked_link(url, &service.origin, None).ok())
-            .map_or(Value::Null, Value::String);
-        handoffs.push(entry);
+        match &value["nextCursor"] {
+            Value::Null => return Ok(json!({"supported":true,"handoffs":handoffs})),
+            Value::String(next)
+                if !next.is_empty()
+                    && page + 1 < MAX_LIST_PAGES
+                    && seen_cursors.insert(next.clone()) =>
+            {
+                cursor = Some(next.clone());
+            }
+            _ => return Err(invalid.into()),
+        }
     }
-    Ok(json!({"supported":true,"handoffs":handoffs}))
+    Err(invalid.into())
 }
 
 async fn revoke(scope: Scope, id: &str) -> Result<Value> {

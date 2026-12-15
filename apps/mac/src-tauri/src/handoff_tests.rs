@@ -1819,6 +1819,13 @@ async fn only_a_complete_readable_active_list_can_confirm_an_absent_handoff() {
         json!({"items":[{"id":"not-a-uuid","revoked":true}]}),
         json!({"items":[{"id":id,"revokedAt":false}]}),
         json!({"items":[{"id":id,"title":{}}]}),
+        json!({"items":[{"id":id,"skillCount":"2"}]}),
+        json!({"items":[{"id":id,"skillCount":-1}]}),
+        json!({"items":[{"id":id,"projectId":"not-a-uuid"}]}),
+        json!({"items":[{"id":id,"projectId":123}]}),
+        json!({"items":[{"id":id,"projectName":123}]}),
+        json!({"items":[],"nextCursor":""}),
+        json!({"items":[],"nextCursor":123}),
     ];
     let mut routes = Vec::new();
     for body in invalid.iter().cloned().chain([json!({"items":[]})]) {
@@ -1839,6 +1846,232 @@ async fn only_a_complete_readable_active_list_can_confirm_an_absent_handoff() {
         handoffs::list_with(account, origin).await.unwrap(),
         json!({"supported":true,"handoffs":[]})
     );
+}
+
+#[tokio::test]
+async fn listing_preserves_project_metadata_skills_and_authenticated_urls() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let token = "a".repeat(64);
+    let project_id = uuid::Uuid::new_v4().to_string();
+    let other_id = uuid::Uuid::new_v4().to_string();
+    let valid_project = uuid::Uuid::new_v4().to_string();
+    let wrong_origin = uuid::Uuid::new_v4().to_string();
+    let wrong_uuid = uuid::Uuid::new_v4().to_string();
+    let project_with_bearer = uuid::Uuid::new_v4().to_string();
+    let unlisted_valid = uuid::Uuid::new_v4().to_string();
+    let unlisted_uuid_url = uuid::Uuid::new_v4().to_string();
+    let unlisted_bad_token = uuid::Uuid::new_v4().to_string();
+
+    let service = Service::start(
+        vec![
+            instance(browser),
+            (
+                "GET /v2/handoffs".into(),
+                200,
+                json!({"items":[
+                    {
+                        "id": valid_project,
+                        "title": "Project handoff",
+                        "source": "claude",
+                        "skillCount": 3,
+                        "projectId": project_id.to_uppercase(),
+                        "projectName": "Orka Core",
+                        "url": format!("{browser}/handoff/{valid_project}"),
+                    },
+                    {
+                        "id": wrong_origin,
+                        "title": "Forged origin",
+                        "projectId": project_id,
+                        "projectName": "Orka Core",
+                        "url": format!("https://evil.example/handoff/{wrong_origin}"),
+                    },
+                    {
+                        "id": wrong_uuid,
+                        "title": "Wrong UUID",
+                        "projectId": project_id,
+                        "url": format!("{browser}/handoff/{other_id}"),
+                    },
+                    {
+                        "id": project_with_bearer,
+                        "title": "Bearer on project",
+                        "projectId": project_id,
+                        "url": format!("{browser}/handoff/{token}"),
+                    },
+                    {
+                        "id": unlisted_valid,
+                        "title": "Unlisted valid",
+                        "skillCount": 1,
+                        "projectId": null,
+                        "projectName": null,
+                        "url": format!("{browser}/handoff/{token}"),
+                    },
+                    {
+                        "id": unlisted_uuid_url,
+                        "title": "Unlisted with UUID link",
+                        "url": format!("{browser}/handoff/{unlisted_uuid_url}"),
+                    },
+                    {
+                        "id": unlisted_bad_token,
+                        "title": "Unlisted with bad token",
+                        "url": format!("{browser}/handoff/not-64-hex"),
+                    },
+                ]}),
+            ),
+        ],
+        None,
+    )
+    .await;
+    let scope = signed_in(&mut f, &service.url);
+    let account = scope["accountId"].as_str().map(str::to_owned);
+    let origin = Some(service.url.clone());
+
+    let listed = handoffs::list_with(account, origin).await.unwrap();
+    assert_eq!(listed["supported"], true);
+    let rows = listed["handoffs"].as_array().unwrap();
+    assert_eq!(rows.len(), 7);
+
+    assert_eq!(rows[0]["id"], valid_project);
+    assert_eq!(rows[0]["skillCount"], 3);
+    assert_eq!(rows[0]["projectId"], project_id);
+    assert_eq!(rows[0]["projectName"], "Orka Core");
+    assert_eq!(rows[0]["url"], format!("{browser}/handoff/{valid_project}"));
+
+    assert_eq!(rows[1]["id"], wrong_origin);
+    assert_eq!(rows[1]["projectId"], project_id);
+    assert_eq!(rows[1]["projectName"], "Orka Core");
+    assert!(rows[1]["url"].is_null());
+
+    assert_eq!(rows[2]["id"], wrong_uuid);
+    assert_eq!(rows[2]["projectId"], project_id);
+    assert!(rows[2]["url"].is_null());
+
+    assert_eq!(rows[3]["id"], project_with_bearer);
+    assert_eq!(rows[3]["projectId"], project_id);
+    assert!(rows[3]["url"].is_null());
+
+    assert_eq!(rows[4]["id"], unlisted_valid);
+    assert_eq!(rows[4]["skillCount"], 1);
+    assert!(rows[4].get("projectId").is_none());
+    assert!(rows[4].get("projectName").is_none());
+    assert_eq!(rows[4]["url"], format!("{browser}/handoff/{token}"));
+
+    assert_eq!(rows[5]["id"], unlisted_uuid_url);
+    assert!(rows[5]["url"].is_null());
+
+    assert_eq!(rows[6]["id"], unlisted_bad_token);
+    assert!(rows[6]["url"].is_null());
+}
+
+#[tokio::test]
+async fn listing_follows_cursor_pages_and_rejects_broken_pagination() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let first = uuid::Uuid::new_v4().to_string();
+    let second = uuid::Uuid::new_v4().to_string();
+    let project_id = uuid::Uuid::new_v4().to_string();
+
+    let service = Service::start(
+        vec![
+            instance(browser),
+            (
+                "GET /v2/handoffs".into(),
+                200,
+                json!({
+                    "items": [{"id": first, "title": "First", "projectId": project_id, "url": format!("{browser}/handoff/{first}")}],
+                    "nextCursor": "page/2+token=1"
+                }),
+            ),
+            (
+                "GET /v2/handoffs?cursor=page%2F2%2Btoken%3D1".into(),
+                200,
+                json!({
+                    "items": [
+                        {"id": first, "title": "First", "projectId": project_id, "url": format!("{browser}/handoff/{first}")},
+                        {"id": second, "title": "Second", "skillCount": 2}
+                    ],
+                    "nextCursor": null
+                }),
+            ),
+        ],
+        None,
+    )
+    .await;
+    let scope = signed_in(&mut f, &service.url);
+    let account = scope["accountId"].as_str().map(str::to_owned);
+    let origin = Some(service.url.clone());
+
+    let listed = handoffs::list_with(account.clone(), origin.clone())
+        .await
+        .unwrap();
+    let rows = listed["handoffs"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["id"], first);
+    assert_eq!(rows[0]["url"], format!("{browser}/handoff/{first}"));
+    assert_eq!(rows[1]["id"], second);
+    assert_eq!(rows[1]["skillCount"], 2);
+    assert_eq!(
+        service.routes(),
+        vec![
+            "GET /v2/instance",
+            "GET /v2/handoffs",
+            "GET /v2/handoffs?cursor=page%2F2%2Btoken%3D1",
+        ]
+    );
+    drop(service);
+
+    // Repeated cursor fails instead of looping.
+    let loop_service = Service::start(
+        vec![
+            instance(browser),
+            (
+                "GET /v2/handoffs".into(),
+                200,
+                json!({"items": [], "nextCursor": "same"}),
+            ),
+            (
+                "GET /v2/handoffs?cursor=same".into(),
+                200,
+                json!({"items": [], "nextCursor": "same"}),
+            ),
+        ],
+        None,
+    )
+    .await;
+    let scope = signed_in(&mut f, &loop_service.url);
+    let err = handoffs::list_with(
+        scope["accountId"].as_str().map(str::to_owned),
+        Some(loop_service.url.clone()),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("invalid list"), "{err}");
+    drop(loop_service);
+
+    // Exceeding the page cap fails instead of returning a truncated list.
+    let mut cap_routes = vec![instance(browser)];
+    cap_routes.push((
+        "GET /v2/handoffs".into(),
+        200,
+        json!({"items": [], "nextCursor": "p1"}),
+    ));
+    for page in 1..handoffs::MAX_LIST_PAGES {
+        cap_routes.push((
+            format!("GET /v2/handoffs?cursor=p{page}"),
+            200,
+            json!({"items": [], "nextCursor": format!("p{}", page + 1)}),
+        ));
+    }
+    let cap_service = Service::start(cap_routes, None).await;
+    let scope = signed_in(&mut f, &cap_service.url);
+    let err = handoffs::list_with(
+        scope["accountId"].as_str().map(str::to_owned),
+        Some(cap_service.url.clone()),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("invalid list"), "{err}");
+    assert_eq!(cap_service.routes().len(), 1 + handoffs::MAX_LIST_PAGES);
 }
 
 /// Replace a stored session's snapshot, as a sync after new local turns would.
