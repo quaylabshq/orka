@@ -1381,20 +1381,28 @@ fn an_update_that_stopped_before_opencode_moved_is_no_move() {
 
 #[test]
 fn a_move_left_partway_waits_only_while_orkas_server_is_in_place() {
-    let s = setup();
-    s.opencode(ORKA).install(None);
-    let cli = fs::read_to_string(&s.cli).unwrap();
-    // OpenCode wrote the server, then failed or ran out of time.
-    fs::write(&s.cli, format!("{cli}sys.exit(1)\n")).unwrap();
-    let hosted = s.hosted(HOSTED);
-    assert_eq!(hosted.check_or_update(true, None).status, Status::Error);
-    // Then the person deleted it.
-    fs::write(
-        s.config.join("opencode.json"),
-        json!({"mcp": {"servers": {}}}).to_string(),
-    )
-    .unwrap();
-    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+    for (case, servers) in [
+        ("deleted", json!({})),
+        (
+            "the person's own",
+            json!({"orka": {"type": "remote", "url": "https://mine.example.test/mcp"}}),
+        ),
+    ] {
+        let s = setup();
+        s.opencode(ORKA).install(None);
+        let cli = fs::read_to_string(&s.cli).unwrap();
+        // OpenCode wrote the server, then failed or ran out of time.
+        fs::write(&s.cli, format!("{cli}sys.exit(1)\n")).unwrap();
+        let hosted = s.hosted(HOSTED);
+        assert_eq!(hosted.check_or_update(true, None).status, Status::Error);
+        // Then the person changed it.
+        fs::write(
+            s.config.join("opencode.json"),
+            json!({"mcp": {"servers": servers}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(hosted.inspect(None).status, Status::UpToDate, "{case}");
+    }
 }
 
 #[test]
