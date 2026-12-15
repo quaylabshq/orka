@@ -205,8 +205,8 @@ impl Transports {
         match tool {
             Tool::Codex => &self.codex,
             Tool::Claude => &self.claude,
-            Tool::OpenCode => &self.opencode,
-            Tool::Pi | Tool::Antigravity => unreachable!(),
+            // OpenCode's setup reports its own transport.
+            Tool::OpenCode | Tool::Pi | Tool::Antigravity => unreachable!(),
         }
     }
 

@@ -68,6 +68,10 @@ impl Connector {
             Connector::Local(_) => None,
         }
     }
+
+    fn hosted(&self) -> bool {
+        matches!(self, Connector::Hosted(_))
+    }
 }
 
 /// How messages name an assistant and Orka's plugin for it.
@@ -81,7 +85,7 @@ pub(super) struct Words {
 }
 
 /// The sidecar the plugin reads, plus Orka's record of what it installed.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Sidecar {
     command: String,
     profile: String,
@@ -547,16 +551,20 @@ pub(super) trait Assistant {
 
     /// Whether an update moves the assistant between Hosted MCP and the
     /// local connector: the `orka` entry is Orka's and the other kind, or an
-    /// update began that move and didn't finish. A new Hosted MCP address
-    /// isn't a move: people sign in the same way.
+    /// update began that move and didn't finish, while the entry is Orka's or
+    /// already this Orka's connector. A new Hosted MCP address isn't a move:
+    /// people sign in the same way.
     fn switches(&self) -> bool {
         let recorded = self.recorded();
         let sidecar = recorded.sidecar();
-        let hosted = |connector: &Connector| matches!(connector, Connector::Hosted(_));
+        let switching = sidecar.is_some_and(|sidecar| sidecar.switching);
+        let connector = self.connector();
         self.registered().flatten().is_some_and(|entry| {
-            self.orkas(&entry, sidecar)
-                && (hosted(&entry) != hosted(&self.connector())
-                    || sidecar.is_some_and(|sidecar| sidecar.switching))
+            if entry == connector {
+                switching
+            } else {
+                self.orkas(&entry, sidecar) && (entry.hosted() != connector.hosted() || switching)
+            }
         })
     }
 
@@ -634,13 +642,15 @@ pub(super) trait Assistant {
         sidecar.command == expected.command
             && sidecar.profile == expected.profile
             && sidecar.version == expected.version
-            && !sidecar.switching
             && files.eq(&expected.files)
             && plan.writes.is_empty()
             && match self.registered() {
                 // This Orka's connector counts once the sidecar records it,
-                // so that a later service change still moves it.
-                Some(Some(entry)) if entry == self.connector() => sidecar.url == entry.url(),
+                // so that a later service change still moves it, and once an
+                // update announced the move to it.
+                Some(Some(entry)) if entry == self.connector() => {
+                    sidecar.url == entry.url() && !sidecar.switching
+                }
                 Some(entry) => !self.stale_connector(&entry, Some(sidecar)),
                 None => sidecar.connected,
             }
@@ -711,6 +721,17 @@ pub(super) trait Assistant {
         // stops the install with nothing changed.
         let registration = self.registration(recorded.as_ref())?;
         let switching = self.switches();
+        // A move is recorded before the CLI runs, so that it still counts as
+        // one if Orka quits while the CLI writes it.
+        if switching && registration.is_some() {
+            if let Some(recorded) = &recorded {
+                let moving = Sidecar {
+                    switching: true,
+                    ..recorded.clone()
+                };
+                self.save(&base, &moving)?;
+            }
+        }
         let previous = recorded.as_ref().map(|recorded| &recorded.files);
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
         // The record starts as what is on disk now: each file Orka will
@@ -736,6 +757,10 @@ pub(super) trait Assistant {
         let outcome = self.write(cli, &plan, &obsolete, registration.as_ref(), &mut sidecar);
         let entry = self.registered();
         sidecar.connected = connected || entry.is_some();
+        let arrived = matches!(
+            &entry,
+            Some(Some(entry)) if entry.hosted() == self.connector().hosted()
+        );
         // An entry that is this Orka's connector is Orka's, as a command that
         // runs this app is: the one just registered, even if the CLI failed
         // after writing it, or one already in place, such as the one Remove
@@ -751,8 +776,9 @@ pub(super) trait Assistant {
                 .as_ref()
                 .map(|recorded| recorded.version.clone())
                 .unwrap_or_default();
-            // Nor a finished move, even if the CLI wrote the new entry.
-            sidecar.switching = switching;
+            // Nor a finished move, once the CLI wrote an entry of the new
+            // kind. An entry still of the old kind shows the move by itself.
+            sidecar.switching = switching && arrived;
         }
         // Even after a failure, record the files Orka wrote so far, so an
         // update or removal still recognizes them.

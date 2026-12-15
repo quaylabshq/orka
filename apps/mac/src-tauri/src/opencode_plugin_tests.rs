@@ -1340,6 +1340,64 @@ fn a_move_that_stopped_partway_is_announced_by_the_update_that_finishes_it() {
 }
 
 #[test]
+fn a_move_orka_quit_during_is_announced_by_the_update_that_finishes_it() {
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    // The record on disk while OpenCode's CLI runs is what Orka leaves if it
+    // quits then.
+    let record = s.config.join("record-while-the-cli-ran");
+    let cli = fs::read_to_string(&s.cli).unwrap();
+    fs::write(
+        &s.cli,
+        format!(
+            "{cli}import shutil\nshutil.copy(os.path.join(folder, {SIDECAR:?}), {:?})\n",
+            record.display().to_string()
+        ),
+    )
+    .unwrap();
+    for service in [s.hosted(HOSTED), s.opencode(ORKA)] {
+        assert_eq!(service.check_or_update(true, None).status, Status::Updated);
+        fs::copy(&record, s.config.join(SIDECAR)).unwrap();
+        let finished = service.check_or_update(true, None);
+        assert_eq!(finished.status, Status::Updated, "{:?}", finished.message);
+        assert!(finished.transport_changed);
+    }
+}
+
+#[test]
+fn an_update_that_stopped_before_opencode_moved_is_no_move() {
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    // OpenCode failed before it wrote anything.
+    fs::write(&s.cli, "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(
+        s.hosted(HOSTED).check_or_update(true, None).status,
+        Status::Error
+    );
+    // The service stops offering Hosted MCP, and OpenCode never left the
+    // local connector.
+    assert_eq!(s.opencode(ORKA).inspect(None).status, Status::UpToDate);
+}
+
+#[test]
+fn a_move_left_partway_waits_only_while_orkas_server_is_in_place() {
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    let cli = fs::read_to_string(&s.cli).unwrap();
+    // OpenCode wrote the server, then failed or ran out of time.
+    fs::write(&s.cli, format!("{cli}sys.exit(1)\n")).unwrap();
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.check_or_update(true, None).status, Status::Error);
+    // Then the person deleted it.
+    fs::write(
+        s.config.join("opencode.json"),
+        json!({"mcp": {"servers": {}}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+}
+
+#[test]
 fn orka_records_its_hosted_mcp_server_when_it_finds_one_in_place() {
     // Orka quit after OpenCode wrote the server and before it recorded it, or
     // the person added Orka's connector themselves.
