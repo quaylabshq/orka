@@ -82,19 +82,23 @@ test("the local connector, and setups that don't match yet, show no sign-in", as
   await mount(
     report(
       "0.4.2",
-      // The installed plugin may still use the other transport.
-      { host: "codex", status: "update_available", transport: "hosted" },
+      { host: "codex", status: "up_to_date", transport: "local" },
       // Without the service, Orka can't tell.
       { host: "claude", status: "unavailable", installedVersion: null },
-      { host: "opencode", status: "up_to_date", transport: "local" },
+      // The service's transport, while OpenCode keeps its local connector
+      // until the update.
+      { host: "opencode", status: "update_available", transport: "hosted" },
       { host: "pi", status: "not_found", transport: "local" },
       { host: "antigravity", status: "not_installed", transport: "local" },
     ),
   );
-  expect((await row("OpenCode")).textContent).toContain(
+  expect((await row("Codex")).textContent).toContain(
     "Local connector · Approve its request here",
   );
-  for (const assistant of ["Codex", "Claude Code", "Pi", "Antigravity"])
+  expect((await row("OpenCode")).querySelector("dd")?.textContent).toBe(
+    "0.4.2 · Update available",
+  );
+  for (const assistant of ["Claude Code", "OpenCode", "Pi", "Antigravity"])
     expect(
       (await row(assistant)).querySelector(".connector-plugin-mode"),
     ).toBeNull();
