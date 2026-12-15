@@ -99,7 +99,7 @@ impl Config {
 
     /// Whether pulls stage the item for review, and never write it.
     fn review(self) -> bool {
-        self.kind == Kind::Instruction && self.governed
+        false
     }
 }
 

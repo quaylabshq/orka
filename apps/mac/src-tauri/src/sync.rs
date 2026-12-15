@@ -1475,6 +1475,123 @@ fn automatic_skill_binding(
     Ok(Some(binding))
 }
 
+fn automatic_instruction_binding(
+    db: &rusqlite::Connection,
+    project: &Value,
+    resource: &Value,
+    mut binding: Value,
+) -> Result<Option<Value>> {
+    if resource["source"] != "shared" {
+        return Ok(None);
+    }
+    let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    if crate::attention::blocked(db, project_id, id, &binding)? {
+        return Ok(None);
+    }
+    let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
+    if !root.is_dir()
+        || project["folderIdentity"].as_str().is_some_and(|identity| {
+            !indexer::folder_identity_matches(root, identity).unwrap_or(false)
+        })
+    {
+        return Err("Connected folder changed or unavailable; reconnect it in Settings".into());
+    }
+    let (base_dir, path) = project_memory(project, resource)?;
+    if fs::symlink_metadata(&base_dir)
+        .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+    {
+        return Err(
+            "Instruction destination contains a symlink or file; local files preserved".into(),
+        );
+    }
+    let canonical_root = base_dir.canonicalize().map_err(|error| error.to_string())?;
+    let relative = path
+        .strip_prefix(&base_dir)
+        .map_err(|_| "Invalid instruction path".to_string())?;
+    if !crate::memory_context::discoverable(relative)
+        || !matches!(
+            relative.file_name().and_then(|name| name.to_str()),
+            Some("AGENTS.md" | "AGENTS.override.md" | "CLAUDE.md")
+        )
+    {
+        return Ok(None);
+    }
+    if resource["deleted"] != true
+        && !resource["files"]
+            .as_array()
+            .is_some_and(|files| files.len() == 1 && files[0]["executable"] != true)
+    {
+        return Ok(None);
+    }
+    let canonical_path = canonical_root.join(relative);
+    if binding["paths"].as_array().is_some_and(|mapped| {
+        mapped.iter().any(|value| {
+            let Some(existing) = value.as_str().map(PathBuf::from) else {
+                return true;
+            };
+            existing != path
+                && existing != canonical_path
+                && !existing
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved == canonical_path)
+        })
+    }) {
+        return Err("Instruction binding no longer matches the connected folder".into());
+    }
+    let mut cursor = base_dir.clone();
+    if let Some(parent) = relative.parent() {
+        for component in parent.components() {
+            cursor.push(component);
+            if fs::symlink_metadata(&cursor)
+                .is_ok_and(|meta| meta.file_type().is_symlink() || !meta.is_dir())
+            {
+                return Err(
+                    "Instruction destination contains a symlink or file; local files preserved"
+                        .into(),
+                );
+            }
+        }
+    }
+    let empty = indexer::manifest_hash(&json!([]));
+    let local_hash = match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+            return Err(
+                "Instruction destination contains a symlink or folder; local files preserved"
+                    .into(),
+            );
+        }
+        Ok(_) => indexer::manifest_hash(&json!([packages::file(&path, "content.md")?])),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => empty.clone(),
+        Err(error) => return Err(error.to_string()),
+    };
+    let base = indexer::local_manifest_hash("memory", &binding["base"]["files"]);
+    let incoming = indexer::local_manifest_hash("memory", &resource["files"]);
+    if resource["deleted"] == true {
+        if local_hash != empty && local_hash != base {
+            return Ok(None);
+        }
+        if local_hash == empty {
+            binding["paths"] = json!([]);
+            binding["guards"] = json!([]);
+        } else {
+            binding["paths"] = json!([path]);
+            binding["guards"] = json!([local_hash]);
+        }
+    } else {
+        if local_hash != empty && local_hash != base && local_hash != incoming {
+            return Ok(None);
+        }
+        binding["paths"] = json!([path]);
+        binding["guards"] = json!([local_hash]);
+    }
+    binding["writeGuard"] = json!(local_hash);
+    binding["reviewedRevision"] = resource["revision"].clone();
+    binding["availableRevision"] = resource["revision"].clone();
+    binding["installationState"] = json!("current");
+    Ok(Some(binding))
+}
+
 fn guard_unbound_destinations(
     binding: &Value,
     resource: &Value,
@@ -1631,6 +1748,16 @@ fn materialize_install(
             return Ok(());
         };
         b = binding;
+    }
+    if project["governed"] == true
+        && resource["kind"] == "memory"
+        && crate::governance::protected(resource)
+        && resource["revision"].as_u64().unwrap_or(0) > 0
+        && b["reviewedRevision"] != resource["revision"]
+    {
+        if let Some(binding) = automatic_instruction_binding(db, project, resource, b.clone())? {
+            b = binding;
+        }
     }
     if project["governed"] == true
         && crate::governance::protected(resource)

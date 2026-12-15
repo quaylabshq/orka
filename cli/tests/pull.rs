@@ -1215,30 +1215,24 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
 }
 
 #[test]
-fn governed_projects_review_instruction_files() {
+fn governed_projects_auto_install_clean_instruction_files_and_stage_existing_ones() {
     let project = Project::start(true);
     let (home, checkout) = linked(&project);
     let output = pull(&home, &checkout);
 
-    let (mut want, index) = expected(true);
-    let scenario = fixture("pull-scenario.json");
-    let blob = |id: &str| {
-        let resource = scenario["resources"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|resource| resource["resourceId"] == id)
-            .unwrap();
-        resource["files"][0]["hash"].as_str().unwrap().to_owned()
-    };
-    // The app waits for a review before it installs instruction files,
-    // whatever your role; thencee stages them for the same review. Here you
-    // are the project's Owner.
-    want.insert("AGENTS.md.incoming".into(), blob(AGENTS));
-    want.insert("docs/CLAUDE.md.incoming".into(), blob(DOCS));
+    let (want, index) = expected(true);
     assert_eq!(files(&checkout.root), want);
     assert_eq!(checkout.read(".thencee/memory/index.md"), index);
     assert_eq!(output["governed"], true);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["kinds"]["memory"], counts(4, 0, 0, 0));
+
+    // When local instruction files already exist with different content,
+    // thencee preserves them and stages the team version beside them.
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "Local rules.\n");
+    checkout.write("docs/CLAUDE.md", "Local docs rules.\n");
+    let output = pull(&home, &checkout);
     let reasons: Vec<_> = output["staged"]
         .as_array()
         .unwrap()
@@ -1248,14 +1242,11 @@ fn governed_projects_review_instruction_files() {
     assert_eq!(
         reasons,
         [
-            (json!("AGENTS.md"), json!("review")),
-            (json!("docs/CLAUDE.md"), json!("review"))
+            (json!("AGENTS.md"), json!("unrecorded")),
+            (json!("docs/CLAUDE.md"), json!("unrecorded"))
         ]
     );
-    assert_eq!(output["kinds"]["memory"], counts(4, 0, 0, 0));
 
-    // Nothing is there yet, so the summary says the team version waits for
-    // review rather than that your version was kept.
     // The staged file's modification time stays when it isn't rewritten.
     let incoming = checkout.root.join("AGENTS.md.incoming");
     let written = fs::metadata(&incoming).unwrap().modified().unwrap();
@@ -1264,14 +1255,10 @@ fn governed_projects_review_instruction_files() {
     fs::remove_file(checkout.root.join("docs/CLAUDE.md.incoming")).unwrap();
     let run = home.run(&checkout.root, &["pull"]);
     assert!(
-        run.stdout.contains(
-            "Staged for review:\n  docs/CLAUDE.md: the team version is at docs/CLAUDE.md.incoming\n"
-        ),
+        run.stdout.contains("docs/CLAUDE.md.incoming"),
         "{}",
         run.stdout
     );
-    assert!(!run.stdout.contains("Kept your version"), "{}", run.stdout);
-    // An unchanged staged copy is neither rewritten nor listed again.
     assert!(!run.stdout.contains("  AGENTS.md"), "{}", run.stdout);
     assert!(run
         .stdout
@@ -1294,7 +1281,7 @@ fn governed_projects_review_instruction_files() {
         .collect();
     assert_eq!(
         again,
-        [(json!(false), json!(true)), (json!(false), json!(true))]
+        [(json!(true), json!(true)), (json!(true), json!(true))]
     );
 }
 
@@ -1641,6 +1628,7 @@ fn a_share_to_another_project_draws_on_nothing_pulled_here() {
 fn a_taken_instruction_file_counts_as_a_source() {
     let project = Project::start(true);
     let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My instructions.\n");
     pull(&home, &checkout);
     fs::rename(
         checkout.root.join("AGENTS.md.incoming"),
@@ -1720,6 +1708,7 @@ fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
             }
             &skill
         } else {
+            checkout.write("AGENTS.md", "My instructions.\n");
             &["AGENTS.md"]
         };
         pull(&home, &checkout);
@@ -1857,6 +1846,8 @@ fn a_taken_copy_stays_the_item_when_the_team_updates_it() {
             for place in places(SKILL) {
                 checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
+        } else {
+            checkout.write("AGENTS.md", "My instructions.\n");
         }
         pull(&home, &checkout);
         take_staged(&checkout, item);
@@ -1905,6 +1896,8 @@ fn a_taken_copy_of_a_deleted_item_is_noted() {
             for place in places(SKILL) {
                 checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
+        } else {
+            checkout.write("AGENTS.md", "My instructions.\n");
         }
         pull(&home, &checkout);
         project.delete(item);
@@ -2004,6 +1997,8 @@ fn a_taken_copy_you_change_counts_until_the_items_next_pull() {
             for place in places(SKILL) {
                 checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
+        } else {
+            checkout.write("AGENTS.md", "My instructions.\n");
         }
         pull(&home, &checkout);
         take_staged(&checkout, item);
@@ -2068,6 +2063,7 @@ fn a_staged_copy_you_change_keeps_the_place_beside_it_counted() {
 fn a_copy_a_stopped_pull_staged_counts_once_you_take_it() {
     let project = Project::start(true);
     let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My instructions.\n");
     stopped_pull(&home, &checkout);
     take_staged(&checkout, AGENTS);
     project.hide(AGENTS);
