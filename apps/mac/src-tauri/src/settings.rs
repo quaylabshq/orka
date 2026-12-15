@@ -5,12 +5,80 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const SESSION_FILES_NOTICE: &str = "automaticSessionFilesNotice";
 /// The most changes the service reverts in one request.
 const CONNECTION_REVERT_LIMIT: usize = 100;
 /// The highest revision the service accepts, JavaScript's largest exact integer.
 const LARGEST_REVISION: u64 = 9_007_199_254_740_991;
+
+pub(crate) const OPT_OUT: &str = "analyticsOptOut";
+pub(crate) const DEVICE_OPT_OUT: &str = "preAuthAnalyticsOptOut";
+const PREFERENCES: &str = "/v2/account/preferences";
+
+/// Keeps the account's analytics choice and a device copy for signed-out events.
+/// Counts choices made in Settings, so a pull that started before one never overwrites it.
+static CHOICES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn remember_opt_out(db: &rusqlite::Connection, opted_out: bool) -> db::Result<()> {
+    CHOICES.fetch_add(1, Ordering::SeqCst);
+    mirror_opt_out(db, opted_out)
+}
+
+fn mirror_opt_out(db: &rusqlite::Connection, opted_out: bool) -> db::Result<()> {
+    db::set(db, OPT_OUT, &json!(opted_out))?;
+    db::set(db, DEVICE_OPT_OUT, &json!(opted_out))
+}
+
+pub(crate) async fn preference(
+    action: &str,
+    owner: &str,
+    origin: &str,
+    input: Option<&Value>,
+) -> db::Result<Value> {
+    let body = if action == "set-analytics-preference" {
+        let opted_out = input
+            .and_then(|value| value[OPT_OUT].as_bool())
+            .ok_or("Choose whether to share usage analytics.")?;
+        Some(json!({ OPT_OUT: opted_out }))
+    } else {
+        None
+    };
+    let method = if body.is_some() { "PATCH" } else { "GET" };
+    let value = sync::api_at(owner, origin, method, PREFERENCES, body.as_ref()).await?;
+    let opted_out = value[OPT_OUT]
+        .as_bool()
+        .ok_or("Orka could not read the analytics setting.")?;
+    Ok(json!({ OPT_OUT: opted_out }))
+}
+
+/// Mirrors the signed-in account's choice. An API without account preferences, or one that cannot be
+/// reached, leaves the mirror as it was.
+pub(crate) async fn pull_opt_out() {
+    let choices = CHOICES.load(Ordering::SeqCst);
+    let Ok(db) = db::open() else {
+        return;
+    };
+    let (Ok(Value::String(account)), Ok(config)) = (db::get(&db, "user"), db::get(&db, "config"))
+    else {
+        return;
+    };
+    let Some(origin) = config["apiUrl"].as_str().map(str::to_owned) else {
+        return;
+    };
+    drop(db);
+    let Ok(value) = preference("analytics-preference", &account, &origin, None).await else {
+        return;
+    };
+    if CHOICES.load(Ordering::SeqCst) == choices
+        && db::matches_cloud_account(&account, &origin).unwrap_or(false)
+    {
+        if let Ok(db) = db::open() {
+            let _ = mirror_opt_out(&db, value[OPT_OUT] == true);
+        }
+    }
+}
 
 pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {
     if !supported {
@@ -87,6 +155,25 @@ pub async fn settings_command(
         })
         .await
         .map_err(|e| e.to_string())?;
+    }
+    if matches!(
+        action.as_str(),
+        "analytics-preference" | "set-analytics-preference"
+    ) {
+        let result = preference(
+            &action,
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+            input.as_ref(),
+        )
+        .await?;
+        let current = db::open()?;
+        if db::get(&current, "user")? != owner || db::get(&current, "config")?["apiUrl"] != service
+        {
+            return Err("Account or service changed. Reopen Settings.".into());
+        }
+        remember_opt_out(&current, result["analyticsOptOut"] == true)?;
+        return Ok(result);
     }
     if matches!(
         action.as_str(),

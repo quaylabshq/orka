@@ -150,7 +150,7 @@ with their contents retained; submitted requests are not changed.
 
 In a session, select **Transcript** to scroll through messages and tool records. More text loads as you scroll. If a read takes time, placeholder lines appear where the text will arrive. If a page fails to load, **Retry** keeps your place and reads that page again. If the session has changed, the reader opens the new version from the beginning. Use **Start** or **End** in the transcript header, or press Home or End while the transcript has focus. If the transcript exceeds the preview limit, use its download button to save the full ZIP. When previewing a conflict, **Download incoming version** saves the version on screen.
 
-Native sessions above the 128 MB upload limit appear in **Sessions**. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Open compressed Codex transcripts and those with inherited history in Codex. Uploads, updates to the shared snapshot, and new browser handoffs are unavailable for the oversized version. If you shared an earlier snapshot, teammates can still open it.
+Native sessions above 128 MB appear in **Sessions** with the **Local transcript** status. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Use **Share handoff link…** to share the reviewed conversation text within the browser handoff limits. Open compressed Codex transcripts and those with inherited history in Codex. The original stays on this Mac, and teammates can still open any earlier shared snapshot.
 
 Synced Codex and Claude Code sessions stay in Orka's library. Explicitly opening a cached session in its original provider adds a local native copy. Incoming revisions remain available in Orka and preserve existing native conversations. Copies imported by earlier Orka versions remain in place.
 
@@ -378,13 +378,14 @@ later turns, only when you ask. To keep Only me memories out of your prompts
 altogether, turn off **Allow read-only access via MCP** under **Settings →
 Connections**. Orka doesn't write the memory into your repository or your
 assistants' memory files. A skill
-installs into the repository you saved it from, if that Mac has it connected,
-in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
-committed by accident. A folder that becomes a repository later gets that rule
-the next time Orka checks for your items. Where Orka can't add that rule, such
-as a folder inside a home folder kept in Git, the skill arrives only if Git
-already ignores it.
-It stays in that checkout: Orka doesn't copy it into the repository's linked
+installs into the repository you saved it from, if that Mac has it connected, in
+`.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
+committed by accident. A folder that becomes a repository later, or whose
+repository is made again, gets that rule at Orka's next full sync, within one
+sync interval while you're signed in, even if Orka can't reach the service.
+Where Orka can't add that rule, such as a folder inside
+a home folder kept in Git, the skill arrives only if Git already ignores it. It
+stays in that checkout: Orka doesn't copy it into the repository's linked
 worktrees. Orka can't approve scripts in Only me skills yet, so a version with
 scripts that Mac hasn't run before isn't installed there, and the version
 installed before stays. The Sync panel notes such a skill under **Up next**; it
@@ -398,26 +399,40 @@ copy you haven't changed. Delivered items leave when you remove them, while
 **Allow read-only access via MCP** is off, and when you sign out or another
 account signs in on that Mac. Orka removes only skill copies you haven't
 changed; a changed copy stays. So does a copy Git tracks, as when a pull brings
-the same skill into the repository: Orka leaves it to the repository. Another
-account never receives your items.
+the same skill into the repository: Orka leaves it to the repository. If Git
+tracks only some of its files, Orka first removes the others, which it
+delivered, or keeps the whole copy held back if it no longer matches what Orka
+delivered, as when you added a file to it. Another account never receives your
+items.
 
 Orka records the skill copies it delivers to a folder where Git never carries
 the record: in the checkout's Git folder, or in `.orka/only-me` in a folder
 outside Git. When such a folder becomes a repository, the record moves into its
-Git folder, and Orka reads both until it has. Every account and Orka profile on
-that Mac, including thencee's engine, reads that record, so none of them shares
-a delivered copy with its team automatically or saves it as its own Only me
-item, changed or not. Someone who can open that folder can still share a copy
-on purpose. If Orka can't read that record, it holds back every skill in the
-folder, lists them under **Needs you** with where the record is, and leaves the
-record as it is. Orka removes or updates a copy only when its own list of what
-it delivered, kept with its other data on that Mac, names it. That list names
-each copy by its folder's full path, so the copies in a folder you move or
-rename stay, still held back from your team, and Orka no longer updates or
-removes them; delete them, and the skill arrives there again with its next
-change. If that list is lost or damaged, the copies stay, still held back from
-your team, and Orka stops updating them. Delete such a skill's folders to have
-it delivered again.
+Git folder at Orka's next full sync, and Orka reads both until then. A
+repository made inside another, or made again, has no record until then, so
+another profile on that Mac could share a copy there in the meantime. Every
+account and Orka profile on that Mac, including thencee's engine, reads that
+record, so
+none of them shares a delivered copy with its team automatically or saves it as
+its own Only me item, changed or not. Someone who can open that folder can still
+share a copy on purpose. If Orka can't read that record, it holds back every
+skill in the folder, lists them under **Needs you** with where the record is,
+and leaves the record as it is. A checkout whose Git folder is gone, such as a
+linked worktree whose repository was deleted or moved, keeps its record out of
+reach. Orka then holds back its skills only where something shows copies went
+there: a record still on disk, from before the folder was a repository or in a
+Git folder Git can't use, or, for the profile that delivered them, its list of
+what it delivered, below. Until you repair or remove the checkout, for example
+with `git worktree repair`, other profiles on that Mac could share a copy whose
+record went with the Git folder. Orka removes or
+updates a copy only when its own list of what it delivered, kept with its other
+data on that Mac, names it. That list names each copy by its folder's full
+path, so the copies in a folder you move or rename stay, still held back from
+your team, and Orka no longer updates or removes them; delete them, and the
+skill arrives there again with its next change. If that list is damaged or
+lost, the copies stay, held back from your team while their record can be read,
+and Orka stops updating them. Delete such a skill's folders to have it delivered
+again.
 
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A
