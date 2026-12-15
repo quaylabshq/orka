@@ -2538,7 +2538,10 @@ fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_it_cov
         .ends_with(":scan:skills/release"));
     assert_eq!(
         rows[0]["error"],
-        "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there."
+        format!(
+            "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there. The record is in {}.",
+            f.root.join(".orka/only-me/copies.json").display()
+        )
     );
 }
 
@@ -2580,9 +2583,13 @@ async fn delivery_never_rewrites_a_record_it_cannot_read() {
         crate::onboarding::project_sync_status(&db, f.project["id"].as_str().unwrap(), None)
             .unwrap()["issues"]
             .clone();
+    let record = fs::canonicalize(&path).unwrap();
     assert_eq!(
         issues,
-        json!([{"item":"tips","error":"Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one."}])
+        json!([{"item":"tips","error":format!(
+            "Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one. The record is in {}.",
+            record.display()
+        )}])
     );
 }
 

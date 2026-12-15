@@ -61,9 +61,20 @@ const RECORD: &str = ".orka/only-me";
 const RECORD_FILE: &str = "copies.json";
 /// A folder whose record can't be read keeps every skill there out of Team
 /// sharing, gets no copy, and keeps its record as it is: rewriting it would
-/// lose the copies other profiles recorded.
+/// lose the copies other profiles recorded. The error goes on to say where the
+/// record is.
 pub(crate) const UNREADABLE_RECORD: &str =
     "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there.";
+
+/// `UNREADABLE_RECORD` for the record at `location`: its file, or the `.git`
+/// of a checkout whose Git folder can't be found.
+fn unreadable(location: &Path) -> String {
+    format!(
+        "{UNREADABLE_RECORD} The record is in {}.",
+        location.display()
+    )
+}
+
 /// A skill that failed to arrive, as `{project}:{FAILED}:{item}:{title}` in
 /// errors. The Sync panel heads the row with the title.
 const FAILED: &str = "only-me-skill";
@@ -369,7 +380,10 @@ pub(crate) fn failed_skill(source: &str) -> Option<&str> {
 }
 
 /// Why a listed skill didn't arrive, as a person reads it.
-fn didnt_arrive(error: &str) -> &'static str {
+fn didnt_arrive(error: &str) -> String {
+    if let Some(location) = error.strip_prefix(UNREADABLE_RECORD) {
+        return format!("Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one.{location}");
+    }
     match error {
         "Skill exceeds size limits" => "This Only me skill is larger than Orka can install.",
         "Skill is missing SKILL.md" => {
@@ -378,11 +392,9 @@ fn didnt_arrive(error: &str) -> &'static str {
         error if error == packages::env_file_error() => {
             "This Only me skill holds a secrets file, which Orka doesn’t install."
         }
-        UNREADABLE_RECORD => {
-            "Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one."
-        }
         _ => "Orka couldn’t install this Only me skill on this Mac.",
     }
+    .to_owned()
 }
 
 /// Installs the listed skills, and removes the copies delivery installed that
@@ -437,7 +449,7 @@ async fn deliver_skills(
                     kept.insert(id.to_owned());
                 }
                 eprintln!("Orka Only me delivery: {error}");
-                failures.push((source, didnt_arrive(&error).to_owned()));
+                failures.push((source, didnt_arrive(&error)));
             }
         }
     }
@@ -1034,10 +1046,7 @@ struct Place {
 /// the working tree holding it, as Git finds it, so each worktree has its own
 /// and keeps it when moved, or `.orka/only-me` in a folder outside Git.
 fn place(root: &Path) -> Result<Place> {
-    let Some(checkout) = root
-        .ancestors()
-        .find(|folder| fs::symlink_metadata(folder.join(".git")).is_ok())
-    else {
+    let Some(checkout) = git_checkout(root) else {
         return Ok(outside(root));
     };
     let (directory, _) = discovery::git_directories(checkout)
@@ -1047,6 +1056,12 @@ fn place(root: &Path) -> Result<Place> {
         base: checkout.to_path_buf(),
         git: true,
     })
+}
+
+/// The checkout holding `root`: the nearest folder with a `.git`.
+fn git_checkout(root: &Path) -> Option<&Path> {
+    root.ancestors()
+        .find(|folder| fs::symlink_metadata(folder.join(".git")).is_ok())
 }
 
 /// The place of the record for skill copies in `root` while it's outside Git.
@@ -1069,7 +1084,7 @@ fn moved_copies(root: &Path) -> Result<Option<Map<String, Value>>> {
     }
     record(&earlier)
         .map(Some)
-        .ok_or_else(|| UNREADABLE_RECORD.to_owned())
+        .ok_or_else(|| unreadable(&earlier))
 }
 
 /// Whether `folder` is one of the skill folders delivery installs into in
@@ -1172,7 +1187,7 @@ fn write_record(
     if !place.git && fs::symlink_metadata(&ignore).is_err() {
         fs::write(&ignore, "*\n").map_err(|error| error.to_string())?;
     }
-    let current = record(&place.file).ok_or(UNREADABLE_RECORD)?;
+    let current = record(&place.file).ok_or_else(|| unreadable(&place.file))?;
     let mut next = current.clone();
     let moved = if moving { moved_copies(root)? } else { None };
     for (key, copy) in moved.iter().flatten() {
@@ -1337,7 +1352,7 @@ fn remove_legacy(place: &Place, root: &Path) -> Result<()> {
 /// the team only when someone shares it. Another account's project can give
 /// the same folder another item ID, and another profile keeps another
 /// ledger, so the folders count too. A folder whose record can't be read
-/// fails with `UNREADABLE_RECORD`, unless another shows it's a copy.
+/// fails with `unreadable`'s error, unless another shows it's a copy.
 pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> Result<bool> {
     if known_copies().get(id).is_some_and(|entry| {
         entry["paths"]
@@ -1359,7 +1374,7 @@ pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> Result<bool> {
 
 /// Whether `folder` holds a skill copy delivery placed on this machine, as
 /// this profile's ledger or the folder's record says. A record that can't be
-/// read fails with `UNREADABLE_RECORD` for every skill folder it covers.
+/// read fails with `unreadable`'s error for every skill folder it covers.
 pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
     if known_copies().values().any(|entry| {
         entry["paths"].as_array().is_some_and(|paths| {
@@ -1377,16 +1392,17 @@ pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let place = place(root).map_err(|_| UNREADABLE_RECORD.to_owned())?;
+    let place =
+        place(root).map_err(|_| unreadable(&git_checkout(root).unwrap_or(root).join(".git")))?;
     let Some(key) = record_key(&place, root, folder) else {
         return Ok(false);
     };
-    let record = record(&place.file).ok_or(UNREADABLE_RECORD)?;
+    let record = record(&place.file).ok_or_else(|| unreadable(&place.file))?;
     if record.contains_key(&key) || !place.git {
         return Ok(record.contains_key(&key));
     }
     // The record the folder had outside Git counts until it moves.
-    let moved = moved_copies(root).map_err(|_| UNREADABLE_RECORD.to_owned())?;
+    let moved = moved_copies(root).map_err(|_| unreadable(&outside(root).file))?;
     Ok(moved
         .zip(record_key(&outside(root), root, folder))
         .is_some_and(|(copies, key)| copies.contains_key(&key)))
