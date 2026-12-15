@@ -69,9 +69,11 @@ async function checkPrependAnchor(
   // Rendering the end range precedes the virtualizer's scroll correction.
   // Start the backward scroll only after the last line has landed in view and
   // the jump has stopped scrolling for 200 ms. The virtualizer forgets the
-  // scroll direction 150 ms after the last scroll event, reading the position
-  // as it does. A scroll written just before then loses its direction, and the
-  // reader never asks for the preceding range.
+  // scroll direction 150 ms after the last scroll event (its
+  // `isScrollingResetDelay`), reading the position as it does. A scroll
+  // written just before then loses its direction, the scroll event that
+  // follows is dropped as a repeat, and the reader never asks for the
+  // preceding range.
   await expect
     .poll(() =>
       lastBlock.evaluate(async (block) => {
