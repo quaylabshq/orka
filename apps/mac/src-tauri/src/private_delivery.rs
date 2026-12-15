@@ -210,20 +210,15 @@ fn projects_here(db: &Connection) -> Result<BTreeMap<String, Value>> {
     .collect())
 }
 
-/// The connected folders of the projects delivery reaches, and whether each
-/// is in a Git repository. A change to them has the account's items listed
-/// again at the next sync. So a folder connected since the last listing gets
-/// its skills then, one that became a repository gets the exclude rules of
-/// its copies, and one that stopped being one gets their record again.
+/// The connected folders of the projects delivery reaches. A change to them
+/// has the account's items listed again, so a folder connected since the last
+/// listing gets its skills at the next sync.
 pub(crate) fn folders(db: &Connection) -> Result<Value> {
     let mut folders: Vec<Value> = projects_here(db)?
         .values()
         .flat_map(sources::views)
-        .filter_map(|view| {
-            let path = view["path"].as_str()?;
-            let git = indexer::has_git_repository(Path::new(path));
-            Some(json!([view["id"], view["sourceId"], path, git]))
-        })
+        .filter(|view| view["path"].is_string())
+        .map(|view| json!([view["id"], view["sourceId"], view["path"]]))
         .collect();
     folders.sort_by_key(Value::to_string);
     Ok(json!(folders))
@@ -786,7 +781,7 @@ fn excludes(root: &Path) -> Result<Option<(PathBuf, Excludes)>> {
 /// Gives each copy the ledger keeps the exclude rule it lacks, as when its
 /// folder became a repository after the copy arrived. A copy Git tracks, or
 /// can't leave out, stays as it is. A folder where that fails is noted, and
-/// tried again at the next listing.
+/// tried again at the next sync.
 fn exclude_copies(ledger: &Map<String, Value>) {
     for entry in ledger.values() {
         let Some(root) = entry["root"].as_str().map(Path::new) else {
@@ -805,6 +800,29 @@ fn exclude_copies(ledger: &Map<String, Value>) {
         if let Err(error) = exclude(root, &copies) {
             eprintln!("Orka Only me delivery: {}: {error}", root.display());
         }
+    }
+}
+
+/// Gives the copies the ledger keeps the record and exclude rules their
+/// folders lack, as after a folder became a repository, was made one again,
+/// or moved into or out of another since the copies arrived. Each sync does
+/// this first, whether or not it reaches the service, so from then on Git
+/// and every profile on this machine leave the copies out. A profile that
+/// delivered nothing takes no lock.
+pub(crate) fn protect_copies() {
+    if known_copies().is_empty() {
+        return;
+    }
+    let protected = hold().and_then(|_held| {
+        let ledger = read_ledger()?;
+        for (root, error) in write_records(&ledger, &ledger)? {
+            eprintln!("Orka Only me delivery: {}: {error}", root.display());
+        }
+        exclude_copies(&ledger);
+        Ok(())
+    });
+    if let Err(error) = protected {
+        eprintln!("Orka Only me delivery: {error}");
     }
 }
 

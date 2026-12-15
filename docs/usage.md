@@ -378,12 +378,13 @@ later turns, only when you ask. To keep Only me memories out of your prompts
 altogether, turn off **Allow read-only access via MCP** under **Settings →
 Connections**. Orka doesn't write the memory into your repository or your
 assistants' memory files. A skill
-installs into the repository you saved it from, if that Mac has it connected,
-in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
-committed by accident. A folder that becomes a repository later gets that rule
-at Orka's next sync. Where Orka can't add that rule, such as a folder inside a
-home folder kept in Git, the skill arrives only if Git already ignores it.
-It stays in that checkout: Orka doesn't copy it into the repository's linked
+installs into the repository you saved it from, if that Mac has it connected, in
+`.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
+committed by accident. A folder that becomes a repository later, or whose
+repository is made again, gets that rule at Orka's next sync, even one that
+can't reach the service. Where Orka can't add that rule, such as a folder inside
+a home folder kept in Git, the skill arrives only if Git already ignores it. It
+stays in that checkout: Orka doesn't copy it into the repository's linked
 worktrees. Orka can't approve scripts in Only me skills yet, so a version with
 scripts that Mac hasn't run before isn't installed there, and the version
 installed before stays. The Sync panel notes such a skill under **Up next**; it

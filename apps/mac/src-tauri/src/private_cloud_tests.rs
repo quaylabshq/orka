@@ -2400,43 +2400,92 @@ async fn no_profile_shares_a_copy_whose_folder_becomes_a_repository() {
     finished(server).await;
 }
 
-#[tokio::test]
-async fn the_next_sync_after_a_folder_gains_or_loses_its_repository_lists_again() {
-    let f = Fixture::new();
-    let service = Service::start(&f).await;
-    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+/// Delivers `files` as the Only me skill `notes` of `project`, and leaves the
+/// service out of reach.
+async fn deliver_notes(f: &Fixture, project: &Value, files: Value) -> rusqlite::Connection {
+    let service = Service::start(f).await;
+    service.project(project);
+    let (notes, read_notes) = only_me_skill(project, "notes", files);
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
-    let (db, server) = service.expect(vec![
-        listed(vec![notes.clone()]),
-        reads_allowed(true),
-        read_notes,
-        // Listed again once the folder is a repository,
-        listed(vec![notes.clone()]),
-        reads_allowed(true),
-        // and once it no longer is.
-        listed(vec![notes]),
-        reads_allowed(true),
-    ]);
-    let one_space = capabilities(true).3;
-    let sync = || async {
-        private_cloud::reconcile(&db, &one_space, &owner, &origin)
-            .await
-            .unwrap();
-    };
-    sync().await;
-    // The next sync, well before the listing is due, keeps the copies out of
-    // Git once the folder becomes a repository.
-    git(&f.root, &["init", "--quiet", "--template="]);
-    sync().await;
-    assert_eq!(
-        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
-        ""
-    );
-    // Deleting the repository deletes the record in its Git folder, and the
-    // next sync records the copies again, out of every profile's sharing.
-    fs::remove_dir_all(f.root.join(".git")).unwrap();
-    sync().await;
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
     finished(server).await;
+    db
+}
+
+/// A sync pass, which can't reach the service.
+async fn sync_offline() {
+    sync::once().await.unwrap_err();
+}
+
+fn git_status(root: &std::path::Path) -> String {
+    git(root, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_sync_keeps_delivered_copies_out_as_their_folder_gains_or_loses_a_repository() {
+    let f = Fixture::new();
+    deliver_notes(&f, &f.project, skill_files("notes")).await;
+    // The folder becomes a repository. The next sync, which the items aren't
+    // listed for and which can't reach the service, keeps the copies out of
+    // Git and moves their record into the Git folder.
+    git(&f.root, &["init", "--quiet", "--template="]);
+    sync_offline().await;
+    assert_eq!(git_status(&f.root), "");
+    assert!(f.root.join(".git/info/orka-only-me.json").is_file());
+    // The same holds when the repository is deleted and made again, which
+    // deletes the record and the rules.
+    fs::remove_dir_all(f.root.join(".git")).unwrap();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    sync_offline().await;
+    assert_eq!(git_status(&f.root), "");
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+    // Once the repository is gone, the copies are recorded outside Git again,
+    // out of every profile's sharing.
+    fs::remove_dir_all(f.root.join(".git")).unwrap();
+    sync_offline().await;
+    assert!(f.root.join(".orka/only-me/copies.json").is_file());
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_made_inside_another_keeps_the_copies_out_from_the_next_sync() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    // A project connected at a folder of the repository.
+    let app = f.root.join("app");
+    let mut inner = f.project.clone();
+    inner["id"] = json!(uuid::Uuid::new_v4().to_string());
+    inner["name"] = json!("app");
+    inner["path"] = json!(app);
+    deliver_notes(&f, &inner, skill_files("notes")).await;
+    assert!(app.join(".claude/skills/notes/SKILL.md").is_file());
+    // The folder becomes a repository of its own, which has neither the
+    // rules nor the record of the copies.
+    git(&app, &["init", "--quiet", "--template="]);
+    sync_offline().await;
+    assert_eq!(git_status(&app), "?? README.md\n");
+    assert_eq!(shared_by_another_profile(&inner), Vec::<Value>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_copy_that_stays_after_withdrawal_stays_out_of_a_repository_made_since() {
+    let f = Fixture::new();
+    deliver_notes(&f, &f.project, skill_files("notes")).await;
+    // Changed here, the copy stays when delivery withdraws, held back.
+    let changed = f.root.join(".claude/skills/notes/SKILL.md");
+    fs::write(
+        &changed,
+        "---\nname: notes\ndescription: Changed here.\n---\n",
+    )
+    .unwrap();
+    withdraw_everything();
+    assert!(changed.is_file());
+    git(&f.root, &["init", "--quiet", "--template="]);
+    sync_offline().await;
+    assert_eq!(git_status(&f.root), "");
     assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
 }
 
