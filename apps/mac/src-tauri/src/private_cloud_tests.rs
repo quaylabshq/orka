@@ -3346,6 +3346,51 @@ async fn a_pause_on_this_mac_wins_over_a_sync_that_already_read_the_setting() {
     assert!(!context.contains(RELEASE_NOTE), "{context}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_skill_folder_made_while_delivery_waits_stays_as_it_is() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, (_, _, _, full)) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let listing = json!({ "items": [notes] });
+    let answer: Answer = std::sync::Arc::new(move |route| {
+        if route.starts_with("GET /v2/cloud/private-items?") {
+            listing.clone()
+        } else if route == "GET /v2/cloud/private-cloud-settings" {
+            json!({"allowMcpRead":true})
+        } else {
+            full.clone()
+        }
+    });
+    let (arrived, reading) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let hold = ("GET /v2/cloud/private-items/", arrived, released);
+    let server = tokio::spawn(serve_routes(service.listener, answer, Some(hold)));
+    // The user makes a skill of that name of their own while delivery, having
+    // read the item, waits for another pass to finish with its folders.
+    let own = f.root.join(".claude/skills/notes");
+    let mine = "---\nname: notes\ndescription: My own.\n---\n";
+    let user = {
+        let own = own.clone();
+        std::thread::spawn(move || {
+            reading.blocking_recv().unwrap();
+            let other_pass = private_cloud::delivery::hold().unwrap();
+            release.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            fs::create_dir_all(&own).unwrap();
+            fs::write(own.join("SKILL.md"), mine).unwrap();
+            drop(other_pass);
+        })
+    };
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    private_cloud::reconcile(&service.db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    user.join().unwrap();
+    server.abort();
+    assert_eq!(fs::read_to_string(own.join("SKILL.md")).unwrap(), mine);
+    assert!(!f.root.join(".agents/skills/notes").exists());
+}
+
 #[tokio::test]
 async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
     let f = Fixture::new();

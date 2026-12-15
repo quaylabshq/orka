@@ -493,10 +493,13 @@ async fn deliver_skill(
             .as_array()
             .is_some_and(|known| known.contains(&json!(path)))
     };
-    if paths
-        .iter()
-        .any(|path| !ours(path) && fs::symlink_metadata(path).is_ok())
-    {
+    // A folder delivery didn't install stays as it is.
+    let taken = || {
+        paths
+            .iter()
+            .any(|path| !ours(path) && fs::symlink_metadata(path).is_ok())
+    };
+    if taken() {
         return Ok(ledger.contains_key(id));
     }
     if entry["revision"] == listed {
@@ -551,19 +554,24 @@ async fn deliver_skill(
         .into_iter()
         .flatten()
         .collect();
-    // A copy changed on this machine since delivery installed it stays as it is.
-    if paths
-        .iter()
-        .any(|path| fs::symlink_metadata(path).is_ok() && !unchanged(path, &root, &known))
-    {
-        return Ok(true);
-    }
     crate::host::get().check_checkout()?;
     sources::validate(&view)?;
     // An account change waits until the copy is in place and then takes it
     // away, or goes first, and the copy doesn't arrive.
     let lock = hold()?;
     check_account(owner, origin)?;
+    // The folders are checked again now that no other pass changes them, so
+    // one made while the item was read or the lock awaited stays too. A copy
+    // changed on this machine since delivery installed it stays as it is.
+    if taken() {
+        return Ok(ledger.contains_key(id));
+    }
+    if paths
+        .iter()
+        .any(|path| fs::symlink_metadata(path).is_ok() && !unchanged(path, &root, &known))
+    {
+        return Ok(true);
+    }
     if let Some((checkout, mut excludes)) = excludes(&root)? {
         let mut added = Vec::new();
         for path in &paths {
