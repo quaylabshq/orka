@@ -2,8 +2,7 @@ use super::*;
 use crate::{commands, history, local_resources};
 
 pub(super) fn prepare(f: &mut Fixture) {
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"plan":false,"session":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"plan":false,"session":false});
     db::upsert(
         &f.db,
         "projects",
@@ -689,8 +688,7 @@ fn local_library_browsing_enabled_categories_does_not_publish_for_owners() {
     let mut f = Fixture::new();
     prepare(&mut f);
     f.project["governed"] = json!(true);
-    f.project["sharing"] =
-        json!({"memory":true,"skill":true,"session":true,"plan":true,"env":false});
+    f.project["sharing"] = json!({"memory":true,"skill":true,"session":true,"plan":true});
     let project = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project, "", &f.project).unwrap();
     db::set(

@@ -290,7 +290,6 @@ fn live_data(
     Ok((snapshot.resource, data))
 }
 
-#[tauri::command]
 pub async fn open_transcript(
     id: String,
     conflict_id: Option<String>,
@@ -345,7 +344,6 @@ pub(crate) fn open_oversized_live_fixture(id: String) -> Result<TranscriptOpen> 
     })
 }
 
-#[tauri::command]
 pub async fn read_transcript(
     reader_id: String,
     offset: Option<u64>,
@@ -379,7 +377,6 @@ pub async fn read_transcript(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
 pub fn close_transcript(reader_id: String) -> Result<()> {
     close_reader(&reader_id)
 }

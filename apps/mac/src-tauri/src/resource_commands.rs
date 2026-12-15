@@ -321,7 +321,10 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             resource["kind"].as_str().ok_or("Missing category")?,
             root,
         )?;
-        let base = indexer::manifest_hash(&binding["base"]["files"]);
+        let base = indexer::local_manifest_hash(
+            resource["kind"].as_str().unwrap_or_default(),
+            &binding["base"]["files"],
+        );
         if guards.iter().enumerate().any(|(i, hash)| {
             hash != &base
                 && Some(hash.as_str())
@@ -659,18 +662,6 @@ async fn run(action: &str, input: &Value, progress: Option<&dyn Progress>) -> Re
         }
         _ => Err("Unknown item action".into()),
     }
-}
-
-#[tauri::command]
-pub async fn resource_command(
-    action: String,
-    input: Value,
-    on_progress: Option<tauri::ipc::JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let progress =
-        on_progress.map(|id| -> Box<dyn Progress> { Box::new(id.channel_on::<_, Value>(webview)) });
-    run_command(action, input, progress).await
 }
 
 pub(crate) async fn run_command(

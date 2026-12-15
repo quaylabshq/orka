@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -29,7 +30,7 @@ import React, {
   useState,
 } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import { fileManagerAction } from "../platform/file-manager.js";
 import type {
@@ -49,9 +50,11 @@ import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { MarkdownMarkIcon } from "../ui/icons.js";
 import { SessionLauncher } from "../sessions/session-launcher.js";
-import type {
-  ResourceComparison,
-  ResourceView,
+import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
+import {
+  resourceInspection,
+  type ResourceComparison,
+  type ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
 import { inactiveReason } from "../projects/project-inactive.js";
@@ -67,6 +70,7 @@ import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import {
   fileSize,
   ShareDialog,
@@ -193,6 +197,19 @@ export function ResourceMenuProvider({
   onOpenHandoffs?: () => void;
   children: React.ReactNode;
 }) {
+  const queryClient = useContext(QueryClientContext);
+  const workspaceScope = useWorkspaceScope();
+  const markConversationStale = useCallback(
+    (resourceId: string) => {
+      if (!queryClient) return;
+      void SessionMessagesQuery.markConversationStale(
+        queryClient,
+        workspaceScope,
+        resourceId,
+      );
+    },
+    [queryClient, workspaceScope],
+  );
   const currentResources = useRef(resources);
   currentResources.current = resources;
   const scope = useRef(props.scope);
@@ -395,6 +412,11 @@ export function ResourceMenuProvider({
               uploadId: request.upload.id,
             }}
             title={request.upload.title ?? "Queued upload"}
+            consumer={isConsumer(
+              props.state.projects.find(
+                (project) => project.id === request.upload.project,
+              ),
+            )}
             stale={
               !props.state.outbox.some(
                 (upload) =>
@@ -441,6 +463,7 @@ export function ResourceMenuProvider({
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
             project={handoffProject}
             stale={!hasHandoffSession(request.resource)}
+            onConversationStale={markConversationStale}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
@@ -518,19 +541,18 @@ export function useBrowserHandoff() {
   };
 }
 
-/**
- * Where an item lives on this Mac: its repository folder, and, when asked
- * for, the files Copy local path reports. Neither exists off this Mac.
- */
-export function useLocalLocation(resource: ProjectResource, files: boolean) {
-  const context = useContext(ResourceMenuContext);
-  const scope = useWorkspaceScope();
+const localPaths = (
+  context: ResourceMenuContextValue | null,
+  scope: string,
+  resource: ProjectResource,
+) => {
   const project = context?.state.projects.find(
     (item) => item.id === resource.projectId,
   );
   const folder =
     (project && sourcePath(project, resource.sourceId)) || undefined;
-  const { data } = useQuery({
+  return {
+    folder,
     queryKey: [
       "local-paths",
       scope,
@@ -539,7 +561,6 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
       resource.hash,
       folder,
     ],
-    enabled: files && Boolean(context && folder),
     queryFn: async () =>
       (
         await invoke<{ paths: string[] }>("resource_command", {
@@ -552,8 +573,37 @@ export function useLocalLocation(resource: ProjectResource, files: boolean) {
           },
         })
       ).paths,
-  });
+  };
+};
+
+/**
+ * Where an item lives on this Mac: its repository folder, and, when asked
+ * for, the files Copy local path reports. Neither exists off this Mac.
+ */
+export function useLocalLocation(resource: ProjectResource, files: boolean) {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const { folder, ...query } = localPaths(context, scope, resource);
+  const { data } = useQuery({ ...query, enabled: files && Boolean(folder) });
   return { folder, files: data };
+}
+
+export function useRowIntent() {
+  const context = useContext(ResourceMenuContext);
+  const scope = useWorkspaceScope();
+  const client = useContext(QueryClientContext);
+  return (resource: ProjectResource) => {
+    void import("../reader/resource-detail.js");
+    if (!client) return;
+    if (resource.kind === "session")
+      return void SessionMessagesQuery.prefetch(client, scope, resource);
+    const { folder, ...paths } = localPaths(context, scope, resource);
+    if (folder && resource.kind !== "skill")
+      void client.query(paths).catch(() => {});
+    void client
+      .query(resourceInspection(scope, context?.state.deviceId, resource))
+      .catch(() => {});
+  };
 }
 
 export function resourceViewMenuActions(
@@ -666,6 +716,7 @@ function ResourceMenuTarget({
   ];
   if (
     !oversized &&
+    !isConsumer(project) &&
     (resource.local || resource.localChanges) &&
     resource.sharing !== "queued" &&
     resource.sharing !== "approval" &&
@@ -707,7 +758,7 @@ function ResourceMenuTarget({
             "session_prompt_copied",
           ),
       });
-    if (!oversized && shared && !resource.localChanges)
+    if (!oversized && shared && !resource.localChanges && !isConsumer(project))
       items.push({
         id: "copy",
         label: "Create copy",

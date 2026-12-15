@@ -24,7 +24,6 @@ async function fixture(page: Page, join: Join, projects: string[] = []) {
           session: false,
           plan: false,
           skill: false,
-          env: false,
         },
       }));
       const calls: { command: string; args: Record<string, unknown> }[] = [];

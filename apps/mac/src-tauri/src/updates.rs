@@ -8,17 +8,16 @@ use std::{
 };
 use tauri::Emitter;
 
-const ROLLOUT_ORIGIN: &str = "https://api.tryorka.ai";
-
 async fn rollout_token(owner: Option<String>) -> Option<String> {
     let owner = owner?;
     let config = crate::db::get(&crate::db::open().ok()?, "config").ok()?;
-    if config["apiUrl"] != ROLLOUT_ORIGIN || config["mode"] == "self-hosted" {
+    let origin = config["apiUrl"].as_str()?;
+    if !crate::db::is_managed_origin(origin) || config["mode"] == "self-hosted" {
         return None;
     }
     crate::host::get()
         .tokens()
-        .token(&owner, ROLLOUT_ORIGIN)
+        .token(&owner, origin)
         .await
         .ok()
         .filter(|token| !token.is_empty() && token.len() <= 8192)
@@ -119,6 +118,23 @@ pub(crate) fn launch_locks(directory: &Path) -> std::io::Result<Option<(File, Fi
     Ok(Some((maintenance, running)))
 }
 
+pub(crate) fn uses_headless_preflight(argument: &str) -> bool {
+    matches!(
+        argument,
+        "--orka-agent"
+            | "--orka-plugin"
+            | "--orka-open-session"
+            | "--orka-sync"
+            | "--orka-doctor"
+            | "--orka-hook"
+            | "--orka-claude-worktree-hook"
+            | "--orka-claude-worktree-plugin"
+            | "--orka-context"
+            | "--orka-native-test"
+            | "--orka-test"
+    )
+}
+
 pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
     if bundled_app().is_none() {
         return Ok(Some(LaunchGuard { _running: None }));
@@ -145,22 +161,9 @@ pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
     else {
         return Ok(None);
     };
-    let headless = args.get(1).is_some_and(|argument| {
-        [
-            "--orka-agent",
-            "--orka-plugin",
-            "--orka-open-session",
-            "--orka-sync",
-            "--orka-doctor",
-            "--orka-hook",
-            "--orka-claude-worktree-hook",
-            "--orka-claude-worktree-plugin",
-            "--orka-context",
-            "--orka-env-test",
-            "--orka-test",
-        ]
-        .contains(&argument.as_str())
-    });
+    let headless = args
+        .get(1)
+        .is_some_and(|argument| uses_headless_preflight(argument));
     let session = if headless {
         "headless".into()
     } else {
@@ -358,7 +361,7 @@ pub fn open_update_changelog(version: String) -> Result<()> {
     }
     let status = Command::new("/usr/bin/open")
         .arg(format!(
-            "https://github.com/whysosaket/orka/releases/tag/v{version}"
+            "https://github.com/quaylabshq/thencee/releases/tag/v{version}"
         ))
         .status()
         .map_err(|error| error.to_string())?;

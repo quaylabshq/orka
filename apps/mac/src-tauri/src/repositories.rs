@@ -494,25 +494,6 @@ fn settle(
     }
 }
 
-#[tauri::command(rename = "repository_command")]
-pub async fn repository_command_view(
-    action: String,
-    input: Value,
-    context: Context,
-    on_clone_connected: Option<tauri::ipc::JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let completion = on_clone_connected
-        .filter(|_| webview.label() == "main" && action == "clone")
-        .map(|id| -> Completion {
-            let channel = id.channel_on::<_, bool>(webview);
-            Box::new(move || {
-                let _ = channel.send(true);
-            })
-        });
-    run_repository_command(action, input, context, completion).await
-}
-
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn repository_command(
     action: String,
@@ -522,7 +503,7 @@ pub(crate) async fn repository_command(
     run_repository_command(action, input, context, None).await
 }
 
-async fn run_repository_command(
+pub(crate) async fn run_repository_command(
     action: String,
     input: Value,
     context: Context,
