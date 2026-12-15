@@ -1594,7 +1594,8 @@ fn a_move_left_partway_waits_only_while_orkas_server_is_in_place() {
 
 #[test]
 fn orka_records_its_hosted_mcp_server_when_it_finds_one_in_place() {
-    // Orka quit after Pi wrote the server and before it recorded it.
+    // The person added Orka's connector themselves, or an earlier Orka quit
+    // after Pi wrote it and before it recorded it.
     let s = setup();
     s.pi(ORKA).install(None);
     fs::write(
@@ -1604,7 +1605,10 @@ fn orka_records_its_hosted_mcp_server_when_it_finds_one_in_place() {
     .unwrap();
     let service = s.hosted(HOSTED);
     assert_eq!(service.inspect(None).status, Status::UpdateAvailable);
-    assert_eq!(service.check_or_update(true, None).status, Status::Updated);
+    let recorded = service.check_or_update(true, None);
+    assert_eq!(recorded.status, Status::Updated);
+    // Pi already connected through it, so this is no move.
+    assert!(!recorded.transport_changed);
     assert_eq!(s.calls().len(), 1);
     assert_eq!(s.sidecar()["url"], HOSTED);
 
