@@ -64,6 +64,12 @@ pub fn info(db: &Connection, id: &str) -> Result<Value> {
 
 pub fn annotate(db: &Connection, resources: &mut [Value]) -> Result<()> {
     recover_legacy(db, resources)?;
+    let projects: std::collections::BTreeSet<_> = resources
+        .iter()
+        .filter(|resource| resource["kind"] == "session")
+        .filter_map(|resource| resource["projectId"].as_str())
+        .collect();
+    let projects = json!(projects).to_string();
     let mut children = None;
     for resource in resources.iter_mut().filter(|r| r["kind"] == "session") {
         let fork = info(
@@ -74,25 +80,25 @@ pub fn annotate(db: &Connection, resources: &mut [Value]) -> Result<()> {
             resource["fork"] = fork;
             continue;
         }
-        let child = match resumable_itself(db, resource)? {
-            Some(child) => Some(child),
+        let child_id = match resumable_itself(db, resource)? {
+            Some(child) => Some(child["resourceId"].clone()),
             None => {
                 let query = ChildQuery::of(db, resource)?;
                 if query.matches_like_literally() {
                     if children.is_none() {
-                        children = Some(ForkChildren::load(db, &query.user)?);
+                        children = Some(ForkChildren::load(db, &query.user, &projects)?);
                     }
                     children
                         .as_ref()
                         .and_then(|all| all.newest(&query))
                         .cloned()
                 } else {
-                    query.run(db)?
+                    query.run(db)?.map(|child| child["resourceId"].clone())
                 }
             }
         };
-        if let Some(child) = child {
-            resource["localForkId"] = child["resourceId"].clone();
+        if let Some(child_id) = child_id {
+            resource["localForkId"] = child_id;
         }
     }
     Ok(())
@@ -150,55 +156,65 @@ impl<'a> ChildQuery<'a> {
 type ChildKey = (String, String, String, String);
 
 struct ForkChildren {
-    rows: Vec<Value>,
+    ids: Vec<Value>,
     by_record: std::collections::HashMap<ChildKey, usize>,
     by_path: std::collections::HashMap<ChildKey, usize>,
 }
 
 impl ForkChildren {
-    fn load(db: &Connection, user: &str) -> Result<Self> {
+    fn load(db: &Connection, user: &str, projects: &str) -> Result<Self> {
         let rows = db::rows(
             db,
-            &format!("SELECT json_object('value',json(resources.value),'project',resources.project,'parent',json_extract(meta.value,'$.parentId')) {CHILD_FROM} WHERE {CHILD_LOCAL} ORDER BY {CHILD_ORDER}"),
-            &[&user],
+            &format!(
+                "SELECT json_object(
+                'id',json_extract(resources.value,'$.resourceId'),
+                'project',resources.project,
+                'parent',json_extract(meta.value,'$.parentId'),
+                'source',json_extract(resources.value,'$.source'),
+                'sourceId',coalesce(json_extract(resources.value,'$.sourceId'),''),
+                'path',json_extract(resources.value,'$.logicalPath'))
+                {CHILD_FROM} WHERE resources.project IN (SELECT value FROM json_each(?2))
+                AND {CHILD_LOCAL} ORDER BY {CHILD_ORDER}"
+            ),
+            &[&user, &projects],
         )?;
         let mut children = Self {
-            rows: Vec::with_capacity(rows.len()),
+            ids: Vec::new(),
             by_record: Default::default(),
             by_path: Default::default(),
         };
-        for (index, row) in rows.into_iter().enumerate() {
-            let value = &row["value"];
-            let (Some(project), Some(source)) = (row["project"].as_str(), value["source"].as_str())
-            else {
-                children.rows.push(Value::Null);
+        for row in rows {
+            let (Some(project), Some(source), Some(source_id)) = (
+                row["project"].as_str(),
+                row["source"].as_str(),
+                row["sourceId"].as_str(),
+            ) else {
                 continue;
             };
-            let source_id = match &value["sourceId"] {
-                Value::Null => Some(""),
-                Value::String(id) => Some(id.as_str()),
-                _ => None,
-            };
-            if let Some(source_id) = source_id {
-                let key = |parent: String| {
-                    (
-                        project.to_owned(),
-                        source.to_owned(),
-                        source_id.to_owned(),
-                        parent,
-                    )
-                };
-                if let Some(parent) = row["parent"].as_str() {
-                    children
-                        .by_record
-                        .entry(key(parent.to_owned()))
-                        .or_insert(index);
-                }
-                if let Some(parent) = path_parent(value["logicalPath"].as_str(), source) {
-                    children.by_path.entry(key(parent)).or_insert(index);
-                }
+            let record = row["parent"].as_str();
+            let path = path_parent(row["path"].as_str(), source);
+            if record.is_none() && path.is_none() {
+                continue;
             }
-            children.rows.push(row["value"].clone());
+            let index = children.ids.len();
+            let key = |parent: String| {
+                (
+                    project.to_owned(),
+                    source.to_owned(),
+                    source_id.to_owned(),
+                    parent,
+                )
+            };
+            if let Some(parent) = record {
+                children
+                    .by_record
+                    .entry(key(parent.to_owned()))
+                    .or_insert(index);
+            }
+            if let Some(parent) = path {
+                children.by_path.entry(key(parent)).or_insert(index);
+            }
+            children.ids.push(row["id"].clone());
         }
         Ok(children)
     }
@@ -218,7 +234,7 @@ impl ForkChildren {
             .into_iter()
             .chain(path)
             .min()
-            .map(|&index| &self.rows[index])
+            .map(|&index| &self.ids[index])
     }
 }
 
@@ -299,11 +315,14 @@ fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
                 &records,
             )
         });
-        db::set(
-            db,
-            &format!("sessionFork:{id}"),
-            &json!({"parentId":parent["resourceId"],"projectId":parent["projectId"],"nativeId":native_id,"destination":if desktop { "desktop" } else { "terminal" },"createdAt":child["updatedAt"]}),
-        )?;
+        let recovered = json!({"parentId":parent["resourceId"],"projectId":parent["projectId"],"nativeId":native_id,"destination":if desktop { "desktop" } else { "terminal" },"createdAt":child["updatedAt"]});
+        // A concurrent fork can record its metadata after the lookup above.
+        db.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE meta.value='null'",
+            [&format!("sessionFork:{id}"), &recovered.to_string()],
+        )
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -437,7 +456,13 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
     let native_id = binding["nativeId"].as_str().ok_or(
         "This fork has no native session on this Mac. Choose Fork and open to create another copy.",
     )?.to_owned();
-    uuid::Uuid::parse_str(&native_id).map_err(|_| "Invalid native fork ID")?;
+    if resource["source"] == "opencode" {
+        if !crate::session_translation::opencode_session_id(&native_id) {
+            return Err("Invalid native fork ID".into());
+        }
+    } else {
+        uuid::Uuid::parse_str(&native_id).map_err(|_| "Invalid native fork ID")?;
+    }
     if info(db, id)?["nativeId"] != native_id {
         return Err("The fork's native identity changed. Open the session again.".into());
     }
@@ -462,6 +487,8 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
         crate::native::codex_home()?
     } else if resource["source"] == "pi" {
         crate::pi_sessions::copy_directory()?
+    } else if resource["source"] == "opencode" {
+        crate::opencode_sessions::directory()?
     } else {
         crate::native::claude_home()?
     };
@@ -616,6 +643,26 @@ pub fn handoff(
     )
 }
 
+/// Handoffs in this project that could start a session of `tool`.
+fn handoffs(db: &Connection, project: &Value, tool: &str) -> Result<Vec<Value>> {
+    let mut handoffs = db::rows(
+        db,
+        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%'",
+        &[],
+    )?;
+    handoffs.retain(|handoff| {
+        handoff["projectId"] == project["id"]
+            && handoff["sourceId"].as_str() == project["sourceId"].as_str()
+            && handoff["tool"] == tool
+    });
+    Ok(handoffs)
+}
+
+/// Whether a handoff in this project could have started a session of `tool`.
+pub fn handoffs_into(db: &Connection, project: &Value, tool: &str) -> Result<bool> {
+    Ok(!handoffs(db, project, tool)?.is_empty())
+}
+
 pub fn handoff_origin(
     db: &Connection,
     project: &Value,
@@ -630,20 +677,9 @@ pub fn handoff_origin(
             _ => false,
         }
     }
-    for handoff in db::rows(
-        db,
-        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%'",
-        &[],
-    )? {
-        if handoff["projectId"] == project["id"]
-            && handoff["sourceId"].as_str() == project["sourceId"].as_str()
-            && handoff["tool"] == tool
-            && handoff["path"]
-                .as_str()
-                .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
-        {
-            return Ok(Some(handoff));
-        }
-    }
-    Ok(None)
+    Ok(handoffs(db, project, tool)?.into_iter().find(|handoff| {
+        handoff["path"]
+            .as_str()
+            .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
+    }))
 }

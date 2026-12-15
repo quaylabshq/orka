@@ -17,6 +17,21 @@ fn assert_user(job: &Value, project: &str, reason: &str) {
 }
 
 #[test]
+fn daemon_status_distinguishes_another_probe_from_the_worker() {
+    let _fixture = Fixture::new();
+    let other_probe = db::daemon_lock().unwrap();
+    fs2::FileExt::lock_shared(&other_probe).unwrap();
+    assert!(!db::daemon_running().unwrap());
+    drop(other_probe);
+
+    let worker = db::daemon_lock().unwrap();
+    fs2::FileExt::lock_exclusive(&worker).unwrap();
+    assert!(db::daemon_running().unwrap());
+    drop(worker);
+    assert!(!db::daemon_running().unwrap());
+}
+
+#[test]
 fn sync_now_queues_the_workspace_and_every_project_at_user_priority() {
     let f = Fixture::new();
     crate::commands::sync_now().unwrap();
@@ -55,7 +70,12 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
     db::set(&f.db, "background", &json!(true)).unwrap();
     assert!(!db::daemon_running().unwrap());
     let error = crate::commands::rescan_project(project.into()).unwrap_err();
-    assert!(error.contains("Allow Orka in macOS Login Items"), "{error}");
+    let recovery_hint = if cfg!(target_os = "macos") {
+        "Allow Orka in macOS Login Items"
+    } else {
+        "Turn off background sync in Settings"
+    };
+    assert!(error.contains(recovery_hint), "{error}");
     let jobs = queue(&f);
     assert_eq!(jobs.len(), 1);
     assert_user(&jobs[0], project, "retry");
