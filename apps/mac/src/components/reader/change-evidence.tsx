@@ -39,7 +39,9 @@ export function ChangeEvidence({
         </time>
       )}
       Change evidence {score}/2.{" "}
-      {(reason && Object.hasOwn(reasons, reason) && reasons[reason]) ||
+      {(reason &&
+        Object.prototype.hasOwnProperty.call(reasons, reason) &&
+        reasons[reason]) ||
         fallback[score]}
     </p>
   );
