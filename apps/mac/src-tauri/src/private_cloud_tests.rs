@@ -2164,6 +2164,50 @@ async fn a_skill_folder_git_tracks_gets_no_copy_and_no_exclude_rule() {
 }
 
 #[tokio::test]
+async fn a_delivered_skill_the_repository_gains_since_stays_when_delivery_withdraws() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The author commits the same skill to the repository, and a pull here
+    // replaces the copies Git left out with the same files, which Git tracks.
+    let author = f.root.with_file_name("author");
+    let commit = |root: &std::path::Path, args: &[&str]| {
+        super::worktree_tests::git(root, args);
+    };
+    commit(&f.root, &["clone", "-q", ".", author.to_str().unwrap()]);
+    for folder in [".agents", ".claude"] {
+        let skill = author.join(folder).join("skills/notes");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), skill_text("notes")).unwrap();
+    }
+    commit(&author, &["add", "."]);
+    commit(&author, &["commit", "-qm", "Add the notes skill"]);
+    commit(&f.root, &["pull", "-q", author.to_str().unwrap(), "HEAD"]);
+    assert_eq!(git(&f.root, &["status", "--porcelain"]), "");
+    // Signing out leaves the skill the repository has, and delivery lets go
+    // of it: no record, rule or ledger entry names it.
+    withdraw_everything();
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    for folder in [".agents", ".claude"] {
+        assert!(f.root.join(folder).join("skills/notes/SKILL.md").is_file());
+    }
+    assert!(!db::root().unwrap().join("only-me-skills.json").exists());
+    assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+    let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
+    assert!(!exclude.contains("skills/notes"), "{exclude}");
+}
+
+#[tokio::test]
 async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
     let f = Fixture::new();
     let service = Service::start(&f).await;

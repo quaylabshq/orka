@@ -1273,10 +1273,27 @@ fn sweep(
     swept
 }
 
+/// Whether Git tracks anything in `folder`, a skill folder in `root`.
+fn tracked(root: &Path, folder: &Path) -> Result<bool> {
+    if !indexer::has_git_repository(root) {
+        return Ok(false);
+    }
+    let relative = folder
+        .strip_prefix(root)
+        .map_err(|error| error.to_string())?;
+    match git_artifacts::untracked(root, relative) {
+        Ok(()) => Ok(false),
+        Err(ProtectionError::Refused(_)) => Ok(true),
+        Err(ProtectionError::Failed(error)) => Err(error),
+    }
+}
+
 /// Removes an item's delivered copies that still hold what delivery installed,
 /// and returns the folders that stay: copies changed on this machine. A folder
-/// a Team skill now uses is the team's. Everything the removal needs is found
-/// before any copy goes, so one that fails leaves all of the item's copies.
+/// a Team skill now uses is the team's, and one Git tracks is the
+/// repository's, as when a pull brought the same skill: both stay, and
+/// delivery lets go of them. Everything the removal needs is found before any
+/// copy goes, so one that fails leaves all of the item's copies.
 fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     let root = PathBuf::from(entry["root"].as_str().ok_or("Missing skill folder")?);
     let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
@@ -1298,7 +1315,8 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     let mut removed = Vec::new();
     let mut released = Vec::new();
     for path in paths {
-        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() {
+        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() && !tracked(&root, &path)?
+        {
             if !unchanged(&path, &root, &known) {
                 remaining.push(json!(path));
                 continue;
