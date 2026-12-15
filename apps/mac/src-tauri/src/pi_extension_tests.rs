@@ -9,7 +9,7 @@ use std::{
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
-const ELSEWHERE: &str = "Pi already has a remote “orka” server that Orka has no record of adding, so Orka changed nothing. Remove “orka” from Pi’s configuration, then try again.";
+const ELSEWHERE: &str = "Pi already has a remote “orka” server that Thencee has no record of adding, so Thencee changed nothing. Remove “orka” from Pi’s configuration, then try again.";
 const SKILLS: [&str; 5] = [
     "orka-claude-handoff",
     "orka-operate",
@@ -427,7 +427,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "Pi already has an extension at {} that Orka didn’t install. Move it away, then try again.",
+            "Pi already has an extension at {} that Thencee didn’t install. Move it away, then try again.",
             extension.display()
         )
     );
@@ -446,7 +446,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "Orka won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.agent.join("extensions/orka").display()
         )
     );
@@ -515,7 +515,7 @@ fn linked_skills_and_extensions_folders_are_followed_only_to_the_persons_folders
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+                "Thencee won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
                 s.agent.join("extensions").display()
             )
         );
@@ -675,7 +675,7 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
     .unwrap();
     assert_eq!(
         failing.remove().err().as_deref(),
-        Some("Pi couldn’t remove Orka’s connector. Check that Pi opens, then try again.")
+        Some("Pi couldn’t remove Thencee’s connector. Check that Pi opens, then try again.")
     );
     assert!(s.agent.join(SIDECAR).is_file());
     assert_eq!(s.sidecar()["connected"], true);
@@ -702,7 +702,7 @@ fn remove_fails_with_its_reason_when_the_extension_folder_became_a_link() {
     assert_eq!(
         pi.remove().err().unwrap(),
         format!(
-            "Orka won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.agent.join("extensions/orka").display()
         )
     );
@@ -788,7 +788,7 @@ fn a_connector_pi_removed_before_failing_is_registered_again() {
 
     assert_eq!(
         removed.err().as_deref(),
-        Some("Pi couldn’t remove Orka’s connector. Check that Pi opens, then try again.")
+        Some("Pi couldn’t remove Thencee’s connector. Check that Pi opens, then try again.")
     );
     assert_eq!(pi.registered(), None);
     assert_ne!(s.sidecar()["connected"], true);
@@ -896,7 +896,7 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );
@@ -1095,7 +1095,7 @@ fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
     assert_eq!(result.status, Status::Error);
     assert_eq!(
         result.message.as_deref(),
-        Some("Pi couldn’t add Orka’s connector. Check that Pi opens, then try again.")
+        Some("Pi couldn’t add Thencee’s connector. Check that Pi opens, then try again.")
     );
     assert_eq!(
         s.servers()["orka"],
@@ -1168,7 +1168,7 @@ fn remove_takes_away_orkas_remote_server_and_install_adds_it_back() {
 
 #[test]
 fn another_server_at_the_hosted_url_stops_the_install_with_nothing_written() {
-    let thencee = "Pi already connects to this Orka service through “thencee”, so Orka changed nothing. Remove “thencee” from Pi’s configuration, then try again.";
+    let thencee = "Pi already connects to this Thencee service through “thencee”, so Thencee changed nothing. Remove “thencee” from Pi’s configuration, then try again.";
     for config in [
         json!({"mcpServers": {"thencee": {"url": HOSTED}}}).to_string(),
         // The case of the host, a default port and a trailing slash don't
@@ -1259,7 +1259,7 @@ exit 0
         assert_eq!(result.status, Status::InstallError, "{written:?}");
         assert_eq!(
             result.message.as_deref(),
-            Some("Pi didn’t add Orka’s connector to its configuration. Try again.")
+            Some("Pi didn’t add Thencee’s connector to its configuration. Try again.")
         );
         // Orka records the files it wrote, but neither this version nor a
         // remote server of its own.
@@ -1374,7 +1374,7 @@ fn pi_refuses_to_change_an_mcp_json_orka_cant_read() {
         assert_eq!(result.status, Status::InstallError, "{config}");
         assert_eq!(
             result.message.as_deref(),
-            Some("Pi couldn’t add Orka’s connector. Check that Pi opens, then try again.")
+            Some("Pi couldn’t add Thencee’s connector. Check that Pi opens, then try again.")
         );
         assert_eq!(s.calls().len(), 1);
         assert_eq!(fs::read_to_string(s.mcp()).unwrap(), config);

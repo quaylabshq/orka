@@ -54,9 +54,9 @@ impl Pi {
     /// Pi's setup with the connector `transport` asks for.
     pub(super) fn current(transport: Transport) -> Result<Self> {
         let executable = crate::updates::executable()
-            .map_err(|_| "Orka couldn’t find its own app. Reopen Orka and try again.")?;
+            .map_err(|_| "Thencee couldn’t find its own app. Reopen Thencee and try again.")?;
         let command = executable.to_str().ok_or(
-            "Pi can’t run Orka from its current folder. Move Orka to Applications and reopen it.",
+            "Pi can’t run Thencee from its current folder. Move Thencee to Applications and reopen it.",
         )?;
         let agent = pi_sessions::agent_directory()?;
         let cli = native::binary("pi").ok();
