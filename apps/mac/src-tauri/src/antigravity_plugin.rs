@@ -242,6 +242,16 @@ impl Assistant for Antigravity {
         &self.setup
     }
 
+    /// How Settings says Orka connects Antigravity: through the plugin's
+    /// connector, as for the other assistants, or through the person's own
+    /// global `orka` server while it is exactly the connector Orka would add.
+    fn reported_transport(&self) -> Option<Transport> {
+        if self.shared_connector {
+            return Some(self.setup.transport.clone());
+        }
+        global::orkas_transport(self)
+    }
+
     /// The `orka` server Antigravity loads: the person's own in the global
     /// configuration, which Orka never changes, a global one that runs Orka,
     /// which the plugin's Hosted MCP connector replaces, or the plugin's. A

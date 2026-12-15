@@ -38,12 +38,13 @@ npx thencee login --server https://api.thencee.com --ticket thencee_ticket_…
 - thencee gets the access of the assistant's connection: the same projects, and read-only unless the connection allows "Save changes from the thencee CLI".
 - `--label <text>` names this sign-in in the connection settings, up to 64 characters.
 - thencee keeps one sign-in. Signing in to another server or account needs `--replace`; the earlier credential is then revoked.
+- A sign-in to Orka Cloud keeps its address when you sign in again, even when the command names Orka Cloud's other address: `https://api.thencee.com`, or the former `https://api.tryorka.ai`. To move it to the other address, add `--replace` to a command that names it with `--server` or `THENCEE_SERVER`. Checkouts linked on the old address then need `thencee link` again.
 
-`thencee logout` revokes the credential on the server and removes it from this machine. Linked checkouts stay linked.
+`thencee logout` revokes the credential on the server and removes it from this machine. Linked checkouts stay linked; after a new sign-in at Orka Cloud's other address, they need `thencee link` again.
 
 ## Cloud sandboxes and CI
 
-Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it. Without `THENCEE_SERVER`, thencee refuses the token when this machine is signed in to another server or the checkout is linked on one. When nothing on this machine names a server, the token goes to Orka Cloud, and thencee says so on stderr; set `THENCEE_SERVER` for a credential from a self-hosted server.
+Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it. Without `THENCEE_SERVER`, thencee refuses the token when this machine is signed in to another server or the checkout is linked on one. Orka Cloud's former address, `https://api.tryorka.ai`, doesn't count as another server here: the token goes to the Orka Cloud address that the checkout, or else the sign-in, uses. When nothing on this machine names a server, the token goes to Orka Cloud, and thencee says so on stderr; set `THENCEE_SERVER` for a credential from a self-hosted server.
 
 thencee never prints a credential. In a sandbox an assistant can also run `thencee login` itself; without a keychain the credential is kept in `~/.thencee/credentials.json` for that sandbox.
 
@@ -53,7 +54,7 @@ Every command takes `--json` and then prints one JSON object with `"ok"`. Every 
 
 | Command                                                                                                 | What it does                                                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]`                      | Exchanges a ticket for a 30-day credential. The default server is `https://api.thencee.com`.                                                                                                                                      |
+| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]`                      | Exchanges a ticket for a 30-day credential. The default server is `https://api.thencee.com`.                                                                                                                                     |
 | `thencee logout`                                                                                        | Revokes and removes the credential.                                                                                                                                                                                              |
 | `thencee status`                                                                                        | Shows the server, account, access, expiry, linked checkouts, the pinned copy and whether the Orka desktop app is installed. Offline, it shows the last known state and says so; with `THENCEE_TOKEN` there is none, so it fails. |
 | `thencee install [--force]`                                                                             | Pins this thencee in `~/.thencee/bin` for prompt hooks and background sync, and moves those that an earlier thencee set up to it.                                                                                                |
@@ -198,7 +199,7 @@ Debug builds and unit tests also read `THENCEE_TEST_CREATE_ERROR` to fail every 
 
 ## Releasing
 
-The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
+The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review or manual publication. On `main`, also select `sign_macos` to use Developer ID signing in a build-only run. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
 
 Before the first release, the repository owner sets up:
 

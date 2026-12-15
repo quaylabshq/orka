@@ -120,6 +120,8 @@ export type ProductEvent =
   | "sync_manual_failed"
   | "sync_issue_viewed"
   | "sync_retry_requested"
+  | "sync_background_failed"
+  | "perf_sync_cycle"
   | "project_logs_viewed"
   | "desktop_menubar_opened"
   | "desktop_workspace_opened"
@@ -137,4 +139,5 @@ export type ProductEvent =
   | "connector_reconnect_failed"
   | "integration_hook_approved"
   | "integration_trust_blocked"
+  | "plugin_install_finished"
   | "public_link_copied";

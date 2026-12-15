@@ -995,6 +995,43 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: no hosted connections": {
+    kind: "empty",
+    open: async (page) => {
+      const settings = await settingsFixture(page, { hostedConnections: {} });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Hosted connections for morgan@example.com",
+        exact: true,
+      });
+      await expect(surface).toContainText("No assistants have signed in yet.");
+      return surface;
+    },
+  },
+  "settings: hosted connections check failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        hostedConnections: { error: "Service unavailable. Try again." },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Hosted connections for morgan@example.com",
+        exact: true,
+      });
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Couldn’t check hosted connections: Service unavailable. Try again. Retry",
+      );
+      await surface
+        .getByRole("button", { name: "Retry", exact: true })
+        .click({ trial: true });
+      return surface;
+    },
+  },
   "settings: Antigravity install failed with a reason": {
     kind: "error",
     open: async (page) => {
@@ -1593,6 +1630,31 @@ const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
 };
 
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "sessions: partial discovery",
+    async (page) => {
+      await listsIndexFixture(page, { sessions: 3 });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      const table = page.getByRole("table");
+      await expect(table).toBeVisible();
+      return table;
+    },
+    {
+      kind: "error",
+      open: async (page) => {
+        await listsIndexFixture(page, { sessions: 3, discovery: "failed" });
+        await page.getByRole("button", { name: /^Sessions/ }).click();
+        const banner = page.locator(".resource-discovery-status");
+        await expect(banner.getByRole("alert")).toHaveText(
+          "Some local sessions couldn’t be read",
+        );
+        const details = banner.getByText("Details", { exact: true });
+        await details.focus();
+        await expect(details).toBeFocused();
+        return banner;
+      },
+    },
+  ],
   [
     "settings: connection changes preview",
     (page) => settingsWithoutReverts(page),
