@@ -787,6 +787,19 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             status = opencode_setup("update")
             assert status["status"] == "error" and "“thencee”" in status["message"], status
             assert opencode_servers() == {"orka": entry, "thencee": remote}, opencode_servers()
+            # Without `thencee`, Orka moves it. After Remove, which OpenCode can't
+            # take the server away for, Orka has no record of adding it, so an
+            # install for a service that no longer offers it stops there.
+            opencode_json = config / "opencode/opencode.json"
+            opencode_json.write_text(json.dumps({"mcp": {"servers": {"orka": entry}}}))
+            assert opencode_setup("update")["status"] == "updated"
+            assert opencode_setup("remove")["status"] == "not_installed"
+            hosted_assistants = ["codex"]
+            left = opencode_json.read_text()
+            status = opencode_setup("install")
+            assert status["status"] == "install_error" and "“orka”" in status["message"], status
+            assert opencode_json.read_text() == left and json.loads(left)["mcp"]["servers"]["orka"] == remote
+            assert not sidecar.exists()
             hosted_assistants = None
             print("Orka moved OpenCode between Hosted MCP and the native bridge with its CLI")
         if options.agy:

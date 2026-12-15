@@ -151,6 +151,9 @@ pub(super) enum Problem {
     /// The assistant already reaches the service's Hosted MCP through the
     /// server with this name.
     Duplicate(String),
+    /// A remote `orka` server that isn't this Orka's connector, while Orka
+    /// has no record of its setup.
+    OtherServer,
     /// The assistant's CLI failed to remove the connector.
     Unregister,
     Unsupported,
@@ -240,6 +243,9 @@ impl Problem {
             }
             Self::Duplicate(server) => format!(
                 "{name} already connects to this Orka service through “{server}”, so Orka changed nothing. Remove “{server}” from {name}’s configuration, then try again."
+            ),
+            Self::OtherServer => format!(
+                "{name} already has an “orka” server that connects somewhere else, so Orka changed nothing. Remove “orka” from {name}’s configuration, then try again."
             ),
             Self::Unregister => format!(
                 "{name} couldn’t remove Orka’s connector. Check that {name} opens, then try again."
@@ -532,13 +538,22 @@ pub(super) trait Assistant {
 
     /// The connector an install or update registers, if any: this Orka's,
     /// while the `orka` entry is missing and the person didn't delete it, or
-    /// while it is one of Orka's that differs. Nothing is registered at a
-    /// Hosted MCP URL another server already reaches.
+    /// while it is one of Orka's that differs. The install stops instead
+    /// while another server already reaches the Hosted MCP URL, or while
+    /// Orka has no record of its setup and the entry is a remote server other
+    /// than this Orka's connector: Orka may have added it for another service
+    /// before a Remove that left it, and keeping it would leave the assistant
+    /// on that service while the hooks use this one.
     fn registration(
         &self,
         recorded: Option<&Sidecar>,
     ) -> std::result::Result<Option<Connector>, Problem> {
         let entry = self.registered();
+        if let (None, Some(Some(remote @ Connector::Hosted(_)))) = (recorded, &entry) {
+            if *remote != self.connector() {
+                return Err(Problem::OtherServer);
+            }
+        }
         let connected = recorded.is_some_and(|recorded| recorded.connected);
         let stale = entry
             .as_ref()
@@ -641,21 +656,14 @@ pub(super) trait Assistant {
             Recorded::Found(recorded) => Some(recorded),
             _ => None,
         };
-        // Decided before anything is written, so that a duplicate server
+        // Decided before anything is written, so that a server in the way
         // stops the install with nothing changed.
         let registration = self.registration(recorded.as_ref())?;
         let previous = recorded.as_ref().map(|recorded| &recorded.files);
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
         // The record starts as what is on disk now: each file Orka will
-        // replace keeps its recorded digest until it is written, and the
-        // connector keeps its URL until Orka registers another. An entry
-        // that is already this Orka's connector is Orka's, as a command that
-        // runs this app is, such as the one Remove leaves.
+        // replace keeps its recorded digest until it is written.
         let mut sidecar = self.sidecar(&plan.kept, connected);
-        sidecar.url = match self.registered() {
-            Some(Some(entry)) if entry == self.connector() => entry.url(),
-            _ => recorded.as_ref().and_then(|recorded| recorded.url.clone()),
-        };
         for (path, ..) in &plan.writes {
             match previous.and_then(|files| files.get(path)) {
                 Some(digest) => sidecar.files.insert(path.clone(), digest.clone()),
@@ -674,7 +682,16 @@ pub(super) trait Assistant {
         );
         let before = sidecar.files.clone();
         let outcome = self.write(cli, &plan, &obsolete, registration.as_ref(), &mut sidecar);
-        sidecar.connected = connected || self.registered().is_some();
+        let entry = self.registered();
+        sidecar.connected = connected || entry.is_some();
+        // An entry that is this Orka's connector is Orka's, as a command that
+        // runs this app is: the one just registered, even if the CLI failed
+        // after writing it, or one already in place, such as the one Remove
+        // leaves. Otherwise the connector keeps its recorded URL.
+        sidecar.url = match entry {
+            Some(Some(entry)) if entry == self.connector() => entry.url(),
+            _ => recorded.as_ref().and_then(|recorded| recorded.url.clone()),
+        };
         if outcome.is_err() {
             // Not yet this version, so neither this nor an older Orka takes
             // the setup for a finished one.
@@ -718,7 +735,7 @@ pub(super) trait Assistant {
     }
 
     /// The steps of `apply` after planning. `sidecar` follows each file
-    /// written or removed, and the connector registered.
+    /// written or removed.
     fn write(
         &self,
         cli: &Path,
@@ -745,7 +762,6 @@ pub(super) trait Assistant {
             self.registered()
                 .filter(|entry| entry.as_ref() == Some(connector))
                 .ok_or(Problem::Unregistered)?;
-            sidecar.url = connector.url();
         }
         Ok(())
     }
@@ -884,9 +900,8 @@ fn in_kept(kept: &BTreeSet<String>, path: &str) -> bool {
     skill_folder(path).is_some_and(|folder| kept.contains(folder))
 }
 
-/// Whether `other` names the endpoint at `url`, as Claude Code compares MCP
-/// servers: the case of the scheme and host, a default port and a trailing
-/// slash don't matter.
+/// Whether `other` names the endpoint at `url`. The case of the scheme and
+/// host, a default port and a trailing slash don't matter.
 fn same_endpoint(other: &str, url: &reqwest::Url) -> bool {
     reqwest::Url::parse(other).is_ok_and(|other| {
         other.scheme() == url.scheme()

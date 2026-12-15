@@ -911,29 +911,34 @@ async fn opencode_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp() 
         Ok(json!({"approved":true}))
     );
     let hosted = "https://orka.example.test/mcp/hosted";
-    let sidecar = db::home()
-        .unwrap()
-        .join(".config/opencode/plugins/orka/orka-hook.json");
+    let other = "https://other.example.test/mcp/hosted";
+    let config = db::home().unwrap().join(".config/opencode");
+    let sidecar = config.join("plugins/orka/orka-hook.json");
     fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
-    let refused = Err(crate::plugin_update::USE_HOSTED.to_owned());
-    for (listed, recorded, expected) in [
+    let refused = Err(crate::plugin_update::OPENCODE_USE_HOSTED.to_owned());
+    let remote = |url: &str| json!({"type":"remote","url":url});
+    let local = json!({"type":"local","command":["/usr/local/bin/orka-bridge","--orka-plugin"]});
+    for (listed, recorded, orka, expected) in [
         // Orka hasn't moved OpenCode yet.
-        (json!(["opencode"]), None, Ok(())),
+        (json!(["opencode"]), None, local.clone(), Ok(())),
         // Orka moved it to another service's Hosted MCP.
-        (
-            json!(["opencode"]),
-            Some("https://other.example.test/mcp/hosted"),
-            Ok(()),
-        ),
-        (json!(["opencode"]), Some(hosted), refused),
+        (json!(["opencode"]), Some(other), remote(other), Ok(())),
+        (json!(["opencode"]), Some(hosted), remote(hosted), refused),
+        // The person then replaced that server with a command of their own.
+        (json!(["opencode"]), Some(hosted), local, Ok(())),
         // The service no longer accepts OpenCode, so Orka moves it back.
-        (json!(["codex"]), Some(hosted), Ok(())),
+        (json!(["codex"]), Some(hosted), remote(hosted), Ok(())),
     ] {
         let mut record = json!({"command":"/Applications/Orka.app/Contents/MacOS/portable-workspace-mac","profile":"default","version":"0.3.40"});
         if let Some(recorded) = recorded {
             record["url"] = json!(recorded);
         }
         fs::write(&sidecar, record.to_string()).unwrap();
+        fs::write(
+            config.join("opencode.json"),
+            json!({"mcp":{"servers":{"orka":orka}}}).to_string(),
+        )
+        .unwrap();
         *advertised.lock().unwrap() = json!({
             "version":1,"auth":{},"desktopConnector":1,"mode":"cloud","hostedMcp":1,
             "hostedMcpServer":{"url":hosted,"localAssistants":listed}

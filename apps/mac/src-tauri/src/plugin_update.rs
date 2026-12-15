@@ -83,6 +83,11 @@ struct HostedMcpServer {
 pub(crate) const USE_HOSTED: &str =
     "This Orka service uses Hosted MCP. Update the Orka plugin in Settings → Connections, then reconnect in your assistant.";
 
+/// What a local OpenCode session hears once Orka has moved OpenCode to Hosted
+/// MCP, such as one left open during the update.
+pub(crate) const OPENCODE_USE_HOSTED: &str =
+    "Orka moved OpenCode to this service’s Hosted MCP. Reopen OpenCode, then run `opencode mcp auth orka` to sign in.";
+
 /// Uses Hosted MCP only for an assistant the service accepts, so that it never
 /// replaces a working local connector with one the assistant can't sign in to.
 fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
@@ -149,8 +154,9 @@ pub(crate) async fn require_legacy_connector(
         .capabilities(binding.service_origin.clone())
         .await?;
     binding.check_current()?;
-    match advertised_transport(&instance, tool) {
-        Transport::Hosted(url) if moved.is_none_or(|moved| moved == url) => Err(USE_HOSTED.into()),
+    match (advertised_transport(&instance, tool), moved) {
+        (Transport::Hosted(_), None) => Err(USE_HOSTED.into()),
+        (Transport::Hosted(url), Some(moved)) if moved == url => Err(OPENCODE_USE_HOSTED.into()),
         _ => Ok(()),
     }
 }
@@ -1261,7 +1267,16 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
                 .with_transport(transports),
             Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
         },
-        None => disconnected(Tool::OpenCode),
+        // Removing Orka's setup needs no service.
+        None => {
+            let mut host = disconnected(Tool::OpenCode);
+            if let Ok(opencode) = opencode::OpenCode::current(Transport::Local) {
+                let found = opencode.inspect(None);
+                host.installed_version = found.installed_version;
+                host.removable = found.removable;
+            }
+            host
+        }
     });
     updates.hosts.push(match pi::Pi::current() {
         Ok(pi) => pi.check_or_update(update, blocked),
