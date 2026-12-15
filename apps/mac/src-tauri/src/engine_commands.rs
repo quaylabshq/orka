@@ -18,7 +18,7 @@ use crate::{
     settings,
     skill_usage::{self, Usage},
     sources,
-    transcript::{self, SessionSnapshotSelection, TranscriptOpen, TranscriptPage},
+    transcript::{self, TranscriptOpen, TranscriptPage},
 };
 use serde_json::Value;
 

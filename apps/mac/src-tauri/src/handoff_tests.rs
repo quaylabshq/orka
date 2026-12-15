@@ -1246,6 +1246,7 @@ async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
             json!([{"type":"text","text":format!("Latest answer using {credential}")},
             {"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"private-command"}}]),
         ),
+        user(json!([{"type":"tool_result","tool_use_id":"tool-1","content":"private output"}])),
     ]);
     for record in &mut records {
         record["cwd"] = json!(f.root);
