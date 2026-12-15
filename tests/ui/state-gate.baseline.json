@@ -1,44 +1,27 @@
 {
   "connect repository: GitHub authorization @ regular": [
-    "Tab leaves the modal dialog",
-    "radius: 10px",
-    "radius: 8px"
+    "Tab leaves the modal dialog"
   ],
   "connect repository: workspace location @ regular": [
-    "Tab leaves the modal dialog",
-    "radius: 10px",
-    "radius: 8px"
+    "Tab leaves the modal dialog"
   ],
   "settings: plugin install failed @ regular": [
-    "radius: 8px",
     "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
   ],
-  "memories: empty @ regular": [
-    "radius: 8px"
-  ],
-  "memories: empty, folder not on this Mac @ regular": [
-    "radius: 8px"
-  ],
-  "memories: discovery failed @ regular": [
-    "radius: 8px"
-  ],
+  "memories: empty @ regular": [],
+  "memories: empty, folder not on this Mac @ regular": [],
+  "memories: discovery failed @ regular": [],
   "plans: discovery pending @ regular": [
-    "radius: 11px",
-    "radius: 8px"
+    "radius: 11px"
   ],
   "sessions: first load @ regular": [
-    "radius: 11px",
-    "radius: 8px"
+    "radius: 11px"
   ],
-  "skills: empty @ regular": [
-    "radius: 10px",
-    "radius: 8px"
-  ],
+  "skills: empty @ regular": [],
   "share with team: preview @ regular": [
     "focus does not return to what opened the dialog",
     "gradient: radial-gradient(120% 90% at 50% 100%, rgba(251, 191, 36, 0.07), rgba(0, 0, 0, 0) 70%), none",
     "radius: 11px",
-    "radius: 8px",
     "smallTargets: button.index-table-open \"AGENTS.md\"",
     "smallTargets: button.index-table-open \"Agent prompt and Figma references\"",
     "smallTargets: button.index-table-open \"CLAUDE.md\"",
@@ -57,8 +40,6 @@
   ],
   "add global skills: list @ regular": [
     "radius: 11px",
-    "radius: 5px",
-    "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",
     "smallTargets: button.index-table-open \"changelog\"",
@@ -92,7 +73,6 @@
   ],
   "add global skills: scan failed @ regular": [
     "radius: 11px",
-    "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",
     "smallTargets: button.index-table-open \"changelog\"",
@@ -127,7 +107,6 @@
   "delete shared skill: confirm @ regular": [
     "focus does not return to what opened the dialog",
     "radius: 11px",
-    "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",
     "smallTargets: button.index-table-open \"changelog\"",
@@ -161,12 +140,10 @@
   ],
   "sync menu: needs you @ regular": [
     "background: color(srgb 1 1 1 / 0.08)",
-    "radius: 6px",
-    "radius: 8px"
+    "radius: 6px"
   ],
   "project menu @ regular": [
     "radius: 6px",
-    "radius: 8px",
     "shadow: rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.25) 0px 25px 50px -12px"
   ],
   "home: session titles unavailable @ regular": [

@@ -60,7 +60,7 @@ export default function DesignSystem({ onClose }: { onClose: () => void }) {
           <section>
             <h2>Corner radii</h2>
             <p>
-              Buttons use 10/9/8px corners at LG/MD/SM. Fields retain the shared
+              Buttons are fully rounded at every size. Fields retain the shared
               control radius.
             </p>
             <div className="ds-radii">

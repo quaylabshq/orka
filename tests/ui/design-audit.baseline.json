@@ -6,8 +6,7 @@
     "fontSize": [],
     "fontFamily": [],
     "radius": [
-      "6px",
-      "8px"
+      "6px"
     ],
     "gradient": [],
     "glass": [],
@@ -22,8 +21,7 @@
     "fontSize": [],
     "fontFamily": [],
     "radius": [
-      "11px",
-      "8px"
+      "11px"
     ],
     "gradient": [],
     "glass": [],
@@ -54,8 +52,7 @@
     "fontSize": [],
     "fontFamily": [],
     "radius": [
-      "11px",
-      "8px"
+      "11px"
     ],
     "gradient": [],
     "glass": [],
@@ -100,10 +97,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "10px",
-      "8px"
-    ],
+    "radius": [],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -119,8 +113,7 @@
     "fontSize": [],
     "fontFamily": [],
     "radius": [
-      "6px",
-      "8px"
+      "6px"
     ],
     "gradient": [],
     "glass": [],

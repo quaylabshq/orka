@@ -16,7 +16,7 @@ Use Inter for readable UI, including paths, counts and steps. Use IBM Plex Mono 
 
 ## Shape and depth
 
-Choose radius and depth from shared tokens. Use small radii for details, control radii for controls, and larger radii for surfaces and overlays. Keep icon buttons rounded squares and shadows on floating surfaces. Visible keyboard focus and token-based hover/press treatments apply to filled controls too.
+Choose radius and depth from shared tokens. Use small radii for details, control radii for fields, and larger radii for surfaces and overlays. Buttons and icon buttons are fully rounded at every size; buttons inside a segmented control or filter group keep that control's inner radius. Keep shadows on floating surfaces. Visible keyboard focus and token-based hover/press treatments apply to filled controls too.
 
 ## Layout
 
