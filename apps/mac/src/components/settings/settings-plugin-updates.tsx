@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
@@ -13,6 +13,33 @@ const hostNames = {
 } as const;
 
 type PluginHost = keyof typeof hostNames;
+
+type Transport = "hosted" | "local";
+
+/** How each assistant signs in to Hosted MCP. */
+const hostedSignIn: Record<PluginHost, ReactNode> = {
+  codex: (
+    <>
+      Sign in with <code>codex mcp login orka</code>
+    </>
+  ),
+  claude: (
+    <>
+      Sign in with <code>/mcp</code>
+    </>
+  ),
+  opencode: (
+    <>
+      Sign in with <code>opencode mcp auth orka</code>
+    </>
+  ),
+  pi: (
+    <>
+      Sign in with <code>pi mcp login orka</code>
+    </>
+  ),
+  antigravity: "Sign in from MCP Servers → Authenticate",
+};
 
 interface PluginHostUpdate {
   host: PluginHost;
@@ -35,6 +62,10 @@ interface PluginHostUpdate {
     | "package_update_required"
     | "newer_package";
   installedVersion: string | null;
+  /** How Orka connects the assistant on the current service, when known. */
+  transport?: Transport;
+  /** This update changed how Orka connects the assistant. */
+  transportChanged?: boolean;
   message?: string;
   kept?: string[];
   removable?: boolean;
@@ -65,6 +96,13 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   package_update_required: "Update the local plugin package to install",
   newer_package: "Update Orka to use the newer local plugin package",
 };
+
+// Only these statuses mean the installed plugin uses the reported transport.
+const settledStatuses = new Set<PluginHostUpdate["status"]>([
+  "up_to_date",
+  "updated",
+  "installed",
+]);
 
 const sampleReport: PluginUpdateStatus = {
   bundledVersion: "0.0.0",
@@ -151,6 +189,16 @@ function removedNote({
     return `Removed Orka’s plugin and skills from OpenCode${except}. The orka connector stays in OpenCode’s configuration until you delete it there.`;
   const plugin = host === "pi" ? "extension" : "plugin";
   return `Removed Orka’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
+}
+
+/** What people do after an update changes how assistants connect. */
+function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
+  const names = listFormat.format(hosts.map((host) => hostNames[host]));
+  const one = hosts.length === 1;
+  const connects = `${names} now ${one ? "connects" : "connect"}`;
+  return transport === "hosted"
+    ? `${connects} to Orka directly. Sign in once from ${one ? names : "each"}. Choose the projects ${one ? "it" : "they"} can use. Actions that only work on this Mac stay in the Orka app.`
+    : `${connects} through the Orka app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
 }
 
 async function run(action: "check" | "update") {
@@ -271,6 +319,18 @@ export function SettingsPluginUpdates() {
     ({ host, status }) =>
       host === "pi" && (status === "installed" || status === "updated"),
   )?.status;
+  const switched = (["hosted", "local"] as const).map((transport) => ({
+    transport,
+    hosts:
+      report?.hosts
+        .filter(
+          (entry) =>
+            entry.status === "updated" &&
+            entry.transportChanged &&
+            entry.transport === transport,
+        )
+        .map(({ host }) => host) ?? [],
+  }));
   const kept = report?.hosts
     .filter(({ status }) => status === "installed" || status === "updated")
     .flatMap((host) => host.kept ?? []);
@@ -350,6 +410,15 @@ export function SettingsPluginUpdates() {
                     {status === "not_found" && entry.removable
                       ? " · Orka plugin files remain"
                       : ""}
+                    {entry.transport && settledStatuses.has(status) && (
+                      <span className="connector-plugin-mode">
+                        {entry.transport === "hosted" ? (
+                          <>Hosted MCP · {hostedSignIn[host]}</>
+                        ) : (
+                          "Local connector · Approve its request here"
+                        )}
+                      </span>
+                    )}
                   </span>
                   {entry.removable && status !== "default_profile_required" && (
                     <Button
@@ -421,6 +490,13 @@ export function SettingsPluginUpdates() {
             {reloadPi === "updated" ? "update" : "extension"}.
           </p>
         </div>
+      )}
+      {switched.map(({ transport, hosts }) =>
+        hosts.length ? (
+          <div key={transport} className="connector-card-section">
+            <p aria-live="polite">{switchNotice(hosts, transport)}</p>
+          </div>
+        ) : null,
       )}
       {kept?.length ? (
         <div className="connector-card-section">

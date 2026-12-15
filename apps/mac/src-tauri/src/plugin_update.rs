@@ -247,6 +247,11 @@ pub struct HostStatus {
     /// How Orka connects this assistant on the current service, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<Transport>,
+    /// This update changed how Orka connects the assistant, so the assistant
+    /// signs in to Hosted MCP, or asks for approval on this Mac, before it
+    /// can use Orka again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    transport_changed: bool,
     #[serde(skip)]
     enabled_for_update: bool,
     /// Why an install or update couldn't finish, written for people.
@@ -272,6 +277,7 @@ impl HostStatus {
             // Orka sets up only the local connector for these assistants.
             transport: matches!(host, Tool::Pi | Tool::OpenCode | Tool::Antigravity)
                 .then_some(Transport::Local),
+            transport_changed: false,
             enabled_for_update: true,
             message: None,
             kept: Vec::new(),
@@ -580,6 +586,7 @@ impl Assistant {
             (PluginAction::Update, Status::UpToDate) => Status::Updated,
             (PluginAction::Update, _) => Status::Error,
         };
+        status.transport_changed = transport_changed && status.status == Status::Updated;
         status
     }
 }

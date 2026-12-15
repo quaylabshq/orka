@@ -22,6 +22,11 @@ fn instance(mode: &str, local_assistants: Option<Value>) -> Value {
     instance
 }
 
+/// Whether Settings hears that an update changed how the assistant connects.
+fn switched(host: &HostStatus) -> bool {
+    serde_json::to_value(host).unwrap()["transportChanged"] == true
+}
+
 /// The assistants Orka sets up with the service's Hosted MCP.
 fn hosted_assistants(instance: &Value) -> Vec<Tool> {
     [
@@ -232,6 +237,7 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
     let updated = check_or_update(&root, &assistants, true, None, &now).unwrap();
     assert_eq!(updated.hosts[0].status, Status::Updated);
     assert_eq!(updated.hosts[0].transport, Some(Transport::Local));
+    assert!(switched(&updated.hosts[0]));
     assert!(package_matches_bundle(&root, &mut archive, &LOCAL));
     assert_eq!(
         fs::read_to_string(assistants[0].transport_record(&root)).unwrap(),
@@ -239,6 +245,7 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
     );
     let settled = check_or_update(&root, &assistants, false, None, &now).unwrap();
     assert_eq!(settled.hosts[0].status, Status::UpToDate);
+    assert!(!switched(&settled.hosts[0]));
 }
 
 #[test]
@@ -401,6 +408,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
 
     let first = check_or_update(&root, &assistants, true, None, &transport).unwrap();
     assert_eq!(first.hosts[0].status, Status::Error);
+    assert!(!switched(&first.hosts[0]));
     assert!(package_matches_bundle(&root, &mut archive, &transport));
     let retry_needed = check_or_update(&root, &assistants, false, None, &transport).unwrap();
     assert_eq!(retry_needed.hosts[0].status, Status::UpdateAvailable);
@@ -408,6 +416,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     fs::remove_file(codex.join("fail")).unwrap();
     let retry = check_or_update(&root, &assistants, true, None, &transport).unwrap();
     assert_eq!(retry.hosts[0].status, Status::Updated);
+    assert!(switched(&retry.hosts[0]));
     assert_eq!(
         fs::read_to_string(codex.join("calls"))
             .unwrap()
@@ -683,6 +692,8 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
 
     let result = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(statuses(&result.hosts), [Status::Updated, Status::Error]);
+    // A newer plugin alone doesn't change how Codex connects.
+    assert!(!switched(&result.hosts[0]));
     let source = root.join(PLUGIN_PATH);
     for manifest in [CODEX_MANIFEST, CLAUDE_MANIFEST] {
         assert_eq!(

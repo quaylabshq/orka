@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { LoadingProvider } from "../ui/loading-region.js";
+import {
+  SettingsPluginUpdates,
+  type PluginUpdateStatus,
+} from "./settings-plugin-updates.js";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+afterEach(cleanup);
+
+type Host = PluginUpdateStatus["hosts"][number];
+
+// The card keeps its last report between mounts, as Settings does, so each
+// test uses its own version.
+const report = (
+  version: string,
+  ...hosts: (Partial<Host> & Pick<Host, "host" | "status">)[]
+): PluginUpdateStatus => ({
+  bundledVersion: version,
+  hosts: hosts.map((host) => ({ installedVersion: version, ...host })),
+});
+
+async function mount(check: PluginUpdateStatus, update?: PluginUpdateStatus) {
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "plugin_update_status") return check;
+    if (command === "update_orka_plugins" && update) return update;
+    throw new Error(`Unexpected command ${command}`);
+  });
+  render(
+    <LoadingProvider scope="plugin-updates">
+      <SettingsPluginUpdates />
+    </LoadingProvider>,
+  );
+  // Until this test's check returns, the card shows the earlier report.
+  await screen.findByText(`Version ${check.bundledVersion} included with Orka`);
+}
+
+const row = async (assistant: string) =>
+  (await screen.findByText(assistant, { selector: "dt" })).parentElement!;
+
+test("each assistant set up for Hosted MCP says how to sign in", async () => {
+  await mount(
+    report(
+      "0.4.1",
+      { host: "codex", status: "up_to_date", transport: "hosted" },
+      { host: "claude", status: "up_to_date", transport: "hosted" },
+      { host: "opencode", status: "up_to_date", transport: "hosted" },
+      { host: "pi", status: "up_to_date", transport: "hosted" },
+      { host: "antigravity", status: "up_to_date", transport: "hosted" },
+    ),
+  );
+  for (const [assistant, signIn] of [
+    ["Codex", "Hosted MCP · Sign in with codex mcp login orka"],
+    ["Claude Code", "Hosted MCP · Sign in with /mcp"],
+    ["OpenCode", "Hosted MCP · Sign in with opencode mcp auth orka"],
+    ["Pi", "Hosted MCP · Sign in with pi mcp login orka"],
+    ["Antigravity", "Hosted MCP · Sign in from MCP Servers → Authenticate"],
+  ])
+    expect(
+      within(await row(assistant)).getByText(
+        (_, element) =>
+          element?.classList.contains("connector-plugin-mode") === true &&
+          element.textContent === signIn,
+      ),
+    ).toBeTruthy();
+  expect(
+    within(await row("Codex")).getByText("codex mcp login orka").tagName,
+  ).toBe("CODE");
+});
+
+test("the local connector, and setups that don't match yet, show no sign-in", async () => {
+  await mount(
+    report(
+      "0.4.2",
+      { host: "codex", status: "up_to_date", transport: "local" },
+      // The installed plugin may still use the other transport.
+      { host: "claude", status: "update_available", transport: "hosted" },
+      { host: "opencode", status: "not_installed", transport: "local" },
+      { host: "pi", status: "not_found", transport: "local" },
+      // Without the service, Orka can't tell.
+      { host: "antigravity", status: "up_to_date" },
+    ),
+  );
+  expect((await row("Codex")).textContent).toContain(
+    "Local connector · Approve its request here",
+  );
+  for (const assistant of ["Claude Code", "OpenCode", "Pi", "Antigravity"])
+    expect(
+      (await row(assistant)).querySelector(".connector-plugin-mode"),
+    ).toBeNull();
+});
+
+test("an update that moves assistants to Hosted MCP says what to do next", async () => {
+  await mount(
+    report(
+      "0.4.3",
+      { host: "codex", status: "update_available", transport: "hosted" },
+      { host: "claude", status: "update_available", transport: "hosted" },
+      { host: "opencode", status: "update_available", transport: "local" },
+    ),
+    report(
+      "0.4.3",
+      {
+        host: "codex",
+        status: "updated",
+        transport: "hosted",
+        transportChanged: true,
+      },
+      {
+        host: "claude",
+        status: "updated",
+        transport: "hosted",
+        transportChanged: true,
+      },
+      // A newer plugin alone changes nothing about signing in.
+      { host: "opencode", status: "updated", transport: "local" },
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Update Orka Plugin" }),
+  );
+  expect(
+    await screen.findByText(
+      "Codex and Claude Code now connect to Orka directly. Sign in once from each. Choose the projects they can use. Actions that only work on this Mac stay in the Orka app.",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Reopen Codex, Claude Code, and OpenCode to use the update.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/OpenCode now connects/)).toBeNull();
+});
+
+test("each direction of a switch has its own next step", async () => {
+  await mount(
+    report(
+      "0.4.4",
+      { host: "codex", status: "update_available", transport: "local" },
+      { host: "opencode", status: "update_available", transport: "hosted" },
+    ),
+    report(
+      "0.4.4",
+      {
+        host: "codex",
+        status: "updated",
+        transport: "local",
+        transportChanged: true,
+      },
+      {
+        host: "opencode",
+        status: "updated",
+        transport: "hosted",
+        transportChanged: true,
+      },
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Update Orka Plugin" }),
+  );
+  expect(
+    await screen.findByText(
+      "OpenCode now connects to Orka directly. Sign in once from OpenCode. Choose the projects it can use. Actions that only work on this Mac stay in the Orka app.",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Codex now connects through the Orka app on this Mac. Approve its request here when it connects.",
+    ),
+  ).toBeTruthy();
+});
