@@ -995,6 +995,50 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: assistant sign-out failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "codex",
+                status: "up_to_date",
+                installedVersion: "0.3.3",
+                transport: "hosted",
+              },
+              {
+                host: "antigravity",
+                status: "up_to_date",
+                installedVersion: "0.3.3",
+                transport: "hosted",
+              },
+            ],
+            signOuts: ["codex", "antigravity"],
+          },
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Couldn’t sign Codex out of Orka. Sign out with codex mcp logout orka.",
+      );
+      await surface
+        .getByRole("button", {
+          name: "Done signing Codex out of Orka",
+          exact: true,
+        })
+        .click({ trial: true });
+      return surface;
+    },
+  },
   "settings: no hosted connections": {
     kind: "empty",
     open: async (page) => {

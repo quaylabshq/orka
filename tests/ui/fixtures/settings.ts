@@ -897,6 +897,13 @@ export async function settingsFixture(
             );
             return clone(installed);
           }
+          if (command === "dismiss_assistant_sign_out") {
+            const report = controls.pluginUpdateStatus;
+            report.signOuts = report.signOuts?.filter(
+              (host) => host !== args.host,
+            );
+            return null;
+          }
           if (command === "remove_orka_plugin") {
             await wait(options.pluginUpdates?.removeDelay ?? 0);
             if (controls.pluginRemoveError) {

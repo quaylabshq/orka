@@ -392,6 +392,75 @@ test("each direction of a switch has its own next step", async () => {
   ).toBe("Hosted MCP · Sign in with pi mcp login orka");
 });
 
+test("an assistant Orka couldn't sign out asks the person to, until they're done", async () => {
+  const check = {
+    ...report(
+      "0.4.7",
+      { host: "codex", status: "up_to_date", transport: "hosted" },
+      { host: "claude", status: "up_to_date", transport: "hosted" },
+      { host: "opencode", status: "up_to_date", transport: "hosted" },
+      { host: "pi", status: "up_to_date", transport: "hosted" },
+      { host: "antigravity", status: "up_to_date", transport: "hosted" },
+    ),
+    signOuts: ["claude", "opencode", "pi", "antigravity"],
+  } satisfies PluginUpdateStatus;
+  await mount(check);
+  const failures = screen
+    .getAllByRole("alert")
+    .map((alert) => alert.textContent);
+  expect(failures).toEqual([
+    "Couldn’t sign Claude Code out of Orka. Sign out with claude mcp logout plugin:orka:orka.",
+    "Couldn’t sign OpenCode out of Orka. Sign out with opencode mcp logout orka.",
+    "Couldn’t sign Pi out of Orka. Sign out with pi mcp logout orka.",
+  ]);
+  expect(screen.getByText("claude mcp logout plugin:orka:orka").tagName).toBe(
+    "CODE",
+  );
+  // Antigravity has no command that signs it out.
+  const antigravity = screen.getByText(
+    "Sign out of Orka in Antigravity from MCP Servers → Sign Out.",
+  );
+  expect(antigravity.getAttribute("role")).toBeNull();
+  expect(antigravity.getAttribute("aria-live")).toBe("polite");
+
+  native.invoke.mockImplementation(async (command: string, args) => {
+    if (command === "dismiss_assistant_sign_out") return null;
+    throw new Error(`Unexpected command ${command} ${JSON.stringify(args)}`);
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Done signing Antigravity out of Orka",
+    }),
+  );
+  await act(async () => {});
+  expect(native.invoke).toHaveBeenLastCalledWith("dismiss_assistant_sign_out", {
+    host: "antigravity",
+  });
+  expect(screen.queryByText(/Sign out of Orka in Antigravity/)).toBeNull();
+  expect(screen.getAllByRole("alert")).toHaveLength(3);
+});
+
+test("a notice whose Done fails stays", async () => {
+  await mount({
+    ...report("0.4.8", { host: "codex", status: "up_to_date" }),
+    signOuts: ["codex"],
+  });
+  native.invoke.mockRejectedValue("Couldn’t save that. Try again.");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Done signing Codex out of Orka" }),
+  );
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Couldn’t sign Codex out of Orka. Sign out with codex mcp logout orka.",
+  );
+});
+
+test("without assistants to sign out, the card shows no sign-out notice", async () => {
+  await mount(report("0.4.9", { host: "codex", status: "up_to_date" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Done/ })).toBeNull();
+});
+
 // Usage events run on fake timers, so they keep their own setup.
 describe("usage events", () => {
   const alice = {

@@ -161,6 +161,21 @@ impl OpenCode {
             },
         })
     }
+
+    /// OpenCode's CLI with the folders Orka reads, so that it changes the
+    /// configuration Orka checks. OpenCode prefers `OPENCODE_CONFIG_DIR` to
+    /// both.
+    fn opencode(&self, cli: &Path) -> std::result::Result<Command, Problem> {
+        let config_home = self.setup.folder.parent().ok_or(Problem::Register)?;
+        let mut process = Command::new(cli);
+        process
+            .env("XDG_CONFIG_HOME", config_home)
+            .env("XDG_DATA_HOME", opencode_sessions::data_home()?)
+            .env_remove("OPENCODE_CONFIG_DIR")
+            .env("PATH", native::cli_path(cli))
+            .current_dir("/");
+        Ok(process)
+    }
 }
 
 impl Assistant for OpenCode {
@@ -208,27 +223,37 @@ impl Assistant for OpenCode {
     /// a self-hosted Orka service's Hosted MCP. OpenCode 1.x, which Orka
     /// doesn't support, has a different `mcp add`.
     fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem> {
-        let config_home = self.setup.folder.parent().ok_or(Problem::Register)?;
-        let mut process = Command::new(cli);
+        let mut process = self.opencode(cli)?;
         process.args(["mcp", "add", "--global", SERVER]);
         match connector {
             Connector::Local(command) => process.arg("--").args(command),
             Connector::Hosted(url) => process.args(["--url", url.as_str()]),
         };
-        process
-            // The same folders Orka reads, so OpenCode writes the file Orka
-            // checks. OpenCode prefers `OPENCODE_CONFIG_DIR` to both.
-            .env("XDG_CONFIG_HOME", config_home)
-            .env("XDG_DATA_HOME", opencode_sessions::data_home()?)
-            .env_remove("OPENCODE_CONFIG_DIR")
-            .env("PATH", native::cli_path(cli))
-            .current_dir("/");
         let output = session_launcher::output(&mut process, Duration::from_secs(12))
             .map_err(|_| Problem::Register)?;
         if !output.status.success() {
             return Err(Problem::Register);
         }
         Ok(())
+    }
+
+    /// `opencode mcp logout orka`, which also succeeds while OpenCode holds no
+    /// sign-in. It asks OpenCode's background service, which answers its
+    /// first request from a folder before it has read that folder's servers,
+    /// that `orka` isn't there, so a failure is tried again.
+    fn sign_out(&self, cli: &Path) -> bool {
+        (0..3).any(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            self.opencode(cli)
+                .ok()
+                .and_then(|mut process| {
+                    process.args(["mcp", "logout", SERVER]);
+                    session_launcher::output(&mut process, Duration::from_secs(12)).ok()
+                })
+                .is_some_and(|output| output.status.success())
+        })
     }
 }
 

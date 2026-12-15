@@ -65,7 +65,7 @@ enum Transport {
 /// manifest. OpenCode's and Pi's CLIs register their `orka` server, and
 /// Antigravity's plugin carries it.
 #[derive(Clone, Debug, PartialEq)]
-struct Transports {
+pub(crate) struct Transports {
     codex: Transport,
     claude: Transport,
     opencode: Transport,
@@ -357,6 +357,23 @@ impl HostStatus {
 pub struct PluginUpdates {
     bundled_version: String,
     hosts: Vec<HostStatus>,
+    /// The assistants the person signs out of Orka in themselves since the
+    /// last change of account or service, until they say they're done.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sign_outs: Vec<Tool>,
+}
+
+/// What signing an assistant out of Orka, after the person changed account
+/// or service, came to.
+#[derive(Debug, PartialEq)]
+enum SignOut {
+    /// It held no sign-in of Orka's: it isn't installed, or it doesn't reach
+    /// Orka through the Hosted MCP server Orka set up for it.
+    Nothing,
+    /// Its own command signed it out.
+    Done,
+    /// The person signs it out: its command failed, or it has none.
+    Left,
 }
 
 struct Assistant {
@@ -436,12 +453,8 @@ impl Assistant {
         serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
     }
 
-    fn inspect(&self, root: &Path, bundled: &Version, source: Option<&Version>) -> HostStatus {
-        let mut result = HostStatus::new(self.tool, Status::Unavailable, None);
-        if self.binary.is_none() {
-            result.status = Status::NotFound;
-            return result;
-        }
+    /// The plugins the assistant lists, and the key that holds each one's ID.
+    fn plugins(&self) -> Option<(Vec<Value>, &'static str)> {
         let (args, id_key): (&[&str], _) = match self.tool {
             Tool::Codex => (
                 &["list", "--marketplace", MARKETPLACE, "--json"],
@@ -450,25 +463,80 @@ impl Assistant {
             Tool::Claude => (&["list", "--json"], "id"),
             Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
-        let Ok(list) = self.command(args) else {
-            return result;
-        };
+        let list = self.command(args).ok()?;
         let entries = match self.tool {
             Tool::Codex => list["installed"].as_array(),
             Tool::Claude => list.as_array(),
             Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
-        let Some(entries) = entries else {
-            return result;
-        };
+        Some((entries?.clone(), id_key))
+    }
+
+    /// Orka's plugin from the local marketplace among the listed `entries`,
+    /// installed for the person in Claude Code.
+    fn orka_plugin<'a>(&self, entries: &'a [Value], id_key: &str) -> Option<&'a Value> {
         let mut matching = entries.iter().filter(|entry| entry[id_key] == PLUGIN_ID);
-        let entry = match self.tool {
+        match self.tool {
             Tool::Codex => matching.next(),
             Tool::Claude => matching.find(|entry| entry["scope"] == "user"),
             Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
+        }
+    }
+
+    /// After the person changes account or service, signs the assistant out
+    /// of the `orka` server of Orka's plugin with its own CLI, while Orka's
+    /// record says the plugin reaches it through Hosted MCP and the assistant
+    /// has the plugin turned on. A move that didn't finish may have left
+    /// either connector, so it counts as Hosted MCP.
+    fn sign_out_of_orka(&self, root: &Path) -> SignOut {
+        if self.binary.is_none()
+            || self
+                .recorded_key(root)
+                .is_some_and(|key| key == Transport::Local.key())
+        {
+            return SignOut::Nothing;
+        }
+        // Without the list, the sign-out itself tells whether it worked.
+        if let Some((entries, id_key)) = self.plugins() {
+            if !self
+                .orka_plugin(&entries, id_key)
+                .is_some_and(|entry| entry["enabled"] == true)
+            {
+                return SignOut::Nothing;
+            }
+        }
+        // Claude Code names a plugin's servers after the plugin.
+        let server = match self.tool {
+            Tool::Codex => "orka",
+            Tool::Claude => "plugin:orka:orka",
+            Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         };
-        let Some(entry) = entry else {
-            result.status = if lists_orka(entries, id_key) {
+        let signed_out = self
+            .cli()
+            .ok()
+            .and_then(|mut command| {
+                command.args(["mcp", "logout", server]);
+                session_launcher::output(&mut command, Duration::from_secs(12)).ok()
+            })
+            .is_some_and(|output| output.status.success());
+        if signed_out {
+            SignOut::Done
+        } else {
+            SignOut::Left
+        }
+    }
+
+    fn inspect(&self, root: &Path, bundled: &Version, source: Option<&Version>) -> HostStatus {
+        let mut result = HostStatus::new(self.tool, Status::Unavailable, None);
+        if self.binary.is_none() {
+            result.status = Status::NotFound;
+            return result;
+        }
+        let Some((entries, id_key)) = self.plugins() else {
+            return result;
+        };
+        let Some(entry) = self.orka_plugin(&entries, id_key) else {
+            result.status = if lists_orka(&entries, id_key) {
                 Status::ManagedElsewhere
             } else {
                 Status::NotInstalled
@@ -1283,6 +1351,7 @@ fn check_or_update(
             .into_iter()
             .map(|host| host.with_transport(transports))
             .collect(),
+        sign_outs: Vec::new(),
     })
 }
 
@@ -1344,6 +1413,7 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
                 .iter()
                 .map(|assistant| disconnected(assistant.tool))
                 .collect(),
+            sign_outs: Vec::new(),
         },
     };
     updates.hosts.extend([
@@ -1356,7 +1426,187 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
             transports,
         ),
     ]);
+    updates.sign_outs = pending_sign_outs();
     Ok(updates)
+}
+
+/// The connector the service at `origin` asks each assistant for, read
+/// before Orka switches to it. None while it can't be reached.
+pub(crate) async fn advertised_by(origin: &str) -> Option<Transports> {
+    let instance = crate::host::get().capabilities(origin.into()).await.ok()?;
+    Some(Transports::advertised(&instance))
+}
+
+/// Runs after the person changes account or service, so that each
+/// assistant's next call to Orka asks for sign-in and its consent shows the
+/// account signed in then. `next`, the connectors a newly chosen service
+/// asks for, first moves each assistant whose recorded connector differs, as
+/// Update would. Then each assistant that reaches Orka through the Hosted
+/// MCP server Orka set up signs out with its own command. Settings keeps the
+/// assistants the person signs out in themselves, in place of any an earlier
+/// change left. Orka sets the assistants up for the default profile only, so
+/// in another profile this changes nothing.
+pub(crate) fn account_changed(next: Option<&Transports>) {
+    if profiles::current() != "default" {
+        return;
+    }
+    if let Some(next) = next {
+        move_assistants(next, packaged_install_blocked());
+    }
+    if let Err(error) = save_sign_outs(&sign_out_assistants()) {
+        eprintln!("Orka couldn’t record the assistants to sign out: {error}");
+    }
+}
+
+/// Signs each assistant out of Orka, and returns the ones the person signs
+/// out in themselves.
+fn sign_out_assistants() -> Vec<Tool> {
+    let mut left = Vec::new();
+    if let Ok(root) = marketplace_root() {
+        for (tool, binary) in [(Tool::Codex, "codex"), (Tool::Claude, "claude")] {
+            let assistant = Assistant {
+                tool,
+                binary: native::binary(binary).ok(),
+            };
+            if assistant.sign_out_of_orka(&root) == SignOut::Left {
+                left.push(tool);
+            }
+        }
+    }
+    for (tool, signed_out) in [
+        (
+            Tool::OpenCode,
+            sign_out_global(opencode::config_dir(), opencode::OpenCode::current),
+        ),
+        (
+            Tool::Pi,
+            sign_out_global(crate::pi_sessions::agent_directory(), pi::Pi::current),
+        ),
+        (
+            Tool::Antigravity,
+            sign_out_global(antigravity::config_dir(), antigravity::Antigravity::current),
+        ),
+    ] {
+        if signed_out == SignOut::Left {
+            left.push(tool);
+        }
+    }
+    left
+}
+
+/// Moves each assistant whose connector `next` changes, as Update does, or
+/// holds it for the reason `blocked` gives. Orka reads its own records first,
+/// so a change that moves nothing runs no assistant CLI. A move that fails
+/// stays for Update in Settings.
+fn move_assistants(next: &Transports, blocked: Option<Status>) {
+    if let Ok(root) = marketplace_root() {
+        // Codex and Claude Code read one package. One whose connector stays
+        // is checked as if its CLI were absent, so it isn't updated.
+        let assistants =
+            [(Tool::Codex, "codex"), (Tool::Claude, "claude")].map(|(tool, binary)| {
+                let moves = !Assistant { tool, binary: None }.transport_matches(&root, next);
+                Assistant {
+                    tool,
+                    binary: native::binary(binary).ok().filter(|_| moves),
+                }
+            });
+        if assistants
+            .iter()
+            .any(|assistant| assistant.binary.is_some())
+        {
+            let _ = check_or_update(
+                &root,
+                &assistants,
+                true,
+                next.install_blocked(blocked),
+                next,
+            );
+        }
+    }
+    move_global(
+        opencode::config_dir(),
+        opencode::OpenCode::current,
+        next,
+        blocked,
+    );
+    move_global(
+        crate::pi_sessions::agent_directory(),
+        pi::Pi::current,
+        next,
+        blocked,
+    );
+    move_global(
+        antigravity::config_dir(),
+        antigravity::Antigravity::current,
+        next,
+        blocked,
+    );
+}
+
+/// Updates an assistant Orka sets up globally, in `folder`, while the Hosted
+/// MCP URL its sidecar records, or none for the local connector, isn't the
+/// connector `next` asks for.
+fn move_global<A: global::Assistant>(
+    folder: Result<PathBuf>,
+    current: fn(Transport) -> Result<A>,
+    next: &Transports,
+    blocked: Option<Status>,
+) {
+    let Ok(folder) = folder else {
+        return;
+    };
+    let sidecar = folder.join(A::SIDECAR);
+    let asked = match next.setup(A::TOOL) {
+        Transport::Hosted(url) => Some(url.clone()),
+        Transport::Local => None,
+    };
+    if !sidecar.exists() || global::hosted_url(&sidecar) == asked {
+        return;
+    }
+    if let Ok(assistant) = current(next.setup(A::TOOL).clone()) {
+        assistant.check_or_update(true, blocked);
+    }
+}
+
+/// Signs an assistant Orka sets up globally, in `folder`, out of Orka, as
+/// `Assistant::sign_out_of_orka` describes, once its sidecar records a Hosted
+/// MCP URL. Only then does Orka read the setup, which can run the CLI.
+fn sign_out_global<A: global::Assistant>(
+    folder: Result<PathBuf>,
+    current: fn(Transport) -> Result<A>,
+) -> SignOut {
+    folder
+        .ok()
+        .and_then(|folder| global::hosted_url(&folder.join(A::SIDECAR)))
+        .and_then(|url| current(Transport::Hosted(url)).ok())
+        .map_or(SignOut::Nothing, |assistant| assistant.sign_out_of_orka())
+}
+
+/// Where Settings keeps the assistants the person signs out of Orka in.
+fn sign_outs_path() -> Result<PathBuf> {
+    Ok(db::root()?.join("assistant-sign-outs.json"))
+}
+
+/// The assistants the person signs out of Orka in themselves, as the last
+/// change of account or service left them.
+fn pending_sign_outs() -> Vec<Tool> {
+    sign_outs_path()
+        .ok()
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_sign_outs(tools: &[Tool]) -> Result<()> {
+    let path = sign_outs_path()?;
+    if !tools.is_empty() {
+        let bytes = serde_json::to_vec(tools).map_err(|error| error.to_string())?;
+        return db::atomic(&path, &bytes);
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -1450,6 +1700,18 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
     })
     .await
     .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
+}
+
+/// The person is done signing the assistant out of Orka.
+#[tauri::command]
+pub async fn dismiss_assistant_sign_out(host: Tool) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut left = pending_sign_outs();
+        left.retain(|tool| *tool != host);
+        save_sign_outs(&left)
+    })
+    .await
+    .map_err(|_| "Couldn’t save that. Try again.")?
 }
 
 /// Runs a setup operation for an assistant Orka sets up globally, as Settings

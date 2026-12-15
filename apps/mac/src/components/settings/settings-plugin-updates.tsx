@@ -41,6 +41,36 @@ const hostedSignIn: Record<PluginHost, ReactNode> = {
   antigravity: "Sign in from MCP Servers → Authenticate",
 };
 
+// After the Orka account or service changes, Orka signs each assistant out
+// with its own command. Antigravity has none, and a command can fail.
+const signOutNotices: Record<PluginHost, ReactNode> = {
+  codex: (
+    <>
+      Couldn’t sign Codex out of Orka. Sign out with{" "}
+      <code>codex mcp logout orka</code>.
+    </>
+  ),
+  claude: (
+    <>
+      Couldn’t sign Claude Code out of Orka. Sign out with{" "}
+      <code>claude mcp logout plugin:orka:orka</code>.
+    </>
+  ),
+  opencode: (
+    <>
+      Couldn’t sign OpenCode out of Orka. Sign out with{" "}
+      <code>opencode mcp logout orka</code>.
+    </>
+  ),
+  pi: (
+    <>
+      Couldn’t sign Pi out of Orka. Sign out with{" "}
+      <code>pi mcp logout orka</code>.
+    </>
+  ),
+  antigravity: "Sign out of Orka in Antigravity from MCP Servers → Sign Out.",
+};
+
 interface PluginHostUpdate {
   host: PluginHost;
   status:
@@ -74,6 +104,8 @@ interface PluginHostUpdate {
 export interface PluginUpdateStatus {
   bundledVersion: string;
   hosts: PluginHostUpdate[];
+  /** The assistants the person signs out of Orka in themselves. */
+  signOuts?: PluginHost[];
 }
 
 const moveOrka = "Move Orka to Applications and reopen it";
@@ -365,6 +397,22 @@ async function remove(host: PluginHost) {
   }
 }
 
+async function dismissSignOut(host: PluginHost) {
+  try {
+    await invoke("dismiss_assistant_sign_out", { host });
+  } catch {
+    return;
+  }
+  const { report } = pluginState;
+  if (report)
+    setPluginState({
+      report: {
+        ...report,
+        signOuts: report.signOuts?.filter((entry) => entry !== host),
+      },
+    });
+}
+
 export function SettingsPluginUpdates({ service }: { service?: string }) {
   const { report, reportService, pending, failed, reason, removal, removed } =
     useSyncExternalStore(subscribe, getPluginState);
@@ -549,6 +597,27 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
           </dl>
         )}
       </Skeleton>
+      {report?.signOuts?.map((host) => (
+        <div
+          key={host}
+          className="connector-card-section connector-plugin-sign-out"
+        >
+          <p
+            role={host === "antigravity" ? undefined : "alert"}
+            aria-live={host === "antigravity" ? "polite" : undefined}
+          >
+            {signOutNotices[host]}
+          </p>
+          <Button
+            className="connector-action-button"
+            size="sm"
+            aria-label={`Done signing ${hostNames[host]} out of Orka`}
+            onClick={() => void dismissSignOut(host)}
+          >
+            Done
+          </Button>
+        </div>
+      ))}
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">

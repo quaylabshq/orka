@@ -383,15 +383,28 @@ pub fn configure(config: Value) -> Result<()> {
     db::set(&db, "config", &next)?;
     SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
 }
-/// Runs off the main thread: signing out waits for a token refresh under way.
-#[tauri::command(async)]
-pub fn switch_service(config: Value) -> Result<()> {
-    let _lock = projects::lock()?;
-    let next = service_config(&config)?;
-    auth::sign_out()?;
-    let db = db::open()?;
-    db::set(&db, "config", &next)?;
-    SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
+/// Signing out waits for a token refresh under way, and moving the assistants
+/// to the new service runs their CLIs, so both run off the async runtime.
+/// What the new service asks the assistants to connect with is read first,
+/// before the lock.
+#[tauri::command]
+pub async fn switch_service(config: Value) -> Result<()> {
+    let origin = service_config(&config)?["apiUrl"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let assistants = crate::plugin_update::advertised_by(&origin).await;
+    tokio::task::spawn_blocking(move || {
+        let _lock = projects::lock()?;
+        let next = service_config(&config)?;
+        auth::sign_out()?;
+        let db = db::open()?;
+        db::set(&db, "config", &next)?;
+        crate::plugin_update::account_changed(assistants.as_ref());
+        SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 fn legal_link_url(document: &str) -> Option<&'static str> {
     match document {
@@ -435,8 +448,9 @@ pub async fn pending_email_sign_in() -> Result<Value> {
 }
 #[tauri::command]
 pub async fn complete_sign_in(callback: Option<String>, code: Option<String>) -> Result<Value> {
+    let before = signed_in_account();
     let value = auth::complete(callback, code).await?;
-    signed_in().await?;
+    signed_in(before).await?;
     Ok(value)
 }
 #[tauri::command]
@@ -450,11 +464,12 @@ pub fn cancel_sign_in() -> Result<()> {
 }
 #[tauri::command]
 pub async fn retry_sign_in_storage() -> Result<Value> {
+    let before = signed_in_account();
     let value = tokio::task::spawn_blocking(auth::retry_storage)
         .await
         .map_err(|error| error.to_string())??;
     if value["signedIn"] == true {
-        signed_in().await?;
+        signed_in(before).await?;
     }
     Ok(value)
 }
@@ -464,31 +479,53 @@ pub fn sign_in_problem(error: String) -> &'static str {
 }
 #[tauri::command]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
+    let before = signed_in_account();
     let r = auth::sign_in(email, password).await?;
     if r["signedIn"] == true {
-        signed_in().await?;
+        signed_in(before).await?;
     }
     Ok(r)
 }
-/// Runs off the main thread: signing out waits for a token refresh under way.
-#[tauri::command(async)]
-pub fn sign_out() -> Result<()> {
-    let _lock = projects::lock()?;
-    let config = db::open().ok().and_then(|db| {
-        db::get(&db, "user")
-            .ok()?
-            .is_string()
-            .then(|| db::get(&db, "config").ok())
-            .flatten()
-    });
-    auth::sign_out()?;
-    if let Some(config) = config {
-        crate::desktop_usage::lifecycle(&config, "auth_signout_completed");
-    }
-    Ok(())
+/// Signing out waits for a token refresh under way, and signing the
+/// assistants out runs their CLIs, so both run off the async runtime.
+#[tauri::command]
+pub async fn sign_out() -> Result<()> {
+    tokio::task::spawn_blocking(|| {
+        let _lock = projects::lock()?;
+        let config = db::open().ok().and_then(|db| {
+            db::get(&db, "user")
+                .ok()?
+                .is_string()
+                .then(|| db::get(&db, "config").ok())
+                .flatten()
+        });
+        let account = signed_in_account();
+        auth::sign_out()?;
+        if account.is_some() {
+            crate::plugin_update::account_changed(None);
+        }
+        if let Some(config) = config {
+            crate::desktop_usage::lifecycle(&config, "auth_signout_completed");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+/// The account last signed in on this Mac. It stays while its session
+/// lapses, until the person signs out.
+fn signed_in_account() -> Option<String> {
+    db::CacheScope::current().ok()?.account().map(str::to_owned)
 }
 /// Learns the account's analytics choice before the first sync, but never holds sign-in for long.
-async fn signed_in() -> Result<()> {
+/// A sign-in as another account than `before`, the one signed in last, first
+/// signs the assistants out, so that they don't keep acting for it.
+async fn signed_in(before: Option<String>) -> Result<()> {
+    if before.is_some_and(|before| signed_in_account() != Some(before)) {
+        tokio::task::spawn_blocking(|| crate::plugin_update::account_changed(None))
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         crate::settings::pull_opt_out(),
