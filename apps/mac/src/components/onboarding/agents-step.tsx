@@ -23,10 +23,23 @@ export interface AgentRow {
   name: string;
   logo: string;
   tag?: "Local" | "Hosted";
+  host?: "claude" | "codex" | "opencode";
 }
 export const agentRows: AgentRow[] = [
-  { id: "claude_local", name: "Claude Code", logo: "claude", tag: "Local" },
-  { id: "codex_local", name: "Codex", logo: "openai", tag: "Local" },
+  {
+    id: "claude_local",
+    name: "Claude Code",
+    logo: "claude",
+    tag: "Local",
+    host: "claude",
+  },
+  {
+    id: "codex_local",
+    name: "Codex",
+    logo: "openai",
+    tag: "Local",
+    host: "codex",
+  },
   { id: "codex_hosted", name: "Codex", logo: "openai", tag: "Hosted" },
   {
     id: "claude_hosted",
@@ -39,7 +52,7 @@ export const agentRows: AgentRow[] = [
   { id: "gemini", name: "Gemini CLI", logo: "gemini-cli" },
   { id: "windsurf", name: "Windsurf", logo: "windsurf" },
   { id: "cline", name: "Cline", logo: "cline" },
-  { id: "opencode", name: "OpenCode", logo: "opencode" },
+  { id: "opencode", name: "OpenCode", logo: "opencode", host: "opencode" },
   { id: "zed", name: "Zed", logo: "zed" },
 ];
 export const agentLabel = ({ name, tag }: AgentRow) =>
@@ -108,7 +121,7 @@ function Control({
         Waiting for browser
       </span>
     );
-  if (!row.tag)
+  if (!row.tag && !row.host)
     return (
       <button
         type="button"

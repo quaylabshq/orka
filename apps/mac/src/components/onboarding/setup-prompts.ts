@@ -10,8 +10,6 @@ const places: Partial<Record<AgentId, string>> = {
     "~/.codeium/windsurf/mcp_config.json, under “mcpServers”, with a “serverUrl” field",
   cline:
     "Cline’s MCP settings file (cline_mcp_settings.json), under “mcpServers”, with “type” set to “streamableHttp” and a “url” field",
-  opencode:
-    "~/.config/opencode/opencode.json, under “mcp”, with “type” set to “remote” and a “url” field",
   zed: "~/.config/zed/settings.json, under “context_servers”, with a “url” field",
 };
 

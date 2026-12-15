@@ -212,6 +212,17 @@ test("a refused copy says so in a toast at the bottom of Home", async ({
   );
 });
 
+test("OpenCode that Orka set up counts as a second agent", async ({ page }) => {
+  await home(
+    page,
+    {},
+    { plugins: { claude: "installed", opencode: "up_to_date" } },
+  );
+  await expect(
+    step(page, "Connect a second agent").getByRole("img"),
+  ).toHaveAccessibleName("Done");
+});
+
 test("Connect on a GitHub repo opens the repository setup, and Connect on a second agent opens Connections", async ({
   page,
 }) => {
