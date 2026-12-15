@@ -199,7 +199,13 @@ export interface Snapshot {
     reason?: "offline" | "signedOut" | "service";
   } | null;
   syncProgress?: SyncProgress | null;
-  daemon: { running: boolean; heartbeat?: string; error?: string } | null;
+  daemon: {
+    running: boolean;
+    /** The app syncs in place of a background worker that isn't running. */
+    fallback?: boolean;
+    heartbeat?: string;
+    error?: string;
+  } | null;
   devices:
     | {
         id: string;

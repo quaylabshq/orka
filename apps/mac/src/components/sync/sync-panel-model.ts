@@ -267,6 +267,7 @@ interface Subjects {
   projectIssue: { projectId: string; heading: string; error: string };
   unindexedFile: { heading: string; reason: string; path?: string };
   setupError: { name: string; error: string };
+  backgroundStopped: Record<string, never>;
   actionError: { title: string; error: string };
   refreshError: { error: string };
 }
@@ -401,6 +402,14 @@ const rowKinds: {
     label: "Retry",
     copy: ({ name, error }) => [name, `Setup failed · ${error}`],
     action: () => ({ kind: "syncNow" }),
+  },
+  backgroundStopped: {
+    label: "Turn on",
+    copy: () => [
+      "Background sync isn’t running",
+      "Projects sync only while Orka is open",
+    ],
+    action: () => ({ kind: "turnOn" }),
   },
   actionError: {
     label: "Dismiss",
@@ -1052,6 +1061,8 @@ export function resolveSyncPanel(
     workspace.push(
       row("refresh-error", "refreshError", { error: input.refreshError }),
     );
+  if (!signedOut && state.daemon?.fallback)
+    workspace.push(row("background-stopped", "backgroundStopped", {}));
   if (!signedOut) workspace.push(...setupRows(state));
   const needsYou: NeedsYouGroup[] = [
     ...projectGroups.filter(({ rows }) => rows[0].kind === "folder"),

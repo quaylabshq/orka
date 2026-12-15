@@ -208,6 +208,25 @@ describe("Now priority", () => {
     });
   });
 
+  test("a background worker that isn’t running needs you while the app syncs", () => {
+    const result = panel({ daemon: { running: true, fallback: true } });
+    expect(result.now.kind).toBe("upToDate");
+    expect(result.chip).toMatchObject({ label: "Needs you", count: 1 });
+    expect(rows(result)).toMatchObject([
+      {
+        heading: "Background sync isn’t running",
+        reason: "Projects sync only while Orka is open",
+        label: "Turn on",
+        action: { kind: "turnOn" },
+      },
+    ]);
+    const signedOut = panel({
+      user: null,
+      daemon: { running: true, fallback: true },
+    });
+    expect(signedOut.needsYouCount).toBe(0);
+  });
+
   test("account error + syncing: the failure takes the Now block and the running project moves to Up next", () => {
     const result = panel(
       {

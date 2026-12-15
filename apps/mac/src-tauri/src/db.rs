@@ -83,6 +83,14 @@ pub fn base_root() -> Result<PathBuf> {
         .ok_or_else(|| "Application data unavailable".into())
 }
 pub fn daemon_lock() -> Result<fs::File> {
+    lock_file("daemon.lock")
+}
+/// The lock the background worker holds for as long as its process lives.
+/// `daemon_lock` is held by whichever worker is syncing.
+pub fn agent_lock() -> Result<fs::File> {
+    lock_file("agent.lock")
+}
+fn lock_file(name: &str) -> Result<fs::File> {
     let root = root()?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     fs::OpenOptions::new()
@@ -90,15 +98,20 @@ pub fn daemon_lock() -> Result<fs::File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join("daemon.lock"))
+        .open(root.join(name))
         .map_err(|e| e.to_string())
 }
 pub fn daemon_running() -> Result<bool> {
+    held(&daemon_lock()?)
+}
+pub fn agent_running() -> Result<bool> {
+    held(&agent_lock()?)
+}
+fn held(lock: &fs::File) -> Result<bool> {
     use fs2::FileExt;
-    let lock = daemon_lock()?;
     match lock.try_lock_exclusive() {
         Ok(()) => {
-            FileExt::unlock(&lock).map_err(|e| e.to_string())?;
+            FileExt::unlock(lock).map_err(|e| e.to_string())?;
             Ok(false)
         }
         Err(e) if crate::compat::lock_is_contended(&e) => Ok(true),

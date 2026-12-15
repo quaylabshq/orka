@@ -3633,7 +3633,7 @@ fn the_background_worker_leaves_the_former_default_interval_alone() {
     {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    db::set(&f.db, "background", &json!(true)).unwrap();
+    db::set(&f.db, "backgroundHandoff", &json!(true)).unwrap();
     worker.join().unwrap();
 
     assert_eq!(db::get(&f.db, "daemon").unwrap()["running"], true);

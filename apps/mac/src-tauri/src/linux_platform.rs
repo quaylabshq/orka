@@ -60,14 +60,6 @@ pub(crate) mod background {
         }
         Err("Couldn’t start Orka background sync in this login session.".into())
     }
-
-    pub(crate) fn start_registered() -> bool {
-        let unit = unit();
-        package_installed()
-            && systemctl(&["is-enabled", "--quiet", &unit])
-            && systemctl(&["is-active", "--quiet", SESSION])
-            && systemctl(&["start", &unit])
-    }
 }
 
 pub(crate) mod terminal {

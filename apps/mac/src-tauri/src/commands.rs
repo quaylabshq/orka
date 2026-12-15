@@ -133,6 +133,7 @@ pub fn snapshot() -> Result<Value> {
     let background = db::get(&db, "background")?
         .as_bool()
         .unwrap_or(onboarding["active"] != true && crate::sync::background_default());
+    daemon["fallback"] = json!(background && daemon["running"] == true && !db::agent_running()?);
     for resource in &mut resources {
         if resource["kind"] == "skill" && resource["deleted"] != true {
             resource["global"] = json!(crate::global_skills::global_origin(&db, resource)?);
@@ -502,42 +503,7 @@ pub fn rescan_project(project_id: String) -> Result<()> {
     if db::get(&db, "backgroundHandoff")? == true {
         return Err("Scan retry queued. It will run when the sync service starts.".into());
     }
-    let started = start_registered_agent();
-    if started || db::daemon_running()? {
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    let message = "Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.";
-    #[cfg(not(target_os = "macos"))]
-    let message =
-        "Scan retry queued. Turn off background sync in Settings to run it while Orka is open.";
-    Err(message.into())
-}
-
-#[cfg(target_os = "macos")]
-fn start_registered_agent() -> bool {
-    #[cfg(debug_assertions)]
-    if std::env::var_os("ORKA_TEST_HOME").is_some() {
-        return false;
-    }
-    let target = format!(
-        "gui/{}/{}",
-        unsafe { libc::geteuid() },
-        crate::profiles::label()
-    );
-    Command::new("/bin/launchctl")
-        .args(["kickstart", &target])
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-#[cfg(target_os = "linux")]
-fn start_registered_agent() -> bool {
-    crate::linux_platform::background::start_registered()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn start_registered_agent() -> bool {
-    false
+    Ok(())
 }
 
 #[tauri::command]
@@ -1415,6 +1381,31 @@ fn configure_background_agent(enabled: bool) -> Result<Background> {
 }
 
 #[cfg(target_os = "macos")]
+fn install_launch_agent(
+    path: &std::path::Path,
+    xml: &str,
+    previous: bool,
+    bootstrap: impl FnOnce(&std::path::Path) -> Result<bool>,
+) -> Result<Background> {
+    db::atomic(path, xml.as_bytes())?;
+    match bootstrap(path) {
+        Ok(true) => Ok(Background::Set),
+        Ok(false) => {
+            if !previous {
+                let _ = fs::remove_file(path);
+            }
+            Ok(Background::NeedsLoginItem)
+        }
+        Err(error) => {
+            if !previous {
+                let _ = fs::remove_file(path);
+            }
+            Err(error)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn configure_background_agent(enabled: bool) -> Result<Background> {
     let home = db::home()?;
     let directory = home.join("Library/LaunchAgents");
@@ -1427,6 +1418,7 @@ fn configure_background_agent(enabled: bool) -> Result<Background> {
         .map_err(|e| e.to_string())?;
     let domain = format!("gui/{}", String::from_utf8_lossy(&uid.stdout).trim());
     let db = db::open()?;
+    let previous = sync::background_enabled(&db)?;
     db::set(&db, "backgroundHandoff", &json!(enabled))?;
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &domain, &path.to_string_lossy()])
@@ -1443,18 +1435,28 @@ fn configure_background_agent(enabled: bool) -> Result<Background> {
                 r#"<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>{label}</string><key>ProgramArguments</key><array><string>{exe}</string><string>--orka-agent</string><string>--profile</string><string>{profile}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer></dict></plist>"#,
                 profile = crate::profiles::current()
             );
-            db::atomic(&path, xml.as_bytes())?;
-            let output = Command::new("/bin/launchctl")
-                .args(["bootstrap", &domain, &path.to_string_lossy()])
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !output.status.success() {
+            if install_launch_agent(&path, &xml, previous, |plist| {
+                Command::new("/bin/launchctl")
+                    .args(["bootstrap", &domain, &plist.to_string_lossy()])
+                    .output()
+                    .map(|output| output.status.success())
+                    .map_err(|e| e.to_string())
+            })? == Background::NeedsLoginItem
+            {
                 return Ok(Background::NeedsLoginItem);
             }
         } else if path.exists() {
-            fs::remove_file(path).map_err(|e| e.to_string())?;
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
-        db::set(&db, "background", &json!(enabled))?;
+        if let Err(error) = db::set(&db, "background", &json!(enabled)) {
+            if enabled && !previous {
+                let _ = Command::new("/bin/launchctl")
+                    .args(["bootout", &domain, &path.to_string_lossy()])
+                    .output();
+                let _ = fs::remove_file(&path);
+            }
+            return Err(error);
+        }
         Ok(Background::Set)
     })();
     db::set(&db, "backgroundHandoff", &json!(false))?;
@@ -1501,5 +1503,54 @@ mod legal_link_tests {
         );
         assert_eq!(legal_link_url("https://example.com"), None);
         assert_eq!(legal_link_url(""), None);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod launch_agent_tests {
+    use super::{install_launch_agent, Background};
+
+    #[test]
+    fn failed_bootstrap_removes_newly_written_plist_when_previously_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let plist = dir.path().join("ai.tryorka.agent.plist");
+
+        let outcome = install_launch_agent(&plist, "<plist/>", false, |path| {
+            assert!(path.exists());
+            Ok(false)
+        })
+        .unwrap();
+        assert_eq!(outcome, Background::NeedsLoginItem);
+        assert!(!plist.exists());
+
+        let error = install_launch_agent(&plist, "<plist/>", false, |path| {
+            assert!(path.exists());
+            Err("launchctl failed to spawn".into())
+        })
+        .unwrap_err();
+        assert_eq!(error, "launchctl failed to spawn");
+        assert!(!plist.exists());
+    }
+
+    #[test]
+    fn failed_bootstrap_keeps_plist_when_previously_enabled_and_success_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let plist = dir.path().join("ai.tryorka.agent.plist");
+
+        let outcome =
+            install_launch_agent(&plist, "<plist>old</plist>", true, |_| Ok(false)).unwrap();
+        assert_eq!(outcome, Background::NeedsLoginItem);
+        assert_eq!(
+            std::fs::read_to_string(&plist).unwrap(),
+            "<plist>old</plist>"
+        );
+
+        let outcome =
+            install_launch_agent(&plist, "<plist>new</plist>", false, |_| Ok(true)).unwrap();
+        assert_eq!(outcome, Background::Set);
+        assert_eq!(
+            std::fs::read_to_string(&plist).unwrap(),
+            "<plist>new</plist>"
+        );
     }
 }

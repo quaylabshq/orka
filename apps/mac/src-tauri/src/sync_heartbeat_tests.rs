@@ -1591,9 +1591,13 @@ async fn steady_changes_on_the_service_dont_keep_a_worker_from_stopping() {
     let (first, second) = (project(&f), add_project(&f, json!({})));
     let (updates, _host) = crate::headless_sync::tests::Updates::replace();
     let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let agent = db::agent_lock().unwrap();
     let stop: [&dyn Fn(); 2] = [
         &|| updates.installing.store(true, Ordering::Relaxed),
-        &|| db::set(&f.db, "background", &json!(true)).unwrap(),
+        &|| {
+            db::set(&f.db, "background", &json!(true)).unwrap();
+            fs2::FileExt::lock_exclusive(&agent).unwrap();
+        },
     ];
     for (foreground, stop) in [false, true].into_iter().zip(stop) {
         db::set(&f.db, "background", &json!(!foreground)).unwrap();
@@ -2360,12 +2364,12 @@ fn heartbeats_go_out_while_another_profile_holds_the_sync_slot() {
         .open(db::base_root().unwrap().join("sync-slot.lock"))
         .unwrap();
     slot.lock_exclusive().unwrap();
-    // Turning background sync on stops the worker, even when an assertion
+    // Handing over to background sync stops the worker, even when an assertion
     // fails, after the slot is released.
     struct Stop<'a>(&'a rusqlite::Connection);
     impl Drop for Stop<'_> {
         fn drop(&mut self) {
-            let _ = db::set(self.0, "background", &json!(true));
+            let _ = db::set(self.0, "backgroundHandoff", &json!(true));
         }
     }
     let stop = Stop(&f.db);
@@ -2561,4 +2565,45 @@ fn a_sync_outside_the_daemon_sends_no_heartbeat() {
         "{routes:?}"
     );
     assert!(!routes.iter().any(|route| route == HEARTBEAT), "{routes:?}");
+}
+
+/// The background worker can be on yet not running, as when macOS doesn't
+/// allow it in Login Items. The app then syncs in its place, says so, and
+/// gives way once the background worker starts.
+#[tokio::test]
+async fn the_app_syncs_until_the_background_worker_runs() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let (updates, _host) = crate::headless_sync::tests::Updates::replace();
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    SyncQueue::request(&f.db, &project(&f), Priority::User, "sync now").unwrap();
+    let daemon = || crate::commands::snapshot().unwrap()["daemon"].clone();
+    assert_eq!(daemon()["fallback"], false);
+
+    let agent = async {
+        while !service
+            .routes()
+            .iter()
+            .any(|route| route.starts_with("GET /v2/sync/pull"))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(daemon()["running"], true);
+        assert_eq!(daemon()["fallback"], true);
+        crate::sync::run_mode(false).await;
+    };
+    let app = async {
+        crate::sync::run_mode(true).await;
+        while !db::daemon_running().unwrap() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(daemon()["fallback"], false);
+        updates.installing.store(true, Ordering::Relaxed);
+    };
+    tokio::time::timeout(Duration::from_secs(30), async { tokio::join!(app, agent) })
+        .await
+        .expect("a worker didn't sync or didn't give way");
+    // The app leaves syncing to the update while one installs.
+    assert!(!crate::sync::foreground_enabled(&f.db).unwrap());
 }
