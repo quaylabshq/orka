@@ -97,6 +97,113 @@ fn moving_a_verified_source_preserves_its_queue_and_prefers_identity_over_folder
 }
 
 #[test]
+fn reconnecting_a_moved_unverified_source_preserves_its_queue_and_rejects_copies() {
+    let f = Fixture::new();
+    let project = multi_source(&f);
+    let project_id = project["id"].as_str().unwrap();
+    let source = project["sources"][0]["id"].as_str().unwrap().to_owned();
+    let original_identity = project["sources"][0]["folderIdentity"].clone();
+    db::upsert(&f.db, "projects", project_id, project_id, &project).unwrap();
+    let queued = json!({
+        "id":Uuid::new_v4().to_string(),"projectId":project_id,
+        "resource":{"resourceId":Uuid::new_v4().to_string(),"sourceId":source}
+    });
+    f.db.execute(
+        "INSERT INTO outbox VALUES(?,?,?,?,NULL)",
+        rusqlite::params![
+            queued["id"].as_str(),
+            project_id,
+            "/v2/sync/push",
+            queued.to_string()
+        ],
+    )
+    .unwrap();
+
+    let moved = f.root.parent().unwrap().join("desktop-moved");
+    let copy = f.root.parent().unwrap().join("desktop-copy");
+    fs::rename(&f.root, &moved).unwrap();
+    fs::create_dir(&copy).unwrap();
+    assert_eq!(
+        sources::source_folder_state(&project["sources"][0]),
+        "reconnect"
+    );
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let disconnect_error = runtime
+        .block_on(sources::disconnect_project_source(
+            project_id.into(),
+            source.clone(),
+        ))
+        .unwrap_err();
+    assert!(
+        disconnect_error.contains("1 change waiting"),
+        "{disconnect_error}"
+    );
+
+    let before = crate::governance::project(&f.db, project_id).unwrap();
+    let copy_error = runtime
+        .block_on(sources::connect_project_sources(
+            project_id.into(),
+            vec![copy.to_string_lossy().into()],
+            Some(source.clone()),
+        ))
+        .unwrap_err();
+    assert!(copy_error.contains("unverified source"), "{copy_error}");
+    assert_eq!(
+        crate::governance::project(&f.db, project_id).unwrap(),
+        before
+    );
+    assert_eq!(f.outbox(), vec![queued.clone()]);
+
+    runtime
+        .block_on(sources::connect_project_sources(
+            project_id.into(),
+            vec![moved.to_string_lossy().into()],
+            Some(source.clone()),
+        ))
+        .unwrap();
+    let repaired = crate::governance::project(&f.db, project_id).unwrap();
+    assert_eq!(repaired["sources"][0]["id"], source);
+    assert_eq!(
+        repaired["sources"][0]["path"],
+        fs::canonicalize(&moved).unwrap().to_str().unwrap()
+    );
+    assert_eq!(repaired["sources"][0]["folderIdentity"], original_identity);
+    assert_eq!(
+        sources::source_folder_state(&repaired["sources"][0]),
+        "connected"
+    );
+    assert_eq!(repaired["sources"][1], project["sources"][1]);
+    assert_eq!(f.outbox(), vec![queued.clone()]);
+
+    let moved_again = f.root.parent().unwrap().join("desktop-moved-again");
+    fs::rename(&moved, &moved_again).unwrap();
+    runtime
+        .block_on(sources::connect_project_sources(
+            project_id.into(),
+            vec![moved_again.to_string_lossy().into()],
+            None,
+        ))
+        .unwrap();
+    let repaired_again = crate::governance::project(&f.db, project_id).unwrap();
+    assert_eq!(repaired_again["sources"][0]["id"], source);
+    assert_eq!(
+        repaired_again["sources"][0]["path"],
+        fs::canonicalize(&moved_again).unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        repaired_again["sources"][0]["folderIdentity"],
+        original_identity
+    );
+    assert_eq!(
+        sources::source_folder_state(&repaired_again["sources"][0]),
+        "connected"
+    );
+    assert_eq!(repaired_again["sources"][1], project["sources"][1]);
+    assert_eq!(f.outbox(), vec![queued]);
+}
+
+#[test]
 fn provider_verified_checkout_stops_sync_when_its_verified_remote_changes() {
     use crate::onboarding::discovery::{github_checkout_identity, key_for_remote, remote_keys};
     use crate::repositories::recovery;
