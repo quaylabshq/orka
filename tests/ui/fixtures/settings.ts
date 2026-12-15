@@ -511,12 +511,12 @@ export async function settingsFixture(
       deferPluginCheck("connection");
       deferPluginCheck("plugins");
     }
-    let catalogAnswer: Promise<void> | undefined;
-    let finishCatalogAnswer = () => {};
-    if (options.deferCatalog)
-      catalogAnswer = new Promise<void>((resolve) => {
-        finishCatalogAnswer = resolve;
-      });
+    let finishCatalog = () => {};
+    const pendingCatalog = options.deferCatalog
+      ? new Promise<void>((resolve) => {
+          finishCatalog = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -566,10 +566,7 @@ export async function settingsFixture(
         finishPluginChecks.delete(check);
         pluginChecks.delete(check);
       },
-      finishCatalog: () => {
-        finishCatalogAnswer();
-        catalogAnswer = undefined;
-      },
+      finishCatalog,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -1213,7 +1210,7 @@ export async function settingsFixture(
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
-              await catalogAnswer;
+              await pendingCatalog;
               if (controls.failRefresh) throw new Error("Members unavailable");
               return result;
             }
