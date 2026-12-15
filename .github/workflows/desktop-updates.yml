@@ -113,8 +113,9 @@ jobs:
             : '';
           // The managed API accepts update archives only under the repository's
           // earlier name, which GitHub redirects here. That holds while nobody
-          // creates a new quaylabshq/orka. Use this repository's name once the
-          // API accepts it.
+          // creates a new quaylabshq/orka. Promotion compares this address with
+          // the staged one, so switch to this repository's name only once the
+          // API accepts both names and no staged release waits for promotion.
           writeFileSync('release.json', JSON.stringify({
             version, notes,
             url: `https://github.com/quaylabshq/orka/releases/download/v${version}/Orka-update.zip`,
@@ -204,6 +205,10 @@ jobs:
             --data-binary "@$RUNNER_TEMP/desktop-release/Orka-update-manifest.json" \
             'https://api.tryorka.ai/v2/desktop-updates/automation/stage'); then
             echo '::error::The managed release API could not be reached. The signed manifest is available in this run. Re-run staging when the API is reachable.'
+            exit 1
+          fi
+          if [[ "$status" == 401 || "$status" == 403 ]]; then
+            echo "::error::The managed release API refused this repository's staging token (HTTP $status). Until the API accepts quaylabshq/thencee, import this run's signed manifest under Releases in the Dashboard."
             exit 1
           fi
           if [[ "$status" != 2[0-9][0-9] ]]; then
