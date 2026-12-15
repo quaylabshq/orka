@@ -84,6 +84,11 @@ struct HostedMcpServer {
 pub(crate) const USE_HOSTED: &str =
     "This Orka service uses Hosted MCP. Update the Orka plugin in Settings → Connections, then reconnect in your assistant.";
 
+/// What a local OpenCode session hears once Orka has moved OpenCode to Hosted
+/// MCP, such as one left open during the update.
+pub(crate) const OPENCODE_USE_HOSTED: &str =
+    "Orka moved OpenCode to this service’s Hosted MCP. Reopen OpenCode, then run `opencode mcp auth orka` to sign in.";
+
 /// Uses Hosted MCP only for an assistant the service accepts, so that it never
 /// replaces a working local connector with one the assistant can't sign in to.
 fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
@@ -152,8 +157,9 @@ pub(crate) async fn require_legacy_connector(
         .capabilities(binding.service_origin.clone())
         .await?;
     binding.check_current()?;
-    match advertised_transport(&instance, tool) {
-        Transport::Hosted(url) if moved.is_none_or(|moved| moved == url) => Err(USE_HOSTED.into()),
+    match (advertised_transport(&instance, tool), moved) {
+        (Transport::Hosted(_), None) => Err(USE_HOSTED.into()),
+        (Transport::Hosted(url), Some(moved)) if moved == url => Err(OPENCODE_USE_HOSTED.into()),
         _ => Ok(()),
     }
 }
@@ -1228,14 +1234,32 @@ fn marketplace_root() -> Result<PathBuf> {
     Ok(db::home()?.join(".local/share/orka/plugin-marketplace"))
 }
 
+/// An assistant's row without the service, which Orka needs to tell which
+/// connector the assistant should have.
+fn disconnected(tool: Tool) -> HostStatus {
+    let mut host = HostStatus::new(tool, Status::Unavailable, None);
+    host.message = Some("Connect to your Orka service and try again.".into());
+    host
+}
+
 /// Checks or updates an assistant whose CLI registers Orka's connector, with
-/// the connector the service asks for.
+/// the connector the service asks for. Without the service, the row still
+/// shows the installed version and offers Remove, which needs no service.
 fn check_global<A: global::Assistant>(
     current: fn(Transport) -> Result<A>,
     update: bool,
     blocked: Option<Status>,
-    transports: &Transports,
+    transports: Option<&Transports>,
 ) -> HostStatus {
+    let Some(transports) = transports else {
+        let mut host = disconnected(A::TOOL);
+        if let Ok(assistant) = current(Transport::Local) {
+            let found = assistant.inspect(None);
+            host.installed_version = found.installed_version;
+            host.removable = found.removable;
+        }
+        return host;
+    };
     match current(transports.of(A::TOOL).clone()) {
         Ok(assistant) => assistant
             .check_or_update(update, blocked)
@@ -1252,13 +1276,6 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
             binary: native::binary(binary).ok(),
         });
     let blocked = packaged_install_blocked();
-    // Without the service, Orka can't tell which connector these assistants
-    // should have.
-    let disconnected = |tool| {
-        let mut host = HostStatus::new(tool, Status::Unavailable, None);
-        host.message = Some("Connect to your Orka service and try again.".into());
-        host
-    };
     let mut updates = match transports {
         Some(transports) => check_or_update(
             &root,
@@ -1275,13 +1292,10 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
                 .collect(),
         },
     };
-    updates.hosts.extend(match transports {
-        Some(transports) => [
-            check_global(opencode::OpenCode::current, update, blocked, transports),
-            check_global(pi::Pi::current, update, blocked, transports),
-        ],
-        None => [disconnected(Tool::OpenCode), disconnected(Tool::Pi)],
-    });
+    updates.hosts.extend([
+        check_global(opencode::OpenCode::current, update, blocked, transports),
+        check_global(pi::Pi::current, update, blocked, transports),
+    ]);
     updates
         .hosts
         .push(match antigravity::Antigravity::current() {

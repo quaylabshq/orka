@@ -47,9 +47,49 @@ const CONFIGS: [&str; 4] = [
 ];
 
 /// The Hosted MCP URL Orka registered as OpenCode's connector, once Orka has
-/// moved OpenCode to Hosted MCP.
+/// moved OpenCode to Hosted MCP, while OpenCode's `orka` server is still that
+/// remote server.
 pub(super) fn hosted_url() -> Option<reqwest::Url> {
-    global::hosted_url(&config_dir().ok()?.join(SIDECAR))
+    let folder = config_dir().ok()?;
+    let url = global::hosted_url(&folder.join(SIDECAR))?;
+    (entry(&folder) == Some(Some(Connector::Hosted(url.clone())))).then_some(url)
+}
+
+/// OpenCode's global configuration files in `folder` that Orka can read, in
+/// the order of `CONFIGS`.
+fn configs(folder: &Path) -> impl Iterator<Item = Value> + '_ {
+    CONFIGS
+        .iter()
+        .filter_map(|name| jsonc(&fs::read_to_string(folder.join(name)).ok()?))
+}
+
+/// The `orka` entry in OpenCode's global configuration in `folder`, if any:
+/// a local server's command, or a remote server's URL. The configuration is
+/// only read.
+fn entry(folder: &Path) -> Option<Option<Connector>> {
+    configs(folder).find_map(|config| {
+        let mcp = &config["mcp"];
+        // `mcp.<name>` is the shape OpenCode 1.x wrote, which 2.4 still reads.
+        let entry = [&mcp["servers"][SERVER], &mcp[SERVER]]
+            .into_iter()
+            .find(|entry| entry.is_object())?;
+        Some(if entry["type"] == "remote" {
+            entry["url"]
+                .as_str()
+                .and_then(|url| reqwest::Url::parse(url).ok())
+                .map(Connector::Hosted)
+        } else {
+            entry["command"]
+                .as_array()
+                .and_then(|parts| {
+                    parts
+                        .iter()
+                        .map(|part| part.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .map(Connector::Local)
+        })
+    })
 }
 
 /// OpenCode's global configuration folder for this environment.
@@ -118,14 +158,6 @@ impl OpenCode {
             },
         })
     }
-
-    /// OpenCode's global configuration files that Orka can read, in the
-    /// order of `CONFIGS`.
-    fn configs(&self) -> impl Iterator<Item = Value> + '_ {
-        CONFIGS
-            .iter()
-            .filter_map(|name| jsonc(&fs::read_to_string(self.setup.folder.join(name)).ok()?))
-    }
 }
 
 impl Assistant for OpenCode {
@@ -141,40 +173,15 @@ impl Assistant for OpenCode {
         &self.setup
     }
 
-    /// Orka's connector entry in OpenCode's global configuration, if any: a
-    /// local server's command, or a remote server's URL. The configuration is
-    /// only read.
     fn registered(&self) -> Option<Option<Connector>> {
-        self.configs().find_map(|config| {
-            let mcp = &config["mcp"];
-            // `mcp.<name>` is the shape OpenCode 1.x wrote, which 2.4 still reads.
-            let entry = [&mcp["servers"][SERVER], &mcp[SERVER]]
-                .into_iter()
-                .find(|entry| entry.is_object())?;
-            Some(if entry["type"] == "remote" {
-                entry["url"]
-                    .as_str()
-                    .and_then(|url| reqwest::Url::parse(url).ok())
-                    .map(Connector::Hosted)
-            } else {
-                entry["command"]
-                    .as_array()
-                    .and_then(|parts| {
-                        parts
-                            .iter()
-                            .map(|part| part.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .map(Connector::Local)
-            })
-        })
+        entry(&self.setup.folder)
     }
 
     /// Every turned-on remote server but `orka`, in either shape, in every
     /// global configuration file.
     fn remote_servers(&self) -> Vec<(String, String)> {
         let mut servers = Vec::new();
-        for config in self.configs() {
+        for config in configs(&self.setup.folder) {
             let mcp = &config["mcp"];
             let current = mcp["servers"].as_object().into_iter().flatten();
             let legacy = mcp.as_object().into_iter().flatten();

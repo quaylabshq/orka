@@ -8,6 +8,7 @@ use std::{
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
+const ELSEWHERE: &str = "OpenCode already has an “orka” server that connects somewhere else, so Orka changed nothing. Remove “orka” from OpenCode’s configuration, then try again.";
 const SKILLS: [&str; 5] = [
     "orka-claude-handoff",
     "orka-operate",
@@ -180,7 +181,7 @@ fn an_existing_orka_connector_is_kept_and_the_config_is_never_written() {
     for config in [
         "// Mine\n{\n  \"mcp\": {\n    \"servers\": {\n      \"other\": {\"type\": \"local\", \"command\": [\"/bin/echo\", \"a // b\"],},\n      \"orka\": {\"type\": \"local\", \"command\": [\"/elsewhere/orka\", \"--orka-plugin\"]},\n    },\n  },\n  /* \"mcp\" */\n}\n",
         // OpenCode 1.x wrote servers directly under `mcp`.
-        "{\"mcp\": {\"orka\": {\"type\": \"remote\", \"url\": \"https://example.invalid/mcp\"}}}",
+        "{\"mcp\": {\"orka\": {\"type\": \"local\", \"command\": [\"/elsewhere/orka\"]}}}",
         // An Orka app's connector for another profile.
         "{\"mcp\": {\"servers\": {\"orka\": {\"type\": \"local\", \"command\": [\"/Old/Orka.app/Contents/MacOS/portable-workspace-mac\", \"--orka-plugin\", \"--profile\", \"work\"]}}}}",
     ] {
@@ -973,7 +974,8 @@ fn the_persons_remote_orka_server_at_another_url_stays() {
         mine.to_string()
     );
 
-    // The same before any setup of Orka's.
+    // Before any setup of Orka's, Orka can't tell it from a server Orka
+    // added before Remove, so Install says so and writes nothing.
     for config in [
         mine,
         // OpenCode 1.x's shape.
@@ -982,30 +984,54 @@ fn the_persons_remote_orka_server_at_another_url_stays() {
         let s = setup();
         fs::create_dir_all(&s.config).unwrap();
         fs::write(s.config.join("opencode.json"), config.to_string()).unwrap();
+        for opencode in [s.hosted(HOSTED), s.opencode(ORKA)] {
+            let result = opencode.install(None);
+            assert_eq!(result.status, Status::InstallError, "{config}");
+            assert_eq!(result.message.as_deref(), Some(ELSEWHERE));
+        }
+        assert!(s.calls().is_empty());
+        assert_eq!(
+            fs::read_to_string(s.config.join("opencode.json")).unwrap(),
+            config.to_string()
+        );
+        assert_eq!(fs::read_dir(&s.config).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn after_remove_install_stops_at_the_remote_server_left_for_another_service() {
+    // OpenCode can't remove the server Orka added, and Remove deletes Orka's
+    // record of it, so Orka can't tell it from the person's.
+    let moved = reqwest::Url::parse("https://orka.example.test/mcp/moved").unwrap();
+    // The service's Hosted MCP moved, or the service stopped accepting
+    // OpenCode.
+    for now in [Transport::Hosted(moved), Transport::Local] {
+        let s = setup();
         let opencode = s.hosted(HOSTED);
-        let installed = opencode.install(None);
+        opencode.install(None);
+        opencode.remove().unwrap();
+        let config = fs::read_to_string(s.config.join("opencode.json")).unwrap();
+        let result = s.connecting(ORKA, now.clone()).install(None);
+        assert_eq!(result.status, Status::InstallError);
+        assert_eq!(result.message.as_deref(), Some(ELSEWHERE));
+        assert_eq!(s.calls().len(), 1);
+        assert_eq!(
+            fs::read_to_string(s.config.join("opencode.json")).unwrap(),
+            config
+        );
+        assert!(!s.config.join(SIDECAR).exists());
+        assert!(!s.config.join("plugins/orka/index.ts").exists());
+
+        // Once the person deletes it, Install adds this Orka's connector.
+        fs::write(s.config.join("opencode.json"), "{}").unwrap();
+        let installed = s.connecting(ORKA, now).install(None);
         assert_eq!(
             installed.status,
             Status::Installed,
             "{:?}",
             installed.message
         );
-        assert_eq!(s.sidecar().get("url"), None);
-        assert_eq!(s.sidecar()["connected"], true);
-        assert_eq!(
-            opencode.check_or_update(true, None).status,
-            Status::UpToDate
-        );
-        let elsewhere = s.hosted("https://orka.example.test/mcp/moved");
-        assert_eq!(
-            elsewhere.check_or_update(true, None).status,
-            Status::UpToDate
-        );
-        assert!(s.calls().is_empty(), "{config}");
-        assert_eq!(
-            fs::read_to_string(s.config.join("opencode.json")).unwrap(),
-            config.to_string()
-        );
+        assert_eq!(s.calls().len(), 2);
     }
 }
 
@@ -1148,6 +1174,35 @@ exit 0
         assert_eq!(sidecar.get("url"), None);
         assert_eq!(s.calls().len(), 1);
     }
+}
+
+#[test]
+fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
+    // OpenCode wrote the server, then failed or ran out of time.
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    let cli = fs::read_to_string(&s.cli).unwrap();
+    fs::write(&s.cli, format!("{cli}sys.exit(1)\n")).unwrap();
+    let result = s.hosted(HOSTED).check_or_update(true, None);
+    assert_eq!(result.status, Status::Error);
+    assert_eq!(
+        result.message.as_deref(),
+        Some("OpenCode couldn’t add Orka’s connector. Check that OpenCode opens, then try again.")
+    );
+    assert_eq!(
+        s.servers()["orka"],
+        json!({"type": "remote", "url": HOSTED})
+    );
+    assert_eq!(s.sidecar()["url"], HOSTED);
+
+    // So a service change still moves it.
+    fs::write(&s.cli, cli).unwrap();
+    let moved = "https://orka.example.test/mcp/moved";
+    assert_eq!(
+        s.hosted(moved).check_or_update(true, None).status,
+        Status::Updated
+    );
+    assert!(s.calls()[2].ends_with(&format!("mcp add --global orka --url {moved}")));
 }
 
 #[test]
