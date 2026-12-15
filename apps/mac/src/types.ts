@@ -243,6 +243,15 @@ export type SessionSnapshotSelection =
       };
     };
 
+export type LocalHandoffSelection = {
+  localContentRevision: string;
+  conflictId?: never;
+};
+
+export type HandoffSessionSelection =
+  | (SessionSnapshotSelection & { localContentRevision?: never })
+  | LocalHandoffSelection;
+
 export interface SessionTranscriptOpen {
   readerId: string;
   sessionSnapshot: SessionSnapshotDownload | null;

@@ -8,7 +8,7 @@ use crate::{
     db::Result,
     global_skills::{self, Scan},
     governance,
-    handoffs::{self, CreateHandoffError},
+    handoffs::{self, CreateHandoffError, HandoffSessionSelection},
     host::{Completion, Progress},
     local_resources,
     onboarding::run_onboarding_command,
@@ -53,7 +53,7 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
 #[tauri::command]
 pub async fn handoff_candidates(
     session_id: String,
-    session_snapshot: Option<SessionSnapshotSelection>,
+    session_snapshot: Option<HandoffSessionSelection>,
     account_id: Option<String>,
     service_origin: Option<String>,
     include_skills: Option<bool>,

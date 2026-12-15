@@ -26,6 +26,19 @@ const MAX_READERS: usize = 4;
 pub(crate) const PREVIEW_TOO_LARGE: &str = "transcript_preview_too_large";
 pub(crate) const SNAPSHOT_INVALIDATED: &str = "transcript_snapshot_invalidated";
 
+pub(crate) fn original_handoff_turns(
+    db: &rusqlite::Connection,
+    resource: &Value,
+    revision: &str,
+) -> Result<Vec<crate::handoffs::Turn>> {
+    let source = crate::local_resources::open_oversized_transcript(db, resource)?;
+    let transcript = OriginalTranscript::new(source)?;
+    if transcript.revision() != revision {
+        return Err(SNAPSHOT_INVALIDATED.into());
+    }
+    transcript.handoff_turns()
+}
+
 struct Reader {
     scope: CacheScope,
     id: String,
