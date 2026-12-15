@@ -2367,6 +2367,61 @@ async fn a_partly_tracked_copy_whose_name_git_spells_another_way_stays_held_back
 }
 
 #[tokio::test]
+async fn withdrawal_takes_what_git_leaves_out_of_a_copy_in_a_folder_inside_the_repository() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let app = f.root.join("app");
+    let mut inner = f.project.clone();
+    inner["id"] = json!(uuid::Uuid::new_v4().to_string());
+    inner["name"] = json!("app");
+    inner["path"] = json!(app);
+    let files = json!([
+        { "path": "SKILL.md", "content": skill_text("notes"), "encoding": "utf8" },
+        { "path": "refs/extra.md", "content": "Notes only I keep.\n", "encoding": "utf8" },
+    ]);
+    deliver_notes(&f, &inner, files).await;
+    // Git tracks the copy's SKILL.md alone, and Finder left its metadata.
+    let skill = app.join(".claude/skills/notes");
+    super::worktree_tests::git(&f.root, &["add", "-f", "app/.claude/skills/notes/SKILL.md"]);
+    super::worktree_tests::git(&f.root, &["commit", "-qm", "Add the notes skill"]);
+    fs::write(skill.join(".DS_Store"), "Finder").unwrap();
+    // The file Git leaves out goes, with the folder that held it, and the
+    // repository has the rest. Finder's metadata, no part of the skill, stays.
+    withdraw_everything();
+    assert!(skill.join("SKILL.md").is_file());
+    assert!(!skill.join("refs").exists());
+    assert!(skill.join(".DS_Store").is_file());
+    assert!(!app.join(".agents/skills/notes").exists());
+    assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+    let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
+    assert!(!exclude.contains("skills/notes"), "{exclude}");
+}
+
+#[tokio::test]
+async fn a_copy_the_repository_tracks_with_a_file_added_here_stays_held_back() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let db = deliver_notes(&f, &f.project, skill_files("notes")).await;
+    // The repository gains the same skill, and a file of the user's own joins
+    // the copy.
+    pull_committed_notes(&f.root, &[("SKILL.md", &skill_text("notes"))]);
+    let mine = f.root.join(".claude/skills/notes/mine.md");
+    fs::write(&mine, "Mine.\n").unwrap();
+    // The copy no longer holds what delivery installed, so it stays held
+    // back with that file, out of Git and every profile's sharing.
+    withdraw_everything();
+    assert!(mine.is_file());
+    assert_eq!(git_status(&f.root), "");
+    indexer::scan(&db, &f.project).unwrap();
+    for queued in [shared_skills(&db), shared_by_another_profile(&f.project)] {
+        assert!(
+            !shared_files(&queued).contains(&"mine.md".to_owned()),
+            "{queued:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn delivered_copies_stay_out_of_git_once_their_folder_becomes_a_repository() {
     let f = Fixture::new();
     let service = Service::start(&f).await;
@@ -3585,6 +3640,29 @@ async fn a_damaged_ledger_holds_back_the_skills_of_a_checkout_whose_git_folder_i
             "{error:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn every_profile_holds_back_copies_recorded_before_their_folder_was_a_broken_checkout() {
+    let f = Fixture::new();
+    deliver_notes(&f, &f.project, skill_files("notes")).await;
+    // The folder, outside Git when the copies arrived, becomes a linked
+    // worktree whose repository has gone.
+    fs::write(
+        f.root.join(".git"),
+        "gitdir: ../gone/.git/worktrees/project\n",
+    )
+    .unwrap();
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn every_profile_holds_back_copies_recorded_in_a_git_folder_git_can_no_longer_use() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    deliver_notes(&f, &f.project, skill_files("notes")).await;
+    fs::remove_file(f.root.join(".git/HEAD")).unwrap();
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
 }
 
 #[tokio::test]

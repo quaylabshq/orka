@@ -401,7 +401,8 @@ changed; a changed copy stays. So does a copy Git tracks, as when a pull brings
 the same skill into the repository: Orka leaves it to the repository. If Git
 tracks only some of its files, Orka first removes the others, which it
 delivered, or keeps the whole copy held back if it no longer matches what Orka
-delivered. Another account never receives your items.
+delivered, as when you added a file to it. Another account never receives your
+items.
 
 Orka records the skill copies it delivers to a folder where Git never carries
 the record: in the checkout's Git folder, or in `.orka/only-me` in a folder
