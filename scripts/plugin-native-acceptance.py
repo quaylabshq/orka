@@ -940,7 +940,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             agy("mcp", "add", "thencee", hosted)
             hosted_assistants = ["codex"]
             status = antigravity_setup("update")
-            assert (status["status"], status.get("transport")) == ("updated", "local"), status
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
             local = plugin_servers()["orka"]
             assert [local["command"], *local["args"]] == bridge, local
             assert "url" not in json.loads(sidecar.read_text())
@@ -952,7 +953,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             # Without `thencee`, Orka moves it, and Remove takes the plugin away.
             agy("mcp", "remove", "thencee")
             status = antigravity_setup("update")
-            assert (status["status"], status.get("transport")) == ("updated", "hosted"), status
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "hosted", True), status
             assert plugin_servers() == {"orka": {"serverUrl": hosted}}, plugin_servers()
             status = antigravity_setup("remove")
             assert status["status"] == "not_installed" and status["connectorRemoved"], status
