@@ -561,7 +561,7 @@ test("can install a missing plugin and still update the other host", async ({
     name: "Thencee plugin",
     exact: true,
   });
-  const update = plugins.getByRole("button", { name: "Update Thencee Plugin" });
+  const update = plugins.getByRole("button", { name: "Update plugin" });
   await expect(update).toBeEnabled();
   await plugins
     .getByRole("button", { name: /^Install Thencee plugin for/ })
@@ -705,7 +705,7 @@ test("can update the local plugin package before installing", async ({
   const install = plugins.getByRole("button", {
     name: /^Install Thencee plugin for/,
   });
-  const update = plugins.getByRole("button", { name: "Update Thencee Plugin" });
+  const update = plugins.getByRole("button", { name: "Update plugin" });
 
   await expect(plugins).toContainText(
     "Update the local plugin package to install",
@@ -749,10 +749,10 @@ test("updates both installed Thencee plugins with one action", async ({
     name: "Thencee plugin",
     exact: true,
   });
-  const update = plugins.getByRole("button", { name: "Update Thencee Plugin" });
+  const update = plugins.getByRole("button", { name: "Update plugin" });
   await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
   await expect(update).toBeEnabled();
-  await expect(plugins).toContainText("Version 0.3.3 included with Thencee");
+  await expect(plugins).toContainText("Bundled version 0.3.3");
   await expect(plugins).toContainText("0.3.0 · Update available");
   await expect(plugins).toContainText("0.3.2 · Update available");
   await capture(page, "plugin-update-available");
@@ -803,7 +803,7 @@ test("can retry a partial Thencee plugin update in a compact window", async ({
     name: "Thencee plugin",
     exact: true,
   });
-  await plugins.getByRole("button", { name: "Update Thencee Plugin" }).click();
+  await plugins.getByRole("button", { name: "Update plugin" }).click();
   await expect(plugins).toContainText("Couldn’t update");
   await expect(plugins).toContainText("Reopen Codex to use the update.");
   const retry = plugins.getByRole("button", { name: "Retry plugin update" });
@@ -827,7 +827,7 @@ test("can retry a partial Thencee plugin update in a compact window", async ({
     "Reopen Codex and Claude Code to use the update.",
   );
   await expect(
-    plugins.getByRole("button", { name: "Update Thencee Plugin" }),
+    plugins.getByRole("button", { name: "Update plugin" }),
   ).toBeDisabled();
 });
 
@@ -862,7 +862,7 @@ test("rechecks plugin status without changing disabled or unavailable installs",
     plugins.getByRole("button", { name: /^Install Thencee plugin for/ }),
   ).toHaveCount(0);
   await expect(
-    plugins.getByRole("button", { name: "Update Thencee Plugin" }),
+    plugins.getByRole("button", { name: "Update plugin" }),
   ).toBeDisabled();
   const calls = await settingsCalls(page);
   expect(
@@ -926,7 +926,7 @@ for (const viewport of [
       exact: true,
     });
     const update = plugins.getByRole("button", {
-      name: "Update Thencee Plugin",
+      name: "Update plugin",
     });
     const remove = plugins.getByRole("button", {
       name: "Remove Thencee plugin from OpenCode",
@@ -1067,7 +1067,7 @@ for (const viewport of [
       exact: true,
     });
     const update = plugins.getByRole("button", {
-      name: "Update Thencee Plugin",
+      name: "Update plugin",
     });
     const remove = plugins.getByRole("button", {
       name: "Remove Thencee plugin from Pi",
@@ -1186,7 +1186,7 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
     exact: true,
   });
   await expect(plugins).toContainText(
-    "PiNot found on this Mac · Orka plugin files remain",
+    "PiNot found on this Mac · Thencee plugin files remain",
   );
   await expect(plugins).not.toContainText("0.3.3 · Not found");
   await expect(
@@ -1198,7 +1198,7 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
   });
   await page.setViewportSize({ width: 900, height: 640 });
   const status = await plugins
-    .getByText("Not found on this Mac · Orka plugin files remain", {
+    .getByText("Not found on this Mac · Thencee plugin files remain", {
       exact: true,
     })
     .boundingBox();
@@ -1338,7 +1338,7 @@ for (const viewport of [
       exact: true,
     });
     const update = plugins.getByRole("button", {
-      name: "Update Thencee Plugin",
+      name: "Update plugin",
     });
     const remove = plugins.getByRole("button", {
       name: "Remove Thencee plugin from Antigravity",
@@ -1534,7 +1534,7 @@ test("can retry removing the OpenCode setup after a failure", async ({
   });
   await expect(plugins).toContainText("CodexNot found on this Mac");
   await expect(
-    plugins.getByText("Not found on this Mac · Orka plugin files remain", {
+    plugins.getByText("Not found on this Mac · Thencee plugin files remain", {
       exact: true,
     }),
   ).toBeVisible();
@@ -1545,7 +1545,7 @@ test("can retry removing the OpenCode setup after a failure", async ({
   });
   await page.setViewportSize({ width: 900, height: 640 });
   const status = await plugins
-    .getByText("Not found on this Mac · Orka plugin files remain", {
+    .getByText("Not found on this Mac · Thencee plugin files remain", {
       exact: true,
     })
     .boundingBox();
@@ -2122,7 +2122,7 @@ test("connector skeletons never persist account or service details", async ({
     panel.getByText("morgan@example.com", { exact: true }),
   ).toBeVisible();
   await expect(
-    panel.getByText("Version 0.3.3 included with Thencee", { exact: true }),
+    panel.getByText("Bundled version 0.3.3", { exact: true }),
   ).toBeVisible();
   await page.clock.runFor(1000);
   expect(
@@ -2290,7 +2290,7 @@ for (const viewport of [
               panel.getByText(
                 failed
                   ? "Couldn’t check installed plugins."
-                  : "Version 0.3.3 included with Thencee",
+                  : "Bundled version 0.3.3",
                 { exact: true },
               ),
             ).toBeVisible();
@@ -2676,9 +2676,7 @@ test.describe("Hosted MCP", () => {
       exact: true,
     });
     await expect(plugins.locator(".connector-plugin-mode")).toHaveCount(0);
-    await plugins
-      .getByRole("button", { name: "Update Thencee Plugin" })
-      .click();
+    await plugins.getByRole("button", { name: "Update plugin" }).click();
     await expect(plugins).toContainText(
       "Codex and Claude Code now connect to Thencee directly. Sign in once from each. Choose the projects they can use. Actions that only work on this Mac stay in the Thencee app.",
     );

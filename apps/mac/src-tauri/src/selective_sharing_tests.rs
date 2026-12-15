@@ -484,14 +484,14 @@ async fn selected_tools_check_local_account_before_discovering_private_items() {
     assert!(selective_sharing::command("list_local_resources", &request)
         .await
         .unwrap_err()
-        .contains("same Orka account"));
+        .contains("same Thencee account"));
     request = input(&f);
     request["kind"] = json!("session");
     request["serviceOrigin"] = json!("https://another.example");
     assert!(selective_sharing::command("list_local_resources", &request)
         .await
         .unwrap_err()
-        .contains("same Orka service"));
+        .contains("same Thencee service"));
     assert!(db::rows(&f.db, "SELECT value FROM local_resources", &[])
         .unwrap()
         .is_empty());

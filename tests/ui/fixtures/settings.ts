@@ -745,7 +745,7 @@ export async function settingsFixture(
                   "Manage project permissions and review requests.",
                   "Open selected sessions in Codex or Claude.",
                   "Read your Only me and team inbox messages. Write access also allows sending and managing messages.",
-                  "Report product issues to Orka administrators when signed in to Orka Cloud.",
+                  "Report product issues to Thencee administrators when signed in to Thencee Cloud.",
                   "List browser handoffs you own or can access.",
                   "Publish a browser handoff, including links anyone can open.",
                 ],
@@ -1055,7 +1055,7 @@ export async function settingsFixture(
             await wait(controls.handoffsDelay);
             if (controls.handoffsError) {
               controls.handoffsError = false;
-              throw new Error("Couldn’t reach your Orka service.");
+              throw new Error("Couldn’t reach your Thencee service.");
             }
             if (!controls.handoffsSupported)
               return { supported: false, handoffs: [] };

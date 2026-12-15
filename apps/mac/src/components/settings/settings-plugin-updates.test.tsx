@@ -48,9 +48,7 @@ async function mount(check: PluginUpdateStatus, update?: PluginUpdateStatus) {
     </LoadingProvider>,
   );
   // Until this test's check returns, the card shows the earlier report.
-  await screen.findByText(
-    `Version ${check.bundledVersion} included with Thencee`,
-  );
+  await screen.findByText(`Bundled version ${check.bundledVersion}`);
 }
 
 const row = async (assistant: string) =>
@@ -141,7 +139,7 @@ test("connection modes wait for the check of a newly chosen service", async () =
   const label = async (assistant: string) =>
     (await row(assistant)).querySelector("dd")?.textContent;
   const view = render(card("https://one.example.test"));
-  await screen.findByText("Version 0.4.6 included with Thencee");
+  await screen.findByText("Bundled version 0.4.6");
   expect((await row("Codex")).textContent).toContain("Hosted MCP");
   view.rerender(card("https://two.example.test"));
   expect(
@@ -246,10 +244,8 @@ test("a switch from another service's report doesn't carry over", async () => {
     </LoadingProvider>
   );
   const view = render(card("https://one.example.test"));
-  await screen.findByText("Version 0.4.7 included with Thencee");
-  fireEvent.click(
-    screen.getByRole("button", { name: "Update Thencee Plugin" }),
-  );
+  await screen.findByText("Bundled version 0.4.7");
+  fireEvent.click(screen.getByRole("button", { name: "Update plugin" }));
   await screen.findByText(/^Codex now connects to Thencee directly/);
   view.rerender(card("https://two.example.test"));
   later.resolve(
@@ -294,9 +290,7 @@ test("an update that moves assistants to Hosted MCP says what to do next", async
       { host: "opencode", status: "updated", transport: "local" },
     ),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Update Thencee Plugin" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Update plugin" }));
   expect(
     await screen.findByText(
       "Codex and Claude Code now connect to Thencee directly. Sign in once from each. Choose the projects they can use. Actions that only work on this Mac stay in the Thencee app.",
@@ -333,9 +327,7 @@ test("each direction of a switch has its own next step", async () => {
       },
     ),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Update Thencee Plugin" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Update plugin" }));
   expect(
     await screen.findByText(
       "Pi now connects to Thencee directly. Sign in once from Pi. Choose the projects it can use. Actions that only work on this Mac stay in the Thencee app.",
@@ -419,9 +411,7 @@ describe("usage events", () => {
     await settle();
     expect(events()).toEqual([]);
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update Thencee Plugin" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Update plugin" }));
     await settle();
     fireEvent.click(
       screen.getByRole("button", {
@@ -533,9 +523,7 @@ describe("usage events", () => {
     );
     const view = render(card("https://one.example.test"));
     await settle();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update Thencee Plugin" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Update plugin" }));
     await settle();
     // While the update runs, the card skips the new service's check and keeps
     // the first service's report.

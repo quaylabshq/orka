@@ -405,7 +405,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     ({ message, status }) =>
       message && (status === "install_error" || status === "error"),
   );
-  let buttonText = "Update Thencee Plugin";
+  let buttonText = "Update plugin";
   if (pending === "update") buttonText = "Updating…";
   else if (failed === "check") buttonText = "Retry check";
   else if (failed === "update" || hasFailure)
@@ -426,7 +426,7 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
             {failed === "check"
               ? "Couldn’t check installed plugins."
               : report
-                ? `Version ${report.bundledVersion} included with Thencee`
+                ? `Bundled version ${report.bundledVersion}`
                 : "Checking installed plugins…"}
           </p>
         </div>

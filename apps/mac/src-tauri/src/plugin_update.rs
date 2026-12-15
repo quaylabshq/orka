@@ -1017,7 +1017,7 @@ fn lock_marketplace(root: &Path) -> Result<File> {
         .open(root.join(".orka-plugin-update.lock"))
         .map_err(|_| "Couldn’t open the Thencee plugin manager. Check that the local marketplace is writable and try again.")?;
     FileExt::try_lock_exclusive(&lock)
-        .map_err(|_| "An Thencee plugin change is already running. Try again in a moment.")?;
+        .map_err(|_| "A Thencee plugin change is already running. Try again in a moment.")?;
     Ok(lock)
 }
 

@@ -1276,6 +1276,16 @@ describe("Needs you", () => {
     ]);
   });
 
+  test("old queued errors show the new desktop wording without changing pending uploads", () => {
+    const error =
+      "409: Queued instruction is now ignored or excluded; review its source in Orka before retrying. Original queued bytes and request ID preserved";
+    const entry = { id: "q", project: "two", title: "Writing guide", error };
+    const result = panel({ ...conflicted, outbox: [entry] });
+    const rejected = rows(result).find((row) => row.kind === "uploadRejected");
+    expect(rejected?.reason).toContain("review its source in the desktop app");
+    expect(entry.error).toBe(error);
+  });
+
   test("a failed action already shown in Now is not repeated", () => {
     const result = panel(
       { sync: { online: false, error: "503: down", reason: "service" } },

@@ -1085,6 +1085,8 @@ async fn hold(
 }
 
 pub(crate) fn queued_receipt(id: &str, error: &str) -> Value {
+    let error = crate::agent_sessions::current_service_upgrade_message(error);
+    let error = error.as_ref();
     let mut receipt =
         json!({"requestId":id,"status":"queued","error":error,"automaticSharingChanged":false});
     if error == SELECTED_SHARING_UPGRADE || crate::agent_sessions::service_upgrade_error(error) {

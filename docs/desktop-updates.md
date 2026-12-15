@@ -1,10 +1,10 @@
 # Desktop updates and recovery
 
-## Install Orka
+## Install Thencee
 
 Quit the desktop app and drag **Thencee** from the notarized DMG into Applications. Use the Applications folder in your home directory if your Mac restricts writes to the system Applications folder. Finder can replace an existing copy because the installer keeps the original on-disk bundle filename. The app provisions its signed background updater on launch. Workspace and account data stay in Application Support and Keychain.
 
-When a verified release is available, its version appears in the sidebar across workspace tabs. In the collapsed sidebar, open the update icon to see it. Choose **Update and Restart**, open **View changelog** for the GitHub release, or close the card. Orka shows download percentage and a progress bar, then verification and restart status. Idle local plugin connections exit for maintenance; an active plugin request finishes before releasing the runtime lock. If the desktop crashes before opening or repeatedly crashes after launch, the background updater presents Orka’s native repair prompt. It offers an approved forward update or an eligible previous version already on the Mac. An offline restore uses the latest withdrawal policy the Mac has seen.
+When a verified release is available, its version appears in the sidebar across workspace tabs. In the collapsed sidebar, open the update icon to see it. Choose **Update and Restart**, open **View changelog** for the GitHub release, or close the card. Thencee shows download percentage and a progress bar, then verification and restart status. Idle local plugin connections exit for maintenance; an active plugin request finishes before releasing the runtime lock. If the desktop crashes before opening or repeatedly crashes after launch, the background updater presents the native repair prompt. It offers an approved forward update or an eligible previous version already on the Mac. An offline restore uses the latest withdrawal policy the Mac has seen.
 
 ## Check for updates
 

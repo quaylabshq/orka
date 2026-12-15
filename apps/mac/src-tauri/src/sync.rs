@@ -4643,7 +4643,9 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
             && queued["value"]["resource"]["source"]
                 .as_str()
                 .and_then(crate::agent_sessions::service_upgrade)
-                .is_some_and(|upgrade| error == upgrade))
+                .is_some_and(|upgrade| {
+                    crate::agent_sessions::current_service_upgrade_message(error) == upgrade
+                }))
 }
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";

@@ -62,7 +62,7 @@ struct Installation {
         let rule = "anchor apple generic and identifier \"\(id)\" and certificate leaf[subject.OU] = \"\(team)\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         var requirement: SecRequirement?
         guard !team.isEmpty, SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
-              let requirement else { throw UpdateError("This build does not have an Thencee release signing identity.") }
+              let requirement else { throw UpdateError("This build does not have a Thencee release signing identity.") }
         return requirement
     }
 

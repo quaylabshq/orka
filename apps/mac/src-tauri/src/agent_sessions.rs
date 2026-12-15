@@ -51,6 +51,15 @@ pub(crate) fn service_upgrade(source: &str) -> Option<String> {
     })
 }
 
+/// Stored capability errors from before the desktop rename still describe the same state.
+pub(crate) fn current_service_upgrade_message(error: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(detail) = error.strip_prefix("Update the Orka service to ") {
+        format!("Update the Thencee service to {detail}").into()
+    } else {
+        error.into()
+    }
+}
+
 /// Whether a queued snapshot's error only asks for a newer service.
 pub(crate) fn service_upgrade_error(error: &str) -> bool {
     SOURCES
