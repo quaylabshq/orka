@@ -138,9 +138,9 @@ impl Assistant for Pi {
         &self.setup
     }
 
-    /// Orka's connector entry in Pi's global `mcp.json`, if any. An entry the
-    /// person turned off is theirs: `pi mcp add` would replace it whole and
-    /// turn it back on. The file is only read.
+    /// Orka's connector entry in Pi's global `mcp.json`, if any. Install and
+    /// Update leave an entry the person turned off as it is: `pi mcp add`
+    /// would replace it whole and turn it back on. The file is only read.
     fn registered(&self) -> Option<Option<Connector>> {
         let entry = self.entry()?;
         Some(connector(&entry).filter(|_| entry["enabled"] != false))
@@ -193,11 +193,7 @@ impl Assistant for Pi {
             self.entry().and_then(|entry| connector(&entry)),
         ) {
             let recorded = self.recorded();
-            let sidecar = match &recorded {
-                Recorded::Found(sidecar) => Some(sidecar),
-                _ => None,
-            };
-            if !matches!(recorded, Recorded::Missing) && self.orkas(&entry, sidecar) {
+            if !matches!(recorded, Recorded::Missing) && self.orkas(&entry, recorded.sidecar()) {
                 // Recorded before the connector goes, so that if a file then
                 // can't be removed, Install or Update registers it again.
                 self.record_connected(false).map_err(explain)?;
