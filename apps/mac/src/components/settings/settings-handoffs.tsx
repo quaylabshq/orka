@@ -22,6 +22,9 @@ export interface ActiveHandoff {
   messageCount?: number;
   toolCallCount?: number;
   memoryCount?: number;
+  skillCount?: number;
+  projectId?: string;
+  projectName?: string;
   url: string | null;
 }
 
