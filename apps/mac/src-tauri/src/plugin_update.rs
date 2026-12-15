@@ -134,9 +134,10 @@ async fn current_transports() -> Result<(db::CacheScope, Transports)> {
 }
 
 /// Refuses the local connector to a verified assistant that Orka sets up with
-/// Hosted MCP on this service. For OpenCode, only once Orka has moved it to
-/// this service's Hosted MCP, so that OpenCode keeps its local connector
-/// until the person updates Orka's plugin.
+/// Hosted MCP on this service. For OpenCode, only while its `orka` server is
+/// the one Orka moved it to on this service's Hosted MCP, so that OpenCode
+/// keeps its local connector until the person updates Orka's plugin, or once
+/// they put a local one back.
 pub(crate) async fn require_legacy_connector(
     binding: &crate::plugin_connection::Binding,
 ) -> Result<()> {

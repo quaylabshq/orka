@@ -39,7 +39,7 @@ Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable.
 
 The bridge forwards requests over a private, profile-local Unix socket. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials stay in Orka.
 
-When the service offers Hosted MCP, a Codex or Claude Code local connector left from an earlier install stops with a message to update the plugin in **Settings → Connections**. OpenCode's stops only once Orka has moved OpenCode to that service's Hosted MCP, so an OpenCode setup Orka hasn't updated keeps working. It checks the service before running a tool, so the service must be reachable. Running the update again retries a failed switch as well as installing a new version.
+When the service offers Hosted MCP, a Codex or Claude Code local connector left from an earlier install stops with a message to update the plugin in **Settings → Connections**. OpenCode's stops only once Orka has moved OpenCode to that service's Hosted MCP, and only while OpenCode's `orka` server is still that one, so an OpenCode setup Orka hasn't updated keeps working. It checks the service before running a tool, so the service must be reachable. Running the update again retries a failed switch as well as installing a new version.
 
 Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and Antigravity when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connections**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
 
@@ -100,7 +100,7 @@ OpenCode connects through Hosted MCP when the service offers it for OpenCode, an
 
 If another server in OpenCode's global configuration already connects to the service's Hosted MCP, such as one you added under another name, **Install** names it and changes nothing. Remove that server from OpenCode's configuration, then install again.
 
-Before the first **Install**, or after **Remove**, Orka has no record of its setup, so it can't tell a remote `orka` server you added from one it added for another service. **Install** then stops at a remote `orka` server other than the service's Hosted MCP for OpenCode and changes nothing, so that OpenCode isn't left on another service. Remove that server from OpenCode's configuration, then install again.
+Without a record of its setup, such as before the first **Install** or after **Remove**, Orka can't tell a remote `orka` server you added from one it added for another service. **Install** then stops at a remote `orka` server other than the service's Hosted MCP for OpenCode and changes nothing, so that OpenCode isn't left on another service. Remove that server from OpenCode's configuration, then install again.
 
 Orka never edits OpenCode's configuration files itself and never reads OpenCode's database. Installing again leaves an unchanged setup alone. If only the OpenCode desktop app is installed, Orka uses the CLI inside it. Reopen OpenCode. If it doesn't show the `orka` server, restart its background service with `opencode service restart`, or with the app's CLI (`/Applications/OpenCode.app/Contents/Resources/opencode-cli`) if you use the app, which can leave that service running after you quit it.
 

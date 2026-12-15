@@ -245,7 +245,7 @@ impl Problem {
                 "{name} already connects to this Orka service through “{server}”, so Orka changed nothing. Remove “{server}” from {name}’s configuration, then try again."
             ),
             Self::OtherServer => format!(
-                "{name} already has an “orka” server that connects somewhere else, so Orka changed nothing. Remove “orka” from {name}’s configuration, then try again."
+                "{name} already has a remote “orka” server that Orka has no record of adding, so Orka changed nothing. Remove “orka” from {name}’s configuration, then try again."
             ),
             Self::Unregister => format!(
                 "{name} couldn’t remove Orka’s connector. Check that {name} opens, then try again."
