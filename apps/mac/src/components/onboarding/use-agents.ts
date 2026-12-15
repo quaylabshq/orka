@@ -11,11 +11,11 @@ import type { AgentActivity } from "./model.js";
 import { setupPrompt } from "./setup-prompts.js";
 import { onboardingCommand } from "./use-onboarding.js";
 
-type PluginHost = "claude" | "codex";
 type HostedKind = "claude" | "codex";
 interface HostStatus {
   host: string;
   status: string;
+  installedVersion?: string | null;
 }
 export interface AgentStatus {
   hosted?: {
@@ -28,10 +28,6 @@ export interface AgentStatus {
 }
 type Scope = { user: string | null; service?: string };
 
-const hosts: Partial<Record<AgentId, PluginHost>> = {
-  claude_local: "claude",
-  codex_local: "codex",
-};
 const hosted: Partial<Record<AgentId, { kind: HostedKind; page: string }>> = {
   claude_hosted: {
     kind: "claude",
@@ -69,13 +65,18 @@ export async function localAgents(): Promise<AgentId[]> {
   const updates = await invoke<{ hosts: HostStatus[] }>(
     "plugin_update_status",
   ).catch(() => null);
-  return (Object.entries(hosts) as [AgentId, PluginHost][])
-    .filter(([, host]) =>
-      updates?.hosts?.some(
-        (found) => found.host === host && installed.has(found.status),
-      ),
+  return agentRows
+    .filter(
+      ({ host }) =>
+        host &&
+        updates?.hosts?.some(
+          (found) =>
+            found.host === host &&
+            installed.has(found.status) &&
+            (found.status !== "update_available" || !!found.installedVersion),
+        ),
     )
-    .map(([id]) => id);
+    .map(({ id }) => id);
 }
 
 export function useAgents(scope: Scope) {
@@ -112,12 +113,11 @@ export function useAgents(scope: Scope) {
                   ? "idle"
                   : "unavailable",
             );
-          else if (!row.tag && !address.current) set(row.id, "unavailable");
+          else if (!row.host && !address.current) set(row.id, "unavailable");
         }
       },
       () => {
-        for (const row of agentRows)
-          if (!hosts[row.id]) set(row.id, "unavailable");
+        for (const row of agentRows) if (!row.host) set(row.id, "unavailable");
       },
     );
     return () => {
@@ -163,7 +163,7 @@ export function useAgents(scope: Scope) {
     watches.current.set(row.id, stop);
   };
   const connect = (row: AgentRow) => {
-    const host = hosts[row.id];
+    const { host } = row;
     const remote = hosted[row.id];
     if (busy[row.id] || watches.current.has(row.id)) return;
     if (remote) {

@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+**Connect agents** in onboarding now connects OpenCode in one click with the
+installer that **Settings → Connections** uses, so OpenCode gets Orka's hooks
+and skills and a single `orka` server. Before, it offered **Set up**, which
+copied a prompt that added a second server, `thencee`. If you followed that
+prompt, delete `thencee` from OpenCode's configuration: Orka doesn't remove it.
+
 ## 0.3.37
 
 ### New onboarding

@@ -383,6 +383,19 @@ export const failures: Failure[] = [
     trigger: (page) => button(page, "Connect Codex (local)").click(),
   },
   {
+    name: "agents · OpenCode not on this Mac",
+    event: "agents:agent_connect",
+    message: "Couldn’t connect OpenCode.",
+    layout: "footer",
+    input: false,
+    open: (page) =>
+      later(page, "agents", {
+        plugins: { opencode: "not_found" },
+        install: { opencode: "not_found" },
+      }),
+    trigger: (page) => button(page, "Connect OpenCode").click(),
+  },
+  {
     name: "agents · setup prompt not copied",
     event: "agents:other",
     message: "Couldn’t copy the setup prompt.",

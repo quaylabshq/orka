@@ -133,7 +133,6 @@ test("Set up copies a prompt for that agent with the server address and enables 
     "Gemini CLI",
     "Windsurf",
     "Cline",
-    "OpenCode",
     "Zed",
   ]) {
     await page.getByRole("button", { name: `Set up ${name}` }).click();
@@ -158,11 +157,12 @@ test("a server with no hosted address offers only the local agents", async ({
   page,
 }) => {
   await open(page, "agents", { hosted: { address: null, offered: [] } });
-  await expect(page.getByText("Not on this server")).toHaveCount(9);
+  await expect(page.getByText("Not on this server")).toHaveCount(8);
   await expect(page.getByRole("button", { name: /^Set up/ })).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Connect Claude Code (local)" }),
-  ).toBeEnabled();
+  for (const name of ["Claude Code (local)", "Codex (local)", "OpenCode"])
+    await expect(
+      page.getByRole("button", { name: `Connect ${name}` }),
+    ).toBeEnabled();
 });
 
 test("a server that takes other agents but not Claude or Codex still offers Set up", async ({
@@ -170,7 +170,94 @@ test("a server that takes other agents but not Claude or Codex still offers Set 
 }) => {
   await open(page, "agents", { hosted: { offered: [] } });
   await expect(page.getByText("Not on this server")).toHaveCount(2);
-  await expect(page.getByRole("button", { name: /^Set up/ })).toHaveCount(7);
+  await expect(page.getByRole("button", { name: /^Set up/ })).toHaveCount(6);
+});
+
+test("Connect on OpenCode runs Orka’s installer as the local rows do, with no prompt and no browser", async ({
+  page,
+}) => {
+  await open(page, "agents");
+  await expect(
+    page.getByRole("button", { name: "Set up OpenCode" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Connect OpenCode" }).click();
+  await expect(row(page, "OpenCode")).toContainText("Connected");
+  await expect(main(page, "Try a prompt")).toBeEnabled();
+  expect(await onboardingCalls(page, "install_orka_plugin")).toEqual([
+    { host: "opencode" },
+  ]);
+  expect(await onboardingCopied(page)).toEqual([]);
+  expect(await onboardingCalls(page, "open_web_link")).toEqual([]);
+});
+
+test("OpenCode that Orka already set up arrives connected", async ({
+  page,
+}) => {
+  await open(page, "agents", { plugins: { opencode: "up_to_date" } });
+  await expect(row(page, "OpenCode")).toContainText("Connected");
+  await expect(main(page, "Try a prompt")).toBeEnabled();
+  expect(await onboardingCalls(page, "install_orka_plugin")).toEqual([]);
+});
+
+test("a setup whose connector never registered offers Connect, while an older working one arrives connected", async ({
+  page,
+}) => {
+  await open(page, "agents", {
+    plugins: {
+      claude: { status: "update_available", installedVersion: "0.9.0" },
+      opencode: { status: "update_available", installedVersion: null },
+    },
+  });
+  await expect(row(page, "Claude Code", "Local")).toContainText("Connected");
+  await expect(row(page, "OpenCode")).not.toContainText("Connected");
+  await expect(
+    page.getByRole("button", { name: "Connect OpenCode" }),
+  ).toBeEnabled();
+});
+
+test("while OpenCode installs, its button waits and the other rows stay usable", async ({
+  page,
+}) => {
+  await open(page, "agents", { install: { opencode: "pending" } });
+  const opencode = page.getByRole("button", { name: "Connect OpenCode" });
+  await opencode.click();
+  await expect(opencode).toBeDisabled();
+  await expect(opencode).toHaveAttribute("aria-busy", "true");
+  await expect(
+    page.getByRole("button", { name: "Connect Codex (local)" }),
+  ).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Set up Zed" })).toBeEnabled();
+  await expect(main(page, "Try a prompt")).toBeDisabled();
+});
+
+test("OpenCode missing from this Mac, too old, or any install that doesn’t finish names OpenCode and offers Retry", async ({
+  page,
+}) => {
+  await open(page, "agents", {
+    plugins: { opencode: "not_found" },
+    install: { opencode: "not_found" },
+  });
+  await page.getByRole("button", { name: "Connect OpenCode" }).click();
+  await expect(page.getByText("Couldn’t connect OpenCode.")).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry OpenCode" });
+  for (const status of [
+    "host_update_required",
+    "install_error",
+    "default_profile_required",
+    "app_location_required",
+    "unavailable",
+    "problem",
+  ]) {
+    await expect(retry).toBeEnabled();
+    await setOnboarding(page, { install: { opencode: status } });
+    await retry.click();
+  }
+  await expect(retry).toBeEnabled();
+  await expect(main(page, "Try a prompt")).toBeDisabled();
+  expect(await onboardingCalls(page, "install_orka_plugin")).toHaveLength(7);
+  await setOnboarding(page, { install: { opencode: "up_to_date" } });
+  await retry.click();
+  await expect(row(page, "OpenCode")).toContainText("Connected");
 });
 
 test("Try a prompt opens the prompt step and Back returns to the agents", async ({

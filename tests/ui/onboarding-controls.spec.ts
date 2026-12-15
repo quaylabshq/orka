@@ -761,6 +761,7 @@ const stepWalks: Walk[] = [
           ["Claude Code (local)", "claude_local"],
           ["Codex (hosted)", "codex_hosted"],
           ["Claude Code (hosted)", "claude_hosted"],
+          ["OpenCode", "opencode"],
         ] as const
       ).map(([name, detail]): [Act, string] => [
         (page) => button(page, `Connect ${name}`).click(),
@@ -773,7 +774,6 @@ const stepWalks: Walk[] = [
           ["Gemini CLI", "gemini"],
           ["Windsurf", "windsurf"],
           ["Cline", "cline"],
-          ["OpenCode", "opencode"],
           ["Zed", "zed"],
         ] as const
       ).map(([name, detail]): [Act, string] => [
@@ -791,7 +791,9 @@ const stepWalks: Walk[] = [
   },
   {
     name: "Connect agents · Retry and Skip",
-    options: synced("agents", { install: { codex: "problem" } }),
+    options: synced("agents", {
+      install: { codex: "problem", opencode: "not_found" },
+    }),
     ready: (page) =>
       expect(button(page, "Connect Codex (local)")).toBeEnabled(),
     steps: [
@@ -803,6 +805,17 @@ const stepWalks: Walk[] = [
       [
         (page) => button(page, "Retry Codex (local)").click(),
         used("agents", "agent_retry", "codex_local"),
+        "onboarding_toast_shown:agents:agent_connect",
+      ],
+      [
+        (page) => button(page, "Connect OpenCode").click(),
+        used("agents", "agent_connect", "opencode"),
+        "onboarding_toast_shown:agents:agent_connect",
+      ],
+      [
+        (page) => button(page, "Retry OpenCode").click(),
+        used("agents", "agent_retry", "opencode"),
+        "onboarding_toast_shown:agents:agent_connect",
       ],
       [
         async (page) => {
