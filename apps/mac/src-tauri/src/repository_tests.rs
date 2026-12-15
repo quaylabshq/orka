@@ -191,3 +191,93 @@ fn interrupted_jobs_are_recoverable_and_service_scoped() {
         ))
         .is_err());
 }
+
+fn add_remote(root: &Path, name: &str, url: &str) {
+    for args in [vec!["init", "--quiet"], vec!["remote", "add", name, url]] {
+        assert!(std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+}
+
+#[test]
+fn folders_without_a_github_remote_are_located_and_connected_on_this_mac() {
+    let f = Fixture::new();
+    let service = "https://selected.example";
+    let id = f.project["id"].as_str().unwrap();
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let folder = |name: &str| {
+        let root = f._home.path().join(name);
+        fs::create_dir(&root).unwrap();
+        root.canonicalize().unwrap()
+    };
+    let (gitlab, other, notes) = (folder("gitlab"), folder("other"), folder("notes"));
+    let origin = "git@gitlab.com:example/desktop.git";
+    add_remote(&gitlab, "origin", origin);
+    add_remote(&other, "origin", "https://gitlab.com/example/other.git");
+    let github = "https://github.com/example/linked.git";
+    let key = |url| crate::onboarding::discovery::key_for_remote(url).unwrap();
+    let project = json!({"id":id,"role":"owner","sources":[
+        {"id":"gitlab","name":"desktop","remoteKey":key(origin),"path":null},
+        {"id":"plain","name":"notes","path":null},
+        {"id":"linked","name":"linked","remoteKey":key(github),"path":null,
+         "repository":{"id":"123","fullName":"example/linked","cloneUrl":github}}
+    ]});
+    db::profile(user.as_str().unwrap()).unwrap();
+    let db = db::open().unwrap();
+    db::set(&db, "user", &user).unwrap();
+    db::upsert(&db, "projects", id, id, &project).unwrap();
+    let context: Context = serde_json::from_value(json!({"user":user,"service":service})).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let run = |action: &str, source: &str, root: &Path| {
+        runtime.block_on(repository_command(
+            action.into(),
+            json!({"projectId":id,"sourceId":source,"path":root}),
+            context.clone(),
+        ))
+    };
+    let state = |source: &str, root: &Path| {
+        run("verify-source-folder", source, root).unwrap()["state"].clone()
+    };
+
+    assert_eq!(state("gitlab", &gitlab), "verified");
+    assert_eq!(state("plain", &notes), "verified");
+    assert_eq!(
+        run("verify-source-folder", "plain", &gitlab).unwrap()["matchingSource"]["id"],
+        "gitlab"
+    );
+    assert_eq!(state("gitlab", &other), "different");
+    assert_eq!(state("gitlab", &notes), "different");
+    assert_eq!(state("linked", &other), "different");
+    assert_eq!(state("linked", &notes), "different");
+    assert_eq!(
+        runtime
+            .block_on(repository_command(
+                "verify-source-folder".into(),
+                json!({"projectId":id,"sourceId":"gitlab","path":gitlab,"previousRemote":"example/old"}),
+                context.clone(),
+            ))
+            .unwrap()["state"],
+        "different"
+    );
+    assert_eq!(crate::governance::project(&db, id).unwrap(), project);
+
+    for (index, source, root) in [(0, "gitlab", &gitlab), (1, "plain", &notes)] {
+        run("connect-source-folder", source, root).unwrap();
+        let saved = crate::governance::project(&db, id).unwrap();
+        assert_eq!(saved["sources"][index]["path"], json!(root));
+    }
+    let nested = notes.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let covered = run("verify-source-folder", "plain", &nested).unwrap();
+    assert_eq!(covered["state"], "different");
+    assert!(covered["message"].is_string());
+    assert_eq!(state("plain", &f.root), "different");
+    let moved = f._home.path().join("moved-notes");
+    fs::rename(&notes, &moved).unwrap();
+    assert_eq!(state("plain", &moved), "verified");
+}
