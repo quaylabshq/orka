@@ -569,11 +569,13 @@ describe("usage events", () => {
     async (host, name, action, status, outcome, version) => {
       const before = report(version, {
         host,
-        status: {
-          install: "not_installed",
-          update: "update_available",
-          remove: "up_to_date",
-        }[action],
+        status: (
+          {
+            install: "not_installed",
+            update: "update_available",
+            remove: "up_to_date",
+          } as const
+        )[action],
         installedVersion: action === "install" ? null : "0.4.0",
         transport: "local",
         removable: action === "remove",
