@@ -803,6 +803,7 @@ fn exclude_copies(ledger: &Map<String, Value>) {
     }
 }
 
+/// Gives `copies`, in `root`, the exclude rules they lack.
 fn exclude(root: &Path, copies: &[&Path]) -> Result<()> {
     let Some((checkout, mut excludes)) = excludes(root)? else {
         return Ok(());
