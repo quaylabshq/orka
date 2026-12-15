@@ -247,8 +247,8 @@ pub struct HostStatus {
     /// How Orka connects this assistant on the current service, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     transport: Option<Transport>,
-    /// This update changed how Orka connects the assistant, so the assistant
-    /// signs in to Hosted MCP, or asks for approval on this Mac, before it
+    /// This update moved the assistant between Hosted MCP and the local
+    /// connector, so it signs in, or asks for approval on this Mac, before it
     /// can use Orka again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     transport_changed: bool,
@@ -331,6 +331,20 @@ impl Assistant {
             Tool::Claude => ".claude-transport",
             Tool::Pi | Tool::OpenCode | Tool::Antigravity => unreachable!(),
         })
+    }
+
+    /// Whether the recorded transport is the local connector, or `None` when
+    /// Orka can't tell, as after a switch that didn't finish.
+    fn recorded_local(&self, root: &Path) -> Option<bool> {
+        let path = self.transport_record(root);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => match fs::read_to_string(path).ok()?.as_str() {
+                "pending" => None,
+                installed => Some(installed == Transport::Local.key()),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(true),
+            _ => None,
+        }
     }
 
     fn transport_matches(&self, root: &Path, transports: &Transports) -> bool {
@@ -558,6 +572,10 @@ impl Assistant {
         };
         let record = self.transport_record(root);
         let transport_changed = !self.transport_matches(root, transports);
+        // A new Hosted MCP address isn't a switch: people sign in the same way.
+        let switched = transport_changed
+            && self.recorded_local(root)
+                != Some(matches!(transports.of(self.tool), Transport::Local));
         // The marketplace package may already contain the new URL even when
         // the host keeps its old copy. Leave a retryable marker across both
         // failures and process exits. A matching version cannot clear it.
@@ -586,7 +604,7 @@ impl Assistant {
             (PluginAction::Update, Status::UpToDate) => Status::Updated,
             (PluginAction::Update, _) => Status::Error,
         };
-        status.transport_changed = transport_changed && status.status == Status::Updated;
+        status.transport_changed = switched && status.status == Status::Updated;
         status
     }
 }

@@ -529,6 +529,42 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
 }
 
 #[test]
+fn only_a_move_between_transports_is_reported_as_a_switch() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    let codex = temp.path().join("codex");
+    let (_, version) = bundle().unwrap();
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, true, &version),
+        Assistant {
+            tool: Tool::Claude,
+            binary: None,
+        },
+    ];
+    put(&codex.join("marketplace"), json!({"marketplaces": []}));
+    put(&codex.join("installed"), json!({"installed": []}));
+    let cloud = Transports::advertised(&instance("cloud", None));
+
+    // A first install has nothing to switch from.
+    let installed = install_plugin(&root, &assistants[0], None, &cloud).unwrap();
+    assert_eq!(installed.status, Status::Installed);
+    assert!(!switched(&installed));
+
+    // A new address needs a new sign-in, made the same way.
+    let moved = Transports {
+        codex: hosted("https://standalone.example.test/mcp"),
+        claude: hosted("https://standalone.example.test/mcp"),
+    };
+    let updated = check_or_update(&root, &assistants, true, None, &moved).unwrap();
+    assert_eq!(updated.hosts[0].status, Status::Updated);
+    assert_eq!(
+        fs::read_to_string(assistants[0].transport_record(&root)).unwrap(),
+        moved.codex.key()
+    );
+    assert!(!switched(&updated.hosts[0]));
+}
+
+#[test]
 fn creates_the_marketplace_and_installs_only_the_selected_host() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("local share").join("marketplace");
