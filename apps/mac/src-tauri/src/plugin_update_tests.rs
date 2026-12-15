@@ -1,38 +1,118 @@
 use super::*;
 
+const LOCAL: Transports = Transports {
+    codex: Transport::Local,
+    claude: Transport::Local,
+};
+
+const HOSTED: &str = "https://mcp.example.test/mcp";
+
+fn hosted(url: &str) -> Transport {
+    Transport::Hosted(reqwest::Url::parse(url).unwrap())
+}
+
+/// The service as `GET /v2/instance` describes it with Hosted MCP on.
+fn instance(mode: &str, local_assistants: Option<Value>) -> Value {
+    let mut instance = json!({"mode":mode,"hostedMcp":1,"hostedMcpServer":{"url":HOSTED}});
+    if let Some(listed) = local_assistants {
+        instance["hostedMcpServer"]["localAssistants"] = listed;
+    }
+    instance
+}
+
+/// The assistants Orka sets up with the service's Hosted MCP.
+fn hosted_assistants(instance: &Value) -> Vec<Tool> {
+    [
+        Tool::Codex,
+        Tool::Claude,
+        Tool::OpenCode,
+        Tool::Pi,
+        Tool::Antigravity,
+    ]
+    .into_iter()
+    .filter(|tool| advertised_transport(instance, *tool) != Transport::Local)
+    .collect()
+}
+
 #[test]
-fn only_a_confirmed_legacy_service_uses_the_local_connector() {
-    for instance in [serde_json::json!({}), serde_json::json!({"hostedMcp":0})] {
-        assert_eq!(advertised_transport(&instance).unwrap(), Transport::Local);
-    }
+fn a_service_without_a_usable_hosted_endpoint_uses_the_local_connector() {
     for instance in [
-        serde_json::json!({"hostedMcp":1}),
-        serde_json::json!({"hostedMcpServer":{"url":"http://api.example.test/mcp"}}),
-        serde_json::json!({"hostedMcpServer":{"url":"https://user@api.example.test/mcp"}}),
-        serde_json::json!({"hostedMcpServer":{"url":"https://api.example.test/mcp?token=secret"}}),
+        json!({}),
+        json!({"mode":"cloud","hostedMcp":0}),
+        json!({"mode":"cloud","hostedMcp":1}),
+        json!({"mode":"cloud","hostedMcpServer":{"url":"http://api.example.test/mcp"}}),
+        json!({"mode":"cloud","hostedMcpServer":{"url":"https://user@api.example.test/mcp"}}),
+        json!({"mode":"cloud","hostedMcpServer":{"url":"https://api.example.test/mcp?token=secret"}}),
+        json!({"mode":"cloud","hostedMcpServer":{"url":"https://api.example.test/"}}),
+        json!({"mode":"cloud","hostedMcpServer":{"localAssistants":["codex"]}}),
     ] {
-        assert!(advertised_transport(&instance).is_err());
+        assert!(hosted_assistants(&instance).is_empty(), "{instance}");
     }
+}
+
+#[test]
+fn a_self_hosted_service_without_a_list_keeps_the_local_connector() {
+    // Its redirect allowlist refuses the random loopback callbacks that Codex
+    // and Claude Code sign in to Hosted MCP with.
+    assert!(hosted_assistants(&instance("self-hosted", None)).is_empty());
+}
+
+#[test]
+fn orka_cloud_without_a_list_keeps_hosted_mcp_for_codex_and_claude_code() {
+    assert_eq!(
+        hosted_assistants(&instance("cloud", None)),
+        [Tool::Codex, Tool::Claude]
+    );
+}
+
+#[test]
+fn a_list_of_local_assistants_chooses_hosted_mcp_per_assistant() {
+    for (mode, listed, expected) in [
+        ("cloud", json!(["claude_code"]), &[Tool::Claude][..]),
+        ("self-hosted", json!(["codex"]), &[Tool::Codex]),
+        (
+            "self-hosted",
+            json!(["codex", "claude_code", "opencode", "pi", "antigravity"]),
+            &[Tool::Codex, Tool::Claude],
+        ),
+        ("cloud", json!([]), &[]),
+        ("cloud", json!(["claude", "Codex"]), &[]),
+    ] {
+        let instance = instance(mode, Some(listed));
+        assert_eq!(hosted_assistants(&instance), expected, "{instance}");
+    }
+}
+
+#[test]
+fn settings_shows_each_host_transport() {
+    let transports = Transports {
+        codex: hosted(HOSTED),
+        claude: Transport::Local,
+    };
+    let shown = [Tool::Codex, Tool::Claude, Tool::OpenCode].map(|tool| {
+        let host = HostStatus::new(tool, Status::UpToDate, None);
+        serde_json::to_value(host.with_transport(Some(&transports))).unwrap()["transport"].clone()
+    });
+    assert_eq!(shown, [json!("hosted"), json!("local"), json!("local")]);
+    // Without the service, Orka can't tell how it will connect Codex.
+    let unknown = HostStatus::new(Tool::Codex, Status::Unavailable, None).with_transport(None);
+    assert!(serde_json::to_value(unknown)
+        .unwrap()
+        .get("transport")
+        .is_none());
 }
 
 #[test]
 fn hosted_install_uses_the_advertised_endpoint_in_both_host_manifests() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("marketplace");
-    let remote = "https://mcp.example.test/mcp";
-    let transport = advertised_transport(&serde_json::json!({
-        "hostedMcp": 1, "hostedMcpServer": { "url": remote }
-    }))
-    .unwrap();
+    let remote = HOSTED;
+    let transport = Transports::advertised(&instance("cloud", None));
     let (mut archive, version) = bundle().unwrap();
     create_marketplace(&root, &mut archive, &transport).unwrap();
     assert_eq!(local_source_version(&root), Some(version.clone()));
     assert!(package_matches_bundle(&root, &mut archive, &transport));
-    assert!(!package_matches_bundle(
-        &root,
-        &mut archive,
-        &Transport::Local
-    ));
+    assert!(!package_matches_bundle(&root, &mut archive, &LOCAL));
     let source = root.join(PLUGIN_PATH);
     assert_eq!(
         json_file(&source.join(CLAUDE_MCP)),
@@ -46,16 +126,77 @@ fn hosted_install_uses_the_advertised_endpoint_in_both_host_manifests() {
             "mcpServers": { "orka": { "url": remote } }
         }))
     );
-    stage_package(&root, &mut archive, &version, &Transport::Local).unwrap();
-    assert!(package_matches_bundle(
-        &root,
-        &mut archive,
-        &Transport::Local
-    ));
+    stage_package(&root, &mut archive, &version, &LOCAL).unwrap();
+    assert!(package_matches_bundle(&root, &mut archive, &LOCAL));
     assert_eq!(
         json_file(&source.join(CLAUDE_MCP)).unwrap()["mcpServers"]["orka"]["args"],
         serde_json::json!(["--orka-plugin"])
     );
+}
+
+#[test]
+fn one_package_holds_hosted_mcp_for_one_host_and_the_local_connector_for_the_other() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("marketplace");
+    let (mut archive, version) = bundle().unwrap();
+    let mixed = Transports::advertised(&instance("self-hosted", Some(json!(["codex"]))));
+    create_marketplace(&root, &mut archive, &mixed).unwrap();
+    // Orka recognizes its own package, so a later check can update it.
+    assert_eq!(local_source_version(&root), Some(version.clone()));
+    assert!(package_matches_bundle(&root, &mut archive, &mixed));
+    for other in [LOCAL, Transports::advertised(&instance("cloud", None))] {
+        assert!(!package_matches_bundle(&root, &mut archive, &other));
+    }
+    let source = root.join(PLUGIN_PATH);
+    assert_eq!(
+        json_file(&source.join(CODEX_MCP)),
+        Some(json!({"mcpServers":{"orka":{"url":HOSTED}}}))
+    );
+    assert_eq!(
+        json_file(&source.join(CLAUDE_MCP)).unwrap()["mcpServers"]["orka"]["command"],
+        CLAUDE_BRIDGE
+    );
+}
+
+#[test]
+fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    let codex = temp.path().join("codex");
+    let (mut archive, version) = bundle().unwrap();
+    // An earlier Orka set Codex up with a self-hosted service's Hosted MCP,
+    // which Codex can't sign in to.
+    let earlier = Transports {
+        codex: hosted(HOSTED),
+        claude: hosted(HOSTED),
+    };
+    create_marketplace(&root, &mut archive, &earlier).unwrap();
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, true, &version),
+        Assistant {
+            tool: Tool::Claude,
+            binary: None,
+        },
+    ];
+    fs::copy(codex.join("new"), codex.join("installed")).unwrap();
+    db::atomic(
+        &assistants[0].transport_record(&root),
+        earlier.codex.key().as_bytes(),
+    )
+    .unwrap();
+    let now = Transports::advertised(&instance("self-hosted", None));
+
+    let found = check_or_update(&root, &assistants, false, None, &now).unwrap();
+    assert_eq!(found.hosts[0].status, Status::UpdateAvailable);
+    let updated = check_or_update(&root, &assistants, true, None, &now).unwrap();
+    assert_eq!(updated.hosts[0].status, Status::Updated);
+    assert!(package_matches_bundle(&root, &mut archive, &LOCAL));
+    assert_eq!(
+        fs::read_to_string(assistants[0].transport_record(&root)).unwrap(),
+        "local"
+    );
+    let settled = check_or_update(&root, &assistants, false, None, &now).unwrap();
+    assert_eq!(settled.hosts[0].status, Status::UpToDate);
 }
 use serde_json::json;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -180,7 +321,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     let root = temp.path().join("marketplace");
     let codex = temp.path().join("codex");
     let (mut archive, version) = bundle().unwrap();
-    create_marketplace(&root, &mut archive, &Transport::Local).unwrap();
+    create_marketplace(&root, &mut archive, &LOCAL).unwrap();
     let assistants = [
         cli(&codex, &root, Tool::Codex, true, &version),
         Assistant {
@@ -190,7 +331,7 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     ];
     fs::copy(codex.join("new"), codex.join("installed")).unwrap();
     fs::write(codex.join("fail"), "").unwrap();
-    let transport = Transport::Hosted(reqwest::Url::parse("https://mcp.example.test/mcp").unwrap());
+    let transport = Transports::advertised(&instance("cloud", None));
 
     let first = check_or_update(&root, &assistants, true, None, &transport).unwrap();
     assert_eq!(first.hosts[0].status, Status::Error);
@@ -215,7 +356,10 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     let mut listing = json_file(&installed).unwrap();
     listing["installed"][0]["enabled"] = json!(false);
     put(&installed, listing);
-    let other = Transport::Hosted(reqwest::Url::parse("https://other.example.test/mcp").unwrap());
+    let other = Transports {
+        codex: hosted("https://other.example.test/mcp"),
+        claude: hosted("https://other.example.test/mcp"),
+    };
     let ignored = check_or_update(&root, &assistants, true, None, &other).unwrap();
     assert_eq!(ignored.hosts[0].status, Status::Disabled);
     assert!(package_matches_bundle(&root, &mut archive, &transport));
@@ -236,11 +380,11 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
     put(&first.join("installed"), json!({"installed": []}));
     put(&second.join("marketplace"), json!([]));
     put(&second.join("installed"), json!([]));
-    let status = check_or_update(&root, &assistants, false, None, &Transport::Local).unwrap();
+    let status = check_or_update(&root, &assistants, false, None, &LOCAL).unwrap();
     assert_eq!(statuses(&status.hosts), [Status::NotInstalled; 2]);
     assert!(!root.exists());
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::Installed
@@ -254,7 +398,7 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
     assert!(!second.join("marketplace-calls").exists());
     assert!(!second.join("calls").exists());
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::UpToDate
@@ -269,14 +413,14 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
 
     fs::write(second.join("fail"), "").unwrap();
     assert_eq!(
-        install_plugin(&root, &assistants[1], None, &Transport::Local)
+        install_plugin(&root, &assistants[1], None, &LOCAL)
             .unwrap()
             .status,
         Status::InstallError
     );
     fs::remove_file(second.join("fail")).unwrap();
     assert_eq!(
-        install_plugin(&root, &assistants[1], None, &Transport::Local)
+        install_plugin(&root, &assistants[1], None, &LOCAL)
             .unwrap()
             .status,
         Status::Installed
@@ -307,13 +451,13 @@ fn a_missing_cli_is_reported_apart_from_a_failing_one() {
         cli(&failing, &root, Tool::Claude, true, &version),
     ];
     fs::write(failing.join("fail-unfiltered"), "").unwrap();
-    let status = check_or_update(&root, &assistants, false, None, &Transport::Local).unwrap();
+    let status = check_or_update(&root, &assistants, false, None, &LOCAL).unwrap();
     assert_eq!(
         statuses(&status.hosts),
         [Status::NotFound, Status::Unavailable]
     );
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::NotFound
@@ -343,13 +487,13 @@ fn installation_leaves_external_plugins_and_marketplaces_alone() {
         json!([{"name": MARKETPLACE, "source": "github"}]),
     );
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::ManagedElsewhere
     );
     assert_eq!(
-        install_plugin(&root, &assistants[1], None, &Transport::Local)
+        install_plugin(&root, &assistants[1], None, &LOCAL)
             .unwrap()
             .status,
         Status::MarketplaceConflict
@@ -372,7 +516,7 @@ fn ineligible_install_does_not_write_the_local_marketplace() {
     put(&host.join("installed"), json!([]));
     for blocked in [Status::AppLocationRequired, Status::DefaultProfileRequired] {
         assert_eq!(
-            install_plugin(&root, &assistant, Some(blocked), &Transport::Local)
+            install_plugin(&root, &assistant, Some(blocked), &LOCAL)
                 .unwrap()
                 .status,
             blocked,
@@ -380,7 +524,7 @@ fn ineligible_install_does_not_write_the_local_marketplace() {
     }
     fs::write(host.join("version"), "2.1.288 (local build)").unwrap();
     assert_eq!(
-        install_plugin(&root, &assistant, None, &Transport::Local)
+        install_plugin(&root, &assistant, None, &LOCAL)
             .unwrap()
             .status,
         Status::HostUpdateRequired,
@@ -404,7 +548,7 @@ fn installation_requires_an_explicit_update_for_an_older_or_incomplete_package()
     ];
     put(&first.join("installed"), json!({"installed": []}));
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::PackageUpdateRequired,
@@ -413,7 +557,7 @@ fn installation_requires_an_explicit_update_for_an_older_or_incomplete_package()
     assert!(!first.join("calls").exists());
     assert!(!second.join("calls").exists());
 
-    let report = check_or_update(&root, &assistants, true, None, &Transport::Local).unwrap();
+    let report = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(
         statuses(&report.hosts),
         [Status::NotInstalled, Status::Updated]
@@ -424,20 +568,20 @@ fn installation_requires_an_explicit_update_for_an_older_or_incomplete_package()
         .join("skills/orka-project-context/SKILL.md");
     fs::remove_file(&skill).unwrap();
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::PackageUpdateRequired,
     );
     assert!(!first.join("calls").exists());
-    let report = check_or_update(&root, &assistants, true, None, &Transport::Local).unwrap();
+    let report = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(
         statuses(&report.hosts),
         [Status::NotInstalled, Status::UpToDate]
     );
     assert!(skill.is_file());
     assert_eq!(
-        install_plugin(&root, &assistants[0], None, &Transport::Local)
+        install_plugin(&root, &assistants[0], None, &LOCAL)
             .unwrap()
             .status,
         Status::Installed,
@@ -466,12 +610,12 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
     ];
     fs::write(codex.join("fail-unfiltered"), "").unwrap();
     fs::write(claude.join("fail"), "").unwrap();
-    let status = check_or_update(&root, &assistants, false, None, &Transport::Local).unwrap();
+    let status = check_or_update(&root, &assistants, false, None, &LOCAL).unwrap();
     assert_eq!(statuses(&status.hosts), [Status::UpdateAvailable; 2]);
     assert!(!codex.join("calls").exists());
     assert!(!claude.join("calls").exists());
 
-    let result = check_or_update(&root, &assistants, true, None, &Transport::Local).unwrap();
+    let result = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(statuses(&result.hosts), [Status::Updated, Status::Error]);
     let source = root.join(PLUGIN_PATH);
     for manifest in [CODEX_MANIFEST, CLAUDE_MANIFEST] {
@@ -491,7 +635,7 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
     assert_eq!(resolver.permissions().mode() & 0o111, 0o111);
 
     fs::remove_file(claude.join("fail")).unwrap();
-    let retry = check_or_update(&root, &assistants, true, None, &Transport::Local).unwrap();
+    let retry = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(statuses(&retry.hosts), [Status::UpToDate, Status::Updated]);
     assert_eq!(
         fs::read_to_string(codex.join("calls"))
@@ -525,7 +669,7 @@ fn skips_disabled_codex_and_custom_claude_marketplace() {
         &claude.join("marketplace"),
         json!([{"name": MARKETPLACE, "source": "github", "path": root}]),
     );
-    let result = check_or_update(&root, &assistants, true, None, &Transport::Local).unwrap();
+    let result = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(
         statuses(&result.hosts),
         [Status::Disabled, Status::ManagedElsewhere]
@@ -548,7 +692,7 @@ fn refuses_newer_symlinked_or_overridden_plugin_sources() {
         cli(&claude, &root, Tool::Claude, true, &version),
     ];
     fs::copy(codex.join("new"), codex.join("installed")).unwrap();
-    let result = check_or_update(&root, &assistants, true, None, &Transport::Local).unwrap();
+    let result = check_or_update(&root, &assistants, true, None, &LOCAL).unwrap();
     assert_eq!(
         statuses(&result.hosts),
         [Status::UpToDate, Status::ManagedElsewhere]
