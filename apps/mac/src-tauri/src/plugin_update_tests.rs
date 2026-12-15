@@ -291,8 +291,42 @@ fn a_held_switch_holds_the_package_both_hosts_read() {
             package_matches_bundle(&root, &mut archive, &earlier),
             "{case}"
         );
-        assert!(!codex.join("calls").exists() && !claude.join("calls").exists());
+        assert!(
+            !codex.join("calls").exists() && !claude.join("calls").exists(),
+            "{case}"
+        );
     }
+}
+
+#[test]
+fn a_host_keeping_its_transport_doesnt_hold_the_package() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    let (codex, claude) = (temp.path().join("codex"), temp.path().join("claude"));
+    let (mut archive, version) = bundle().unwrap();
+    // A disabled Codex plugin already runs the local connector. Claude Code
+    // keeps Hosted MCP and only needs the newer plugin.
+    let now = Transports::advertised(&instance("self-hosted", Some(json!(["claude_code"]))));
+    create_marketplace(&root, &mut archive, &now).unwrap();
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, false, &version),
+        cli(&claude, &root, Tool::Claude, true, &version),
+    ];
+    for assistant in &assistants {
+        db::atomic(
+            &assistant.transport_record(&root),
+            now.of(assistant.tool).key().as_bytes(),
+        )
+        .unwrap();
+    }
+    let blocked = now.install_blocked(Some(Status::AppLocationRequired));
+    let updated = check_or_update(&root, &assistants, true, blocked, &now).unwrap();
+    assert_eq!(
+        statuses(&updated.hosts),
+        [Status::Disabled, Status::Updated]
+    );
+    assert!(package_matches_bundle(&root, &mut archive, &now));
+    assert!(!codex.join("calls").exists() && claude.join("calls").exists());
 }
 
 #[test]
