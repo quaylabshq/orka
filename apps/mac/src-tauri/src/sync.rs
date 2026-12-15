@@ -1500,7 +1500,7 @@ fn guard_unbound_destinations(
         .iter()
         .any(|hash| hash != &empty && hash != &incoming)
     {
-        return Err("Unindexed local files preserved; incoming version staged. Review or index the local files in Orka before applying this update.".into());
+        return Err("Unindexed local files preserved; incoming version staged. Review or index the local files in Thencee before applying this update.".into());
     }
     Ok(())
 }
@@ -2229,11 +2229,11 @@ pub(crate) struct Moved {
 /// The error of a headless pass that other syncs or project operations kept
 /// waiting longer than it may wait.
 pub(crate) const SYNC_BUSY: &str =
-    "Orka is still busy with another sync or project operation. Try again after it finishes.";
+    "Thencee is still busy with another sync or project operation. Try again after it finishes.";
 
 /// The error of a headless pass that stopped waiting because an app update
 /// started to install. The installer waits for this process to exit.
-pub(crate) const UPDATE_PENDING: &str = "Orka is installing an update. Try again in a minute.";
+pub(crate) const UPDATE_PENDING: &str = "Thencee is installing an update. Try again in a minute.";
 
 /// Waits a moment for another sync or project operation, out of the time
 /// `left` that a headless pass may still wait: not while an app update

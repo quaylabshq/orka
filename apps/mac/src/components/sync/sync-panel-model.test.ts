@@ -857,7 +857,7 @@ describe("Needs you", () => {
       {
         id: "upgrade",
         project: "one",
-        error: "Update the Orka service to share Pi sessions.",
+        error: "Update the Thencee service to share Pi sessions.",
       },
       { id: "credentials", project: "one", error: "401: Expired credentials" },
       {
@@ -1140,7 +1140,7 @@ describe("Needs you", () => {
   });
 
   test("an Only me skill that didn't arrive says why without offering a retry", () => {
-    const failed = "Orka couldn’t install this Only me skill on this Mac.";
+    const failed = "Thencee couldn’t install this Only me skill on this Mac.";
     const result = panel({
       projects: [base.projects[0]],
       errors: [
@@ -1348,13 +1348,13 @@ describe("Up next", () => {
         "deploy",
         "Not installed",
         "neutral",
-        "This Only me skill has scripts, so Orka doesn’t install it on this Mac.",
+        "This Only me skill has scripts, so Thencee doesn’t install it on this Mac.",
       ],
       [
         "Docs · notes",
         "Earlier version",
         "neutral",
-        "The new version of this Only me skill has scripts, so Orka keeps the earlier version on this Mac.",
+        "The new version of this Only me skill has scripts, so Thencee keeps the earlier version on this Mac.",
       ],
     ]);
     expect(result.upNext.map((row) => row.title)).toEqual([
@@ -1624,7 +1624,7 @@ describe("Recent", () => {
   });
 
   test("an Only me skill lends Recent no row and no button", () => {
-    const failed = "Orka couldn’t install this Only me skill on this Mac.";
+    const failed = "Thencee couldn’t install this Only me skill on this Mac.";
     const result = panel({
       onlyMeHeld: [
         { projectId: "one", id: "deploy-id", title: "deploy", installed: true },

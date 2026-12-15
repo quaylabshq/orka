@@ -45,7 +45,7 @@ pub(crate) fn capability(source: &str) -> Option<&'static str> {
 pub(crate) fn service_upgrade(source: &str) -> Option<String> {
     capability(source).map(|_| {
         format!(
-            "Update the Orka service to share {} sessions. The selected snapshot is queued on this Mac.",
+            "Update the Thencee service to share {} sessions. The selected snapshot is queued on this Mac.",
             name(source)
         )
     })

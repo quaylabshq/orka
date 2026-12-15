@@ -799,7 +799,7 @@ async fn a_consumer_is_told_what_stopped_the_role_check() {
     ));
     for hint in [
         "If your role just changed, sign in again, then try again.",
-        "Orka couldn’t check for a role change: 403: Project access denied",
+        "Thencee couldn’t check for a role change: 403: Project access denied",
         "If your role just changed, sync and try again.",
     ] {
         assert_eq!(
