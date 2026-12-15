@@ -4,13 +4,13 @@
 
 use crate::credentials::Secret;
 use crate::error::{Error, Result};
-use crate::files::digest;
 use reqwest::{
     blocking::{Client, Response},
+    header::{ACCEPT, CONTENT_TYPE},
     Method,
 };
 use serde_json::Value;
-use std::{io::Read, time::Duration};
+use std::{collections::HashMap, io::Read, time::Duration};
 
 const USER_AGENT: &str = concat!("thencee/", env!("CARGO_PKG_VERSION"));
 
@@ -31,6 +31,7 @@ pub struct Api {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    pub content_type: String,
 }
 
 /// A file as a download route sends it, before any error mapping.
@@ -83,9 +84,22 @@ impl Api {
         path: &str,
         body: Option<&Value>,
     ) -> std::result::Result<Reply, (Delivery, Error)> {
+        self.send_accept(method, path, body, None)
+    }
+
+    pub fn send_accept(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        accept: Option<&str>,
+    ) -> std::result::Result<Reply, (Delivery, Error)> {
         let mut request = self.request(method, path);
         if let Some(body) = body {
             request = request.json(body);
+        }
+        if let Some(accept) = accept {
+            request = request.header(ACCEPT, accept);
         }
         let response = request.send().map_err(|error| {
             let delivery = if error.is_connect() {
@@ -96,12 +110,27 @@ impl Api {
             (delivery, self.unreachable())
         })?;
         let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
         let bytes = self
             .body(response)
             .map_err(|error| (Delivery::Unconfirmed, error))?;
+        let mut body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        if !(200..300).contains(&status) {
+            if let (Some(token), Some(error)) = (&self.token, body.get_mut("error")) {
+                if let Some(message) = error.as_str() {
+                    *error = Value::String(message.replace(token.expose(), "[REDACTED]"));
+                }
+            }
+        }
         Ok(Reply {
             status,
-            body: serde_json::from_slice(&bytes).unwrap_or_default(),
+            body,
+            content_type,
         })
     }
 
@@ -198,13 +227,77 @@ impl Api {
                 _ => Ok(Err(error.message)),
             };
         }
+        self.verified_blob(response, hash, size)
+    }
+
+    /// Requests short-lived links only on a server that advertises them. A
+    /// previous server or a refused batch can still serve authenticated GETs.
+    pub fn blob_links(
+        &self,
+        project: &str,
+        hashes: &[&str],
+        supported: bool,
+    ) -> HashMap<String, String> {
+        let mut links = HashMap::new();
+        if !supported {
+            return links;
+        }
+        for chunk in hashes.chunks(200) {
+            if let Ok(reply) = self.post(
+                "/v2/blobs/links",
+                &serde_json::json!({"projectId":project,"hashes":chunk}),
+            ) {
+                for link in reply["links"].as_array().into_iter().flatten() {
+                    if let (Some(hash), Some(url)) = (link["hash"].as_str(), link["url"].as_str()) {
+                        if chunk.contains(&hash) {
+                            links.insert(hash.to_owned(), url.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        links
+    }
+
+    /// These requests carry no bearer and never follow redirects. Only the
+    /// current service's exact signed-file endpoint may receive the query.
+    pub fn signed_blob(&self, url: &str, project: &str, hash: &str, size: u64) -> Option<Vec<u8>> {
+        if size > MAX_BLOB {
+            return None;
+        }
+        let url = reqwest::Url::parse(url).ok()?;
+        let expected =
+            reqwest::Url::parse(&format!("{}/v2/blobs/signed/{project}/{hash}", self.server))
+                .ok()?;
+        if url.origin() != expected.origin()
+            || url.path() != expected.path()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || url.query().is_none()
+        {
+            return None;
+        }
+        let response = self.client.get(url).send().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        self.verified_blob(response, hash, size).ok()?.ok()
+    }
+
+    fn verified_blob(
+        &self,
+        response: Response,
+        hash: &str,
+        size: u64,
+    ) -> Result<std::result::Result<Vec<u8>, String>> {
         let mut bytes = Vec::new();
         response
             .take(size + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| self.unreachable())?;
-        if bytes.len() as u64 != size || digest(&bytes) != hash {
-            return Ok(Err("Downloaded blob failed verification".into()));
+        if !orka_sync::blob_matches(&bytes, hash, size) {
+            return Ok(Err(orka_sync::BLOB_VERIFICATION_ERROR.into()));
         }
         Ok(Ok(bytes))
     }

@@ -1,5 +1,5 @@
 import { createRequestId } from "../../lib/request-id.js";
-import { productAction } from "../platform/desktop-usage.js";
+import { productAction, useProductAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
@@ -20,9 +20,10 @@ import { useSourceFolders } from "./source-folders.js";
 const LOCK_WAIT_CANCELLED = "Cancelled while waiting for sync to finish.";
 
 export function useConnectProject() {
+  const startProductAction = useProductAction();
   return useCallback(
     async (id: string, sourceId?: string, defaultPath?: string) => {
-      const record = productAction();
+      const record = startProductAction();
       record("source_picker_opened");
       const path = await open({
         directory: true,
@@ -40,7 +41,7 @@ export function useConnectProject() {
       if (connected) record("source_connected");
       return true;
     },
-    [],
+    [startProductAction],
   );
 }
 
@@ -53,6 +54,7 @@ export function useProjectSetup(
   accountScope = apiUrl,
 ) {
   const connectProject = useConnectProject();
+  const startProductAction = useProductAction();
   const setNotice = useToastNotice();
   const [repositoryEnabled, setRepositoryEnabled] = useState(false);
   const [sourceChoice, setSourceChoice] = useState<"github" | "folder" | null>(
@@ -125,7 +127,7 @@ export function useProjectSetup(
   };
   const close = () => complete(currentConnection?.id);
   const attachFolders = async (id: string) => {
-    const record = productAction();
+    const record = startProductAction();
     const connection = { id, scope: accountScope, error: "" };
     setFolderConnection(connection);
     try {

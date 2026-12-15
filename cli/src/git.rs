@@ -3,14 +3,16 @@
 //! (`sources::too_broad`), and keeping pulled files out of commits.
 
 use crate::error::{Error, Result};
+#[cfg(test)]
 use crate::files::digest;
 use crate::paths::{canonical, display};
+use orka_core::checkout::{command, git_dirs, remote_urls, small_file, NEEDS_GIT};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 /// Mirrors `discovery::source_git_root`: the nearest folder with a `.git`
@@ -30,26 +32,6 @@ pub fn canonical_home() -> Option<PathBuf> {
     crate::paths::home()
         .ok()
         .map(|home| canonical(&home).unwrap_or(home))
-}
-
-/// Mirrors `discovery::git_metadata` (16 KB) and `indexer::small_git_file`
-/// (8 KB): a small regular file's text.
-fn small_file(path: &Path, limit: u64) -> Option<String> {
-    let metadata = fs::symlink_metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > limit {
-        return None;
-    }
-    let mut text = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    (text.len() as u64 <= limit).then_some(text)
-}
-
-fn git_metadata(path: &Path) -> Option<String> {
-    small_file(path, 16 * 1024)
 }
 
 /// Mirrors `indexer::claude_memory_root` for a checkout root: the main
@@ -102,107 +84,9 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
     git_dirs(root).map(|(directory, _)| directory)
 }
 
-/// Mirrors `discovery::git_dirs`: the checkout's Git folder and the common
-/// folder it shares with other worktrees.
-fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let git = root.join(".git");
-    if git.is_dir() {
-        let directory = canonical(&git).ok()?;
-        return Some((directory.clone(), directory));
-    }
-    let value = git_metadata(&git)?;
-    let target = value.trim().strip_prefix("gitdir:")?.trim();
-    if target.is_empty() {
-        return None;
-    }
-    let directory = resolved(&root.join(target));
-    let common = match git_metadata(&directory.join("commondir")) {
-        Some(common) if !common.trim().is_empty() => resolved(&directory.join(common.trim())),
-        _ => directory.clone(),
-    };
-    Some((directory, common))
-}
-
-/// Mirrors `discovery::remote_urls` without the display-only include lookup:
-/// remote URLs from the checkout's own config, origin first.
-fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
-    if !root.join(".git").exists() {
-        return Ok(Default::default());
-    }
-    let (directory, common) = git_dirs(root).ok_or("Invalid Git directory")?;
-    let config = if directory.join("config").is_file() {
-        directory.join("config")
-    } else if common != directory {
-        common.join("config")
-    } else {
-        return Ok(Default::default());
-    };
-    let file = fs::File::open(config).map_err(|error| error.to_string())?;
-    let mut other = Vec::new();
-    let mut origin = Vec::new();
-    let mut current = String::new();
-    for line in BufReader::new(file.take(1_000_000)).lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                return Ok(Default::default())
-            }
-            Err(error) => return Err(Error::failed(error.to_string())),
-        };
-        let line = line.trim();
-        if line.starts_with('[') {
-            current = line.to_owned();
-        } else if current.starts_with("[remote ") {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "url" {
-                    let urls = if current == "[remote \"origin\"]" {
-                        &mut origin
-                    } else {
-                        &mut other
-                    };
-                    urls.push(value.trim().trim_matches('"').to_owned());
-                }
-            }
-        }
-    }
-    Ok((origin, other))
-}
-
-/// Mirrors `discovery::normalize_remote`.
-pub fn normalize_remote(raw: &str) -> Option<String> {
-    let raw = raw.trim().trim_end_matches('/').trim_end_matches(".git");
-    let url = if raw.contains("://") {
-        reqwest::Url::parse(raw).ok()?
-    } else {
-        let (host, path) = raw.split_once(':')?;
-        reqwest::Url::parse(&format!("ssh://{}/{}", host.rsplit('@').next()?, path)).ok()?
-    };
-    if !["https", "http", "ssh", "git"].contains(&url.scheme()) {
-        return None;
-    }
-    let mut host = url.host_str()?.to_lowercase();
-    let path = url.path().trim_matches('/').trim_end_matches(".git");
-    let path = if host == "github.com" {
-        path.to_lowercase()
-    } else {
-        path.to_string()
-    };
-    if let Some(port) = url
-        .port()
-        .filter(|port| !matches!((url.scheme(), *port), ("ssh", 22) | ("git", 9418)))
-    {
-        host = format!("{host}:{port}");
-    }
-    if path.is_empty() {
-        return None;
-    }
-    Some(format!("{host}/{path}"))
-}
-
-/// Mirrors `discovery::key_for_remote`.
-pub fn key_for_remote(url: &str) -> Option<String> {
-    normalize_remote(url).map(|value| digest(format!("orka-remote-v1:{value}").as_bytes()))
-}
+pub use orka_core::sources::key_for_remote;
+#[cfg(test)]
+use orka_core::sources::normalize_remote;
 
 /// The checkout's remote keys, as `discovery::remote_keys` computes them,
 /// and its main key, as `discovery::remote_key` does.
@@ -214,10 +98,7 @@ pub struct Remotes {
 pub fn remotes(root: &Path) -> Remotes {
     match remote_urls(root) {
         Ok((origin, other)) => Remotes {
-            primary: origin
-                .last()
-                .or(other.first())
-                .and_then(|url| key_for_remote(url)),
+            primary: orka_core::checkout::primary_remote(&origin, &other),
             keys: Ok(origin
                 .iter()
                 .chain(&other)
@@ -225,7 +106,7 @@ pub fn remotes(root: &Path) -> Remotes {
                 .collect()),
         },
         Err(error) => Remotes {
-            keys: Err(error),
+            keys: Err(Error::failed(error)),
             primary: None,
         },
     }
@@ -328,20 +209,6 @@ fn windows_system_folder(root: &Path, home: Option<&Path>) -> bool {
         .any(|folder| root.starts_with(folder) && (root == folder || folder.ends_with("Windows")))
 }
 
-const NEEDS_GIT: &str = "thencee needs Git. Install Git and try again.";
-
-/// Git in `root` without inherited `GIT_*` settings, as the app runs it.
-fn command(root: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command.arg("-C").arg(root).args(args);
-    command
-}
-
 /// Runs Git in `root` without inherited `GIT_*` settings, as the app does.
 fn git(root: &Path, args: &[&str]) -> Result<Output> {
     command(root, args)
@@ -402,6 +269,29 @@ pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
     }
 }
 
+/// Whether `core.sharedRepository` lets the group write the repository's
+/// files, as Git reads it: `group`, `all` and their other names, or a mode
+/// that lets the group write.
+pub fn shared_with_group(root: &Path) -> bool {
+    let Ok(output) = git(root, &["config", "--get", "core.sharedRepository"]) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let value = String::from_utf8_lossy(output.stdout.trim_ascii()).to_ascii_lowercase();
+    match value.as_str() {
+        "umask" => false,
+        "group" | "all" | "world" | "everybody" => true,
+        value => match u32::from_str_radix(value, 8) {
+            // 1 and 2 are old names for `group` and `all`.
+            Ok(mode) => matches!(mode, 1 | 2) || mode & 0o020 != 0,
+            // A name with no value means `group`.
+            Err(_) => matches!(value, "" | "true" | "yes" | "on"),
+        },
+    }
+}
+
 /// The tracked files under the given top-level folders or files, relative to
 /// the checkout. With `core.ignorecase`, as on most Mac and Windows volumes,
 /// a name that differs only in case is the same file, so it counts too,
@@ -410,7 +300,8 @@ pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>>
     if tops.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let ignorecase = git(root, &["config", "--type=bool", "--get", "core.ignorecase"])
+    // Git before 2.18 has no `--type=bool`.
+    let ignorecase = git(root, &["config", "--bool", "--get", "core.ignorecase"])
         .is_ok_and(|output| output.stdout.trim_ascii() == b"true");
     let magic = if ignorecase {
         ":(literal,icase)"
@@ -459,15 +350,24 @@ pub struct Worktree {
     pub prunable: bool,
 }
 
-/// The worktrees of this repository: its main worktree and the linked ones.
-/// `None` when Git can't list them.
-pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
-    let output = git(root, &["worktree", "list", "--porcelain", "-z"]).ok()?;
-    if !output.status.success() {
-        return None;
-    }
+/// The worktrees of this repository, whose shared Git folder is `common`:
+/// its main worktree and the linked ones. `None` when Git can't list them.
+/// Git before 2.36 has no `-z`, and lists one field a line, the same but for
+/// a path with a line break in it. Git before 2.31 doesn't say which ones
+/// are locked or prunable, so thencee also reads that where Git keeps them.
+pub fn worktrees(root: &Path, common: &Path) -> Option<Vec<Worktree>> {
+    let list = |args: &[&str]| {
+        git(root, args)
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    let (output, separator) = match list(&["worktree", "list", "--porcelain", "-z"]) {
+        Some(output) => (output, '\0'),
+        None => (list(&["worktree", "list", "--porcelain"])?, '\n'),
+    };
     let text = String::from_utf8_lossy(&output.stdout);
-    let fields: Vec<&str> = text.split('\0').collect();
+    let fields: Vec<&str> = text.split(separator).collect();
+    let linked = linked_worktrees(common);
     Some(
         fields
             // One record per worktree, each ending with an empty field.
@@ -480,50 +380,75 @@ pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
                             .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
                     })
                 };
+                let path = PathBuf::from(record.first()?.strip_prefix("worktree ")?);
+                let kept = linked.get(&path);
+                let locked = flag("locked") || kept == Some(&true);
+                // As Git decides it: a linked worktree whose folder is
+                // missing, unless it is locked.
+                let prunable = flag("prunable")
+                    || kept.is_some() && !locked && fs::symlink_metadata(&path).is_err();
                 Some(Worktree {
-                    path: PathBuf::from(record.first()?.strip_prefix("worktree ")?),
-                    locked: flag("locked"),
-                    prunable: flag("prunable"),
+                    path,
+                    locked,
+                    prunable,
                 })
             })
             .collect(),
     )
 }
 
-/// The paths `git rev-parse` gives for `args` in `root`, canonical.
-fn rev_parse_paths(root: &Path, args: &[&str]) -> Option<Vec<PathBuf>> {
-    let mut all = vec!["rev-parse", "--path-format=absolute"];
-    all.extend(args);
-    let output = git(root, &all).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| canonical(Path::new(line)).ok())
+/// The linked worktrees Git keeps in `common`, each by the folder it lists,
+/// with whether `git worktree lock` keeps it: Git's `worktrees/<id>` folder
+/// for it holds a `locked` file.
+fn linked_worktrees(common: &Path) -> BTreeMap<PathBuf, bool> {
+    let Ok(entries) = fs::read_dir(common.join("worktrees")) else {
+        return Default::default();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.path();
+            let gitdir = fs::read_to_string(folder.join("gitdir")).ok()?;
+            let path = PathBuf::from(gitdir.trim_end().strip_suffix("/.git")?);
+            Some((path, fs::symlink_metadata(folder.join("locked")).is_ok()))
+        })
         .collect()
 }
 
 /// The Git folder that all worktrees of this repository share, canonical.
 pub fn common_dir(root: &Path) -> Option<PathBuf> {
-    rev_parse_paths(root, &["--git-common-dir"])?.pop()
+    orka_core::checkout::rev_parse_paths(root, &["--git-common-dir"])
+        .ok()?
+        .pop()
 }
 
 /// Whether `path`, canonical, is the top of a checkout of the repository
 /// whose shared Git folder is `common`.
 pub fn checkout_of(path: &Path, common: &Path) -> bool {
-    rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
-        .is_some_and(|found| found == [common, path])
+    orka_core::checkout::rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
+        .is_ok_and(|found| found == [common, path])
+}
+
+pub fn checkout_fingerprint(root: &Path) -> Result<String> {
+    orka_core::checkout::fingerprint(root)
+        .map(|(fingerprint, _)| fingerprint)
+        .map_err(Error::failed)
 }
 
 /// Git's exclude file for the checkout at `root`: `info/exclude` in the Git
 /// folder its worktrees share. Keep a symlink at this path visible so a
 /// pull can detect it and leave the shared file alone.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
-    let common = common_dir(root).ok_or("Can't find this checkout's Git exclude file")?;
+    let common = orka_core::checkout::rev_parse_paths(root, &["--git-common-dir"])
+        .and_then(|mut found| found.pop().ok_or_else(|| "Git names no folder".to_owned()))
+        .map_err(|error| {
+            Error::failed(format!(
+                "Can't find this checkout's Git exclude file. {}",
+                error
+            ))
+        })?;
     Ok(common.join("info").join("exclude"))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,5 +586,32 @@ mod tests {
         );
         git(root, &["config", "core.ignorecase", "false"]).unwrap();
         assert!(tracked(root, &tops).unwrap().is_empty());
+    }
+
+    /// `core.sharedRepository` read as Git reads it.
+    #[test]
+    fn repositories_shared_with_a_group_are_told_apart() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        git(root, &["init", "--quiet"]).unwrap();
+        assert!(!shared_with_group(root));
+        for (value, shared) in [
+            ("group", true),
+            ("true", true),
+            ("all", true),
+            ("everybody", true),
+            ("1", true),
+            ("2", true),
+            ("0660", true),
+            ("0664", true),
+            ("umask", false),
+            ("false", false),
+            ("0", false),
+            ("0640", false),
+            ("0600", false),
+        ] {
+            git(root, &["config", "core.sharedRepository", value]).unwrap();
+            assert_eq!(shared_with_group(root), shared, "{value}");
+        }
     }
 }

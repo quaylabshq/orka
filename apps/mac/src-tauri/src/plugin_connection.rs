@@ -191,6 +191,10 @@ pub(crate) struct Binding {
     pub(crate) session_id: Option<String>,
     #[serde(skip)]
     pub(crate) source_agent: Option<&'static str>,
+    /// The assistant Orka verified for this session, if any.
+    #[cfg(unix)]
+    #[serde(skip)]
+    pub(crate) assistant_app: Option<AssistantApp>,
     #[serde(skip)]
     pub(crate) inbox_write_allowed: bool,
 }
@@ -211,6 +215,8 @@ impl Binding {
             generation: generation()?,
             session_id: None,
             source_agent: None,
+            #[cfg(unix)]
+            assistant_app: None,
             inbox_write_allowed: false,
         })
     }
@@ -520,6 +526,11 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
         Some("antigravity") => Some("antigravity"),
         _ => None,
     };
+    #[cfg(unix)]
+    {
+        binding.assistant_app =
+            serde_json::from_value::<AssistantApp>(value["assistantApp"].clone()).ok();
+    }
     Ok(binding)
 }
 

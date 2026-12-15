@@ -388,7 +388,12 @@ fn scan_references(
             !VALUE_TABLES.contains(&name.as_str())
                 && !matches!(
                     name.as_str(),
-                    "meta" | "cursors" | "errors" | "sync_queue" | "ai_usage_outbox"
+                    "meta"
+                        | "cursors"
+                        | "errors"
+                        | "sync_queue"
+                        | "ai_usage_outbox"
+                        | "intake_receipts"
                 )
         })
     {
