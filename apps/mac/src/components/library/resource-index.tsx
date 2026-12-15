@@ -433,12 +433,21 @@ export function ResourceIndex({
             <div role={refreshing ? "status" : "alert"} aria-atomic="true">
               <p className="resource-discovery-title">
                 <Icon icon={TriangleAlertIcon} size="sm" variant="secondary" />
-                {refreshFailed
-                  ? `Couldn’t refresh local ${noun}`
-                  : `Some local ${noun} couldn’t be read`}
+                {refreshing
+                  ? `Checking local ${noun}…`
+                  : refreshFailed
+                    ? `Couldn’t refresh local ${noun}`
+                    : `Some local ${noun} couldn’t be read`}
               </p>
+              {refreshFailed &&
+                !refreshing &&
+                discoveryErrors.map((error) => (
+                  <p className="resource-discovery-message" key={error}>
+                    {error}
+                  </p>
+                ))}
             </div>
-            {discoveryDetails}
+            {!refreshFailed && discoveryDetails}
             {refreshFailed && onRefreshLocal && (
               <Button
                 size="sm"
@@ -449,7 +458,7 @@ export function ResourceIndex({
                 <span className={refreshing ? "sync-activity-icon" : ""}>
                   <Icon icon={RefreshCwIcon} size="sm" />
                 </span>
-                {refreshing ? "Retrying…" : "Try again"}
+                {refreshing ? "Checking…" : "Try again"}
               </Button>
             )}
           </div>
