@@ -882,14 +882,36 @@ fn a_global_server_that_runs_orka_and_cant_be_taken_away_stops_the_move_first() 
     assert_eq!(s.sidecar(), recorded);
     assert!(s.calls().is_empty());
 
-    // Once the person removes it, the next update finishes the move.
+    // Once the person removes it, as the message asks, the next update
+    // finishes the move and says so.
     fs::remove_file(&path).unwrap();
     let hosted = s.hosted(HOSTED);
     assert_eq!(hosted.inspect(None).status, Status::UpdateAvailable);
-    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
+    let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(waiting.switch_held);
+    let moved = hosted.check_or_update(true, None);
+    assert_eq!(moved.status, Status::Updated, "{:?}", moved.message);
+    assert!(moved.transport_changed);
     assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
     assert_eq!(s.sidecar()["url"], HOSTED);
     assert!(s.calls().is_empty());
+    assert!(!hosted.check_or_update(true, None).transport_changed);
+}
+
+#[test]
+fn a_global_server_the_person_removes_while_antigravity_stays_local_is_no_move() {
+    let s = setup();
+    let path = global_bridge(&s);
+    s.antigravity(ORKA).install(None);
+    assert!(!s.plugin("mcp_config.json").exists());
+    // The plugin's own local connector takes its place.
+    fs::remove_file(&path).unwrap();
+    let local = s.antigravity(ORKA);
+    let updated = local.check_or_update(true, None);
+    assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
+    assert!(!updated.transport_changed);
+    assert!(s.plugin("mcp_config.json").exists());
 }
 
 #[test]

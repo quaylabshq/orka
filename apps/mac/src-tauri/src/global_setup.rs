@@ -578,17 +578,7 @@ pub(super) trait Assistant {
     /// already this Orka's connector. A new Hosted MCP address isn't a move:
     /// people sign in the same way.
     fn switches(&self) -> bool {
-        let recorded = self.recorded();
-        let sidecar = recorded.sidecar();
-        let switching = sidecar.is_some_and(|sidecar| sidecar.switching);
-        let connector = self.connector();
-        self.registered().flatten().is_some_and(|entry| {
-            if entry == connector {
-                switching
-            } else {
-                self.orkas(&entry, sidecar) && (entry.hosted() != connector.hosted() || switching)
-            }
-        })
+        moves_orkas_entry(self)
     }
 
     /// How Settings says Orka connects the assistant: the setup's transport
@@ -1007,6 +997,22 @@ pub(super) fn orkas_transport<A: Assistant + ?Sized>(assistant: &A) -> Option<Tr
     let replaced = !sidecar.is_some_and(|sidecar| assistant.newer(sidecar))
         && assistant.orkas(&entry, sidecar);
     (entry == assistant.connector() || replaced).then(|| assistant.setup().transport.clone())
+}
+
+/// Whether an update moves `assistant`'s own `orka` entry between Hosted MCP
+/// and the local connector, as `Assistant::switches` describes it.
+pub(super) fn moves_orkas_entry<A: Assistant + ?Sized>(assistant: &A) -> bool {
+    let recorded = assistant.recorded();
+    let sidecar = recorded.sidecar();
+    let switching = sidecar.is_some_and(|sidecar| sidecar.switching);
+    let connector = assistant.connector();
+    assistant.registered().flatten().is_some_and(|entry| {
+        if entry == connector {
+            switching
+        } else {
+            assistant.orkas(&entry, sidecar) && (entry.hosted() != connector.hosted() || switching)
+        }
+    })
 }
 
 /// Whether `other` names the endpoint at `url`. The case of the scheme and

@@ -289,6 +289,18 @@ impl Assistant for Antigravity {
         }
     }
 
+    /// As for the other assistants, and also when the update gives the
+    /// plugin Hosted MCP once the local connector Orka set up is gone, such
+    /// as a global server that runs Orka, which the person removed when Orka
+    /// couldn't take it away.
+    fn switches(&self) -> bool {
+        let local_gone = self.connector().hosted()
+            && self.registered().is_none()
+            && matches!(self.recorded(), global::Recorded::Found(_))
+            && global::hosted_url(&self.setup.folder.join(SIDECAR)).is_none();
+        global::moves_orkas_entry(self) || local_gone
+    }
+
     /// The plugin's connector moves before `agy` takes away a global server
     /// that runs Orka, so a move has begun once the plugin's connector is the
     /// new kind, even while that server stays.
