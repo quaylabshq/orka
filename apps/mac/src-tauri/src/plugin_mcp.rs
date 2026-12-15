@@ -378,7 +378,7 @@ fn validate_value(schema: &Value, value: &Value, path: &str) -> std::result::Res
 fn matches_type(kind: &str, value: &Value) -> std::result::Result<bool, Failure> {
     match kind {
         "string" => Ok(value.is_string()),
-        "integer" => Ok(value.is_i64() || value.is_u64()),
+        "integer" => Ok(is_integer_number(value)),
         "number" => Ok(value.is_number()),
         "boolean" => Ok(value.is_boolean()),
         "array" => Ok(value.is_array()),
@@ -386,6 +386,15 @@ fn matches_type(kind: &str, value: &Value) -> std::result::Result<bool, Failure>
         "null" => Ok(value.is_null()),
         _ => Err(schema_error()),
     }
+}
+
+fn is_integer_number(value: &Value) -> bool {
+    if value.is_i64() || value.is_u64() {
+        return true;
+    }
+    value
+        .as_f64()
+        .is_some_and(|n| n.is_finite() && n.fract() == 0.0)
 }
 
 fn json_eq(lhs: &Value, rhs: &Value) -> bool {
@@ -991,6 +1000,12 @@ mod tests {
         assert!(validate(&s, &json!({"extra": 1})).is_err());
     }
 
+    // Supported JSON Schema subset in this local validator (contract must stay aligned with
+    // connector-tools.json): type (string/array incl. null), properties, required,
+    // additionalProperties (bool/schema), items, minItems, maxItems, minLength, maxLength,
+    // pattern, format (uuid/date-time), enum, const, minimum, maximum, exclusiveMinimum,
+    // exclusiveMaximum, anyOf, oneOf, allOf. Integer means a JSON number with no fractional
+    // part (including decimal/exponent forms like 1.0 or 1e2), matching JSON Schema semantics.
     #[test]
     fn validate_enforces_exclusive_minimum_and_integer_bounds() {
         let s = schema("fetch_resource");
@@ -1022,6 +1037,48 @@ mod tests {
         ] {
             assert!(validate(&s, &bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn validate_accepts_integral_number_representations_in_nested_cursor() {
+        // Contract regression: JSON Schema integer accepts any number with zero fractional part.
+        // get_project_context.cursor.revision is a nested integer with exclusiveMinimum/maximum.
+        let s = schema("get_project_context");
+        let project = uuid();
+        let resource = uuid();
+        let base = |cursor: Value| {
+            json!({
+                "projectId": project,
+                "cursor": cursor
+            })
+        };
+
+        // Integer object cursor with integral decimal/exponent representations.
+        let decimal_revision: Value = serde_json::from_str("1.0").unwrap();
+        let exponent_revision: Value = serde_json::from_str("1e2").unwrap();
+        let decimal_resource_cursor = json!({
+            "revision": decimal_revision,
+            "resourceId": resource
+        });
+        let exponent_resource_cursor = json!({
+            "revision": exponent_revision,
+            "resourceId": resource
+        });
+        assert!(validate(&s, &base(decimal_resource_cursor)).is_ok());
+        assert!(validate(&s, &base(exponent_resource_cursor)).is_ok());
+
+        // Top-level integer cursor branch also accepts integral decimal/exponent forms.
+        let decimal_cursor: Value = serde_json::from_str("0.0").unwrap();
+        let exponent_cursor: Value = serde_json::from_str("2e3").unwrap();
+        assert!(validate(&s, &base(decimal_cursor)).is_ok());
+        assert!(validate(&s, &base(exponent_cursor)).is_ok());
+
+        // Non-integral numbers must still be rejected.
+        let frac_revision: Value = serde_json::from_str("1.5").unwrap();
+        let bad_frac = json!({"revision": frac_revision, "resourceId": resource});
+        assert!(validate(&s, &base(bad_frac)).is_err());
+        let bad_exp_frac: Value = serde_json::from_str("1.5e1").unwrap();
+        assert!(validate(&s, &base(bad_exp_frac)).is_err());
     }
 
     #[test]
