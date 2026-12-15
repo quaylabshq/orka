@@ -16,7 +16,6 @@ type PluginHost = keyof typeof hostNames;
 
 type Transport = "hosted" | "local";
 
-/** How each assistant signs in to Hosted MCP. */
 const hostedSignIn: Record<PluginHost, ReactNode> = {
   codex: (
     <>
@@ -62,9 +61,7 @@ interface PluginHostUpdate {
     | "package_update_required"
     | "newer_package";
   installedVersion: string | null;
-  /** How Orka connects the assistant on the current service, when known. */
   transport?: Transport;
-  /** This update changed how Orka connects the assistant. */
   transportChanged?: boolean;
   message?: string;
   kept?: string[];
@@ -97,8 +94,7 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   newer_package: "Update Orka to use the newer local plugin package",
 };
 
-// Only these statuses mean the installed plugin uses the reported transport.
-const settledStatuses = new Set<PluginHostUpdate["status"]>([
+const currentPluginStatuses = new Set<PluginHostUpdate["status"]>([
   "up_to_date",
   "updated",
   "installed",
@@ -191,7 +187,6 @@ function removedNote({
   return `Removed Orka’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
 }
 
-/** What people do after an update changes how assistants connect. */
 function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
   const names = listFormat.format(hosts.map((host) => hostNames[host]));
   const one = hosts.length === 1;
@@ -410,7 +405,7 @@ export function SettingsPluginUpdates() {
                     {status === "not_found" && entry.removable
                       ? " · Orka plugin files remain"
                       : ""}
-                    {entry.transport && settledStatuses.has(status) && (
+                    {entry.transport && currentPluginStatuses.has(status) && (
                       <span className="connector-plugin-mode">
                         {entry.transport === "hosted" ? (
                           <>Hosted MCP · {hostedSignIn[host]}</>

@@ -60,7 +60,6 @@ const day = (value: string) => {
 const details = ({ lastUsedAt, expiresAt, expired }: HostedConnection) =>
   `${lastUsedAt ? `Last used ${day(lastUsedAt)}` : "Never used"} · ${expired ? "Expired" : "Expires"} ${day(expiresAt)}`;
 
-/** Owned projects that assistants can't reach through Hosted MCP. */
 function projectsOff(projects: readonly { name: string }[]) {
   const names = projects.map(({ name }) => name);
   const shown =
@@ -71,7 +70,6 @@ function projectsOff(projects: readonly { name: string }[]) {
   return `Hosted MCP is off for ${one ? "a project" : `${names.length} projects`} you own: ${listFormat.format(shown)}. Assistants can’t use ${one ? "it" : "them"} until you turn it on.`;
 }
 
-/** Whether the service offers Hosted MCP to this account's desktop. */
 function useHostedMcp(user: string | null, service?: string) {
   const scope = `${user ?? ""}\0${service ?? ""}`;
   const [offered, setOffered] = useState("");
@@ -92,7 +90,6 @@ function useHostedMcp(user: string | null, service?: string) {
   return offered === scope;
 }
 
-/** The account's Hosted MCP connections, read-only, with a link to manage them. */
 export function SettingsHostedConnections({ state }: { state: Snapshot }) {
   const user = state.user;
   const service = state.config?.apiUrl;
