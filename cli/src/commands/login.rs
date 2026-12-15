@@ -53,12 +53,17 @@ pub fn login(
         return Err(Error::usage("--label can be at most 64 characters."));
     }
     let mut config = config::load()?;
-    // Without a server named, a sign-in to Orka Cloud keeps its address, the
-    // former one included, so signing in again doesn't move it.
-    let server = named.unwrap_or_else(|| match &config.session {
-        Some(current) if config::is_cloud(&current.server) => current.server.clone(),
-        _ => config::DEFAULT_SERVER.into(),
-    });
+    // Orka Cloud at either address is one service, so a sign-in there keeps
+    // its address, the former one included, unless --replace comes with
+    // --server or THENCEE_SERVER.
+    let moving = replace && named.is_some();
+    let wanted = named.unwrap_or_else(|| config::DEFAULT_SERVER.into());
+    let server = match &config.session {
+        Some(current) if !moving && config::same_service(&current.server, &wanted) => {
+            current.server.clone()
+        }
+        _ => wanted,
+    };
     if let Some(current) = &config.session {
         if current.server != server && !replace {
             return Err(Error::failed(format!(

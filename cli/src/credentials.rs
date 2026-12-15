@@ -733,7 +733,8 @@ pub mod tests {
 
     /// Orka Cloud's former address is still Orka Cloud, so without
     /// `THENCEE_SERVER` the token goes to the address the checkout, or else
-    /// the sign-in, already uses.
+    /// the sign-in, already uses. A self-hosted sign-in or link still refuses
+    /// it.
     #[test]
     fn a_token_goes_to_orka_cloud_at_the_address_used_here() {
         const FORMER: &str = "https://api.tryorka.ai";
@@ -750,6 +751,15 @@ pub mod tests {
             config.session.as_mut().unwrap().server = config::DEFAULT_SERVER.into();
             assert_eq!(server(&config, Some(FORMER)), FORMER);
             assert_eq!(server(&config, None), config::DEFAULT_SERVER);
+
+            let refused = |config: &Config, linked: Option<&str>| {
+                current(config, &keyring, linked).unwrap_err().kind == crate::error::Kind::Usage
+            };
+            let other = "https://self-hosted.example";
+            config.session.as_mut().unwrap().server = FORMER.into();
+            assert!(refused(&config, Some(other)));
+            config.session.as_mut().unwrap().server = other.into();
+            assert!(refused(&config, Some(FORMER)));
         });
     }
 

@@ -1191,28 +1191,31 @@ fn a_token_without_its_server_says_it_goes_to_orka_cloud() {
     assert_eq!(found.json()["server"], "https://api.tryorka.ai");
 }
 
-/// Orka Cloud's former address is still Orka Cloud: signing in again without
-/// naming a server keeps the address the sign-in uses, instead of asking for
-/// `--replace` to move to the current one.
+/// Orka Cloud's former address is still Orka Cloud: signing in again keeps
+/// the address the sign-in uses, also when the command names the current
+/// one, as the assistant's does. Only `--replace` with `--server` moves it.
 #[test]
 fn signing_in_again_keeps_the_orka_cloud_address() {
+    let (former, current) = ("https://api.tryorka.ai", "https://api.thencee.com");
     let home = Home::new();
-    home.sign_in("https://api.tryorka.ai", grant());
-    // Requests go to a closed port on this machine, never to Orka Cloud.
+    home.sign_in(former, grant());
+    // Requests go to a closed port on this machine, never to Orka Cloud, and
+    // the error names the address the ticket went to.
     let variables = [
         ("HTTPS_PROXY", "http://127.0.0.1:9"),
         ("https_proxy", "http://127.0.0.1:9"),
         ("NO_PROXY", ""),
         ("no_proxy", ""),
     ];
-    let run = home.run_with(
-        &home.path,
-        &["login", "--ticket", TICKET, "--json"],
-        &variables,
-    );
-    run.fails_with("failed", "Can't reach https://api.tryorka.ai.");
-    assert_eq!(
-        home.read_state("config.json")["session"]["server"],
-        "https://api.tryorka.ai"
-    );
+    for (options, reached) in [
+        (&[][..], former),
+        (&["--server", current][..], former),
+        (&["--replace"][..], former),
+        (&["--server", current, "--replace"][..], current),
+    ] {
+        let mut args = vec!["login", "--ticket", TICKET, "--json"];
+        args.extend_from_slice(options);
+        let run = home.run_with(&home.path, &args, &variables);
+        run.fails_with("failed", &format!("Can't reach {reached}."));
+    }
 }
