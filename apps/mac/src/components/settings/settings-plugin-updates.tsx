@@ -1,4 +1,9 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
@@ -614,34 +619,27 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
         )}
       </Skeleton>
       {report?.signOuts?.map((host) => (
-        <div
-          key={host}
-          className="connector-card-section connector-plugin-sign-out"
-        >
-          <p
-            role={host === "antigravity" ? undefined : "alert"}
-            aria-live={host === "antigravity" ? "polite" : undefined}
-          >
-            {signOutNotices[host]}
-          </p>
-          <Button
-            className="connector-action-button"
-            size="sm"
-            aria-label={`Done signing ${hostNames[host]} out of Thencee`}
-            onClick={() => void dismissSignOut(host)}
-          >
-            Done
-          </Button>
-        </div>
+        <Fragment key={host}>
+          <div className="connector-card-section connector-plugin-sign-out">
+            <p role="status">{signOutNotices[host]}</p>
+            <Button
+              className="connector-action-button"
+              size="sm"
+              aria-label={`Done signing ${hostNames[host]} out of Thencee`}
+              onClick={() => void dismissSignOut(host)}
+            >
+              Done
+            </Button>
+          </div>
+          {signOutUnsaved === host && (
+            <div className="connector-card-section">
+              <p role="alert">
+                Couldn’t save that {hostNames[host]} is signed out. Try again.
+              </p>
+            </div>
+          )}
+        </Fragment>
       ))}
-      {signOutUnsaved && report?.signOuts?.includes(signOutUnsaved) && (
-        <div className="connector-card-section">
-          <p role="alert">
-            Couldn’t save that {hostNames[signOutUnsaved]} is signed out. Try
-            again.
-          </p>
-        </div>
-      )}
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">

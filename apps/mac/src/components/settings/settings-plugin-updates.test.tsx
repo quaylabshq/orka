@@ -401,23 +401,22 @@ test("an assistant Orka couldn't sign out asks the person to, until they're done
     signOuts: ["claude", "opencode", "pi", "antigravity"],
   } satisfies PluginUpdateStatus;
   await mount(check);
-  const failures = screen
-    .getAllByRole("alert")
-    .map((alert) => alert.textContent);
-  expect(failures).toEqual([
+  const notices = screen
+    .getAllByRole("status")
+    .map((notice) => notice.textContent);
+  expect(notices).toEqual([
     "Couldn’t sign Claude Code out of Thencee. Sign out with claude mcp logout plugin:orka:orka.",
     "Couldn’t sign OpenCode out of Thencee. Sign out with opencode mcp logout orka.",
     "Couldn’t sign Pi out of Thencee. Sign out with pi mcp logout orka.",
+    // Antigravity has no command that signs it out.
+    "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
   ]);
+  // They stay until the person is done, so opening the card doesn't
+  // interrupt with them again.
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("claude mcp logout plugin:orka:orka").tagName).toBe(
     "CODE",
   );
-  // Antigravity has no command that signs it out.
-  const antigravity = screen.getByText(
-    "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
-  );
-  expect(antigravity.getAttribute("role")).toBeNull();
-  expect(antigravity.getAttribute("aria-live")).toBe("polite");
 
   native.invoke.mockImplementation(async (command: string, args) => {
     if (command === "dismiss_assistant_sign_out") return null;
@@ -433,13 +432,17 @@ test("an assistant Orka couldn't sign out asks the person to, until they're done
     host: "antigravity",
   });
   expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
-  expect(screen.getAllByRole("alert")).toHaveLength(3);
+  expect(screen.getAllByRole("status")).toHaveLength(3);
 });
 
-test("a notice whose Done fails stays, and says so", async () => {
+test("a notice whose Done fails stays, and says so under it", async () => {
   await mount({
-    ...report("0.4.8", { host: "codex", status: "up_to_date" }),
-    signOuts: ["codex"],
+    ...report(
+      "0.4.8",
+      { host: "codex", status: "up_to_date" },
+      { host: "pi", status: "up_to_date" },
+    ),
+    signOuts: ["codex", "pi"],
   });
   const done = screen.getByRole("button", {
     name: "Done signing Codex out of Thencee",
@@ -447,17 +450,25 @@ test("a notice whose Done fails stays, and says so", async () => {
   native.invoke.mockRejectedValueOnce("Couldn’t save that. Try again.");
   fireEvent.click(done);
   await act(async () => {});
-  expect(
-    screen.getAllByRole("alert").map((alert) => alert.textContent),
-  ).toEqual([
-    "Couldn’t sign Codex out of Thencee. Sign out with codex mcp logout orka.",
+  const [codex, pi] = screen
+    .getAllByRole("status")
+    .map((notice) => notice.closest(".connector-card-section"));
+  expect(codex?.textContent).toContain("Couldn’t sign Codex out of Thencee.");
+  const failed = codex?.nextElementSibling;
+  expect(failed?.querySelector("[role=alert]")?.textContent).toBe(
     "Couldn’t save that Codex is signed out. Try again.",
-  ]);
+  );
+  expect(failed?.nextElementSibling).toBe(pi);
 
   native.invoke.mockResolvedValueOnce(null);
   fireEvent.click(done);
   await act(async () => {});
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.getAllByRole("status").map((notice) => notice.textContent),
+  ).toEqual([
+    "Couldn’t sign Pi out of Thencee. Sign out with pi mcp logout orka.",
+  ]);
 });
 
 test("a notice dismissed while an install runs stays dismissed", async () => {
@@ -500,7 +511,7 @@ test("a notice dismissed while an install runs stays dismissed", async () => {
 
 test("without assistants to sign out, the card shows no sign-out notice", async () => {
   await mount(report("0.4.9", { host: "codex", status: "up_to_date" }));
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Done/ })).toBeNull();
 });
 

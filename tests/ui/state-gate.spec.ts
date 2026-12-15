@@ -1027,9 +1027,10 @@ const states: Record<string, State> = {
         name: "Thencee plugin",
         exact: true,
       });
-      await expect(surface.getByRole("alert")).toHaveText(
+      await expect(surface.getByRole("status")).toHaveText([
         "Couldn’t sign Codex out of Thencee. Sign out with codex mcp logout orka.",
-      );
+        "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
+      ]);
       await surface
         .getByRole("button", {
           name: "Done signing Codex out of Thencee",

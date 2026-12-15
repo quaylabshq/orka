@@ -370,8 +370,9 @@ fn service_config(config: &Value) -> Result<Value> {
 }
 /// Choosing another service while signed out moves the assistants Orka set
 /// up to it, as Switch service does: what the new service asks them to
-/// connect with is read first, before the lock, and signing them out after
-/// the move runs once the lock is released.
+/// connect with is read first, before the lock. Each assistant that moves
+/// signs out before its move, under the lock, and again at its new connector
+/// once the lock is released.
 #[tauri::command]
 pub async fn configure(config: Value) -> Result<()> {
     let origin = service_config(&config)?["apiUrl"]
@@ -419,15 +420,21 @@ pub async fn configure(config: Value) -> Result<()> {
 /// Signing out waits for a token refresh under way, and moving the assistants
 /// to the new service and signing them out run their CLIs, so all of it runs
 /// off the async runtime. What the new service asks the assistants to connect
-/// with is read first, before the lock, and the assistants sign out after the
-/// move once the lock is released.
+/// with is read first, before the lock. Each assistant that moves signs out
+/// before its move, under the lock. Once the lock is released, each one
+/// that moved signs out at its new connector, and so does every other one
+/// when the account the assistants acted for is left.
 #[tauri::command]
 pub async fn switch_service(config: Value) -> Result<()> {
     let origin = service_config(&config)?["apiUrl"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let assistants = crate::plugin_update::advertised_by(&origin).await;
+    let assistants = if crate::plugin_update::assistants_set_up() {
+        crate::plugin_update::advertised_by(&origin).await
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
         let (moved, account_left) = {
             let _lock = projects::lock()?;
@@ -579,7 +586,9 @@ fn remembered_assistants_account() -> Option<String> {
     std::fs::read_to_string(assistants_account_path()?).ok()
 }
 /// The account the assistants last acted for, or the account signed in, from
-/// before Orka remembered one.
+/// before Orka remembered one. The remembered account comes first: the
+/// account signed in is ahead of it when a sign-in stopped before the
+/// assistants followed, and then the next sign-in must still sign them out.
 fn assistants_account() -> Option<String> {
     remembered_assistants_account().or_else(signed_in_account)
 }
@@ -611,11 +620,12 @@ fn assistants_follow_sign_in() {
 }
 /// Signs the assistants out when another account signed in, then learns the
 /// account's analytics choice before the first sync without holding sign-in
-/// long for it.
+/// long for it. The session is saved by then, so the sign-in stands even if
+/// the assistants' sign-out fails.
 async fn signed_in() -> Result<()> {
-    tokio::task::spawn_blocking(assistants_follow_sign_in)
-        .await
-        .map_err(|error| error.to_string())?;
+    if let Err(error) = tokio::task::spawn_blocking(assistants_follow_sign_in).await {
+        eprintln!("Thencee couldn’t sign the assistants out: {error}");
+    }
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         crate::settings::pull_opt_out(),

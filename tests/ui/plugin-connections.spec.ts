@@ -2734,7 +2734,7 @@ for (const viewport of [
     const antigravity = plugins.locator(".connector-plugin-sign-out", {
       hasText: "Antigravity",
     });
-    await expect(claude.getByRole("alert")).toHaveText(
+    await expect(claude.getByRole("status")).toHaveText(
       "Couldn’t sign Claude Code out of Thencee. Sign out with claude mcp logout plugin:orka:orka.",
     );
     await expect(
@@ -2743,7 +2743,11 @@ for (const viewport of [
     await expect(antigravity).toHaveText(
       "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.Done",
     );
-    await expect(antigravity.getByRole("alert")).toHaveCount(0);
+    await expect(antigravity.getByRole("status")).toHaveText(
+      "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
+    );
+    // The notices stay until the person is done, so they don't interrupt.
+    await expect(plugins.getByRole("alert")).toHaveCount(0);
     // Each notice keeps its text and its Done button on one row, inside the card.
     for (const notice of [claude, antigravity]) {
       const text = await notice.locator("p").boundingBox();
@@ -2785,11 +2789,19 @@ for (const viewport of [
     await claude
       .getByRole("button", { name: "Done signing Claude Code out of Thencee" })
       .click();
-    const unsaved = plugins.getByRole("alert").filter({
-      hasText: "Couldn’t save that Claude Code is signed out. Try again.",
-    });
-    await expect(unsaved).toBeVisible();
+    // Under the notice it is about.
+    const unsaved = plugins.locator(
+      ".connector-plugin-sign-out + .connector-card-section",
+      { has: page.getByRole("alert") },
+    );
+    await expect(unsaved).toHaveText(
+      "Couldn’t save that Claude Code is signed out. Try again.",
+    );
     await expect(claude).toBeVisible();
+    const notice = await claude.boundingBox();
+    expect((await unsaved.boundingBox())!.y).toBeGreaterThanOrEqual(
+      notice!.y + notice!.height,
+    );
     await capture(page, `assistant-sign-out-unsaved-${viewport.width}`);
     expect(
       (

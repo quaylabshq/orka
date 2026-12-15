@@ -1339,7 +1339,11 @@ with open({calls:?}, "a") as calls:
 if arguments == ["--version"]:
     sys.exit(print("1.10.0"))
 if arguments == ["mcp", "logout", "orka"]:
-    sys.exit(0)
+    failures = os.path.join(os.path.dirname({calls:?}), "pi-sign-out-failures")
+    left = int(open(failures).read()) if os.path.exists(failures) else 0
+    if left:
+        open(failures, "w").write(str(left - 1))
+    sys.exit(1 if left else 0)
 folder = os.environ["PI_CODING_AGENT_DIR"]
 path = os.path.join(folder, "mcp.json")
 config = json.load(open(path)) if os.path.exists(path) else {{}}
@@ -1690,17 +1694,14 @@ fn a_new_service_moves_only_the_assistants_whose_connector_it_changes() {
         "mode": "self-hosted", "hostedMcp": 1,
         "hostedMcpServer": {"url": HOSTED, "localAssistants": ["codex", "claude_code", "pi"]},
     }));
+    // Pi signs out of the service left, and Orka checks its version first.
+    // That this fails asks nothing of the person: once Pi has moved, `pi mcp
+    // logout orka` reaches only its new connector.
+    let failures = home.join("pi-sign-out-failures");
+    fs::write(&failures, "1").unwrap();
     let moved = move_each(&next, None);
     assert_eq!(moved.moving, [Tool::Pi, Tool::Antigravity]);
-    assert_eq!(
-        moved.reached,
-        [
-            (Tool::Pi, SignOut::Done),
-            (Tool::Antigravity, SignOut::Left)
-        ]
-    );
     assert_eq!([runs(&home, "codex"), runs(&home, "claude")], ran);
-    // Pi signs out of the service left, and Orka checks its version first.
     assert_eq!(
         pi_calls()[before.len()..],
         format!("--version\nmcp logout orka\n--version\nmcp add orka --exposure direct --url {HOSTED}\n")
@@ -1710,6 +1711,16 @@ fn a_new_service_moves_only_the_assistants_whose_connector_it_changes() {
         .join(<antigravity::Antigravity as global::Assistant>::SIDECAR);
     assert!(antigravity.is_file());
     assert_eq!(global::hosted_url(&antigravity), None);
+    // Pi signs out again there. Antigravity's local connector holds no
+    // sign-in.
+    let before = pi_calls();
+    account_changed(moved, false);
+    assert_eq!(&pi_calls()[before.len()..], "--version\nmcp logout orka\n");
+    assert!(pending_sign_outs().is_empty());
+    // A sign-out that fails then is left to the person.
+    fs::write(&failures, "1").unwrap();
+    account_changed(Moved::default(), true);
+    assert_eq!(pending_sign_outs(), [Tool::Pi]);
 
     // Nothing left to move runs no CLI.
     let before = pi_calls();

@@ -38,8 +38,8 @@ pub async fn dismiss_assistant_sign_out(_host: Tool) -> Result<()> {
 }
 
 /// Orka sets up no assistant here, so a change of account or service has
-/// nothing to move or sign out.
-pub(crate) struct Transports;
+/// nothing to move or sign out, and no service's connectors are ever read.
+pub(crate) enum Transports {}
 
 pub(crate) async fn advertised_by(_origin: &str) -> Option<Transports> {
     None

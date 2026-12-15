@@ -238,22 +238,32 @@ impl Assistant for OpenCode {
     }
 
     /// `opencode mcp logout orka`, which also succeeds while OpenCode holds no
-    /// sign-in. It asks OpenCode's background service, which answers its
-    /// first request from a folder before it has read that folder's servers,
-    /// that `orka` isn't there, so a failure is tried again.
+    /// sign-in. It asks OpenCode's background service, which then forgets the
+    /// sign-in too. The service answers its first request from a folder
+    /// before it has read that folder's servers, that `orka` isn't there, so
+    /// a failure is tried again. A server for this command only
+    /// (`--standalone`) always answers so. The command starts the service if
+    /// it isn't running, so then it is stopped again.
     fn sign_out(&self, cli: &Path) -> bool {
-        (0..3).any(|attempt| {
+        let run = |args: &[&str]| {
+            self.opencode(cli).ok().and_then(|mut process| {
+                process.args(args);
+                session_launcher::output(&mut process, Duration::from_secs(12)).ok()
+            })
+        };
+        let stopped = run(&["service", "status"]).is_some_and(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "stopped"
+        });
+        let signed_out = (0..3).any(|attempt| {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_secs(1));
             }
-            self.opencode(cli)
-                .ok()
-                .and_then(|mut process| {
-                    process.args(["mcp", "logout", SERVER]);
-                    session_launcher::output(&mut process, Duration::from_secs(12)).ok()
-                })
-                .is_some_and(|output| output.status.success())
-        })
+            run(&["mcp", "logout", SERVER]).is_some_and(|output| output.status.success())
+        });
+        if stopped {
+            run(&["service", "stop"]);
+        }
+        signed_out
     }
 }
 
