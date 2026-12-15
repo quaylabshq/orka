@@ -945,7 +945,14 @@ async fn opencode_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp() 
         // Orka moved it to another service's Hosted MCP.
         (json!(["opencode"]), Some(other), remote(other), Ok(())),
         (json!(["opencode"]), Some(hosted), remote(hosted), refused),
-        // The person then replaced that server with a command of their own.
+        // The person then turned that server off, which makes it theirs.
+        (
+            json!(["opencode"]),
+            Some(hosted),
+            json!({"type":"remote","url":hosted,"enabled":false}),
+            Ok(()),
+        ),
+        // Or replaced it with a command of their own.
         (json!(["opencode"]), Some(hosted), local, Ok(())),
         // The service no longer accepts OpenCode, so Orka moves it back.
         (json!(["codex"]), Some(hosted), remote(hosted), Ok(())),

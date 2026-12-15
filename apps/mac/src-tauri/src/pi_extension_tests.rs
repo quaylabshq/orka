@@ -1319,6 +1319,22 @@ fn an_orka_server_the_person_turned_off_stays_off() {
         assert_eq!(removed.message, None);
         assert_eq!(s.servers(), json!({}));
     }
+    // Turned back on, it is Orka's again, and Update moves it.
+    let s = setup();
+    s.pi(ORKA).install(None);
+    let mut config: Value = serde_json::from_slice(&fs::read(s.mcp()).unwrap()).unwrap();
+    config["mcpServers"]["orka"]["enabled"] = json!(false);
+    fs::write(s.mcp(), config.to_string()).unwrap();
+    assert_eq!(s.hosted(HOSTED).inspect(None).status, Status::UpToDate);
+    config["mcpServers"]["orka"]["enabled"] = json!(true);
+    fs::write(s.mcp(), config.to_string()).unwrap();
+    let pi = s.hosted(HOSTED);
+    assert_eq!(pi.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(pi.check_or_update(true, None).status, Status::Updated);
+    assert_eq!(
+        s.servers()["orka"],
+        json!({"url": HOSTED, "exposure": "direct"})
+    );
 }
 
 #[test]
