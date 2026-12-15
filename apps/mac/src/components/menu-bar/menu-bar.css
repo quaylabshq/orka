@@ -208,6 +208,6 @@ html[data-system-tray] {
   }
 
   .menu-bar-error {
-    color: color-mix(in srgb, var(--red-text) 45%, var(--text-primary));
+    color: var(--text-primary);
   }
 }
