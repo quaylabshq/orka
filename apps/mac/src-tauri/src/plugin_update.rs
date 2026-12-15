@@ -1131,19 +1131,31 @@ fn check_or_update(
         None | Some(Status::PackageUpdateRequired | Status::AppLocationRequired)
     ) {
         let held = reason == Some(Status::AppLocationRequired);
+        let mut switch_held = false;
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
             let current = host.status == Status::UpToDate && host.has_version(&version);
-            let outdated = held && host.status == Status::UpdateAvailable;
+            let outdated =
+                held && matches!(host.status, Status::UpdateAvailable | Status::Disabled);
             if (current || outdated) && !assistant.transport_matches(root, transports) {
-                host.status = if held {
+                switch_held |= held;
+                host.status = if !host.enabled_for_update {
+                    Status::Disabled
+                } else if held {
                     // The package still holds a local connector, which can't
                     // find this copy of the app. Switching waits until it moves.
                     Status::AppLocationRequired
-                } else if host.enabled_for_update {
-                    Status::UpdateAvailable
                 } else {
-                    Status::Disabled
+                    Status::UpdateAvailable
                 };
+            }
+        }
+        // Both hosts read one package, so updating either would also switch
+        // the held one.
+        if switch_held {
+            for host in &mut hosts {
+                if host.status == Status::UpdateAvailable {
+                    host.status = Status::AppLocationRequired;
+                }
             }
         }
     }
