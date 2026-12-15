@@ -1275,39 +1275,50 @@ fn sweep(
 
 /// Removes an item's delivered copies that still hold what delivery installed,
 /// and returns the folders that stay: copies changed on this machine. A folder
-/// a Team skill now uses is the team's.
+/// a Team skill now uses is the team's. Everything the removal needs is found
+/// before any copy goes, so one that fails leaves all of the item's copies.
 fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     let root = PathBuf::from(entry["root"].as_str().ok_or("Missing skill folder")?);
     let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
         .into_iter()
         .flatten()
         .collect();
-    let mut git = None;
+    let paths: Vec<PathBuf> = entry["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(PathBuf::from))
+        .collect();
+    let mut git = if paths.is_empty() {
+        None
+    } else {
+        excludes(&root)?
+    };
     let mut remaining = Vec::new();
-    let mut removed = false;
-    for path in entry["paths"].as_array().into_iter().flatten() {
-        let Some(path) = path.as_str().map(PathBuf::from) else {
-            continue;
-        };
+    let mut removed = Vec::new();
+    let mut released = Vec::new();
+    for path in paths {
         if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() {
             if !unchanged(&path, &root, &known) {
                 remaining.push(json!(path));
                 continue;
             }
             packages::check_existing_directory(&root, path.parent().ok_or("Missing parent")?)?;
-            fs::remove_dir_all(&path).map_err(|error| error.to_string())?;
-            removed = true;
+            removed.push(path.clone());
         }
-        if git.is_none() {
-            git = Some(excludes(&root)?);
-        }
-        if let Some(Some((checkout, excludes))) = &mut git {
+        released.push(path);
+    }
+    for path in &removed {
+        fs::remove_dir_all(path).map_err(|error| error.to_string())?;
+    }
+    if let Some((checkout, excludes)) = &mut git {
+        for path in &released {
             if let Ok(relative) = path.strip_prefix(checkout.as_path()) {
                 excludes.release(relative)?;
             }
         }
     }
-    if removed {
+    if !removed.is_empty() {
         crate::codex_skills::queue(db, &json!({"id":entry["project"],"path":root}), true)?;
     }
     Ok(remaining)

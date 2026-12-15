@@ -2678,7 +2678,8 @@ async fn a_checkout_that_cant_be_found_stops_no_withdrawal_elsewhere() {
     finished(server).await;
     assert!(other.join(".claude/skills/deploy/SKILL.md").is_file());
     // The other checkout's repository moves away.
-    fs::rename(other.join(".git"), f.root.with_file_name("moved")).unwrap();
+    let moved = f.root.with_file_name("moved");
+    fs::rename(other.join(".git"), &moved).unwrap();
     fs::write(other.join(".git"), "gitdir: ../moved/missing\n").unwrap();
     let held = private_cloud::delivery::hold().unwrap();
     let withdrawn = private_cloud::delivery::withdraw_everything(&held);
@@ -2691,6 +2692,15 @@ async fn a_checkout_that_cant_be_found_stops_no_withdrawal_elsewhere() {
             .unwrap();
     let left: Vec<&String> = ledger.as_object().unwrap().keys().collect();
     assert_eq!(left, [&id(&second, "deploy")]);
+    // Both of that checkout's copies stay as they were, so the withdrawal
+    // after its repository is back removes both.
+    let copies =
+        || [".agents", ".claude"].map(|folder| other.join(folder).join("skills/deploy").exists());
+    assert_eq!(copies(), [true, true]);
+    fs::remove_file(other.join(".git")).unwrap();
+    fs::rename(&moved, other.join(".git")).unwrap();
+    withdraw_everything();
+    assert_eq!(copies(), [false, false]);
 }
 
 #[tokio::test]
