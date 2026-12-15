@@ -186,6 +186,7 @@
 
 .connector-consent-trigger.ui-button {
   @apply w-full justify-between text-left;
+  border-radius: var(--radius-control);
 }
 
 .connector-consent-trigger[data-state="open"] svg {

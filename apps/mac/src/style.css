@@ -624,6 +624,7 @@
   }
   .session-launcher-popover .ui-button {
     justify-content: flex-start;
+    border-radius: var(--radius-control);
     text-align: left;
   }
   .session-launcher-option-text {
@@ -851,6 +852,7 @@
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;
+    border-radius: var(--radius-control);
     background: transparent;
     box-shadow: none;
     transform: none;
