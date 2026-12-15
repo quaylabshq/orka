@@ -1256,9 +1256,9 @@ fn disconnected(tool: Tool) -> HostStatus {
     host
 }
 
-/// Checks or updates an assistant whose CLI registers Orka's connector, with
-/// the connector the service asks for. Without the service, the row still
-/// shows the installed version and offers Remove, which needs no service.
+/// Checks or updates an assistant Orka sets up globally, with the connector
+/// the service asks for. Without the service, the row still shows the
+/// installed version and offers Remove, which needs no service.
 fn check_global<A: global::Assistant>(
     current: fn(Transport) -> Result<A>,
     update: bool,
