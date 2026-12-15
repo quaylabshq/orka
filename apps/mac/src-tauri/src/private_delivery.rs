@@ -1459,12 +1459,33 @@ fn tracked(root: &Path, path: &Path) -> Result<bool> {
     }
 }
 
+/// The files Git doesn't track in the copy at `path`, in `root`, leaving out
+/// operating-system metadata, which is no part of a skill. `None` when Git
+/// tracks nothing there.
+fn left_out(root: &Path, path: &Path) -> Result<Option<Vec<PathBuf>>> {
+    if !tracked(root, path)? {
+        return Ok(None);
+    }
+    let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+    let files = git_artifacts::untracked_files(root, relative)?
+        .into_iter()
+        .map(|file| root.join(file))
+        .filter(|file| {
+            file.strip_prefix(path)
+                .is_ok_and(|inside| !orka_core::paths::is_os_metadata_path(inside))
+        })
+        .collect();
+    Ok(Some(files))
+}
+
 /// Removes an item's delivered copies that still hold what delivery installed,
 /// and returns the folders that stay: copies changed on this machine. A folder
-/// a Team skill now uses is the team's, and one Git tracks is the
-/// repository's, as when a pull brought the same skill: both stay, and
-/// delivery lets go of them. Everything the removal needs is found before any
-/// copy goes, so one that fails leaves all of the item's copies.
+/// a Team skill now uses is the team's: it stays, and delivery lets go of it.
+/// So does a folder Git tracks, as when a pull brought the same skill, once
+/// the files Git leaves out of it are gone: they are delivery's, and go while
+/// the folder holds what delivery installed. Otherwise the folder stays held
+/// back, as a changed copy does. Everything the removal needs is found before
+/// any copy goes, so one that fails leaves all of the item's copies.
 fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     let root = PathBuf::from(entry["root"].as_str().ok_or("Missing skill folder")?);
     let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
@@ -1484,21 +1505,49 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     };
     let mut remaining = Vec::new();
     let mut removed = Vec::new();
+    let mut files = Vec::new();
     let mut released = Vec::new();
     for path in paths {
-        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() && !tracked(&root, &path)?
-        {
-            if !unchanged(&path, &root, &known) {
-                remaining.push(json!(path));
-                continue;
+        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() {
+            let others = left_out(&root, &path)?;
+            if others.as_ref().is_none_or(|others| !others.is_empty()) {
+                if !unchanged(&path, &root, &known) {
+                    remaining.push(json!(path));
+                    continue;
+                }
+                match others {
+                    None => {
+                        let parent = path.parent().ok_or("Missing parent")?;
+                        packages::check_existing_directory(&root, parent)?;
+                        removed.push(path.clone());
+                    }
+                    Some(others) => {
+                        for file in others {
+                            let parent = file.parent().ok_or("Missing parent")?;
+                            packages::check_existing_directory(&root, parent)?;
+                            files.push((path.clone(), file));
+                        }
+                    }
+                }
             }
-            packages::check_existing_directory(&root, path.parent().ok_or("Missing parent")?)?;
-            removed.push(path.clone());
         }
         released.push(path);
     }
     for path in &removed {
         fs::remove_dir_all(path).map_err(|error| error.to_string())?;
+    }
+    for (path, file) in &files {
+        fs::remove_file(file).map_err(|error| error.to_string())?;
+        // A folder in the copy that held only such files goes too.
+        for folder in file
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| *folder != path.as_path())
+        {
+            if fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
     }
     // A rule another working tree's copy needs stays, as they share it.
     if let Some((checkout, excludes)) = &mut git {

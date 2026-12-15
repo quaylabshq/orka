@@ -82,6 +82,29 @@ pub(crate) fn ignored(directory: &Path, path: &Path) -> Result<bool> {
     }
 }
 
+/// The files at `relative` that Git doesn't track, ignored ones too, as paths
+/// relative to `directory` in the repository enclosing it.
+pub(crate) fn untracked_files(directory: &Path, relative: &Path) -> Result<Vec<PathBuf>> {
+    let output = git(
+        directory,
+        &["--literal-pathspecs", "ls-files", "-z", "--others"],
+        relative,
+    )?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            std::str::from_utf8(path)
+                .map(PathBuf::from)
+                .map_err(|_| "Git listed a path that isn't UTF-8".to_owned())
+        })
+        .collect()
+}
+
 pub(crate) fn untracked(
     checkout: &Path,
     relative: &Path,

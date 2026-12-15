@@ -1914,6 +1914,47 @@ fn shared_skills(db: &rusqlite::Connection) -> Vec<Value> {
     .unwrap()
 }
 
+/// The paths of the files in the skills `queued` for the team.
+fn shared_files(queued: &[Value]) -> Vec<String> {
+    queued
+        .iter()
+        .flat_map(|queued| {
+            queued["resource"]["files"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|file| file["path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// An Only me skill of two files, as `notes`.
+fn notes_with_extra() -> Value {
+    json!([
+        { "path": "SKILL.md", "content": skill_text("notes"), "encoding": "utf8" },
+        { "path": "extra.md", "content": "Notes only I keep.\n", "encoding": "utf8" },
+    ])
+}
+
+/// Commits `files` as `.claude/skills/notes` in a clone of the repository at
+/// `root`, as its author would, and pulls them into `root`, where Git then
+/// tracks them in place of the files of a copy it left out.
+fn pull_committed_notes(root: &std::path::Path, files: &[(&str, &str)]) {
+    let author = root.with_file_name("author");
+    let run = |at: &std::path::Path, args: &[&str]| {
+        super::worktree_tests::git(at, args);
+    };
+    run(root, &["clone", "-q", ".", author.to_str().unwrap()]);
+    let skill = author.join(".claude/skills/notes");
+    fs::create_dir_all(&skill).unwrap();
+    for (path, content) in files {
+        fs::write(skill.join(path), content).unwrap();
+    }
+    run(&author, &["add", "."]);
+    run(&author, &["commit", "-qm", "Add the notes skill"]);
+    run(root, &["pull", "-q", author.to_str().unwrap(), "HEAD"]);
+}
+
 fn git(root: &std::path::Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .current_dir(root)
@@ -2205,6 +2246,84 @@ async fn a_delivered_skill_the_repository_gains_since_stays_when_delivery_withdr
     assert!(!f.root.join(".git/info/orka-only-me.json").exists());
     let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
     assert!(!exclude.contains("skills/notes"), "{exclude}");
+}
+
+#[tokio::test]
+async fn withdrawal_takes_the_files_git_leaves_out_of_a_copy_the_repository_partly_tracks() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", notes_with_extra());
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The author commits the skill's SKILL.md alone, so Git tracks that file
+    // of the copy here and leaves the other out.
+    pull_committed_notes(&f.root, &[("SKILL.md", &skill_text("notes"))]);
+    // Signing out takes the file Git leaves out, as the folder still holds
+    // what delivery installed, and lets go of the repository's.
+    withdraw_everything();
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    let skill = f.root.join(".claude/skills/notes");
+    assert!(skill.join("SKILL.md").is_file());
+    assert!(!skill.join("extra.md").exists());
+    assert!(!f.root.join(".agents/skills/notes").exists());
+    assert!(!db::root().unwrap().join("only-me-skills.json").exists());
+    assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+    let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
+    assert!(!exclude.contains("skills/notes"), "{exclude}");
+    // No scan, here or by another profile, offers the team that file.
+    indexer::scan(&db, &f.project).unwrap();
+    for queued in [shared_skills(&db), shared_by_another_profile(&f.project)] {
+        assert!(
+            !shared_files(&queued).contains(&"extra.md".to_owned()),
+            "{queued:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_copy_the_repository_partly_tracks_in_its_own_version_stays_held_back() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", notes_with_extra());
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The repository's SKILL.md differs from the copy's, which it replaces.
+    pull_committed_notes(
+        &f.root,
+        &[(
+            "SKILL.md",
+            "---\nname: notes\ndescription: The team's notes.\n---\n",
+        )],
+    );
+    // The folder no longer holds what delivery installed, so the file Git
+    // leaves out stays, out of Git and Team sharing, as a changed copy does.
+    withdraw_everything();
+    assert!(f.root.join(".claude/skills/notes/extra.md").is_file());
+    assert!(!f.root.join(".agents/skills/notes").exists());
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    indexer::scan(&db, &f.project).unwrap();
+    for queued in [shared_skills(&db), shared_by_another_profile(&f.project)] {
+        assert!(
+            !shared_files(&queued).contains(&"extra.md".to_owned()),
+            "{queued:?}"
+        );
+    }
 }
 
 #[tokio::test]
