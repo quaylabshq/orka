@@ -744,9 +744,7 @@ fn excludes(root: &Path) -> Result<Option<(PathBuf, Excludes)>> {
     let home = crate::worktrees::home()?;
     discovery::enclosing_checkout(root, &home)
         .map(|checkout| {
-            let common = discovery::registered_worktree(&checkout)
-                .map(|(_, common)| common)
-                .or_else(|| discovery::primary_common_dir(&checkout))
+            let (_, common) = discovery::git_directories(&checkout)
                 .ok_or("Cannot validate the skill folder's Git checkout")?;
             let excludes = Excludes::open(&common)?;
             Ok((checkout, excludes))
@@ -930,8 +928,8 @@ struct Place {
 }
 
 /// The place of the record for skill copies in `root`: the Git directory of
-/// the working tree holding it, so each worktree has its own, or
-/// `.orka/only-me` in a folder outside Git.
+/// the working tree holding it, as Git finds it, so each worktree has its own
+/// and keeps it when moved, or `.orka/only-me` in a folder outside Git.
 fn place(root: &Path) -> Result<Place> {
     let Some(checkout) = root
         .ancestors()
@@ -943,9 +941,7 @@ fn place(root: &Path) -> Result<Place> {
             git: false,
         });
     };
-    let directory = discovery::registered_worktree(checkout)
-        .map(|(directory, _)| directory)
-        .or_else(|| discovery::primary_common_dir(checkout))
+    let (directory, _) = discovery::git_directories(checkout)
         .ok_or("Cannot validate the skill folder's Git checkout")?;
     Ok(Place {
         file: directory.join(GIT_RECORD),

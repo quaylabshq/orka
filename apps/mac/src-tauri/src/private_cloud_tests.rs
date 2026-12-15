@@ -3038,6 +3038,54 @@ async fn a_linked_worktree_keeps_its_own_record_of_delivered_copies() {
 }
 
 #[tokio::test]
+async fn a_linked_worktree_moved_since_delivery_shares_only_its_own_skills() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let tree = crate::worktrees::home().unwrap().join("only-me");
+    super::worktree_tests::worktree(&f.root, &tree);
+    let mut linked = f.project.clone();
+    linked["id"] = json!(uuid::Uuid::new_v4().to_string());
+    linked["name"] = json!("linked");
+    linked["path"] = json!(tree);
+    let service = Service::start(&f).await;
+    service.project(&linked);
+    let (notes, read_notes) = only_me_skill(&linked, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The worktree moves without Git, which still finds its Git folder, and
+    // its project follows. It gets a skill of the user's own.
+    let moved = tree.with_file_name("only-me-moved");
+    fs::rename(&tree, &moved).unwrap();
+    linked["path"] = json!(moved);
+    db::upsert(&db, "projects", linked["id"].as_str().unwrap(), "", &linked).unwrap();
+    let own = moved.join(".claude/skills/own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("own")).unwrap();
+    // That skill reaches the team with no issue, and the copy delivered
+    // before the move stays held back, for every profile.
+    indexer::scan(&db, &linked).unwrap();
+    let titles = |queued: Vec<Value>| -> Vec<Value> {
+        queued
+            .iter()
+            .map(|queued| queued["resource"]["title"].clone())
+            .collect()
+    };
+    let errors = db::rows(
+        &db,
+        "SELECT json_object('source',source,'error',error) FROM errors",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(errors, Vec::<Value>::new());
+    assert_eq!(titles(shared_skills(&db)), [json!("own")]);
+    assert_eq!(titles(shared_by_another_profile(&linked)), [json!("own")]);
+}
+
+#[tokio::test]
 async fn linked_worktrees_get_no_copy_of_a_delivered_skill() {
     let f = Fixture::new();
     super::worktree_tests::init(&f.root);
