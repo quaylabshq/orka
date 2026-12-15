@@ -529,8 +529,8 @@ describe("usage events", () => {
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Update Orka Plugin" }));
     await settle();
-    // The new service's check waits for the update, so the card keeps the
-    // first service's report.
+    // While the update runs, the card skips the new service's check and keeps
+    // the first service's report.
     view.rerender(card("https://two.example.test"));
     first.resolve(
       report("0.4.9", {
