@@ -3497,6 +3497,57 @@ async fn a_checkout_whose_git_folder_is_gone_holds_back_its_skills_where_copies_
 }
 
 #[tokio::test]
+async fn a_damaged_ledger_holds_back_the_skills_of_a_checkout_whose_git_folder_is_gone() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes]),
+        reads_allowed(true),
+        read_notes,
+        // The item is deleted, and the copy changed here stays.
+        listed(vec![]),
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    fs::write(
+        f.root.join(".claude/skills/notes/SKILL.md"),
+        "---\nname: notes\ndescription: Changed here.\n---\n",
+    )
+    .unwrap();
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+    // The ledger is damaged, and the checkout's Git folder goes, with the
+    // record of the copy.
+    fs::write(db::root().unwrap().join("only-me-skills.json"), "{damaged").unwrap();
+    fs::rename(f.root.join(".git"), f.root.with_file_name("moved")).unwrap();
+    fs::write(f.root.join(".git"), "gitdir: ../moved/missing\n").unwrap();
+    // Nothing shows whether copies went there, so the skills there stay held
+    // back, and say why.
+    indexer::scan(&db, &f.project).unwrap();
+    assert_eq!(shared_skills(&db), Vec::<Value>::new());
+    let errors = scan_errors(&db);
+    assert!(!errors.is_empty());
+    for error in errors {
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .starts_with(private_cloud::delivery::UNREADABLE_RECORD),
+            "{error:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn linked_worktrees_get_no_copy_of_a_delivered_skill() {
     let f = Fixture::new();
     super::worktree_tests::init(&f.root);

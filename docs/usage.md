@@ -414,16 +414,18 @@ share a copy on purpose. If Orka can't read that record, it holds back every
 skill in the folder, lists them under **Needs you** with where the record is,
 and leaves the record as it is. A checkout whose Git folder is gone, such as a
 linked worktree whose repository was deleted or moved, keeps its record out of
-reach: Orka holds back its skills only if it delivered skills there. Other
-profiles on that Mac can't tell, so until you repair the checkout, for example
-with `git worktree repair`, they could share a copy delivered there. Orka
-removes or updates a copy only when its own list of what it delivered, kept with
-its other data on that Mac, names it. That list names each copy by its folder's
-full path, so the copies in a folder you move or rename stay, still held back
-from your team, and Orka no longer updates or removes them; delete them, and the
-skill arrives there again with its next change. If that list is lost or damaged,
-the copies stay, still held back from your team, and Orka stops updating them.
-Delete such a skill's folders to have it delivered again.
+reach: Orka holds back its skills only if it delivered skills there, or can't
+read its list of what it delivered, below. Other profiles on that Mac can't
+tell, so until you repair or remove the checkout, for example with
+`git worktree repair`, they could share a copy delivered there. Orka removes or
+updates a copy only when its own list of what it delivered, kept with its other
+data on that Mac, names it. That list names each copy by its folder's full
+path, so the copies in a folder you move or rename stay, still held back from
+your team, and Orka no longer updates or removes them; delete them, and the
+skill arrives there again with its next change. If that list is damaged, the
+copies stay, still held back from your team, and Orka stops updating them. If
+it's lost, the same holds while their record can be read. Delete such a skill's
+folders to have it delivered again.
 
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A

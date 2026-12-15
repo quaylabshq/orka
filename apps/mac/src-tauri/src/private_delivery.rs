@@ -1410,8 +1410,10 @@ fn ledger_names(test: impl Fn(&Path) -> bool) -> bool {
 /// Whether copies went to `checkout`, which holds `root` and whose Git folder
 /// can't be found, as this profile's ledger says, or a record still there
 /// does: in the Git folder its `.git` names, or from when it was outside Git.
+/// A ledger that can't be read could name them, so they count as there.
 fn copies_went_to(checkout: &Path, root: &Path) -> bool {
-    ledger_names(|path| path.starts_with(checkout))
+    ledger_file().is_err()
+        || ledger_names(|path| path.starts_with(checkout))
         || fs::symlink_metadata(outside(root).file).is_ok()
         || discovery::named_git_directory(checkout)
             .is_some_and(|directory| fs::symlink_metadata(directory.join(GIT_RECORD)).is_ok())
