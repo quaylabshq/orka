@@ -73,8 +73,17 @@ it's the only place to revert them.
 
 Orka includes plugin 0.3.6. Its skills now start with Hosted MCP, which Codex
 and Claude Code use on Orka Cloud, and keep the local connector's steps for
-assistants that connect through it. To update an installed plugin, choose
-**Update Orka Plugin** in **Settings → Connections**.
+assistants that connect through it.
+
+On a self-hosted service with Hosted MCP turned on, Codex and Claude Code now
+use the local connector unless the service lists them for Hosted MCP. Since
+0.3.36, Orka set them up for a Hosted MCP sign-in that such a service refuses,
+so they couldn't connect. Nothing changes on Orka Cloud.
+
+To update an installed plugin, or switch it to the local connector, choose
+**Update Orka Plugin** in **Settings → Connections**. While Orka runs from its
+disk image, Settings asks you to move Orka to Applications and reopen it
+first.
 
 ### Self-hosted server
 
@@ -94,6 +103,9 @@ app data taken before you updated.
   Code and Codex on this Mac connect as usual.
 - If you already use Orka's OpenCode integration, **Set up** for OpenCode during
   onboarding adds a second server, `thencee`, next to the existing `orka`.
+- On a self-hosted service, Codex and Claude Code on this Mac use the local
+  connector even with Hosted MCP turned on. A later server release lets the
+  service offer Hosted MCP to them.
 - Orka offers 0.3.37 as an in-app update only after it's approved for release.
   Until then, install it from the DMG on GitHub.
 
