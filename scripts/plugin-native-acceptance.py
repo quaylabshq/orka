@@ -739,10 +739,12 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             launcher.chmod(0o755)
 
             def pi_setup(operation):
+                # The outer PATH, so that a Pi installed with npm finds `node`.
                 result = subprocess.run(
                     [str(BINARY), "--orka-test"],
                     input=compact({"action": "pi-extension", "operation": operation}),
-                    text=True, capture_output=True, timeout=120, env=dict(env, **cli_env),
+                    text=True, capture_output=True, timeout=120,
+                    env={**env, **cli_env, "PATH": env.get("PATH", os.defpath)},
                 )
                 assert result.returncode == 0, (operation, result.stdout, result.stderr)
                 return json.loads(result.stdout)
@@ -784,6 +786,14 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             status = pi_setup("remove")
             assert status["status"] == "not_installed" and status["connectorRemoved"], status
             assert pi_servers() == {}, pi_servers()
+            # With no record of its setup, Install stops at a remote `orka`
+            # server other than the service's and changes nothing.
+            pi("mcp", "add", "orka", "--exposure", "direct", "--url", origin + "/mcp/other")
+            left = (home / ".pi/agent/mcp.json").read_text()
+            status = pi_setup("install")
+            assert status["status"] == "install_error" and "“orka”" in status["message"], status
+            assert (home / ".pi/agent/mcp.json").read_text() == left
+            assert not sidecar.exists()
             hosted_assistants = None
             print("Orka moved Pi between Hosted MCP and the native bridge with its CLI")
 

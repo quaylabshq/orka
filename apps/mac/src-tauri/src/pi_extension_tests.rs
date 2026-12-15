@@ -9,6 +9,7 @@ use std::{
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
+const ELSEWHERE: &str = "Pi already has an “orka” server that connects somewhere else, so Orka changed nothing. Remove “orka” from Pi’s configuration, then try again.";
 const SKILLS: [&str; 5] = [
     "orka-claude-handoff",
     "orka-operate",
@@ -199,8 +200,8 @@ fn an_existing_orka_connector_is_kept_and_mcp_json_is_never_written() {
     for config in [
         // The connector the plugin guide used to set up by hand.
         "{\"mcpServers\": {\"orka\": {\"command\": \"/Users/someone/orka/libexec/orka-mcp\", \"args\": [\"--orka-plugin\"], \"exposure\": \"direct\"}}}",
-        // Pi accepts a byte order mark, and HTTP servers.
-        "\u{feff}{\"mcpServers\": {\"orka\": {\"url\": \"https://example.invalid/mcp\"}}}",
+        // Pi accepts a byte order mark.
+        "\u{feff}{\"mcpServers\": {\"orka\": {\"command\": \"/elsewhere/orka\"}}}",
         // An Orka app's connector for another profile.
         "{\"mcpServers\": {\"orka\": {\"command\": \"/Old/Orka.app/Contents/MacOS/portable-workspace-mac\", \"args\": [\"--orka-plugin\", \"--profile\", \"work\"]}}}",
     ] {
@@ -1035,28 +1036,81 @@ fn the_persons_remote_orka_server_at_another_url_stays() {
     assert_eq!(s.calls().len(), 1);
     assert_eq!(fs::read_to_string(s.mcp()).unwrap(), mine);
 
-    // The same before any setup of Orka's.
+    // Before any setup of Orka's, Orka can't tell it from a server Orka
+    // added for another service, so Install says so and writes nothing.
     let s = setup();
     fs::create_dir_all(&s.agent).unwrap();
     fs::write(s.mcp(), &mine).unwrap();
-    let pi = s.hosted(HOSTED);
-    let installed = pi.install(None);
-    assert_eq!(
-        installed.status,
-        Status::Installed,
-        "{:?}",
-        installed.message
-    );
-    assert_eq!(s.sidecar().get("url"), None);
-    assert_eq!(s.sidecar()["connected"], true);
-    assert_eq!(pi.check_or_update(true, None).status, Status::UpToDate);
-    let elsewhere = s.hosted("https://orka.example.test/mcp/moved");
-    assert_eq!(
-        elsewhere.check_or_update(true, None).status,
-        Status::UpToDate
-    );
+    for pi in [s.hosted(HOSTED), s.pi(ORKA)] {
+        let result = pi.install(None);
+        assert_eq!(result.status, Status::InstallError);
+        assert_eq!(result.message.as_deref(), Some(ELSEWHERE));
+    }
     assert!(s.calls().is_empty());
     assert_eq!(fs::read_to_string(s.mcp()).unwrap(), mine);
+    assert_eq!(fs::read_dir(&s.agent).unwrap().count(), 1);
+}
+
+#[test]
+fn after_a_remove_without_pi_install_stops_at_the_remote_server_left() {
+    // Remove couldn't find Pi's CLI, so Orka's remote server stayed while
+    // Orka's record of it went. Then the service's Hosted MCP moved, or the
+    // service stopped accepting Pi.
+    let moved = reqwest::Url::parse("https://orka.example.test/mcp/moved").unwrap();
+    for now in [Transport::Hosted(moved), Transport::Local] {
+        let s = setup();
+        s.hosted(HOSTED).install(None);
+        let removed = s.without_cli().remove().unwrap();
+        assert!(!removed.connector_removed);
+        assert!(!s.agent.join(SIDECAR).exists());
+        let config = fs::read_to_string(s.mcp()).unwrap();
+        let result = s.connecting(ORKA, now.clone()).install(None);
+        assert_eq!(result.status, Status::InstallError);
+        assert_eq!(result.message.as_deref(), Some(ELSEWHERE));
+        assert_eq!(s.calls().len(), 1);
+        assert_eq!(fs::read_to_string(s.mcp()).unwrap(), config);
+        assert!(!s.agent.join(SIDECAR).exists());
+
+        // Once the person removes it, Install adds this Orka's connector.
+        fs::write(s.mcp(), r#"{"mcpServers":{}}"#).unwrap();
+        let installed = s.connecting(ORKA, now).install(None);
+        assert_eq!(
+            installed.status,
+            Status::Installed,
+            "{:?}",
+            installed.message
+        );
+        assert_eq!(s.calls().len(), 2);
+    }
+}
+
+#[test]
+fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
+    // Pi wrote the server, then failed or ran out of time.
+    let s = setup();
+    s.pi(ORKA).install(None);
+    let cli = fs::read_to_string(&s.cli).unwrap();
+    fs::write(&s.cli, format!("{cli}sys.exit(1)\n")).unwrap();
+    let result = s.hosted(HOSTED).check_or_update(true, None);
+    assert_eq!(result.status, Status::Error);
+    assert_eq!(
+        result.message.as_deref(),
+        Some("Pi couldn’t add Orka’s connector. Check that Pi opens, then try again.")
+    );
+    assert_eq!(
+        s.servers()["orka"],
+        json!({"url": HOSTED, "exposure": "direct"})
+    );
+    assert_eq!(s.sidecar()["url"], HOSTED);
+
+    // So a service change still moves it.
+    fs::write(&s.cli, cli).unwrap();
+    let moved = "https://orka.example.test/mcp/moved";
+    assert_eq!(
+        s.hosted(moved).check_or_update(true, None).status,
+        Status::Updated
+    );
+    assert!(s.calls()[2].ends_with(&format!("|mcp add orka --exposure direct --url {moved}")));
 }
 
 #[test]
@@ -1126,6 +1180,9 @@ fn another_server_at_the_hosted_url_stops_the_install_with_nothing_written() {
             "\u{feff}{}",
             json!({"mcpServers": {"thencee": {"url": HOSTED}}})
         ),
+        // Pi uses the URL of an entry that also has a command.
+        json!({"mcpServers": {"thencee": {"command": "/usr/local/bin/thencee", "url": HOSTED}}})
+            .to_string(),
     ] {
         let s = setup();
         fs::create_dir_all(&s.agent).unwrap();
@@ -1237,4 +1294,73 @@ fn a_pi_too_old_for_orka_keeps_its_local_connector() {
     assert_eq!(outdated.install(None).status, Status::HostUpdateRequired);
     assert_eq!(fs::read(s.mcp()).unwrap(), config);
     assert_eq!(s.calls().len(), 1);
+}
+
+#[test]
+fn an_orka_server_the_person_turned_off_stays_off() {
+    // `pi mcp add` would replace the entry whole and turn it back on, so a
+    // move leaves it as it is. Remove still takes Orka's away.
+    let hosted = || Transport::Hosted(reqwest::Url::parse(HOSTED).unwrap());
+    for (before, after) in [(Transport::Local, hosted()), (hosted(), Transport::Local)] {
+        let s = setup();
+        s.connecting(ORKA, before).install(None);
+        let mut config: Value = serde_json::from_slice(&fs::read(s.mcp()).unwrap()).unwrap();
+        config["mcpServers"]["orka"]["enabled"] = json!(false);
+        fs::write(s.mcp(), config.to_string()).unwrap();
+        let off = fs::read(s.mcp()).unwrap();
+        let pi = s.connecting(ORKA, after);
+        assert_eq!(pi.inspect(None).status, Status::UpToDate);
+        assert_eq!(pi.check_or_update(true, None).status, Status::UpToDate);
+        assert_eq!(s.calls().len(), 1);
+        assert_eq!(fs::read(s.mcp()).unwrap(), off);
+
+        let removed = pi.remove().unwrap();
+        assert!(removed.connector_removed);
+        assert_eq!(removed.message, None);
+        assert_eq!(s.servers(), json!({}));
+    }
+}
+
+#[test]
+fn pi_uses_the_url_of_an_orka_server_that_also_runs_orka() {
+    // The person added their own URL to Orka's local connector. Pi connects
+    // to that URL, so the entry is theirs.
+    let s = setup();
+    s.pi(ORKA).install(None);
+    let mine = json!({"mcpServers": {"orka": {
+        "command": ORKA, "args": ["--orka-plugin"], "url": "https://mine.example.test/mcp"
+    }}})
+    .to_string();
+    fs::write(s.mcp(), &mine).unwrap();
+    for pi in [s.hosted(HOSTED), s.pi(ORKA)] {
+        assert_eq!(pi.inspect(None).status, Status::UpToDate);
+        assert_eq!(pi.check_or_update(true, None).status, Status::UpToDate);
+    }
+    let removed = s.hosted(HOSTED).remove().unwrap();
+    assert!(!removed.connector_removed);
+    assert_eq!(s.calls().len(), 1);
+    assert_eq!(fs::read_to_string(s.mcp()).unwrap(), mine);
+}
+
+#[test]
+fn pi_refuses_to_change_an_mcp_json_orka_cant_read() {
+    // Orka can't see an `orka` entry in it, so Pi's own refusal keeps the
+    // file as it is, as Pi 1.6.0 and 1.10.0 do for a file with a comment or
+    // a missing brace.
+    for config in [
+        "{\n  // mine\n  \"mcpServers\": {\"orka\": {\"url\": \"https://mine.example.test/mcp\"}}\n}\n",
+        "{\"mcpServers\": {\"orka\": {\"url\": \"https://mine.example.test/mcp\"}}",
+    ] {
+        let s = setup();
+        fs::create_dir_all(&s.agent).unwrap();
+        fs::write(s.mcp(), config).unwrap();
+        let result = s.hosted(HOSTED).install(None);
+        assert_eq!(result.status, Status::InstallError, "{config}");
+        assert_eq!(
+            result.message.as_deref(),
+            Some("Pi couldn’t add Orka’s connector. Check that Pi opens, then try again.")
+        );
+        assert_eq!(s.calls().len(), 1);
+        assert_eq!(fs::read_to_string(s.mcp()).unwrap(), config);
+    }
 }

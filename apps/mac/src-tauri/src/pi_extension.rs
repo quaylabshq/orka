@@ -99,10 +99,18 @@ impl Pi {
     }
 
     /// Pi's global `mcp.json`, if Orka can read it. Pi accepts a leading byte
-    /// order mark.
+    /// order mark, and refuses to change a file it can't read.
     fn config(&self) -> Option<Value> {
         let text = fs::read_to_string(self.setup.folder.join(MCP)).ok()?;
         serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+    }
+
+    /// The `orka` entry in Pi's global `mcp.json`, turned on or off.
+    fn entry(&self) -> Option<Value> {
+        self.config()?["mcpServers"]
+            .get(SERVER)
+            .filter(|entry| entry.is_object())
+            .cloned()
     }
 
     fn unregister(&self, cli: &Path) -> std::result::Result<(), Problem> {
@@ -130,31 +138,12 @@ impl Assistant for Pi {
         &self.setup
     }
 
-    /// Orka's connector entry in Pi's global `mcp.json`, if any: a remote
-    /// server's URL, which Pi uses even when the entry also has a command, or
-    /// a local server's command and arguments. The file is only read.
+    /// Orka's connector entry in Pi's global `mcp.json`, if any. An entry the
+    /// person turned off is theirs: `pi mcp add` would replace it whole and
+    /// turn it back on. The file is only read.
     fn registered(&self) -> Option<Option<Connector>> {
-        let config = self.config()?;
-        let entry = config["mcpServers"]
-            .get(SERVER)
-            .filter(|entry| entry.is_object())?;
-        if let Some(url) = entry["url"].as_str() {
-            return Some(reqwest::Url::parse(url).ok().map(Connector::Hosted));
-        }
-        let args = match &entry["args"] {
-            Value::Null => Some(Vec::new()),
-            Value::Array(parts) => parts
-                .iter()
-                .map(|part| part.as_str().map(str::to_owned))
-                .collect(),
-            _ => None,
-        };
-        Some(
-            entry["command"]
-                .as_str()
-                .zip(args)
-                .map(|(command, args)| Connector::Local([vec![command.to_owned()], args].concat())),
-        )
+        let entry = self.entry()?;
+        Some(connector(&entry).filter(|_| entry["enabled"] != false))
     }
 
     /// Every other turned-on server in Pi's global `mcp.json` that Pi
@@ -190,16 +179,19 @@ impl Assistant for Pi {
         run(&mut process, Problem::Register)
     }
 
-    /// Removes Orka's connector entry, one that runs an Orka app for this
-    /// profile or the remote server Orka registered, then Orka's files. The
-    /// result lists what is left under Orka's names, and says whether the
-    /// connector went or an `orka` one stays.
+    /// Removes Orka's connector entry, turned on or off: one that runs an Orka
+    /// app for this profile, or the remote server Orka registered. Then
+    /// Orka's files. The result lists what is left under Orka's names, and
+    /// says whether the connector went or an `orka` one stays.
     fn remove(&self) -> Result<HostStatus> {
         let explain = |problem: Problem| problem.explain(&Self::WORDS, true);
         let mut unregistered = false;
         // First, so that a plugin folder Orka can't reach doesn't leave the
         // connector behind once the person moves it away.
-        if let (Some(cli), Some(Some(entry))) = (&self.setup.cli, self.registered()) {
+        if let (Some(cli), Some(entry)) = (
+            &self.setup.cli,
+            self.entry().and_then(|entry| connector(&entry)),
+        ) {
             let recorded = self.recorded();
             let sidecar = match &recorded {
                 Recorded::Found(sidecar) => Some(sidecar),
@@ -230,6 +222,27 @@ impl Assistant for Pi {
         }
         Ok(status)
     }
+}
+
+/// The connector an `orka` entry names: a remote server's URL, which Pi uses
+/// even when the entry also has a command, or a local server's command and
+/// arguments.
+fn connector(entry: &Value) -> Option<Connector> {
+    if let Some(url) = entry["url"].as_str() {
+        return reqwest::Url::parse(url).ok().map(Connector::Hosted);
+    }
+    let args = match &entry["args"] {
+        Value::Null => Some(Vec::new()),
+        Value::Array(parts) => parts
+            .iter()
+            .map(|part| part.as_str().map(str::to_owned))
+            .collect(),
+        _ => None,
+    };
+    entry["command"]
+        .as_str()
+        .zip(args)
+        .map(|(command, args)| Connector::Local([vec![command.to_owned()], args].concat()))
 }
 
 /// Pi's CLI, run directly rather than through a shell, with the agent folder
