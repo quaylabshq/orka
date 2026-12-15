@@ -1,7 +1,7 @@
 use crate::{
     auth, bundles,
     db::{self, Result},
-    host::Progress,
+    host::{Background, Progress},
     indexer, native, packages, projects, sync,
     sync_queue::{Priority, SyncQueue, WORKSPACE},
     transcript::{self, SessionSnapshotSelection},
@@ -383,7 +383,8 @@ pub fn configure(config: Value) -> Result<()> {
     db::set(&db, "config", &next)?;
     SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn switch_service(config: Value) -> Result<()> {
     let _lock = projects::lock()?;
     let next = service_config(&config)?;
@@ -447,7 +448,9 @@ pub fn cancel_sign_in() -> Result<()> {
     }
     Ok(())
 }
-#[tauri::command]
+/// Runs off the main thread: saving the session waits for a token refresh
+/// under way.
+#[tauri::command(async)]
 pub fn retry_sign_in_storage() -> Result<Value> {
     let value = auth::retry_storage()?;
     if value["signedIn"] == true {
@@ -467,7 +470,8 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
     }
     Ok(r)
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn sign_out() -> Result<()> {
     let _lock = projects::lock()?;
     let config = db::open().ok().and_then(|db| {
@@ -1360,14 +1364,6 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
     } else {
         SyncQueue::request_all(&db::open()?, Priority::User, "retry")
     }
-}
-/// What turning background sync on or off came to. macOS can refuse to start the
-/// agent until the person allows it under Login Items.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Background {
-    Set,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    NeedsLoginItem,
 }
 #[tauri::command]
 pub fn background_agent(enabled: bool) -> Result<()> {
