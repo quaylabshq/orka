@@ -88,8 +88,13 @@ export interface SignedOutOptions {
   job?: Record<string, unknown>;
   /** What starting or retrying sync answers; without it sync never answers. */
   sync?: Record<string, unknown>;
-  /** The plugin status of each local agent, as the app's plugin check names it. */
-  plugins?: Partial<Record<"claude" | "codex" | "opencode", string>>;
+  /** The plugin status of each local agent, as the app's plugin check names it. A status alone reports version 1.0.0 unless it is "not_installed". */
+  plugins?: Partial<
+    Record<
+      "claude" | "codex" | "opencode",
+      string | { status: string; installedVersion: string | null }
+    >
+  >;
   /** The status an install ends with; "problem" fails the call, and "pending" never answers. */
   install?: Partial<Record<"claude" | "codex" | "opencode", string>>;
   hosted?: {
@@ -625,11 +630,17 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               return {
                 bundledVersion: "1.0.0",
                 hosts: (["claude", "codex", "opencode"] as const).map(
-                  (host) => ({
-                    host,
-                    status: options.plugins?.[host] ?? "not_installed",
-                    installedVersion: null,
-                  }),
+                  (host) => {
+                    const plugin = options.plugins?.[host] ?? "not_installed";
+                    return typeof plugin === "string"
+                      ? {
+                          host,
+                          status: plugin,
+                          installedVersion:
+                            plugin === "not_installed" ? null : "1.0.0",
+                        }
+                      : { host, ...plugin };
+                  },
                 ),
               };
             if (command === "install_orka_plugin") {

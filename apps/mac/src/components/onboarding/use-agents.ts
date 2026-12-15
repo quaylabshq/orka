@@ -15,6 +15,7 @@ type HostedKind = "claude" | "codex";
 interface HostStatus {
   host: string;
   status: string;
+  installedVersion?: string | null;
 }
 export interface AgentStatus {
   hosted?: {
@@ -69,7 +70,10 @@ export async function localAgents(): Promise<AgentId[]> {
       ({ host }) =>
         host &&
         updates?.hosts?.some(
-          (found) => found.host === host && installed.has(found.status),
+          (found) =>
+            found.host === host &&
+            installed.has(found.status) &&
+            (found.status !== "update_available" || !!found.installedVersion),
         ),
     )
     .map(({ id }) => id);

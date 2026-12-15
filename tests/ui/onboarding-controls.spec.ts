@@ -805,6 +805,7 @@ const stepWalks: Walk[] = [
       [
         (page) => button(page, "Retry Codex (local)").click(),
         used("agents", "agent_retry", "codex_local"),
+        "onboarding_toast_shown:agents:agent_connect",
       ],
       [
         (page) => button(page, "Connect OpenCode").click(),
@@ -814,6 +815,7 @@ const stepWalks: Walk[] = [
       [
         (page) => button(page, "Retry OpenCode").click(),
         used("agents", "agent_retry", "opencode"),
+        "onboarding_toast_shown:agents:agent_connect",
       ],
       [
         async (page) => {

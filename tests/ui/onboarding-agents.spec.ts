@@ -199,6 +199,22 @@ test("OpenCode that Orka already set up arrives connected", async ({
   expect(await onboardingCalls(page, "install_orka_plugin")).toEqual([]);
 });
 
+test("a setup whose connector never registered offers Connect, while an older working one arrives connected", async ({
+  page,
+}) => {
+  await open(page, "agents", {
+    plugins: {
+      claude: { status: "update_available", installedVersion: "0.9.0" },
+      opencode: { status: "update_available", installedVersion: null },
+    },
+  });
+  await expect(row(page, "Claude Code", "Local")).toContainText("Connected");
+  await expect(row(page, "OpenCode")).not.toContainText("Connected");
+  await expect(
+    page.getByRole("button", { name: "Connect OpenCode" }),
+  ).toBeEnabled();
+});
+
 test("while OpenCode installs, its button waits and the other rows stay usable", async ({
   page,
 }) => {
@@ -217,7 +233,10 @@ test("while OpenCode installs, its button waits and the other rows stay usable",
 test("OpenCode missing from this Mac, too old, or any install that doesn’t finish names OpenCode and offers Retry", async ({
   page,
 }) => {
-  await open(page, "agents", { install: { opencode: "not_found" } });
+  await open(page, "agents", {
+    plugins: { opencode: "not_found" },
+    install: { opencode: "not_found" },
+  });
   await page.getByRole("button", { name: "Connect OpenCode" }).click();
   await expect(page.getByText("Couldn’t connect OpenCode.")).toBeVisible();
   const retry = page.getByRole("button", { name: "Retry OpenCode" });

@@ -105,11 +105,11 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 - [x] With nothing connected, “Try a prompt” is disabled and “Skip” works. **(assumed)**
 - [x] “Connect” on a local row goes straight to a green “Connected” in one click: no browser opens and no waiting state shows. Checked with a fixture; a real install from a release build was not run on this machine.
-- [x] “Connect” on OpenCode runs Orka’s installer, the one Settings → Connections uses, and behaves like a local row: no prompt is copied and no browser opens. An OpenCode that Orka already set up arrives connected, and one missing from the Mac shows the toast and “Retry”. Checked with a fixture; a real install was not run on this machine.
+- [x] “Connect” on OpenCode runs Thencee’s installer, the one Settings → Connections uses, and behaves like a local row: no prompt is copied and no browser opens. An OpenCode that Orka already set up arrives connected, and one missing from the Mac shows the toast and “Retry”. Checked with a fixture; a real install was not run on this machine.
 - [x] “Connect” on a hosted row opens the browser and shows “Waiting for browser”, then a green “Connected”. **(assumed)** The app copies the server address and opens the agent’s own connector page; the row turns green when the server lists the new connection. Checked with a fixture, not against claude.ai or ChatGPT.
 - [x] A failed connection shows a toast naming the agent, and that row’s button becomes “Retry”, and Retry works.
 - [x] Connecting one agent enables “Try a prompt”.
-- [x] All four built-in rows can be connected at once.
+- [x] All five built-in rows can be connected at once.
 - [x] “Set up” on another agent copies a setup prompt and shows “Prompt copied”. **(assumed; gap: no destination today)** The prompt asks the agent to add the server’s hosted address; on a server with no hosted address these rows read “Not on this server”.
 - [x] On a server with no hosted connection, hosted rows are dimmed and read “Not on this server”. **(assumed)**
 - [x] Closing the browser without approving returns a hosted row to “Connect”. The app cannot see the browser tab, so the row returns to “Connect” eight seconds after the app is in front again with no new connection, or after ten minutes.

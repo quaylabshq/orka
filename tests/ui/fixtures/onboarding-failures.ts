@@ -389,7 +389,10 @@ export const failures: Failure[] = [
     layout: "footer",
     input: false,
     open: (page) =>
-      later(page, "agents", { install: { opencode: "not_found" } }),
+      later(page, "agents", {
+        plugins: { opencode: "not_found" },
+        install: { opencode: "not_found" },
+      }),
     trigger: (page) => button(page, "Connect OpenCode").click(),
   },
   {
