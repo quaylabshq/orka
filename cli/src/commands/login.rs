@@ -137,7 +137,7 @@ pub fn login(
         if current.server == server && current.account_id != account && !replace {
             revoke_new();
             return Err(Error::failed(format!(
-                "thencee is signed in to {server} as account {} already, and this ticket was for account {account}. thencee signed the new sign-in out, so the ticket is used up. To switch accounts, ask your assistant for a new ticket and run `thencee login --ticket <ticket> --replace`.",
+                "thencee is signed in to {server} as account {} already, and this ticket was for account {account}. thencee signed the new sign-in out, so the ticket is used up. To switch accounts, ask your assistant for a new ticket and run `thencee login --ticket <ticket> --server {server} --replace`.",
                 current.account_id
             )));
         }

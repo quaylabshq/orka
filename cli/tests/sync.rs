@@ -320,39 +320,35 @@ fn standalone_rejects_a_different_account_before_the_feed_is_read() {
 }
 
 /// Orka Cloud's former address is still Orka Cloud: a sync the assistant asks
-/// for on the current address runs with the sign-in at the former one.
+/// for on one address runs with the sign-in at the other.
 #[test]
 fn a_sync_for_orka_cloud_takes_the_sign_in_at_either_address() {
-    let former = "https://api.tryorka.ai";
-    let home = Home::new();
-    home.sign_in(former, json!({"projectIds":[PROJECT]}));
-    let checkout = Checkout::new("work", None);
-    std::fs::write(
-        home.state("links.json"),
-        json!({"links":[{"root":checkout.root,"server":former,"accountId":ACCOUNT,"projectId":PROJECT,"projectName":"Work","linkedAt":"2026-12-09T00:00:00Z"}]})
-            .to_string(),
-    )
-    .unwrap();
-    // Requests go to a closed port on this machine, never to Orka Cloud, and
-    // the error names the address the sync went to.
-    let run = home.run_with(
-        &checkout.root,
-        &[
-            "sync",
-            "--json",
-            "--server",
-            "https://api.thencee.com",
-            "--account",
-            ACCOUNT,
-        ],
-        &[
-            ("HTTPS_PROXY", "http://127.0.0.1:9"),
-            ("https_proxy", "http://127.0.0.1:9"),
-            ("NO_PROXY", ""),
-            ("no_proxy", ""),
-        ],
-    );
-    run.fails_with("failed", &format!("Can't reach {former}."));
+    let (former, current) = ("https://api.tryorka.ai", "https://api.thencee.com");
+    for (signed_in, requested) in [(former, current), (current, former)] {
+        let home = Home::new();
+        home.sign_in(signed_in, json!({"projectIds":[PROJECT]}));
+        let checkout = Checkout::new("work", None);
+        std::fs::write(
+            home.state("links.json"),
+            json!({"links":[{"root":checkout.root,"server":signed_in,"accountId":ACCOUNT,"projectId":PROJECT,"projectName":"Work","linkedAt":"2026-12-09T00:00:00Z"}]})
+                .to_string(),
+        )
+        .unwrap();
+        // The error names the address the sync went to.
+        let run = home.run_with(
+            &checkout.root,
+            &[
+                "sync",
+                "--json",
+                "--server",
+                requested,
+                "--account",
+                ACCOUNT,
+            ],
+            &CLOSED_PROXY,
+        );
+        run.fails_with("failed", &format!("Can't reach {signed_in}."));
+    }
 }
 
 #[cfg(target_os = "linux")]
