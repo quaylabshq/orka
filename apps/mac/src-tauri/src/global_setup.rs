@@ -156,6 +156,9 @@ pub(super) enum Problem {
     OtherServer,
     /// The assistant's CLI failed to remove the connector.
     Unregister,
+    /// The configuration file still has an `orka` server that runs Orka's
+    /// local connector, which Hosted MCP replaces.
+    LocalConnector(PathBuf),
     Unsupported,
     Package,
     Other(String),
@@ -249,6 +252,10 @@ impl Problem {
             ),
             Self::Unregister => format!(
                 "{name} couldn’t remove Orka’s connector. Check that {name} opens, then try again."
+            ),
+            Self::LocalConnector(file) => format!(
+                "{name} still has an “orka” server that runs Orka’s local connector. Remove “orka” from {}, then try again.",
+                shown(file)
             ),
             Self::Unsupported => format!("{minimum} or later isn’t installed."),
             Self::Package => {

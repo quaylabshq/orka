@@ -69,6 +69,7 @@ struct Transports {
     claude: Transport,
     opencode: Transport,
     pi: Transport,
+    antigravity: Transport,
 }
 
 /// `hostedMcpServer` in `GET /v2/instance`.
@@ -89,6 +90,11 @@ pub(crate) const USE_HOSTED: &str =
 pub(crate) const OPENCODE_USE_HOSTED: &str =
     "Orka moved OpenCode to this service’s Hosted MCP. Reopen OpenCode, then run `opencode mcp auth orka` to sign in.";
 
+/// What a local Antigravity session hears once Orka has moved Antigravity to
+/// Hosted MCP.
+pub(crate) const ANTIGRAVITY_USE_HOSTED: &str =
+    "Orka moved Antigravity to this service’s Hosted MCP. Reopen Antigravity, then sign in to its orka_orka server, such as with `/mcp` in the CLI.";
+
 /// Uses Hosted MCP only for an assistant the service accepts, so that it never
 /// replaces a working local connector with one the assistant can't sign in to.
 fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
@@ -97,8 +103,7 @@ fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
         Tool::Claude => "claude_code",
         Tool::OpenCode => "opencode",
         Tool::Pi => "pi",
-        // Orka sets up only the local connector for Antigravity.
-        Tool::Antigravity => return Transport::Local,
+        Tool::Antigravity => "antigravity",
     };
     let Ok(server) = HostedMcpServer::deserialize(&instance["hostedMcpServer"]) else {
         return Transport::Local;
@@ -136,11 +141,11 @@ async fn current_transports() -> Result<(db::CacheScope, Transports)> {
 }
 
 /// Refuses the local connector to a verified assistant that Orka sets up with
-/// Hosted MCP on this service. For OpenCode, only while its `orka` server is
-/// the one Orka moved it to on this service's Hosted MCP, so that OpenCode
-/// keeps its local connector until the person updates Orka's plugin, or once
-/// they put a local one back. Pi has no signature to verify, so moving Pi
-/// replaces Orka's local `orka` entry instead.
+/// Hosted MCP on this service. For OpenCode and Antigravity, only while their
+/// `orka` server is the one Orka moved them to on this service's Hosted MCP,
+/// so that they keep their local connector until the person updates Orka's
+/// plugin, or once they put a local one back. Pi has no signature to verify,
+/// so moving Pi replaces Orka's local `orka` entry instead.
 pub(crate) async fn require_legacy_connector(
     binding: &crate::plugin_connection::Binding,
 ) -> Result<()> {
@@ -151,7 +156,11 @@ pub(crate) async fn require_legacy_connector(
             Some(url) => (Tool::OpenCode, Some(url)),
             None => return Ok(()),
         },
-        // Orka sets up only the local connector for the others it verifies.
+        Some(AssistantApp::Antigravity) => match antigravity::hosted_url() {
+            Some(url) => (Tool::Antigravity, Some(url)),
+            None => return Ok(()),
+        },
+        // Orka doesn't set up Claude Desktop.
         _ => return Ok(()),
     };
     let instance = crate::host::get()
@@ -160,7 +169,11 @@ pub(crate) async fn require_legacy_connector(
     binding.check_current()?;
     match (advertised_transport(&instance, tool), moved) {
         (Transport::Hosted(_), None) => Err(USE_HOSTED.into()),
-        (Transport::Hosted(url), Some(moved)) if moved == url => Err(OPENCODE_USE_HOSTED.into()),
+        (Transport::Hosted(url), Some(moved)) if moved == url => Err(match tool {
+            Tool::Antigravity => ANTIGRAVITY_USE_HOSTED,
+            _ => OPENCODE_USE_HOSTED,
+        }
+        .into()),
         _ => Ok(()),
     }
 }
@@ -202,6 +215,7 @@ impl Transports {
             claude: advertised_transport(instance, Tool::Claude),
             opencode: advertised_transport(instance, Tool::OpenCode),
             pi: advertised_transport(instance, Tool::Pi),
+            antigravity: advertised_transport(instance, Tool::Antigravity),
         }
     }
 
@@ -211,7 +225,7 @@ impl Transports {
             Tool::Claude => &self.claude,
             Tool::OpenCode => &self.opencode,
             Tool::Pi => &self.pi,
-            Tool::Antigravity => unreachable!(),
+            Tool::Antigravity => &self.antigravity,
         }
     }
 
@@ -293,8 +307,7 @@ impl HostStatus {
             host,
             status,
             installed_version,
-            // Orka sets up only the local connector for Antigravity.
-            transport: matches!(host, Tool::Antigravity).then_some(Transport::Local),
+            transport: None,
             enabled_for_update: true,
             message: None,
             kept: Vec::new(),
@@ -1296,13 +1309,13 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
     updates.hosts.extend([
         check_global(opencode::OpenCode::current, update, blocked, transports),
         check_global(pi::Pi::current, update, blocked, transports),
+        check_global(
+            antigravity::Antigravity::current,
+            update,
+            blocked,
+            transports,
+        ),
     ]);
-    updates
-        .hosts
-        .push(match antigravity::Antigravity::current() {
-            Ok(antigravity) => antigravity.check_or_update(update, blocked),
-            Err(_) => HostStatus::new(Tool::Antigravity, Status::Unavailable, None),
-        });
     Ok(updates)
 }
 
@@ -1343,16 +1356,9 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
     let binary = match host {
         Tool::Codex => Some("codex"),
         Tool::Claude => Some("claude"),
-        // OpenCode and Pi find their own CLIs, and their connector depends
-        // on the service like the plugin package's.
-        Tool::OpenCode | Tool::Pi => None,
-        Tool::Antigravity => {
-            return tauri::async_runtime::spawn_blocking(|| {
-                Ok(antigravity::Antigravity::current()?.install(packaged_install_blocked()))
-            })
-            .await
-            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
-        }
+        // OpenCode, Pi and Antigravity are set up globally, and their
+        // connector depends on the service like the plugin package's.
+        Tool::OpenCode | Tool::Pi | Tool::Antigravity => None,
     };
     let (scope, transports) = current_transports().await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1364,9 +1370,11 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
         }
         let Some(binary) = binary else {
             let blocked = packaged_install_blocked();
+            let transport = transports.of(host).clone();
             return Ok(match host {
-                Tool::Pi => pi::Pi::current(transports.pi.clone())?.install(blocked),
-                _ => opencode::OpenCode::current(transports.opencode.clone())?.install(blocked),
+                Tool::Pi => pi::Pi::current(transport)?.install(blocked),
+                Tool::Antigravity => antigravity::Antigravity::current(transport)?.install(blocked),
+                _ => opencode::OpenCode::current(transport)?.install(blocked),
             }
             .with_transport(&transports));
         };
@@ -1395,8 +1403,8 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
             return Err("Open the default Orka profile to remove the plugin.".into());
         }
         match host {
-            Tool::Antigravity => antigravity::Antigravity::current()?.remove(),
             // Removal is the same whichever connector Orka registered.
+            Tool::Antigravity => antigravity::Antigravity::current(Transport::Local)?.remove(),
             Tool::Pi => pi::Pi::current(Transport::Local)?.remove(),
             _ => opencode::OpenCode::current(Transport::Local)?.remove(),
         }
@@ -1405,10 +1413,10 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
     .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
 }
 
-/// Runs a setup operation for an assistant whose CLI registers Orka's
-/// connector as Settings does, with the connector the configured service asks
-/// for, without the packaged app checks, for acceptance runs of a debug build
-/// in an isolated home.
+/// Runs a setup operation for an assistant Orka sets up globally, as Settings
+/// does, with the connector the configured service asks for, without the
+/// packaged app checks, for acceptance runs of a debug build in an isolated
+/// home.
 #[cfg(debug_assertions)]
 fn test_global<A: global::Assistant>(
     operation: &str,
@@ -1442,19 +1450,9 @@ pub fn test_pi(operation: &str) -> Result<Value> {
     test_global(operation, pi::Pi::current)
 }
 
-/// Runs an Antigravity setup operation as Settings does, without the packaged
-/// app checks, for acceptance runs of a debug build in an isolated home.
 #[cfg(debug_assertions)]
 pub fn test_antigravity(operation: &str) -> Result<Value> {
-    let antigravity = antigravity::Antigravity::current()?;
-    let status = match operation {
-        "status" => antigravity.inspect(None),
-        "install" => antigravity.install(None),
-        "update" => antigravity.check_or_update(true, None),
-        "remove" => antigravity.remove()?,
-        _ => return Err("Unknown Antigravity operation".into()),
-    };
-    serde_json::to_value(status).map_err(|e| e.to_string())
+    test_global(operation, antigravity::Antigravity::current)
 }
 
 #[cfg(test)]
