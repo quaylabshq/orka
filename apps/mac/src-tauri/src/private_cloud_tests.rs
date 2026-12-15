@@ -2208,6 +2208,38 @@ async fn a_delivered_skill_the_repository_gains_since_stays_when_delivery_withdr
 }
 
 #[tokio::test]
+async fn delivered_copies_stay_out_of_git_once_their_folder_becomes_a_repository() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        // Listed again, unchanged.
+        listed(vec![notes]),
+        reads_allowed(true),
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+    git(&f.root, &["init", "--quiet", "--template="]);
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // Git leaves out the copies, so committing everything doesn't take them.
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+}
+
+#[tokio::test]
 async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
     let f = Fixture::new();
     let service = Service::start(&f).await;

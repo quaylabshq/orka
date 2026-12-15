@@ -442,6 +442,7 @@ async fn deliver_skills(
     let lock = hold()?;
     let db = check_account(owner, origin)?;
     let swept = sweep(&db, &scope, &kept, ledger);
+    exclude_copies(ledger);
     drop(lock);
     clear_failures(&db)?;
     for (source, error) in failures {
@@ -750,6 +751,49 @@ fn excludes(root: &Path) -> Result<Option<(PathBuf, Excludes)>> {
             Ok((checkout, excludes))
         })
         .transpose()
+}
+
+/// Gives each copy the ledger keeps the exclude rule it lacks, as when its
+/// folder became a repository after the copy arrived. A copy Git tracks, or
+/// can't leave out, stays as it is. A folder where that fails is noted, and
+/// tried again at the next listing.
+fn exclude_copies(ledger: &Map<String, Value>) {
+    for entry in ledger.values() {
+        let Some(root) = entry["root"].as_str().map(Path::new) else {
+            continue;
+        };
+        let copies: Vec<&Path> = entry["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(Path::new))
+            .filter(|path| fs::symlink_metadata(path).is_ok())
+            .collect();
+        if copies.is_empty() {
+            continue;
+        }
+        if let Err(error) = exclude(root, &copies) {
+            eprintln!("Orka Only me delivery: {}: {error}", root.display());
+        }
+    }
+}
+
+fn exclude(root: &Path, copies: &[&Path]) -> Result<()> {
+    let Some((checkout, mut excludes)) = excludes(root)? else {
+        return Ok(());
+    };
+    for copy in copies {
+        let relative = copy
+            .strip_prefix(&checkout)
+            .map_err(|error| error.to_string())?;
+        if excludes.has(relative)? {
+            continue;
+        }
+        if let Err(ProtectionError::Failed(error)) = excludes.protect(&checkout, relative, false) {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 fn ledger_path() -> Result<PathBuf> {

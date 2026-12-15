@@ -280,6 +280,11 @@ impl Excludes {
         }
     }
 
+    /// Whether the block has the rule for `relative`.
+    pub(crate) fn has(&self, relative: &Path) -> Result<bool> {
+        Ok(self.rules.contains_key(&rule(relative)?))
+    }
+
     pub(crate) fn release(&mut self, relative: &Path) -> Result<()> {
         let rule = rule(relative)?;
         if self.rules.get(&rule) == Some(&false) {
