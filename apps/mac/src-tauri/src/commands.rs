@@ -1,7 +1,7 @@
 use crate::{
     auth, bundles,
     db::{self, Result},
-    host::Progress,
+    host::{Background, Progress},
     indexer, native, packages, projects, sync,
     sync_queue::{Priority, SyncQueue, WORKSPACE},
     transcript::{self, SessionSnapshotSelection},
@@ -23,8 +23,9 @@ const PENDING_UPLOADS: &str = "(SELECT count(*) FROM outbox WHERE project=projec
 const LAST_PROJECT_ID: &str = "lastProjectId";
 static PROJECT_SELECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static LAST_PROJECT_SELECTION: Mutex<[u64; 2]> = Mutex::new([0, 0]);
-const PENDING_ENV_PUBLICATIONS: &str =
-    "(SELECT count(*) FROM meta WHERE ? AND key LIKE 'env:%:pending:%'
+// Kept for inactive-project safeguards while historical encrypted rows are retained.
+const LEGACY_PENDING_PUBLICATIONS: &str =
+    "(SELECT count(*) FROM meta WHERE key LIKE 'env:%:pending:%'
       AND json_extract(value,'$.sourceRemoval') IS NULL
       AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 
@@ -69,11 +70,11 @@ pub fn snapshot() -> Result<Value> {
     let mut inactive = db::rows(
         &db,
         &format!(
-            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{PENDING_ENV_PUBLICATIONS})
+            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{LEGACY_PENDING_PUBLICATIONS})
              FROM projects WHERE coalesce(json_extract(value,'$.hidden'),0)=0 AND NOT ({}) ORDER BY json_extract(value,'$.name')",
             projects::ACTIVE
         ),
-        &[&true],
+        &[],
     )?;
     for project in &mut inactive {
         project["pendingChanges"] = json!(
@@ -139,25 +140,33 @@ pub fn snapshot() -> Result<Value> {
     }
     crate::session_forks::annotate(&db, &mut resources)?;
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
+    let config = db::get(&db, "config")?;
+    let receipts = crate::intake_receipts::recent(
+        &db,
+        config["apiUrl"].as_str().unwrap_or_default(),
+        &visible,
+    )?;
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
         "platform":std::env::consts::OS,
-        "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
+        "user":db::get(&db,"user")?, "config":config,
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "privateItems":crate::private_cloud::saved(&db)?,
+        "onlyMeHeld":crate::private_cloud::delivery::held(&db)?,
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
-        "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}+{PENDING_ENV_PUBLICATIONS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[&crate::env::enabled()])?,
+        "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[])?,
         "resources":resources, "bindings":scoped("bindings")?, "conflicts":scoped("conflicts")?,
         "drafts":scoped("drafts")?,
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,
         "reviewRequests":db::rows(&db,&format!("SELECT json_each.value FROM meta,json_each(meta.value) WHERE meta.key LIKE 'requests:%' AND json_each.type='object' AND substr(meta.key,10) IN ({visible})"),&[])?,
         "activity":db::rows(&db,&format!("SELECT value FROM activity WHERE json_extract(value,'$.resourceId') IN (SELECT id FROM resources WHERE project IN ({visible})) ORDER BY rowid DESC LIMIT 30"),&[])?,
-        "outbox":outbox,
+        "outbox":outbox, "receipts":receipts,
         "errors":db::rows(&db,&format!("SELECT json_object('source',source,'error',error) FROM errors WHERE source IN ({visible}) OR source NOT IN (SELECT id FROM projects)"),&[])?,
         "sync":db::get(&db,"sync")?, "syncProgress":sync::current_progress(&db,daemon["running"]==true)?,
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background,
         "memoryNewestEditWins": crate::settings::memory_newest_edit_wins(&db)?,
-        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending"
+        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending",
+        "syncMinutesMigrated": db::get(&db, "config")?[crate::sync_schedule::MIGRATED] == true
     }))
 }
 
@@ -329,6 +338,19 @@ fn service_config(config: &Value) -> Result<Value> {
         return Err("Choose Cloud or Self-hosted".into());
     }
     let mut next = json!({"apiUrl":url,"syncMinutes":minutes,"mode":mode});
+    // An interval someone picked in Settings stays picked until it changes,
+    // so a new default never replaces it.
+    let chosen = config["syncMinutesChosen"]
+        .as_bool()
+        .unwrap_or(old["syncMinutesChosen"] == true && old["syncMinutes"] == minutes);
+    if chosen {
+        next["syncMinutesChosen"] = json!(true);
+    }
+    // The move to the current default interval happened, or didn't, once.
+    let migrated = &old[crate::sync_schedule::MIGRATED];
+    if migrated.is_boolean() {
+        next[crate::sync_schedule::MIGRATED] = migrated.clone();
+    }
     for key in ["cloudUrl", "selfHostedUrl"] {
         let saved = config[key].as_str().or(old[key].as_str()).unwrap_or("");
         if !saved.is_empty() {
@@ -348,14 +370,10 @@ fn service_config(config: &Value) -> Result<Value> {
 }
 #[tauri::command]
 pub fn configure(config: Value) -> Result<()> {
+    let _lock = projects::lock()?;
     let next = service_config(&config)?;
     let db = db::open()?;
     let old = db::get(&db, "config")?;
-    let _lock = if old["apiUrl"] != next["apiUrl"] {
-        Some(projects::lock()?)
-    } else {
-        None
-    };
     if db::get(&db, "user")?.is_string() && old["apiUrl"] != next["apiUrl"] {
         return Err("Use Switch service to change your connection".into());
     }
@@ -365,10 +383,11 @@ pub fn configure(config: Value) -> Result<()> {
     db::set(&db, "config", &next)?;
     SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn switch_service(config: Value) -> Result<()> {
-    let next = service_config(&config)?;
     let _lock = projects::lock()?;
+    let next = service_config(&config)?;
     auth::sign_out()?;
     let db = db::open()?;
     db::set(&db, "config", &next)?;
@@ -376,8 +395,8 @@ pub fn switch_service(config: Value) -> Result<()> {
 }
 fn legal_link_url(document: &str) -> Option<&'static str> {
     match document {
-        "terms" => Some("https://tryorka.ai/docs/terms"),
-        "privacy" => Some("https://tryorka.ai/docs/privacy"),
+        "terms" => Some("https://www.thencee.com/docs/terms"),
+        "privacy" => Some("https://www.thencee.com/docs/privacy"),
         _ => None,
     }
 }
@@ -429,13 +448,19 @@ pub fn cancel_sign_in() -> Result<()> {
     }
     Ok(())
 }
-#[tauri::command]
+/// Runs off the main thread: saving the session waits for a token refresh
+/// under way.
+#[tauri::command(async)]
 pub fn retry_sign_in_storage() -> Result<Value> {
     let value = auth::retry_storage()?;
     if value["signedIn"] == true {
         sync_now()?;
     }
     Ok(value)
+}
+#[tauri::command]
+pub fn sign_in_problem(error: String) -> &'static str {
+    auth::problem(&error)
 }
 #[tauri::command]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
@@ -445,7 +470,8 @@ pub async fn sign_in(email: String, password: String) -> Result<Value> {
     }
     Ok(r)
 }
-#[tauri::command]
+/// Runs off the main thread: signing out waits for a token refresh under way.
+#[tauri::command(async)]
 pub fn sign_out() -> Result<()> {
     let _lock = projects::lock()?;
     let config = db::open().ok().and_then(|db| {
@@ -550,7 +576,10 @@ pub(crate) async fn run_cloud_action(
 ) -> Result<Value> {
     if action == "invite-capabilities" {
         let caps = sync::api("GET", "/v2/instance", None).await?;
-        return Ok(json!({"email": caps["invites"]["email"] == true}));
+        return Ok(json!({
+            "email": caps["invites"]["email"] == true,
+            "knowledgeRoles": caps["invites"]["knowledgeRoles"] == 1,
+        }));
     }
     projects::cloud_action_scoped(action, input, None, progress).await
 }
@@ -566,8 +595,16 @@ pub enum InvitePreview {
         project_name: String,
         #[serde(rename = "expiresAt")]
         expires_at: String,
+        /// Who sent the invite and how many people the project has, when the server says.
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        teammates: Option<u64>,
     },
-    Unavailable,
+    Unavailable {
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+    },
     Unsupported,
 }
 
@@ -604,6 +641,11 @@ impl InvitePreview {
         };
         let status = response.status().as_u16();
         let body: Value = response.json().await.unwrap_or(Value::Null);
+        let invited_by = body["invitedBy"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
         Ok(match status {
             200 => Self::Available {
                 project_name: body["projectName"]
@@ -614,8 +656,10 @@ impl InvitePreview {
                     .as_str()
                     .ok_or("Unreadable invite preview")?
                     .into(),
+                invited_by,
+                teammates: body["teammates"].as_u64(),
             },
-            410 => Self::Unavailable,
+            410 => Self::Unavailable { invited_by },
             _ => Self::Unsupported,
         })
     }
@@ -664,9 +708,19 @@ mod invite_tests {
                 json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z"}),
             ),
             (
+                200,
+                r#"{"projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}"#,
+                json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}),
+            ),
+            (
                 410,
                 r#"{"error":"This invite is no longer valid. Ask the project owner for a new invite."}"#,
                 json!({"status":"unavailable"}),
+            ),
+            (
+                410,
+                r#"{"error":"Expired","invitedBy":" Maya "}"#,
+                json!({"status":"unavailable","invitedBy":"Maya"}),
             ),
             (
                 404,
@@ -1282,11 +1336,11 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
         db.execute(
             "UPDATE outbox SET error=NULL WHERE
                 (?1 IS NULL OR project=?1) AND ((?1 IS NULL AND path<>?4) OR error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429'))
-                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3))
+                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3,?8))
                 AND (error IS NULL OR error NOT IN (?5,?6,?7) OR path NOT IN ('/v2/sync/push','/local/context-share',?4)
                   OR json_extract(value,'$.resource.kind') IS NOT 'memory' OR json_extract(value,'$.resource.deleted') IS 1
                   OR json_extract(value,'$.resource.logicalPath') GLOB 'instructions/*')",
-            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING],
+            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING, sync::CONSUMER_PUBLISH_DENIED],
         ).map_err(|e| e.to_string())?;
         scope
     };
@@ -1313,6 +1367,14 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
 }
 #[tauri::command]
 pub fn background_agent(enabled: bool) -> Result<()> {
+    match set_background(enabled)? {
+        Background::Set => Ok(()),
+        Background::NeedsLoginItem => {
+            Err("Enable Orka in macOS Login Items to start the sync service".into())
+        }
+    }
+}
+pub(crate) fn set_background(enabled: bool) -> Result<Background> {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
         if enabled {
@@ -1321,13 +1383,14 @@ pub fn background_agent(enabled: bool) -> Result<()> {
                     .into(),
             );
         }
-        return db::set(&db::open()?, "background", &json!(false));
+        db::set(&db::open()?, "background", &json!(false))?;
+        return Ok(Background::Set);
     }
     configure_background_agent(enabled)
 }
 
 #[cfg(target_os = "linux")]
-fn configure_background_agent(enabled: bool) -> Result<()> {
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     let db = db::open()?;
     let previous = db::get(&db, "background")?.as_bool().unwrap_or(false);
     db::set(&db, "backgroundHandoff", &json!(enabled))?;
@@ -1339,19 +1402,20 @@ fn configure_background_agent(enabled: bool) -> Result<()> {
         saved
     });
     db::set(&db, "backgroundHandoff", &json!(false))?;
-    result
+    result.map(|()| Background::Set)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn configure_background_agent(enabled: bool) -> Result<()> {
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     if enabled {
         return Err("Background sync is unavailable on this platform".into());
     }
-    db::set(&db::open()?, "background", &json!(false))
+    db::set(&db::open()?, "background", &json!(false))?;
+    Ok(Background::Set)
 }
 
 #[cfg(target_os = "macos")]
-fn configure_background_agent(enabled: bool) -> Result<()> {
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     let home = db::home()?;
     let directory = home.join("Library/LaunchAgents");
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -1367,7 +1431,7 @@ fn configure_background_agent(enabled: bool) -> Result<()> {
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &domain, &path.to_string_lossy()])
         .output();
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Background> {
         if enabled {
             let exe = crate::updates::executable()
                 .map_err(|e| e.to_string())?
@@ -1385,12 +1449,13 @@ fn configure_background_agent(enabled: bool) -> Result<()> {
                 .output()
                 .map_err(|e| e.to_string())?;
             if !output.status.success() {
-                return Err("Enable Orka in macOS Login Items to start the sync service".into());
+                return Ok(Background::NeedsLoginItem);
             }
         } else if path.exists() {
             fs::remove_file(path).map_err(|e| e.to_string())?;
         }
-        db::set(&db, "background", &json!(enabled))
+        db::set(&db, "background", &json!(enabled))?;
+        Ok(Background::Set)
     })();
     db::set(&db, "backgroundHandoff", &json!(false))?;
     result
@@ -1428,11 +1493,11 @@ mod legal_link_tests {
     fn legal_links_open_only_the_published_docs() {
         assert_eq!(
             legal_link_url("terms"),
-            Some("https://tryorka.ai/docs/terms")
+            Some("https://www.thencee.com/docs/terms")
         );
         assert_eq!(
             legal_link_url("privacy"),
-            Some("https://tryorka.ai/docs/privacy")
+            Some("https://www.thencee.com/docs/privacy")
         );
         assert_eq!(legal_link_url("https://example.com"), None);
         assert_eq!(legal_link_url(""), None);

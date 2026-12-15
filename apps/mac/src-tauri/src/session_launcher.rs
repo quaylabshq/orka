@@ -1494,7 +1494,7 @@ pub(crate) fn open_cli(args: &[String]) -> Result<Value> {
 
 pub(crate) fn open_from_plugin(
     input: &Value,
-    binding: &crate::plugin_connection::Binding,
+    binding: &dyn crate::host::AssistantConnection,
 ) -> Result<Value> {
     let id = input["resourceId"].as_str().ok_or("Choose a session")?;
     let (tool, destination) = requested_target(

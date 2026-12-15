@@ -456,7 +456,9 @@ fn install(db: &Connection, project: &Value, skill: &GlobalSkill) -> Result<Valu
     ];
     packages::install_mirrors(db, project, &id, &paths, &files)?;
     db::set(db, &format!("global-skill-origin:{id}"), &json!(true))?;
-    let sharing = projects::sharing_allowed(project, "skill");
+    // A consumer can't publish, so the skill stays on this Mac as with sharing off.
+    let sharing =
+        projects::sharing_allowed(project, "skill") && project["knowledgeRole"] != "consumer";
     let status = if governance::governed(project) || !sharing {
         let resource = json!({"resourceId":id,"kind":"skill","source":"shared","logicalPath":skill.name,"title":skill.name,"files":files,"deleted":false});
         let draft = governance::capture(db, project, &resource, &json!(paths))?;
@@ -544,7 +546,8 @@ pub fn adopt_import(
     candidate["paths"] = json!(paths);
     let guards = crate::sync::live_hash(&candidate, "skill", root).unwrap_or_default();
     let hash = indexer::manifest_hash(&resource["files"]);
-    if guards.len() != 2 || guards.iter().any(|guard| guard != &hash) {
+    let local = indexer::local_manifest_hash("skill", &resource["files"]);
+    if guards.len() != 2 || guards.iter().any(|guard| guard != &local) {
         return Ok(binding);
     }
     candidate["base"] = resource.clone();
@@ -658,7 +661,6 @@ pub fn local_skill(db: &Connection, id: &str) -> Result<Option<Value>> {
     Ok(None)
 }
 
-#[tauri::command]
 pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -> Result<Scan> {
     tokio::task::spawn_blocking(move || {
         let scope = db::CacheScope::current()?;
@@ -673,7 +675,6 @@ pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn add_global_skill(
     project_id: String,
     skill_id: String,
@@ -691,7 +692,6 @@ pub async fn add_global_skill(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn add_global_skills(
     project_id: String,
     skill_ids: Vec<String>,

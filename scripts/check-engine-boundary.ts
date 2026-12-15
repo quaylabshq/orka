@@ -4,14 +4,17 @@ import { basename, dirname, join } from "node:path";
 // The sync engine will move into crates that other hosts share. Until then it
 // lives beside the desktop app, and this check keeps the dependency one-way:
 // engine modules use each other and reach the app only through `crate::host`.
-// An engine module may expose a #[tauri::command] wrapper, which may use Tauri
-// types; nothing else in it may use Tauri, `commands` or a desktop module.
-// Test code is not checked.
+// No engine code may use Tauri or a desktop module; the app's Tauri commands
+// for engine functions live in `engine_commands`. Test code is not checked.
+// thencee's engine is this crate built without the `desktop` feature, so the
+// crate root declares each other desktop module only with that feature.
 
-/** Engine references into the desktop, by `module -> desktop path`: how many places use each and why. */
-export type Known = Record<string, { count: number; reason: string }>;
-
-export type Boundary = { engine: string[]; desktop: string[]; known: Known };
+export type Boundary = {
+  engine: string[];
+  desktop: string[];
+  /** Desktop modules that the engine build keeps. */
+  engineBuild: string[];
+};
 
 /** Indexing, local state, sync and the assistant integrations it serves. */
 const engine = [
@@ -34,6 +37,7 @@ const engine = [
   "history",
   "host",
   "indexer",
+  "intake_receipts",
   "linux_platform",
   "local_resources",
   "memory_context",
@@ -64,6 +68,7 @@ const engine = [
   "skill_usage",
   "sources",
   "sync",
+  "sync_heartbeat",
   "sync_queue",
   "sync_schedule",
   "team_compact_session",
@@ -74,15 +79,17 @@ const engine = [
   "worktrees",
 ];
 
-/** The app around the engine. `main` is the crate root. */
+/** The application hosts around the engine. `main` is the crate root. */
 const desktop = [
   "main",
+  "app_record",
   "auth",
   "bundles",
   "commands",
   "desktop_usage",
   "doctor",
-  "env",
+  "engine_commands",
+  "headless_sync",
   "inbox",
   "main_window",
   "menu_bar",
@@ -94,42 +101,43 @@ const desktop = [
   "profiles",
   "session_cleanup",
   "settings_lifecycle",
+  "standalone_engine",
+  "test_support",
   "updates",
 ];
 
-const binding =
-  "Plugin requests carry the plugin broker's connection binding. The type moves when the broker is split.";
-const signIn =
-  "Sign-in state and service capabilities come from the desktop's Keychain session.";
-
-/** The references that remain. A new place fails the check, and so does a count that is too high. */
-const known: Known = {
-  "account_profile -> auth::capabilities": { count: 1, reason: signIn },
-  "account_profile -> auth::session": { count: 1, reason: signIn },
-  "governance -> desktop_usage::governance_event": {
-    count: 1,
-    reason:
-      "An --orka-context process reports its outcome itself. The usage hook would send a different event.",
-  },
-  "onboarding -> auth::capabilities": { count: 2, reason: signIn },
-  "plugin_operations -> plugin_connection::Binding": {
-    count: 1,
-    reason: binding,
-  },
-  "selective_sharing -> plugin_connection::Binding": {
-    count: 2,
-    reason: binding,
-  },
-  "session_launcher -> plugin_connection::Binding": {
-    count: 1,
-    reason: binding,
-  },
-  "sync -> plugin_connection::Binding": { count: 2, reason: binding },
-};
+/** The engine's entry point, and the `--orka-sync` host whose summary it prints. */
+const engineBuild = ["headless_sync", "standalone_engine"];
 
 type File = { module: string; path: string; depth: number; code: string };
 
 const testGate = /#\[cfg\(\s*(?:all\(\s*)?test\b[^\]]*\]/;
+/** The comma-separated terms of a cfg list such as the inside of `all(...)`. */
+const terms = (list: string) => {
+  const found: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < list.length; index++) {
+    if (list[index] === "(") depth++;
+    else if (list[index] === ")") depth--;
+    else if (list[index] === "," && depth === 0) {
+      found.push(list.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return [...found, list.slice(start)];
+};
+/** Whether a cfg predicate holds only with the desktop feature, directly or as a term of `all(...)`. */
+const needsDesktop = (predicate: string): boolean => {
+  const all = /^\s*all\s*\(([\s\S]*)\)\s*$/.exec(predicate);
+  return all
+    ? terms(all[1]).some(needsDesktop)
+    : /^\s*feature\s*=\s*"desktop"\s*$/.test(predicate);
+};
+const desktopGated = (attributes: string) =>
+  [...attributes.matchAll(/#\[cfg\(([\s\S]*?)\)\]/g)].some(([, predicate]) =>
+    needsDesktop(predicate),
+  );
 const declarations =
   /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
@@ -258,6 +266,8 @@ const pathStart = String.raw`(?<!\w|::\s*)`;
 export function check(source: string, boundary: Boundary) {
   const files: File[] = [];
   const testModules = new Set<string>();
+  /** The attributes of each module the crate root declares. */
+  const rootAttributes = new Map<string, string>();
 
   /** Follows `mod` declarations from `path`, skipping modules compiled only in tests. */
   const discover = (
@@ -277,6 +287,7 @@ export function check(source: string, boundary: Boundary) {
         if (testGate.test(attributes)) testModules.add(name);
     for (const match of code.matchAll(declarations)) {
       const attributes = kept.slice(match.index, match.index + match[1].length);
+      if (depth === 0) rootAttributes.set(match[2], attributes);
       const owner = depth === 0 ? match[2] : module;
       const chosen = [
         ...attributes.matchAll(
@@ -318,6 +329,15 @@ export function check(source: string, boundary: Boundary) {
   for (const module of [...boundary.engine, ...boundary.desktop])
     if (!modules.has(module))
       problems.push(`${module} is listed but not declared.`);
+  for (const [module, attributes] of rootAttributes)
+    if (
+      desktopModules.has(module) &&
+      !boundary.engineBuild.includes(module) &&
+      !desktopGated(attributes)
+    )
+      problems.push(
+        `${module} is a desktop module, so main.rs must declare it with #[cfg(feature = "desktop")].`,
+      );
 
   const found = new Map<string, string[]>();
   /** Module names that each engine module's root file brings into scope, by local name. */
@@ -354,13 +374,6 @@ export function check(source: string, boundary: Boundary) {
       return undefined;
     };
 
-    const commands = [...code.matchAll(/#\[tauri::command\b[^\]]*\]/g)].map(
-      (match) => [match.index, itemEnd(code, match.index + match[0].length)],
-    );
-    const recordTauri = (offset: number) => {
-      if (!commands.some(([start, end]) => offset >= start && offset < end))
-        record(offset, "tauri");
-    };
     const uses = [...code.matchAll(/\buse\s+([^;]+);/g)].flatMap((match) =>
       expand(match[1]).map((path) => {
         const [last, alias] = path[path.length - 1].split(/\s+as\s+/);
@@ -374,28 +387,35 @@ export function check(source: string, boundary: Boundary) {
     // Other names for the Tauri crate, as in `use tauri as t;`, and for this crate.
     const tauriNames = ["tauri(?:_plugin_\\w+)?"];
     const crateNames = new Set(["crate"]);
+    // A re-exported name for this crate would let other modules reach the desktop through it.
+    const nameCrate = (offset: number, alias: string) => {
+      crateNames.add(alias);
+      if (/\bpub\s*(?:\([^)]*\)\s*)?$/.test(code.slice(0, offset)))
+        reach(offset, "main");
+    };
     for (const { offset, path, alias } of uses)
       if (
         tauriCrate.test(path[0]) &&
         (path.length === 1 || (path.length === 2 && path[1] === "self"))
       ) {
-        if (path.length === 1) recordTauri(offset);
+        if (path.length === 1) record(offset, "tauri");
         if (alias) tauriNames.push(alias);
-      }
+      } else if (alias && path.length === 1 && path[0] === "crate")
+        nameCrate(offset, alias);
     for (const match of code.matchAll(
       /\bextern\s+crate\s+(\w+)(?:\s+as\s+(\w+))?\s*;/g,
     )) {
       const [, name, alias] = match;
       if (tauriCrate.test(name)) {
-        recordTauri(match.index);
+        record(match.index, "tauri");
         if (alias) tauriNames.push(alias);
-      } else if (name === "self" && alias) crateNames.add(alias);
+      } else if (name === "self" && alias) nameCrate(match.index, alias);
     }
     const tauriPaths = new RegExp(
       `${pathStart}(?:::\\s*)?(?:${tauriNames.join("|")})\\s*::`,
       "g",
     );
-    for (const match of code.matchAll(tauriPaths)) recordTauri(match.index);
+    for (const match of code.matchAll(tauriPaths)) record(match.index, "tauri");
 
     const aliases = new Map<string, string>(
       file.depth > 1 && /\buse\s+super\s*::\s*\*/.test(code)
@@ -408,7 +428,7 @@ export function check(source: string, boundary: Boundary) {
       if (crateNames.has(local[0]))
         return resolve(["crate", ...local.slice(1)], offset);
       const module = aliases.get(local[0]);
-      return module ? [module, ...local.slice(1)] : resolve(path, offset);
+      return module ? [module, ...local.slice(1)] : resolve(local, offset);
     };
     const imported = (name?: string, symbol?: string) =>
       name !== undefined && modules.has(name) && (symbol ?? "self") === "self";
@@ -422,10 +442,13 @@ export function check(source: string, boundary: Boundary) {
         else if (imported(name, symbol)) aliases.set(alias ?? name, name);
       }
     }
+    // Importing a desktop module, or everything in the crate root, counts as well,
+    // so a re-export cannot hide it.
     for (const { offset, path } of uses) {
       const [name, symbol] = locate(path, offset) ?? [];
-      if (name !== undefined && name !== "*" && !imported(name, symbol))
-        reach(offset, name, symbol);
+      if (name === "*") reach(offset, "main", "*");
+      else if (name !== undefined)
+        reach(offset, name, imported(name, symbol) ? undefined : symbol);
     }
     if (file.depth === 1) imports.set(file.module, aliases);
     // The path scan below would count use declarations again.
@@ -440,46 +463,28 @@ export function check(source: string, boundary: Boundary) {
     }
   }
 
-  for (const [key, places] of found) {
-    const allowed = boundary.known[key]?.count ?? 0;
-    const list = places.join(", ");
-    if (!allowed) problems.push(`${key} (${list})`);
-    else if (places.length > allowed)
-      problems.push(
-        `${key}: ${places.length} places, ${allowed} allowed (${list})`,
-      );
-  }
-  for (const [key, { count }] of Object.entries(boundary.known)) {
-    const places = found.get(key)?.length ?? 0;
-    if (!places)
-      problems.push(
-        `${key} no longer occurs. Remove it from the known references.`,
-      );
-    else if (places < count)
-      problems.push(
-        `${key}: ${places} of ${count} allowed places remain. Lower its count in the known references.`,
-      );
-  }
+  for (const [key, places] of found)
+    problems.push(`${key} (${places.join(", ")})`);
   return problems;
 }
 
 if (import.meta.main) {
-  const problems = check("apps/mac/src-tauri/src", { engine, desktop, known });
+  const problems = check("apps/mac/src-tauri/src", {
+    engine,
+    desktop,
+    engineBuild,
+  });
   if (problems.length) {
     console.error(
       [
         "The sync engine reaches the desktop app:",
         ...problems.map((problem) => `  ${problem}`),
-        "Engine code may not use Tauri, commands or a desktop module. Pass what it needs through crate::host.",
+        "Engine code may not use Tauri or a desktop module. Register Tauri commands in engine_commands.rs, and pass what the engine needs from the app through crate::host.",
       ].join("\n"),
     );
     process.exit(1);
   }
-  const places = Object.values(known).reduce(
-    (total, { count }) => total + count,
-    0,
-  );
   console.log(
-    `Engine boundary passed: ${engine.length} engine modules, ${desktop.length} desktop modules, ${Object.keys(known).length} known desktop references in ${places} places.`,
+    `Engine boundary passed: ${engine.length} engine modules use neither Tauri nor the ${desktop.length} desktop modules.`,
   );
 }
