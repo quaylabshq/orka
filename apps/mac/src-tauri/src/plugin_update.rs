@@ -309,8 +309,7 @@ impl HostStatus {
         }
     }
 
-    /// Records how Orka connects Codex, Claude Code or OpenCode on the
-    /// current service.
+    /// Records how Orka connects Codex or Claude Code on the current service.
     fn with_transport(mut self, transports: &Transports) -> Self {
         self.transport = Some(transports.of(self.host).clone());
         self
@@ -1295,9 +1294,11 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
     };
     updates.hosts.push(match transports {
         Some(transports) => match opencode::OpenCode::current(transports.opencode.clone()) {
-            Ok(opencode) => opencode
-                .check_or_update(update, blocked)
-                .with_transport(transports),
+            Ok(opencode) => {
+                let mut host = opencode.check_or_update(update, blocked);
+                host.transport = opencode.reported_transport();
+                host
+            }
             Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
         },
         // Removing Orka's setup needs no service.
@@ -1388,9 +1389,10 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
             );
         }
         let Some(binary) = binary else {
-            return Ok(opencode::OpenCode::current(transports.opencode.clone())?
-                .install(packaged_install_blocked())
-                .with_transport(&transports));
+            let opencode = opencode::OpenCode::current(transports.opencode.clone())?;
+            let mut host = opencode.install(packaged_install_blocked());
+            host.transport = opencode.reported_transport();
+            return Ok(host);
         };
         let assistant = Assistant {
             tool: host,
@@ -1439,13 +1441,14 @@ pub fn test_opencode(operation: &str) -> Result<Value> {
             .map_err(|e| e.to_string())?
             .block_on(current_transports())?;
         let opencode = opencode::OpenCode::current(transports.opencode.clone())?;
-        match operation {
+        let mut status = match operation {
             "status" => opencode.inspect(None),
             "install" => opencode.install(None),
             "update" => opencode.check_or_update(true, None),
             _ => return Err("Unknown OpenCode operation".into()),
-        }
-        .with_transport(&transports)
+        };
+        status.transport = opencode.reported_transport();
+        status
     };
     serde_json::to_value(status).map_err(|e| e.to_string())
 }

@@ -771,6 +771,14 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert opencode_servers()["orka"] == remote, opencode_servers()
             assert json.loads(sidecar.read_text())["url"] == hosted
             assert opencode_setup("status")["status"] == "up_to_date"
+            # Settings says how OpenCode connects only while its `orka` server is
+            # Orka's, so not once the person deletes it.
+            opencode_json = config / "opencode/opencode.json"
+            opencode_json.write_text(json.dumps({"mcp": {"servers": {}}}))
+            status = opencode_setup("status")
+            assert status["status"] == "up_to_date" and "transport" not in status, status
+            opencode_json.write_text(json.dumps({"mcp": {"servers": {"orka": remote}}}))
+            assert opencode_setup("status").get("transport") == "hosted"
             # Another server at the same URL, then the service stops offering it.
             result = subprocess.run(
                 [str(options.opencode.absolute()), "mcp", "add", "--global", "thencee", "--url", hosted],
@@ -779,7 +787,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert result.returncode == 0, (result.stdout, result.stderr)
             hosted_assistants = ["codex"]
             status = opencode_setup("update")
-            assert (status["status"], status.get("transport")) == ("updated", "local"), status
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
             assert opencode_servers() == {"orka": entry, "thencee": remote}, opencode_servers()
             assert "url" not in json.loads(sidecar.read_text())
             # It offers it again, but `thencee` already reaches it.
@@ -790,9 +799,9 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             # Without `thencee`, Orka moves it. After Remove, which OpenCode can't
             # take the server away for, Orka has no record of adding it, so an
             # install for a service that no longer offers it stops there.
-            opencode_json = config / "opencode/opencode.json"
             opencode_json.write_text(json.dumps({"mcp": {"servers": {"orka": entry}}}))
-            assert opencode_setup("update")["status"] == "updated"
+            status = opencode_setup("update")
+            assert (status["status"], status.get("transportChanged")) == ("updated", True), status
             assert opencode_setup("remove")["status"] == "not_installed"
             hosted_assistants = ["codex"]
             left = opencode_json.read_text()

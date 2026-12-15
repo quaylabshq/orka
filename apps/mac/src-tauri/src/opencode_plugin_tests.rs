@@ -191,6 +191,7 @@ fn an_existing_orka_connector_is_kept_and_the_config_is_never_written() {
         let opencode = s.opencode(ORKA);
         assert_eq!(opencode.install(None).status, Status::Installed);
         assert!(s.calls().is_empty());
+        assert_eq!(opencode.reported_transport(), None);
         assert_eq!(
             fs::read_to_string(s.config.join("opencode.jsonc")).unwrap(),
             config
@@ -922,6 +923,95 @@ fn update_moves_orkas_local_connector_to_hosted_mcp_and_back() {
     assert!(s.calls()[2].ends_with(&format!("mcp add --global orka -- {ORKA} --orka-plugin")));
     assert_eq!(s.sidecar().get("url"), None);
     assert_eq!(local.inspect(None).status, Status::UpToDate);
+}
+
+#[test]
+fn settings_hears_when_an_update_moves_opencode_between_connectors() {
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    let held =
+        |opencode: &OpenCode| opencode.check_or_update(true, Some(Status::AppLocationRequired));
+
+    // While Orka runs from a disk image, the move to Hosted MCP waits.
+    let hosted = s.hosted(HOSTED);
+    let waiting = held(&hosted);
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(waiting.switch_held);
+    assert_eq!(s.calls().len(), 1);
+    let moved = hosted.check_or_update(true, None);
+    assert_eq!(moved.status, Status::Updated, "{:?}", moved.message);
+    assert!(moved.transport_changed);
+    assert!(!moved.switch_held);
+    assert!(!hosted.check_or_update(true, None).transport_changed);
+
+    // A new Hosted MCP address isn't a move: OpenCode signs in the same way.
+    let readdressed = s.hosted("https://orka.example.test/mcp/moved");
+    let waiting = held(&readdressed);
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(!waiting.switch_held);
+    let updated = readdressed.check_or_update(true, None);
+    assert_eq!(updated.status, Status::Updated);
+    assert!(!updated.transport_changed);
+
+    // Back to the local connector is one.
+    let local = s.opencode(ORKA);
+    assert!(held(&local).switch_held);
+    let back = local.check_or_update(true, None);
+    assert_eq!(back.status, Status::Updated);
+    assert!(back.transport_changed);
+
+    // A newer plugin alone doesn't change how OpenCode connects.
+    let mut sidecar = s.sidecar();
+    sidecar["version"] = json!("0.3.0");
+    fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
+    let waiting = held(&local);
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(!waiting.switch_held);
+    let refreshed = local.check_or_update(true, None);
+    assert_eq!(refreshed.status, Status::Updated);
+    assert!(!refreshed.transport_changed);
+    assert_eq!(s.calls().len(), 4);
+}
+
+#[test]
+fn settings_shows_how_opencode_connects_only_through_orkas_own_server() {
+    let hosted = Transport::Hosted(reqwest::Url::parse(HOSTED).unwrap());
+    let s = setup();
+    let local = s.opencode(ORKA);
+    assert_eq!(local.install(None).status, Status::Installed);
+    assert_eq!(local.reported_transport(), Some(Transport::Local));
+    // Before an update moves Orka's server, the row says where it goes.
+    let service = s.hosted(HOSTED);
+    assert_eq!(service.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(service.reported_transport(), Some(hosted.clone()));
+    assert_eq!(service.check_or_update(true, None).status, Status::Updated);
+    assert_eq!(service.reported_transport(), Some(hosted.clone()));
+
+    // Up to date, but not through a server of Orka's.
+    let config = s.config.join("opencode.json");
+    for (case, servers) in [
+        ("deleted after Orka connected it", json!({})),
+        (
+            "the person's own",
+            json!({"orka": {"type": "remote", "url": "https://mine.example.test/mcp"}}),
+        ),
+        ("unreadable", json!({"orka": {"type": "remote"}})),
+    ] {
+        fs::write(&config, json!({"mcp": {"servers": servers}}).to_string()).unwrap();
+        assert_eq!(service.inspect(None).status, Status::UpToDate, "{case}");
+        assert_eq!(service.reported_transport(), None, "{case}");
+    }
+
+    // A newer Orka's setup stays as it is, so its server counts only while it
+    // is the connector this Orka sets up.
+    let orkas = json!({"mcp": {"servers": {"orka": {"type": "remote", "url": HOSTED}}}});
+    fs::write(&config, orkas.to_string()).unwrap();
+    let mut sidecar = s.sidecar();
+    sidecar["version"] = json!("99.0.0");
+    fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
+    assert_eq!(service.reported_transport(), Some(hosted));
+    assert_eq!(local.inspect(None).status, Status::UpToDate);
+    assert_eq!(local.reported_transport(), None);
 }
 
 #[test]

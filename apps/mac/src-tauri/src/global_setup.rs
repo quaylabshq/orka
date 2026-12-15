@@ -118,6 +118,15 @@ pub(super) enum Recorded {
     Found(Sidecar),
 }
 
+impl Recorded {
+    fn sidecar(&self) -> Option<&Sidecar> {
+        match self {
+            Recorded::Found(sidecar) => Some(sidecar),
+            _ => None,
+        }
+    }
+}
+
 /// What the folder for Orka's plugin holds while Orka has recorded no setup.
 pub(super) enum PluginFolder {
     /// Files an earlier Orka setup left, which an install may replace.
@@ -298,10 +307,9 @@ pub(super) trait Assistant {
     fn inspect(&self, blocked: Option<Status>) -> HostStatus {
         let setup = self.setup();
         let recorded = self.recorded();
-        let installed = match &recorded {
-            Recorded::Found(sidecar) => parse_version(&sidecar.version),
-            _ => None,
-        };
+        let installed = recorded
+            .sidecar()
+            .and_then(|sidecar| parse_version(&sidecar.version));
         let status = if setup.cli.is_none() {
             if setup.outdated {
                 Status::HostUpdateRequired
@@ -312,17 +320,10 @@ pub(super) trait Assistant {
             match &recorded {
                 Recorded::Missing => blocked.unwrap_or(Status::NotInstalled),
                 Recorded::Unreadable => blocked.unwrap_or(Status::UpdateAvailable),
-                Recorded::Found(_) => {
-                    // A newer Orka's setup is left as it is.
-                    let newer = installed
-                        .as_ref()
-                        .is_some_and(|version| version.cmp_precedence(&setup.version).is_gt());
-                    if newer || self.matches(&recorded) {
-                        Status::UpToDate
-                    } else {
-                        blocked.unwrap_or(Status::UpdateAvailable)
-                    }
+                Recorded::Found(sidecar) if self.newer(sidecar) || self.matches(&recorded) => {
+                    Status::UpToDate
                 }
+                Recorded::Found(_) => blocked.unwrap_or(Status::UpdateAvailable),
             }
         };
         let mut host = HostStatus::new(
@@ -331,6 +332,7 @@ pub(super) trait Assistant {
             installed.map(|version| version.to_string()),
         );
         host.removable = !matches!(recorded, Recorded::Missing);
+        host.switch_held = host.status == Status::AppLocationRequired && self.switches();
         host
     }
 
@@ -352,7 +354,10 @@ pub(super) trait Assistant {
         if !update || before.status != Status::UpdateAvailable {
             return before;
         }
-        self.finish(self.apply(), Status::Updated, Status::Error)
+        let switches = self.switches();
+        let mut after = self.finish(self.apply(), Status::Updated, Status::Error);
+        after.transport_changed = switches && after.status == Status::Updated;
+        after
     }
 
     /// The state after an install or update, with what Orka left alone or why
@@ -525,6 +530,38 @@ pub(super) trait Assistant {
         entry
             .as_ref()
             .is_some_and(|entry| *entry != self.connector() && self.orkas(entry, recorded))
+    }
+
+    /// Whether a newer Orka recorded `sidecar`. Its setup is left as it is.
+    fn newer(&self, sidecar: &Sidecar) -> bool {
+        parse_version(&sidecar.version)
+            .is_some_and(|version| version.cmp_precedence(&self.setup().version).is_gt())
+    }
+
+    /// Whether registering this Orka's connector moves the assistant between
+    /// Hosted MCP and the local connector, because the `orka` entry is
+    /// Orka's and the other kind. A new Hosted MCP address isn't a move:
+    /// people sign in the same way.
+    fn switches(&self) -> bool {
+        let recorded = self.recorded();
+        let hosted = |connector: &Connector| matches!(connector, Connector::Hosted(_));
+        self.registered().flatten().is_some_and(|entry| {
+            hosted(&entry) != hosted(&self.connector()) && self.orkas(&entry, recorded.sidecar())
+        })
+    }
+
+    /// How Settings says Orka connects the assistant: the setup's transport
+    /// while the `orka` entry is this Orka's connector, or Orka's own entry
+    /// that an update replaces. Nothing while the entry is the person's,
+    /// unreadable or deleted, or a newer Orka's that this one leaves as it
+    /// is, so that Settings never claims a connection Orka didn't make.
+    fn reported_transport(&self) -> Option<Transport> {
+        let recorded = self.recorded();
+        let sidecar = recorded.sidecar();
+        let entry = self.registered().flatten()?;
+        let replaced =
+            !sidecar.is_some_and(|sidecar| self.newer(sidecar)) && self.orkas(&entry, sidecar);
+        (entry == self.connector() || replaced).then(|| self.setup().transport.clone())
     }
 
     /// Another server in the assistant's configuration, under any name, that
