@@ -7,7 +7,12 @@
 //! way is replaced only when it is Orka's, and removal deletes only unchanged
 //! files Orka recorded. A skill folder that differs from Orka's copy and that
 //! Orka didn't write, or that changed since, is the person's and stays.
-use super::{parse_version, HostStatus, Status};
+//!
+//! The connector is the service's Hosted MCP where the service accepts the
+//! assistant, or else this app as its local connector. The sidecar records
+//! the Hosted MCP URL Orka registered, so that only Orka's own `orka` entry
+//! changes with the service.
+use super::{parse_version, HostStatus, Status, Transport};
 use crate::{
     db::{self, Result},
     native, packages,
@@ -42,6 +47,17 @@ pub(super) struct Setup {
     pub version: Version,
     /// What Orka writes, relative to `folder`.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// How Orka connects the assistant on the current service.
+    pub transport: Transport,
+}
+
+/// An `orka` server in an assistant's configuration.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Connector {
+    /// A local server: the command and arguments the assistant runs.
+    Local(Vec<String>),
+    /// A remote server at this URL.
+    Hosted(reqwest::Url),
 }
 
 /// How messages name an assistant and Orka's plugin for it.
@@ -68,6 +84,10 @@ pub(super) struct Sidecar {
     /// later, the person deleted it, so Orka leaves it deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     connected: bool,
+    /// The URL of the remote `orka` server Orka registered. A remote `orka`
+    /// server at any other URL is the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 /// What an install or update writes.
@@ -118,6 +138,9 @@ pub(super) enum Problem {
     Register,
     /// The assistant's CLI ran, but the connector isn't in its configuration.
     Unregistered,
+    /// The assistant already reaches the service's Hosted MCP through the
+    /// server with this name.
+    Duplicate(String),
     /// The assistant's CLI failed to remove the connector.
     Unregister,
     Unsupported,
@@ -205,6 +228,9 @@ impl Problem {
             Self::Unregistered => {
                 format!("{name} didn’t add Orka’s connector to its configuration. Try again.")
             }
+            Self::Duplicate(server) => format!(
+                "{name} already connects to this Orka service through “{server}”, so Orka changed nothing. Remove “{server}” from {name}’s configuration, then try again."
+            ),
             Self::Unregister => format!(
                 "{name} couldn’t remove Orka’s connector. Check that {name} opens, then try again."
             ),
@@ -228,12 +254,20 @@ pub(super) trait Assistant {
 
     fn setup(&self) -> &Setup;
 
-    /// Orka's `orka` entry in the assistant's configuration, if any, as its
-    /// command and arguments. The configuration is only read.
-    fn registered(&self) -> Option<Option<Vec<String>>>;
+    /// The `orka` entry in the assistant's configuration, if any, as the
+    /// connector it describes, or none for one Orka can't read. The
+    /// configuration is only read.
+    fn registered(&self) -> Option<Option<Connector>>;
 
-    /// Adds the `orka` connector that runs `command`, or replaces it.
-    fn register(&self, cli: &Path, command: &[String]) -> std::result::Result<(), Problem>;
+    /// Adds the `orka` connector, or replaces it.
+    fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem>;
+
+    /// Every other server in the assistant's configuration that it reaches at
+    /// a URL, by name, for an assistant Orka can connect to Hosted MCP. The
+    /// configuration is only read.
+    fn remote_servers(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 
     /// What the plugin folder under `base` holds while Orka has recorded no
     /// setup, for an assistant that can tell by its contents. Otherwise only
@@ -414,12 +448,13 @@ pub(super) trait Assistant {
                 .map(|(path, bytes)| (path.clone(), db::digest(bytes)))
                 .collect(),
             connected,
+            url: None,
         }
     }
 
-    /// The bridge command the assistant runs, like the one the plugin
-    /// package writes for the other assistants.
-    fn connector_command(&self) -> Vec<String> {
+    /// The bridge command that runs this app as the local connector, like the
+    /// one the plugin package writes for the other assistants.
+    fn local_command(&self) -> Vec<String> {
         let setup = self.setup();
         let mut command = vec![setup.command.clone(), "--orka-plugin".into()];
         if setup.profile != "default" {
@@ -428,12 +463,20 @@ pub(super) trait Assistant {
         command
     }
 
+    /// The connector this Orka sets up: the service's Hosted MCP where the
+    /// service accepts the assistant, or else this app.
+    fn connector(&self) -> Connector {
+        match &self.setup().transport {
+            Transport::Hosted(url) => Connector::Hosted(url.clone()),
+            Transport::Local => Connector::Local(self.local_command()),
+        }
+    }
+
     /// Whether an `orka` entry's command runs an Orka app with this
     /// profile's arguments: this one, or one at another location, such as
-    /// before the app moved. Any other entry, including a remote connector or
-    /// one for another profile, is the person's and stays as it is.
+    /// before the app moved.
     fn runs_orka(&self, command: &[String]) -> bool {
-        let expected = self.connector_command();
+        let expected = self.local_command();
         command == expected
             || (command.get(1..) == expected.get(1..)
                 && matches!(
@@ -444,12 +487,62 @@ pub(super) trait Assistant {
                 ))
     }
 
-    /// An `orka` entry that runs an Orka app from another location, which an
-    /// install registers again for this one.
-    fn stale_connector(&self, entry: &Option<Vec<String>>) -> bool {
+    /// Whether an `orka` entry is Orka's: one that runs an Orka app with this
+    /// profile's arguments, or the remote server at the URL `recorded` says
+    /// Orka registered. Any other entry, including a remote server Orka
+    /// didn't register or a command for another profile, is the person's and
+    /// stays as it is.
+    fn orkas(&self, entry: &Connector, recorded: Option<&Sidecar>) -> bool {
+        match entry {
+            Connector::Local(command) => self.runs_orka(command),
+            Connector::Hosted(url) => recorded
+                .and_then(|recorded| recorded.url.as_deref())
+                .is_some_and(|registered| registered == url.as_str()),
+        }
+    }
+
+    /// An `orka` entry of Orka's that isn't this Orka's connector, which an
+    /// install registers again: one that runs an Orka app from another
+    /// location, Hosted MCP while the service offers only the local
+    /// connector or the other way round, or another service's Hosted MCP.
+    fn stale_connector(&self, entry: &Option<Connector>, recorded: Option<&Sidecar>) -> bool {
         entry
             .as_ref()
-            .is_some_and(|command| *command != self.connector_command() && self.runs_orka(command))
+            .is_some_and(|entry| *entry != self.connector() && self.orkas(entry, recorded))
+    }
+
+    /// Another server in the assistant's configuration, under any name, that
+    /// already reaches the service's Hosted MCP at `url`.
+    fn duplicate(&self, url: &reqwest::Url) -> Option<String> {
+        self.remote_servers()
+            .into_iter()
+            .find(|(_, other)| same_endpoint(other, url))
+            .map(|(name, _)| name)
+    }
+
+    /// The connector an install or update registers, if any: this Orka's,
+    /// while the `orka` entry is missing and the person didn't delete it, or
+    /// while it is one of Orka's that differs. Nothing is registered at a
+    /// Hosted MCP URL another server already reaches.
+    fn registration(
+        &self,
+        recorded: Option<&Sidecar>,
+    ) -> std::result::Result<Option<Connector>, Problem> {
+        let entry = self.registered();
+        let connected = recorded.is_some_and(|recorded| recorded.connected);
+        let stale = entry
+            .as_ref()
+            .is_some_and(|entry| self.stale_connector(entry, recorded));
+        if (entry.is_some() || connected) && !stale {
+            return Ok(None);
+        }
+        let connector = self.connector();
+        if let Connector::Hosted(url) = &connector {
+            if let Some(server) = self.duplicate(url) {
+                return Err(Problem::Duplicate(server));
+            }
+        }
+        Ok(Some(connector))
     }
 
     /// Whether the installed setup is exactly this Orka's, apart from the
@@ -472,7 +565,7 @@ pub(super) trait Assistant {
             && files.eq(&expected.files)
             && plan.writes.is_empty()
             && match self.registered() {
-                Some(entry) => !self.stale_connector(&entry),
+                Some(entry) => !self.stale_connector(&entry, Some(sidecar)),
                 None => sidecar.connected,
             }
     }
@@ -524,9 +617,8 @@ pub(super) trait Assistant {
         Ok(plan)
     }
 
-    /// Writes Orka's files and sidecar and registers the connector when it is
-    /// missing, unless the person deleted it, or when it runs Orka from an
-    /// old location. Returns the skill folders it kept.
+    /// Writes Orka's files and sidecar and registers the connector as
+    /// `registration` says. Returns the skill folders it kept.
     fn apply(&self) -> std::result::Result<BTreeSet<String>, Problem> {
         let setup = self.setup();
         let cli = setup.cli.as_ref().ok_or(Problem::Unsupported)?;
@@ -539,11 +631,16 @@ pub(super) trait Assistant {
             Recorded::Found(recorded) => Some(recorded),
             _ => None,
         };
+        // Decided before anything is written, so that a duplicate server
+        // stops the install with nothing changed.
+        let registration = self.registration(recorded.as_ref())?;
         let previous = recorded.as_ref().map(|recorded| &recorded.files);
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
         // The record starts as what is on disk now: each file Orka will
-        // replace keeps its recorded digest until it is written.
+        // replace keeps its recorded digest until it is written, and the
+        // connector keeps its URL until Orka registers another.
         let mut sidecar = self.sidecar(&plan.kept, connected);
+        sidecar.url = recorded.as_ref().and_then(|recorded| recorded.url.clone());
         for (path, ..) in &plan.writes {
             match previous.and_then(|files| files.get(path)) {
                 Some(digest) => sidecar.files.insert(path.clone(), digest.clone()),
@@ -561,7 +658,7 @@ pub(super) trait Assistant {
                 .map(|(path, digest)| (path.to_string(), digest.to_string())),
         );
         let before = sidecar.files.clone();
-        let outcome = self.write(cli, &plan, &obsolete, &mut sidecar);
+        let outcome = self.write(cli, &plan, &obsolete, registration.as_ref(), &mut sidecar);
         sidecar.connected = connected || self.registered().is_some();
         if outcome.is_err() {
             // Not yet this version, so neither this nor an older Orka takes
@@ -605,13 +702,14 @@ pub(super) trait Assistant {
         }
     }
 
-    /// The steps of `apply` after planning. `sidecar.files` follows each file
-    /// written or removed.
+    /// The steps of `apply` after planning. `sidecar` follows each file
+    /// written or removed, and the connector registered.
     fn write(
         &self,
         cli: &Path,
         plan: &Plan,
         obsolete: &[(&String, &String)],
+        registration: Option<&Connector>,
         sidecar: &mut Sidecar,
     ) -> std::result::Result<(), Problem> {
         let files = &self.setup().files;
@@ -627,16 +725,15 @@ pub(super) trait Assistant {
             self.remove_unchanged(path, Some(*digest))?;
             sidecar.files.remove(*path);
         }
-        let entry = self.registered();
-        let stale = entry
-            .as_ref()
-            .is_some_and(|entry| self.stale_connector(entry));
-        if (entry.is_none() && !sidecar.connected) || stale {
-            let expected = self.connector_command();
-            self.register(cli, &expected)?;
+        if let Some(connector) = registration {
+            self.register(cli, connector)?;
             self.registered()
-                .filter(|entry| entry.as_ref() == Some(&expected))
+                .filter(|entry| entry.as_ref() == Some(connector))
                 .ok_or(Problem::Unregistered)?;
+            sidecar.url = match connector {
+                Connector::Hosted(url) => Some(url.to_string()),
+                Connector::Local(_) => None,
+            };
         }
         Ok(())
     }
@@ -773,6 +870,26 @@ fn skill_folder(path: &str) -> Option<&str> {
 
 fn in_kept(kept: &BTreeSet<String>, path: &str) -> bool {
     skill_folder(path).is_some_and(|folder| kept.contains(folder))
+}
+
+/// Whether `other` names the endpoint at `url`, as Claude Code compares MCP
+/// servers: the case of the scheme and host, a default port and a trailing
+/// slash don't matter.
+fn same_endpoint(other: &str, url: &reqwest::Url) -> bool {
+    reqwest::Url::parse(other).is_ok_and(|other| {
+        other.scheme() == url.scheme()
+            && other.host() == url.host()
+            && other.port_or_known_default() == url.port_or_known_default()
+            && other.path().trim_end_matches('/') == url.path().trim_end_matches('/')
+            && other.query() == url.query()
+    })
+}
+
+/// The Hosted MCP URL Orka registered as an assistant's connector, as the
+/// sidecar at `path` records it.
+pub(super) fn hosted_url(path: &Path) -> Option<reqwest::Url> {
+    let sidecar: Sidecar = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    reqwest::Url::parse(&sidecar.url?).ok()
 }
 
 /// `path` as people read it, with their home folder as `~`.
