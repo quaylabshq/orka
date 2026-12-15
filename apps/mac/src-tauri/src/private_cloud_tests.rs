@@ -2327,6 +2327,46 @@ async fn a_copy_the_repository_partly_tracks_in_its_own_version_stays_held_back(
 }
 
 #[tokio::test]
+async fn a_partly_tracked_copy_whose_name_git_spells_another_way_stays_held_back() {
+    let f = Fixture::new();
+    // A name with an accent, decomposed as the folder keeps it.
+    let name = "cafe\u{301}";
+    let service = Service::start(&f).await;
+    let files = json!([
+        { "path": "SKILL.md", "content": skill_text(name), "encoding": "utf8" },
+        { "path": "extra.md", "content": "Notes only I keep.\n", "encoding": "utf8" },
+    ]);
+    let (cafe, read_cafe) = only_me_skill(&f.project, name, files);
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![cafe]), reads_allowed(true), read_cafe]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let skill = f.root.join(".claude/skills").join(name);
+    assert!(skill.join("extra.md").is_file());
+    // The folder becomes a repository, where Git composes the accent, and
+    // tracks the copy's SKILL.md alone.
+    git(&f.root, &["init", "--quiet", "--template="]);
+    git(&f.root, &["config", "core.precomposeunicode", "true"]);
+    let relative = skill.strip_prefix(&f.root).unwrap().join("SKILL.md");
+    git(&f.root, &["add", "-f", relative.to_str().unwrap()]);
+    // Withdrawal can't match the files Git names to the copy's, so it keeps
+    // the copy, held back from every profile's sharing.
+    let held = private_cloud::delivery::hold().unwrap();
+    private_cloud::delivery::withdraw_everything(&held).unwrap_err();
+    drop(held);
+    assert!(skill.join("extra.md").is_file());
+    indexer::scan(&db, &f.project).unwrap();
+    for queued in [shared_skills(&db), shared_by_another_profile(&f.project)] {
+        assert!(
+            !shared_files(&queued).contains(&"extra.md".to_owned()),
+            "{queued:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn delivered_copies_stay_out_of_git_once_their_folder_becomes_a_repository() {
     let f = Fixture::new();
     let service = Service::start(&f).await;

@@ -1515,20 +1515,22 @@ fn tracked(root: &Path, path: &Path) -> Result<bool> {
 
 /// The files Git doesn't track in the copy at `path`, in `root`, leaving out
 /// operating-system metadata, which is no part of a skill. `None` when Git
-/// tracks nothing there.
+/// tracks nothing there. Fails when Git spells the copy's folder another way,
+/// as it can a name with an accent, so which files those are can't be told.
 fn left_out(root: &Path, path: &Path) -> Result<Option<Vec<PathBuf>>> {
     if !tracked(root, path)? {
         return Ok(None);
     }
     let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
-    let files = git_artifacts::untracked_files(root, relative)?
-        .into_iter()
-        .map(|file| root.join(file))
-        .filter(|file| {
-            file.strip_prefix(path)
-                .is_ok_and(|inside| !orka_core::paths::is_os_metadata_path(inside))
-        })
-        .collect();
+    let mut files = Vec::new();
+    for file in git_artifacts::untracked_files(root, relative)? {
+        let inside = file
+            .strip_prefix(relative)
+            .map_err(|_| "Git names the skill copy's folder another way")?;
+        if !orka_core::paths::is_os_metadata_path(inside) {
+            files.push(path.join(inside));
+        }
+    }
     Ok(Some(files))
 }
 
@@ -1536,10 +1538,11 @@ fn left_out(root: &Path, path: &Path) -> Result<Option<Vec<PathBuf>>> {
 /// and returns the folders that stay: copies changed on this machine. A folder
 /// a Team skill now uses is the team's: it stays, and delivery lets go of it.
 /// So does a folder Git tracks, as when a pull brought the same skill, once
-/// the files Git leaves out of it are gone: they are delivery's, and go while
-/// the folder holds what delivery installed. Otherwise the folder stays held
-/// back, as a changed copy does. Everything the removal needs is found before
-/// any copy goes, so one that fails leaves all of the item's copies.
+/// the files Git leaves out of it are gone, apart from operating-system
+/// metadata: they are delivery's, and go while the folder holds what delivery
+/// installed. Otherwise the folder stays held back, as a changed copy does.
+/// Everything the removal needs is found before any copy goes, so one that
+/// fails leaves all of the item's copies.
 fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     let root = PathBuf::from(entry["root"].as_str().ok_or("Missing skill folder")?);
     let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
