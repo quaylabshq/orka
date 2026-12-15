@@ -87,9 +87,9 @@ it's the only place to revert them.
 - A [headless sync](usage.md#headless-sync) now sends new memories and skills
   that are shared automatically in the same run, so a single run, as in a CI
   job, publishes them. Before, they waited for a next run.
-- An Only me plan, skill or Claude memory now stays on this Mac when a teammate
-  publishes an item at the same path. Before, Orka could upload it under the
-  teammate's item.
+- An Only me plan, skill or Claude memory is no longer uploaded to the team
+  when a teammate publishes an item at the same path. Before, Orka could upload
+  it under the teammate's item.
 - Operating-system files such as `.DS_Store`, `Thumbs.db` and `__MACOSX/` no
   longer count as part of a skill.
 
@@ -118,9 +118,10 @@ The public server in `server/` is now the v0.7.36 backend.
 You can't roll back to 0.3.36 from the updater. Orka 0.3.37 delivers Only me
 skills to your other Macs as Git-ignored copies, and 0.3.36 could share those
 copies with your team. To use 0.3.36 again, first sign out of Orka 0.3.37,
-which removes the delivered copies you haven't changed, and delete any you
-changed. Then restore a complete backup of Orka's app data taken before you
-updated.
+which removes the delivered copies you haven't changed. Then delete any
+delivered copies still in your repositories: each repository's
+`.git/info/orka-only-me.json` lists them. Then restore a complete backup of
+Orka's app data taken before you updated.
 
 After the update, expect each shared session that held context from Orka's hooks
 to upload once more, as a new revision without that context.
