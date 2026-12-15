@@ -287,6 +287,26 @@ impl Assistant for Antigravity {
         }
     }
 
+    /// Every other turned-on server in the global `mcp_config.json` that
+    /// Antigravity reaches at a URL.
+    fn remote_servers(&self) -> Vec<(String, String)> {
+        let config = std::fs::read_to_string(self.setup.folder.join(MCP))
+            .ok()
+            .and_then(|text| jsonc(&text));
+        config.as_ref().map_or_else(Vec::new, |config| {
+            config["mcpServers"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(name, entry)| name.as_str() != SERVER && entry["disabled"] != true)
+                .filter_map(|(name, entry)| {
+                    let url = entry["serverUrl"].as_str().or(entry["url"].as_str())?;
+                    Some((name.clone(), url.to_owned()))
+                })
+                .collect()
+        })
+    }
+
     /// Antigravity names a plugin after its folder, so `plugins/orka` holds
     /// another plugin when its `plugin.json` isn't Orka's, such as Orka's
     /// package for Claude Code that `agy plugin install` copied there.

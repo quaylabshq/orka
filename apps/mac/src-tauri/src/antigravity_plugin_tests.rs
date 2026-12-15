@@ -932,3 +932,37 @@ fn a_remote_connector_left_in_orkas_folder_is_replaced() {
     assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
     assert_eq!(s.sidecar()["url"], HOSTED);
 }
+
+#[test]
+fn another_server_at_the_service_url_stops_the_move() {
+    for (server, stops) in [
+        (format!(r#"{{"serverUrl": "{HOSTED}/"}}"#), true),
+        (format!(r#"{{"url": "{HOSTED}"}}"#), true),
+        (
+            format!(r#"{{"serverUrl": "{HOSTED}", "disabled": true}}"#),
+            false,
+        ),
+    ] {
+        let s = setup();
+        let path = s.config.join("mcp_config.json");
+        let config =
+            json!({"mcpServers": {"thencee": serde_json::from_str::<Value>(&server).unwrap()}})
+                .to_string();
+        fs::write(&path, &config).unwrap();
+        let installed = s.hosted(HOSTED).install(None);
+        if stops {
+            assert_eq!(installed.status, Status::InstallError, "{server}");
+            assert_eq!(
+                installed.message.as_deref(),
+                Some("Antigravity already connects to this Orka service through “thencee”, so Orka changed nothing. Remove “thencee” from Antigravity’s configuration, then try again."),
+                "{server}"
+            );
+            assert!(!s.config.join(PLUGIN).exists(), "{server}");
+        } else {
+            assert_eq!(installed.status, Status::Installed, "{server}");
+            assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), config);
+        assert!(s.calls().is_empty());
+    }
+}
