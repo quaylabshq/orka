@@ -84,17 +84,17 @@ struct HostedMcpServer {
 }
 
 pub(crate) const USE_HOSTED: &str =
-    "This Orka service uses Hosted MCP. Update the Orka plugin in Settings → Connections, then reconnect in your assistant.";
+    "This Thencee service uses Hosted MCP. Update the Thencee plugin in Settings → Connections, then reconnect in your assistant.";
 
 /// What a local OpenCode session hears once Orka has moved OpenCode to Hosted
 /// MCP, such as one left open during the update.
 pub(crate) const OPENCODE_USE_HOSTED: &str =
-    "Orka moved OpenCode to this service’s Hosted MCP. Reopen OpenCode, then run `opencode mcp auth orka` to sign in.";
+    "Thencee moved OpenCode to this service’s Hosted MCP. Reopen OpenCode, then run `opencode mcp auth orka` to sign in.";
 
 /// What a local Antigravity session hears once Orka has moved Antigravity to
 /// Hosted MCP.
 pub(crate) const ANTIGRAVITY_USE_HOSTED: &str =
-    "Orka moved Antigravity to this service’s Hosted MCP. Reopen Antigravity, then sign in to its orka_orka server, such as with `/mcp` in the CLI.";
+    "Thencee moved Antigravity to this service’s Hosted MCP. Reopen Antigravity, then sign in to its orka_orka server, such as with `/mcp` in the CLI.";
 
 /// Uses Hosted MCP only for an assistant the service accepts, so that it never
 /// replaces a working local connector with one the assistant can't sign in to.
@@ -128,14 +128,14 @@ fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
 async fn current_transports() -> Result<(db::CacheScope, Transports)> {
     let scope = db::CacheScope::current()?;
     if scope.origin().is_empty() {
-        return Err("Connect Orka to a service before installing the plugin.".into());
+        return Err("Connect Thencee to a service before installing the plugin.".into());
     }
     let instance = crate::host::get()
         .capabilities(scope.origin().into())
         .await?;
     if db::CacheScope::current()? != scope {
         return Err(
-            "The Orka account or service changed. Reopen Connections and try again.".into(),
+            "The Thencee account or service changed. Reopen Connections and try again.".into(),
         );
     }
     Ok((scope, Transports::advertised(&instance)))
@@ -768,7 +768,8 @@ fn plugin_version(manifest: &Value) -> Option<Version> {
 }
 
 fn bundle() -> Result<(ZipArchive<Cursor<&'static [u8]>>, Version)> {
-    const ERROR: &str = "The Orka plugin package is unavailable. Reinstall Orka and try again.";
+    const ERROR: &str =
+        "The Thencee plugin package is unavailable. Reinstall Thencee and try again.";
     let mut archive = ZipArchive::new(Cursor::new(BUNDLE)).map_err(|_| ERROR)?;
     let manifest = archive
         .by_name("orka/.codex-plugin/plugin.json")
@@ -1084,11 +1085,13 @@ fn stage_package(
     version: &Version,
     transports: &Transports,
 ) -> Result<()> {
-    const ERROR: &str = "Couldn’t prepare the Orka plugin. Check that the local marketplace is writable and try again.";
+    const ERROR: &str = "Couldn’t prepare the Thencee plugin. Check that the local marketplace is writable and try again.";
     let staged = tempfile::tempdir_in(root).map_err(|_| ERROR)?;
     extract_package(archive, staged.path(), transports).map_err(|_| ERROR)?;
     if !local_source_version(root).is_some_and(|source| source.cmp_precedence(version).is_le()) {
-        return Err("The local Orka marketplace changed. Reopen Connections and try again.".into());
+        return Err(
+            "The local Thencee marketplace changed. Reopen Connections and try again.".into(),
+        );
     }
     // Keep a complete package at the registered path if Orka stops mid-update.
     rename_directory(
@@ -1119,7 +1122,7 @@ fn extract_package(
 
 fn lock_marketplace(root: &Path) -> Result<File> {
     if !fs::symlink_metadata(root).is_ok_and(|metadata| metadata.is_dir()) {
-        return Err("The local Orka marketplace changed.".into());
+        return Err("The local Thencee marketplace changed.".into());
     }
     let lock = OpenOptions::new()
         .create(true)
@@ -1128,14 +1131,14 @@ fn lock_marketplace(root: &Path) -> Result<File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(root.join(".orka-plugin-update.lock"))
-        .map_err(|_| "Couldn’t open the Orka plugin manager. Check that the local marketplace is writable and try again.")?;
+        .map_err(|_| "Couldn’t open the Thencee plugin manager. Check that the local marketplace is writable and try again.")?;
     FileExt::try_lock_exclusive(&lock)
-        .map_err(|_| "An Orka plugin change is already running. Try again in a moment.")?;
+        .map_err(|_| "A Thencee plugin change is already running. Try again in a moment.")?;
     Ok(lock)
 }
 
 fn ensure_legacy_catalog(root: &Path) -> Result<()> {
-    const ERROR: &str = "Couldn’t create the local Orka marketplace catalog.";
+    const ERROR: &str = "Couldn’t create the local Thencee marketplace catalog.";
     let catalog = root.join(CATALOGS[0]);
     let directory = catalog.parent().ok_or(ERROR)?;
     if path_missing(directory) {
@@ -1170,7 +1173,7 @@ fn create_marketplace(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     transports: &Transports,
 ) -> Result<()> {
-    const ERROR: &str = "Couldn’t prepare the local Orka marketplace.";
+    const ERROR: &str = "Couldn’t prepare the local Thencee marketplace.";
     let parent = root.parent().ok_or(ERROR)?;
     fs::create_dir_all(parent).map_err(|_| ERROR)?;
     let staged = tempfile::tempdir_in(parent).map_err(|_| ERROR)?;
@@ -1205,7 +1208,7 @@ fn install_plugin(
         create_marketplace(root, &mut archive, transports)?;
     }
     let _lock = lock_marketplace(root)?;
-    let source = local_source_version(root).ok_or("The local Orka marketplace changed.")?;
+    let source = local_source_version(root).ok_or("The local Thencee marketplace changed.")?;
     let reason = package_install_blocked(root, &mut archive, &version, Some(&source), transports);
     let current = assistant.inspect_installation(root, &version, Some(&source), reason);
     if current.status != Status::NotInstalled {
@@ -1218,7 +1221,7 @@ fn install_plugin(
         Marketplace::Unregistered => {
             let path = root
                 .to_str()
-                .ok_or("The local Orka marketplace path is invalid.")?;
+                .ok_or("The local Thencee marketplace path is invalid.")?;
             let _result = assistant.command(&["marketplace", "add", path, "--json"]);
             assistant.marketplace(root)?
         }
@@ -1364,7 +1367,7 @@ fn marketplace_root() -> Result<PathBuf> {
 /// connector the assistant should have.
 fn disconnected(tool: Tool) -> HostStatus {
     let mut host = HostStatus::new(tool, Status::Unavailable, None);
-    host.message = Some("Connect to your Orka service and try again.".into());
+    host.message = Some("Connect to your Thencee service and try again.".into());
     host
 }
 
@@ -1713,7 +1716,7 @@ pub async fn plugin_update_status() -> Result<PluginUpdates> {
         .map(|(_, transports)| transports);
     tauri::async_runtime::spawn_blocking(move || plugin_updates(false, transports.as_ref()))
         .await
-        .map_err(|_| "Couldn’t check the Orka plugin versions.")?
+        .map_err(|_| "Couldn’t check the Thencee plugin versions.")?
 }
 
 #[tauri::command]
@@ -1726,7 +1729,8 @@ pub async fn update_orka_plugins() -> Result<PluginUpdates> {
             Some((scope, transports)) if *scope == current => Some(transports),
             Some(_) => {
                 return Err(
-                    "The Orka account or service changed. Reopen Connections and try again.".into(),
+                    "The Thencee account or service changed. Reopen Connections and try again."
+                        .into(),
                 )
             }
             None => None,
@@ -1734,7 +1738,7 @@ pub async fn update_orka_plugins() -> Result<PluginUpdates> {
         plugin_updates(true, transports)
     })
     .await
-    .map_err(|_| "Couldn’t update the Orka plugins. Try again.")?
+    .map_err(|_| "Couldn’t update the Thencee plugins. Try again.")?
 }
 
 #[tauri::command]
@@ -1751,7 +1755,7 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
         let _lock = crate::projects::lock()?;
         if db::CacheScope::current()? != scope {
             return Err(
-                "The Orka account or service changed. Reopen Connections and try again.".into(),
+                "The Thencee account or service changed. Reopen Connections and try again.".into(),
             );
         }
         let Some(binary) = binary else {
@@ -1772,7 +1776,7 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
             .map(|status| status.with_transport(&transports))
     })
     .await
-    .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
+    .map_err(|_| "Couldn’t install the Thencee plugin. Try again.")?
 }
 
 /// Removes what Orka installed for OpenCode, Pi or Antigravity. Codex and
@@ -1785,7 +1789,7 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
     tauri::async_runtime::spawn_blocking(move || {
         // Like installing, removing the one global setup is the default profile's.
         if packaged_install_blocked() == Some(Status::DefaultProfileRequired) {
-            return Err("Open the default Orka profile to remove the plugin.".into());
+            return Err("Open the default Thencee profile to remove the plugin.".into());
         }
         match host {
             // Removal is the same whichever connector Orka registered.
@@ -1795,7 +1799,7 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
         }
     })
     .await
-    .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
+    .map_err(|_| "Couldn’t remove the Thencee plugin. Try again.")?
 }
 
 /// The person is done signing the assistant out of Orka.
