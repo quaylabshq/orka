@@ -41,9 +41,9 @@ pub fn login(
             "That isn't a thencee ticket. Tickets start with thencee_ticket_; ask your assistant for one.",
         ));
     }
-    let server = match server {
-        Some(raw) => config::server(&raw)?,
-        None => credentials::server_variable()?.unwrap_or_else(|| config::DEFAULT_SERVER.into()),
+    let named = match server {
+        Some(raw) => Some(config::server(&raw)?),
+        None => credentials::server_variable()?,
     };
     let label = label.map(|label| label.trim().to_owned());
     if label
@@ -53,6 +53,12 @@ pub fn login(
         return Err(Error::usage("--label can be at most 64 characters."));
     }
     let mut config = config::load()?;
+    // Without a server named, a sign-in to Orka Cloud keeps its address, the
+    // former one included, so signing in again doesn't move it.
+    let server = named.unwrap_or_else(|| match &config.session {
+        Some(current) if config::is_cloud(&current.server) => current.server.clone(),
+        _ => config::DEFAULT_SERVER.into(),
+    });
     if let Some(current) = &config.session {
         if current.server != server && !replace {
             return Err(Error::failed(format!(

@@ -1190,3 +1190,29 @@ fn a_token_without_its_server_says_it_goes_to_orka_cloud() {
     assert!(!found.stderr.contains(note), "{}", found.stderr);
     assert_eq!(found.json()["server"], "https://api.tryorka.ai");
 }
+
+/// Orka Cloud's former address is still Orka Cloud: signing in again without
+/// naming a server keeps the address the sign-in uses, instead of asking for
+/// `--replace` to move to the current one.
+#[test]
+fn signing_in_again_keeps_the_orka_cloud_address() {
+    let home = Home::new();
+    home.sign_in("https://api.tryorka.ai", grant());
+    // Requests go to a closed port on this machine, never to Orka Cloud.
+    let variables = [
+        ("HTTPS_PROXY", "http://127.0.0.1:9"),
+        ("https_proxy", "http://127.0.0.1:9"),
+        ("NO_PROXY", ""),
+        ("no_proxy", ""),
+    ];
+    let run = home.run_with(
+        &home.path,
+        &["login", "--ticket", TICKET, "--json"],
+        &variables,
+    );
+    run.fails_with("failed", "Can't reach https://api.tryorka.ai.");
+    assert_eq!(
+        home.read_state("config.json")["session"]["server"],
+        "https://api.tryorka.ai"
+    );
+}

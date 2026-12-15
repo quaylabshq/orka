@@ -68,7 +68,8 @@ pub fn join(link: String) -> Result<Output> {
         token_accepted(&server)
     } else {
         config.session.as_ref().is_some_and(|session| {
-            session.server == server && !days_left(&session.expires_at).is_some_and(|days| days < 0)
+            config::same_service(&session.server, &server)
+                && !days_left(&session.expires_at).is_some_and(|days| days < 0)
         })
     };
     let app = desktop::installed().is_some_and(|found| found.app);
@@ -205,7 +206,9 @@ fn is_token(text: &str) -> bool {
 /// signed in to one. Then thencee uses the token nowhere and says why.
 fn token_accepted(server: &str) -> bool {
     match Signed::load(linked_here().ok().flatten().as_deref()) {
-        Ok(mut signed) => signed.credential.server == server && signed.refresh().is_ok(),
+        Ok(mut signed) => {
+            config::same_service(&signed.credential.server, server) && signed.refresh().is_ok()
+        }
         Err(error) => {
             let _ = writeln!(io::stderr(), "{}", error.message);
             false
