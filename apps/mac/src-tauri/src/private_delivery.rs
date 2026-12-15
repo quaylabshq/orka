@@ -1373,17 +1373,33 @@ pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> Result<bool> {
     delivered
 }
 
-/// Whether `folder` holds a skill copy delivery placed on this machine, as
-/// this profile's ledger or the folder's record says. A record that can't be
-/// read fails with `unreadable`'s error for every skill folder it covers.
-pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
-    if known_copies().values().any(|entry| {
+/// Whether this profile's ledger names a copy in a folder that passes `test`.
+fn ledger_names(test: impl Fn(&Path) -> bool) -> bool {
+    known_copies().values().any(|entry| {
         entry["paths"].as_array().is_some_and(|paths| {
             paths
                 .iter()
-                .any(|path| path.as_str().is_some_and(|path| Path::new(path) == folder))
+                .any(|path| path.as_str().is_some_and(|path| test(Path::new(path))))
         })
-    }) {
+    })
+}
+
+/// Whether copies went to `checkout`, which holds `root` and whose Git folder
+/// can't be found, as this profile's ledger says, or a record still there
+/// does: in the Git folder its `.git` names, or from when it was outside Git.
+fn copies_went_to(checkout: &Path, root: &Path) -> bool {
+    ledger_names(|path| path.starts_with(checkout))
+        || fs::symlink_metadata(outside(root).file).is_ok()
+        || discovery::named_git_directory(checkout)
+            .is_some_and(|directory| fs::symlink_metadata(directory.join(GIT_RECORD)).is_ok())
+}
+
+/// Whether `folder` holds a skill copy delivery placed on this machine, as
+/// this profile's ledger or the folder's record says. A record that can't be
+/// read fails with `unreadable`'s error for every skill folder it covers, and
+/// so does a checkout whose Git folder can't be found, where copies went.
+pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
+    if ledger_names(|path| path == folder) {
         return Ok(true);
     }
     let Some(root) = folder
@@ -1393,8 +1409,21 @@ pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let place =
-        place(root).map_err(|_| unreadable(&git_checkout(root).unwrap_or(root).join(".git")))?;
+    let place = match place(root) {
+        Ok(place) => place,
+        // A checkout whose Git folder can't be found, as a linked worktree
+        // whose repository has gone, keeps its record out of reach. Its
+        // skills stay held back only where copies went: elsewhere they are
+        // its own, as they were before delivery.
+        Err(_) => {
+            let checkout = git_checkout(root).unwrap_or(root);
+            return if copies_went_to(checkout, root) {
+                Err(unreadable(&checkout.join(".git")))
+            } else {
+                Ok(false)
+            };
+        }
+    };
     let Some(key) = record_key(&place, root, folder) else {
         return Ok(false);
     };

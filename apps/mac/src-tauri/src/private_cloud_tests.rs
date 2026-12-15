@@ -3335,6 +3335,78 @@ async fn a_linked_worktree_moved_since_delivery_shares_only_its_own_skills() {
     assert_eq!(titles(shared_by_another_profile(&linked)), [json!("own")]);
 }
 
+/// The scan errors recorded in `db`, each with its source.
+fn scan_errors(db: &rusqlite::Connection) -> Vec<Value> {
+    db::rows(
+        db,
+        "SELECT json_object('source',source,'error',error) FROM errors",
+        &[],
+    )
+    .unwrap()
+}
+
+#[test]
+fn skills_in_a_checkout_whose_git_folder_is_gone_reach_the_team_as_before() {
+    let f = Fixture::new();
+    // A linked worktree whose repository has gone: its .git names a Git
+    // folder that isn't there. Nothing was ever delivered to it.
+    let gone = f.root.with_file_name("gone").join(".git/worktrees/project");
+    fs::write(f.root.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    let own = f.root.join(".claude/skills/own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("own")).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let titles = |queued: Vec<Value>| -> Vec<Value> {
+        queued
+            .iter()
+            .map(|queued| queued["resource"]["title"].clone())
+            .collect()
+    };
+    assert_eq!(scan_errors(&f.db), Vec::<Value>::new());
+    assert_eq!(titles(shared_skills(&f.db)), [json!("own")]);
+    assert_eq!(
+        titles(shared_by_another_profile(&f.project)),
+        [json!("own")]
+    );
+}
+
+#[tokio::test]
+async fn a_checkout_whose_git_folder_is_gone_holds_back_its_skills_where_copies_went() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The checkout's Git folder goes, and its record of the copies with it.
+    fs::rename(f.root.join(".git"), f.root.with_file_name("moved")).unwrap();
+    fs::write(f.root.join(".git"), "gitdir: ../moved/missing\n").unwrap();
+    let own = f.root.join(".claude/skills/own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("own")).unwrap();
+    // Copies went there, so every skill there stays held back, and the
+    // skill of the user's own says why.
+    indexer::scan(&db, &f.project).unwrap();
+    assert_eq!(shared_skills(&db), Vec::<Value>::new());
+    let errors = scan_errors(&db);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0]["source"]
+        .as_str()
+        .unwrap()
+        .ends_with(":scan:skills/own"));
+    assert_eq!(
+        errors[0]["error"],
+        format!(
+            "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there. The record is in {}.",
+            f.root.join(".git").display()
+        )
+    );
+}
+
 #[tokio::test]
 async fn linked_worktrees_get_no_copy_of_a_delivered_skill() {
     let f = Fixture::new();
