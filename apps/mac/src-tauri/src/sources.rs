@@ -1223,8 +1223,11 @@ pub(crate) async fn connect_sources_locked(
                 return Err("Disconnect this folder before moving an unverified source.".into());
             }
         }
-        if moved {
-            old_roots.extend(source["path"].as_str().map(PathBuf::from));
+        if let Some(path) = source["path"].as_str().filter(|_| moved) {
+            old_roots.push((
+                PathBuf::from(path),
+                source["folderIdentity"].as_str().map(str::to_owned),
+            ));
         }
         if let Some(source_id) = source["id"].as_str() {
             if source["path"].is_null() {
@@ -1348,8 +1351,8 @@ pub(crate) async fn connect_sources_locked(
         }
         tx.commit().map_err(|error| error.to_string())?;
     }
-    for root in &old_roots {
-        remove_unused_hooks(&db, root);
+    for (root, identity) in &old_roots {
+        remove_unused_hooks(&db, root, identity.as_deref());
     }
 
     if let Some((index, owner, origin, remember)) =
@@ -1483,11 +1486,21 @@ fn forget_source_bindings(db: &rusqlite::Connection, project: &str, source: &str
 
 /// Removes Orka's hooks from a folder a source has left, unless a connected source still uses it.
 /// The disconnect is already saved, so a failure here is only logged.
-pub(crate) fn remove_unused_hooks(db: &rusqlite::Connection, root: &Path) {
-    match folder_in_use(db, root) {
-        Ok(false) => native::Hooks::uninstall(root),
-        Ok(true) => (),
-        Err(error) => eprintln!("Kept hooks in {}: {error}", root.display()),
+pub(crate) fn remove_unused_hooks(db: &rusqlite::Connection, root: &Path, identity: Option<&str>) {
+    let cleanup = || -> Result<()> {
+        let root = root.canonicalize().map_err(|error| error.to_string())?;
+        if let Some(identity) = identity {
+            if !indexer::folder_identity_matches(&root, identity)? {
+                return Ok(());
+            }
+        }
+        if !folder_in_use(db, &root)? && !db::has_other_connected_cache(db)? {
+            native::Hooks::uninstall(&root)?;
+        }
+        Ok(())
+    };
+    if let Err(error) = cleanup() {
+        eprintln!("Kept hooks in {}: {error}", root.display());
     }
 }
 
@@ -1495,7 +1508,12 @@ fn folder_in_use(db: &rusqlite::Connection, root: &Path) -> Result<bool> {
     let saved = db::rows(db, "SELECT value FROM projects", &[])?
         .iter()
         .flat_map(views)
-        .any(|view| view["path"].as_str().map(Path::new) == Some(root));
+        .filter_map(|view| {
+            view["path"]
+                .as_str()
+                .and_then(|path| fs::canonicalize(path).ok())
+        })
+        .any(|path| path == root);
     if saved {
         return Ok(true);
     }
@@ -1503,9 +1521,8 @@ fn folder_in_use(db: &rusqlite::Connection, root: &Path) -> Result<bool> {
     // folder only. Same rule as worktree reconcile.
     let sources = crate::worktrees::active_sources(db)?;
     let home = crate::worktrees::home()?;
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     Ok(crate::worktrees::Resolver::new(&sources, &home)
-        .resolve(&root)
+        .resolve(root)
         .and_then(|route| {
             let source = Path::new(route.source["path"].as_str()?)
                 .canonicalize()
@@ -1529,6 +1546,7 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
         count => return Err(format!("This folder has {count} changes waiting to upload. Let them sync, then disconnect the folder.")),
     }
     let root = source["path"].as_str().map(PathBuf::from);
+    let identity = source["folderIdentity"].as_str().map(str::to_owned);
     source["path"] = Value::Null;
     source["folderIdentity"] = Value::Null;
     source["verifiedRemoteKey"] = Value::Null;
@@ -1537,7 +1555,7 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
     clear_sync_after(&db, &id, &source_id)?;
     forget_source_bindings(&db, &id, &source_id)?;
     if let Some(root) = root {
-        remove_unused_hooks(&db, &root);
+        remove_unused_hooks(&db, &root, identity.as_deref());
     }
     Ok(())
 }

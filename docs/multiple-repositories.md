@@ -18,10 +18,11 @@ by their repository.
 Use **Settings → General → Source Folder** to attach more repositories, locate a shared
 source on this Mac, or disconnect one source. In the source’s options menu,
 **Disconnect folder on this Mac** preserves the checkout and shared source.
-It removes Orka's own entries from the folder's Claude Code and Codex hook files,
-unless a connected source still uses the folder.
-Files that Orka can't edit safely, such as invalid JSON, symlinks and files tracked
-by Git, are left unchanged.
+When no connected source still uses the folder, Orka can remove verified entries
+from its Claude Code and Codex hook files. The files stay on disk, along with
+entries whose ownership is uncertain. Hooks also stay if another account or
+service in the same profile still has local connections. Orka leaves invalid
+JSON, symlinks and files tracked by Git untouched.
 It waits only for that folder's own unsent changes; changes queued for other
 folders do not block it.
 Owners can choose **Remove source folder** on updated services to stop syncing

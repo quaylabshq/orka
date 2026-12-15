@@ -11,7 +11,7 @@ The native daemon indexes selected categories and uses a persistent outbox and p
 
 ## Project lifecycle
 
-Local and shared resource identities remain separately scoped to the account, service and project. Disconnecting a source retains local files and shared history. It removes only Orka's own entries from the folder's Claude Code and Codex hook files, and deletes a hook file that has nothing else in it. A folder that a connected source still uses keeps its hooks. The [usage guide](usage.md) describes connecting, sharing and reviewing changes.
+Local and shared resource identities remain separately scoped to the account, service and project. Disconnecting a source retains local files and shared history. It can remove hook entries that Orka can verify belong to the disconnecting profile, while keeping the hook files on disk. A folder that a connected source still uses keeps its hooks. The [usage guide](usage.md) describes connecting, sharing and reviewing changes.
 
 ## Native modules
 

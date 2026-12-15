@@ -98,7 +98,10 @@ fn moving_a_verified_source_preserves_its_queue_and_prefers_identity_over_folder
     );
     let after: Value = serde_json::from_slice(&fs::read(&old_claude).unwrap()).unwrap();
     assert_eq!(after, user);
-    assert!(!f.root.join(".codex/hooks.json").exists());
+    assert_eq!(
+        fs::read_to_string(f.root.join(".codex/hooks.json")).unwrap(),
+        "{}"
+    );
     for file in [".claude/settings.local.json", ".codex/hooks.json"] {
         assert!(fs::read_to_string(renamed.join(file))
             .unwrap()
@@ -1174,11 +1177,14 @@ fn connected_folder(f: &Fixture, multi: bool) -> (PathBuf, Box<dyn Fn()>) {
     let id = f.project["id"].as_str().unwrap().to_owned();
     let source = Uuid::new_v4().to_string();
     let mut project = f.project.clone();
+    let identity = indexer::folder_identity(&root).unwrap();
     if multi {
         project.as_object_mut().unwrap().remove("path");
-        project["sources"] = json!([{"id":source,"name":"project","path":root}]);
+        project["sources"] =
+            json!([{"id":source,"name":"project","path":root,"folderIdentity":identity}]);
     } else {
         project["path"] = json!(root);
+        project["folderIdentity"] = json!(identity);
     }
     db::upsert(&f.db, "projects", &id, &id, &project).unwrap();
     let disconnect = move || {
@@ -1206,7 +1212,7 @@ fn disconnecting_a_folder_removes_only_orka_hooks() {
         super::worktree_tests::init(&root);
         let claude = root.join(".claude/settings.local.json");
         let codex = root.join(".codex/hooks.json");
-        let user = json!({
+        let mut user = json!({
             "permissions":{"allow":["Bash(ls)"]},
             "hooks":{
                 "Stop":[{"hooks":[{"type":"command","command":"echo done","timeout":7}]}],
@@ -1216,18 +1222,38 @@ fn disconnecting_a_folder_removes_only_orka_hooks() {
         fs::create_dir_all(claude.parent().unwrap()).unwrap();
         fs::write(&claude, user.to_string()).unwrap();
         native::Hooks::install(&root).unwrap();
-        assert!(fs::read_to_string(&claude).unwrap().contains("--orka-hook"));
-        assert!(codex.is_file());
+        let original = user.to_string();
+        let mut installed: Value = serde_json::from_slice(&fs::read(&claude).unwrap()).unwrap();
+        let host = crate::host::get();
+        let command = native::Hooks::current_command(&host.executable().unwrap(), "claude");
+        let profile_arg = format!(" --profile '{}' ", host.profile());
+        let unverified = [
+            command.replacen(&profile_arg, " --profile 'other-profile' ", 1),
+            command.replacen(&profile_arg, " ", 1),
+            format!("'/previous/orka'{profile_arg}--orka-hook claude"),
+        ];
+        for unknown in unverified {
+            assert_ne!(unknown, command);
+            let hook = json!({"type":"command","command":unknown});
+            installed["hooks"]["Stop"][0]["hooks"]
+                .as_array_mut()
+                .unwrap()
+                .push(hook.clone());
+            user["hooks"]["Stop"][0]["hooks"]
+                .as_array_mut()
+                .unwrap()
+                .push(hook);
+        }
+        fs::write(&claude, installed.to_string()).unwrap();
 
         disconnect();
 
         let after: Value = serde_json::from_slice(&fs::read(&claude).unwrap()).unwrap();
         assert_eq!(after, user);
-        // Orka created this file and nothing else is in it.
-        assert!(!codex.exists());
+        assert_eq!(fs::read_to_string(&codex).unwrap(), "{}");
         // The original stays, and Git still ignores it.
         let backup = claude.with_extension("json.orka-backup");
-        assert_eq!(fs::read_to_string(backup).unwrap(), user.to_string());
+        assert_eq!(fs::read_to_string(backup).unwrap(), original);
         super::worktree_tests::git(&root, &["add", "-A"]);
         assert!(super::worktree_tests::git(&root, &["status", "--porcelain"]).is_empty());
     }
@@ -1236,7 +1262,11 @@ fn disconnecting_a_folder_removes_only_orka_hooks() {
 #[test]
 #[cfg(unix)]
 fn disconnecting_a_folder_leaves_hook_files_it_cannot_safely_edit() {
-    let owned = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"'/old/orka' --orka-hook claude"}]}]}}"#;
+    let host = crate::host::get();
+    let command = native::Hooks::current_command(&host.executable().unwrap(), "claude");
+    let owned =
+        json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}).to_string();
+    let owned = owned.as_str();
     for case in [
         "missing",
         "malformed",
@@ -1244,6 +1274,7 @@ fn disconnecting_a_folder_leaves_hook_files_it_cannot_safely_edit() {
         "symlinked",
         "symlinked file",
         "gone",
+        "replacement checkout",
     ] {
         let f = Fixture::new();
         let (root, disconnect) = connected_folder(&f, true);
@@ -1276,6 +1307,12 @@ fn disconnecting_a_folder_leaves_hook_files_it_cannot_safely_edit() {
                 expected = Some(owned);
             }
             "gone" => fs::remove_dir_all(&root).unwrap(),
+            "replacement checkout" => {
+                fs::rename(&root, root.with_file_name("original")).unwrap();
+                fs::create_dir_all(claude.parent().unwrap()).unwrap();
+                fs::write(&claude, owned).unwrap();
+                expected = Some(owned);
+            }
             _ => (),
         }
 
@@ -1300,7 +1337,14 @@ fn disconnecting_a_folder_keeps_hooks_another_connected_project_uses() {
         let other = Uuid::new_v4().to_string();
         let mut project = f.project.clone();
         project["id"] = json!(other);
-        project["path"] = json!(root);
+        let path = if multi {
+            let alias = root.with_file_name("checkout-alias");
+            std::os::unix::fs::symlink(&root, &alias).unwrap();
+            alias
+        } else {
+            root.clone()
+        };
+        project["path"] = json!(path);
         db::upsert(&f.db, "projects", &other, &other, &project).unwrap();
         native::Hooks::install(&root).unwrap();
         let before = fs::read(root.join(".claude/settings.local.json")).unwrap();
@@ -1312,6 +1356,38 @@ fn disconnecting_a_folder_keeps_hooks_another_connected_project_uses() {
             before
         );
         assert!(root.join(".codex/hooks.json").is_file());
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn disconnect_checks_for_connections_in_other_account_caches() {
+    for connected in [true, false] {
+        let f = Fixture::new();
+        let (root, disconnect) = connected_folder(&f, true);
+        let account = Uuid::new_v4().to_string();
+        let service = db::digest(b"https://other.example");
+        let other_db = db::open_at(
+            &db::root()
+                .unwrap()
+                .join("services")
+                .join(service)
+                .join(&account),
+        )
+        .unwrap();
+        let path = connected.then_some(&root);
+        let other_project = json!({"id":account,"sources":[{"path":path}]});
+        db::upsert(&other_db, "projects", &account, &account, &other_project).unwrap();
+        native::Hooks::install(&root).unwrap();
+        let claude = root.join(".claude/settings.local.json");
+        let before = fs::read(&claude).unwrap();
+
+        disconnect();
+
+        let expected = if connected { before.as_slice() } else { b"{}" };
+        assert_eq!(fs::read(claude).unwrap(), expected);
+        let saved = crate::governance::project(&f.db, f.project["id"].as_str().unwrap()).unwrap();
+        assert!(saved["sources"][0]["path"].is_null());
     }
 }
 
@@ -1361,8 +1437,9 @@ fn disconnecting_a_worktree_subfolder_removes_hooks_its_main_checkout_does_not_m
 
     crate::commands::disconnect_project(other).unwrap();
 
-    assert!(!folder.join(".claude/settings.local.json").exists());
-    assert!(!folder.join(".codex/hooks.json").exists());
+    for (_, file) in native::Hooks::FILES {
+        assert_eq!(fs::read_to_string(folder.join(file)).unwrap(), "{}");
+    }
 }
 
 #[test]
@@ -1378,6 +1455,7 @@ fn disconnecting_a_folder_reached_through_a_symlink_removes_its_hooks() {
 
     disconnect();
 
-    assert!(!moved.join(".claude/settings.local.json").exists());
-    assert!(!moved.join(".codex/hooks.json").exists());
+    for (_, file) in native::Hooks::FILES {
+        assert_eq!(fs::read_to_string(moved.join(file)).unwrap(), "{}");
+    }
 }

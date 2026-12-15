@@ -773,7 +773,7 @@ pub fn disconnect_project(id: String) -> Result<()> {
     )
     .map_err(|e| e.to_string())?;
     if let Some(root) = root {
-        crate::sources::remove_unused_hooks(&db, &root);
+        crate::sources::remove_unused_hooks(&db, &root, p["folderIdentity"].as_str());
     }
     Ok(())
 }
