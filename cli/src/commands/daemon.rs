@@ -185,7 +185,8 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
 /// job before it failed, so the earlier settings it puts back name both as
 /// well. `thencee install` or `daemon enable` finishes the move. With no
 /// earlier settings, a failed change also takes down what it can of any job
-/// it set up, since nothing would find that job without settings.
+/// it set up, since `thencee install` and `thencee uninstall` find a job
+/// only through its settings.
 fn schedule(
     scheduler: &Scheduler,
     path: &Path,

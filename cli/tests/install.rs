@@ -817,9 +817,9 @@ mod hooks_and_background_sync {
         canonical(cargo()).display().to_string()
     }
 
-    /// The record of `checkout`'s Claude prompt hook.
-    fn hook_record(home: &Home, checkout: &Checkout) -> PathBuf {
-        let root = checkout.root.display().to_string();
+    /// The record of the Claude prompt hook in the checkout at `root`.
+    fn hook_record(home: &Home, root: &Path) -> PathBuf {
+        let root = root.display().to_string();
         fs::read_dir(home.state("prompt-hooks"))
             .unwrap()
             .map(|entry| entry.unwrap().path().join("claude.json"))
@@ -836,7 +836,7 @@ mod hooks_and_background_sync {
     fn files(home: &Home, checkout: &Checkout) -> [PathBuf; 4] {
         [
             checkout.root.join(CLAUDE_FILE),
-            hook_record(home, checkout),
+            hook_record(home, &checkout.root),
             home.state("daemon/setup.json"),
             job(home),
         ]
@@ -916,7 +916,7 @@ mod hooks_and_background_sync {
         let files = files(&home, &checkout);
         assert!(hook_command(&checkout)
             .starts_with(&format!("'{pinned}' --thencee-prompt-hook claude ")));
-        for file in files.iter().chain([&hook_record(&home, &gone)]) {
+        for file in files.iter().chain([&hook_record(&home, &gone.root)]) {
             assert!(
                 fs::read_to_string(file).unwrap().contains(&pinned),
                 "{file:?}"
@@ -925,7 +925,7 @@ mod hooks_and_background_sync {
         delivers(&home, &checkout, &hook_command(&checkout), "pinned");
 
         // What an earlier thencee set up: npm's own copy, which delivers too.
-        let gone_record = hook_record(&home, &gone);
+        let gone_record = hook_record(&home, &gone.root);
         point(&files, &pinned, &npm);
         point(
             &[gone.root.join(CLAUDE_FILE), gone_record.clone()],
@@ -1076,9 +1076,9 @@ mod hooks_and_background_sync {
     }
 
     /// A hook that runs the pinned copy already has nothing to move, even
-    /// when Git tracks its provider file. A hook whose checkout lost `.git`
-    /// doesn't run, and thencee can't move a hook whose provider file it
-    /// can't read, such as a symbolic link it won't follow or a file that
+    /// when Git tracks its provider file. A hook whose checkout lost its Git
+    /// folder doesn't run, and thencee can't move a hook whose provider file
+    /// it can't read, such as a symbolic link it won't follow or a file that
     /// isn't JSON, whichever copy they run. `thencee install` leaves them
     /// alone, and succeeds.
     #[test]
@@ -1120,6 +1120,54 @@ mod hooks_and_background_sync {
             unmoved(home.run(&home.path, &["install", "--json"]));
             assert_eq!(checkout.read(CLAUDE_FILE), broken);
         }
+
+        // A linked worktree whose Git folder went with the main checkout's.
+        git(
+            &checkout.root,
+            &["commit", "--quiet", "--allow-empty", "-m", "tree"],
+        );
+        let tree = checkout.root.with_file_name("tree");
+        let path = tree.to_str().unwrap();
+        git(
+            &checkout.root,
+            &["worktree", "add", "--quiet", "-b", "tree", path],
+        );
+        for words in [
+            &["link", "--project", PROJECT][..],
+            &["hook", "install", "claude", "--json"],
+        ] {
+            let run = home.run(&tree, words);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        }
+        let file = tree.join(CLAUDE_FILE);
+        point(
+            &[file.clone(), hook_record(&home, &tree)],
+            &pinned(&home),
+            &npm(),
+        );
+        let settings = fs::read_to_string(&file).unwrap();
+        fs::rename(&repository, &aside).unwrap();
+        unmoved(home.run(&home.path, &["install", "--json"]));
+        assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+        fs::rename(&aside, &repository).unwrap();
+    }
+
+    /// `thencee install` doesn't move a hook that runs npm's copy from a
+    /// provider file Git tracks, since that would change a file you commit.
+    /// It says why and fails.
+    #[test]
+    fn install_wont_move_a_hook_in_a_file_git_tracks() {
+        let (_server, home, checkout) = installed();
+        point(&files(&home, &checkout)[..2], &pinned(&home), &npm());
+        git(&checkout.root, &["add", "--force", CLAUDE_FILE]);
+        let settings = checkout.read(CLAUDE_FILE);
+        let failed = home.run(&home.path, &["install", "--json"]);
+        assert_eq!(failed.code, 1, "{}{}", failed.stdout, failed.stderr);
+        assert_eq!(
+            failed.json()["hooks"][0]["error"],
+            format!("{CLAUDE_FILE} is tracked by Git. Use a local provider hook file.")
+        );
+        assert_eq!(checkout.read(CLAUDE_FILE), settings);
     }
 
     /// A move of background sync killed after it saved its settings, before
@@ -1254,8 +1302,8 @@ mod hooks_and_background_sync {
     }
 
     /// A first `daemon enable` whose scheduler fails after it set up the
-    /// job takes the job down again. Without settings nothing would find
-    /// it, and `thencee uninstall` would remove the copy it runs.
+    /// job takes the job down again. `thencee uninstall` finds a job only
+    /// through its settings, so it would remove the copy the job runs.
     #[test]
     fn a_first_daemon_enable_that_fails_partway_leaves_no_job() {
         let server = service();
@@ -1358,7 +1406,7 @@ mod hooks_and_background_sync {
         checkout.write(CLAUDE_FILE, &format!("{settings},"));
         let npms = Checkout::new("npm", None);
         hook(&home, &npms);
-        let npm_files = [npms.root.join(CLAUDE_FILE), hook_record(&home, &npms)];
+        let npm_files = [npms.root.join(CLAUDE_FILE), hook_record(&home, &npms.root)];
         point(&npm_files, &pinned(&home), &npm());
         let npm_settings = npms.read(CLAUDE_FILE);
         npms.write(CLAUDE_FILE, &format!("{npm_settings},"));

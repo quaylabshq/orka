@@ -430,10 +430,11 @@ pub(crate) fn retarget(executable: &Path) -> Result<Vec<Moved>> {
 }
 
 fn move_hook(base: &Path, root: &Path, provider: Provider, executable: &Path) -> Result<bool> {
-    // A hook lives in its checkout, so one whose checkout is gone, or is no
-    // longer a Git checkout, never runs.
+    // A hook runs only in its checkout while that is a Git checkout whose Git
+    // folder is there, so one whose checkout is gone or isn't never runs.
     if !root.is_dir()
         || git::checkout_root(root, git::canonical_home().as_deref())?.as_deref() != Some(root)
+        || !git::git_dir(root).is_some_and(|directory| directory.is_dir())
     {
         return Ok(false);
     }
