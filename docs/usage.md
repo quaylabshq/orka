@@ -381,8 +381,9 @@ assistants' memory files. A skill
 installs into the repository you saved it from, if that Mac has it connected, in
 `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
 committed by accident. A folder that becomes a repository later, or whose
-repository is made again, gets that rule at Orka's next sync, even one that
-can't reach the service. Where Orka can't add that rule, such as a folder inside
+repository is made again, gets that rule at Orka's next full sync, within one
+sync interval while you're signed in, even if Orka can't reach the service.
+Where Orka can't add that rule, such as a folder inside
 a home folder kept in Git, the skill arrives only if Git already ignores it. It
 stays in that checkout: Orka doesn't copy it into the repository's linked
 worktrees. Orka can't approve scripts in Only me skills yet, so a version with
@@ -407,26 +408,31 @@ items.
 Orka records the skill copies it delivers to a folder where Git never carries
 the record: in the checkout's Git folder, or in `.orka/only-me` in a folder
 outside Git. When such a folder becomes a repository, the record moves into its
-Git folder at Orka's next sync, and Orka reads both until then. Every account
-and Orka profile on that Mac, including thencee's engine, reads that record, so
+Git folder at Orka's next full sync, and Orka reads both until then. A
+repository made inside another, or made again, has no record until then, so
+another profile on that Mac could share a copy there in the meantime. Every
+account and Orka profile on that Mac, including thencee's engine, reads that
+record, so
 none of them shares a delivered copy with its team automatically or saves it as
 its own Only me item, changed or not. Someone who can open that folder can still
 share a copy on purpose. If Orka can't read that record, it holds back every
 skill in the folder, lists them under **Needs you** with where the record is,
 and leaves the record as it is. A checkout whose Git folder is gone, such as a
 linked worktree whose repository was deleted or moved, keeps its record out of
-reach: Orka holds back its skills only if it delivered skills there, or can't
-read its list of what it delivered, below. Other profiles on that Mac can't
-tell, so until you repair or remove the checkout, for example with
-`git worktree repair`, they could share a copy delivered there. Orka removes or
+reach. Orka then holds back its skills only where something shows copies went
+there: a record still on disk, from before the folder was a repository or in a
+Git folder Git can't use, or, for the profile that delivered them, its list of
+what it delivered, below. Until you repair or remove the checkout, for example
+with `git worktree repair`, other profiles on that Mac could share a copy whose
+record went with the Git folder. Orka removes or
 updates a copy only when its own list of what it delivered, kept with its other
 data on that Mac, names it. That list names each copy by its folder's full
 path, so the copies in a folder you move or rename stay, still held back from
 your team, and Orka no longer updates or removes them; delete them, and the
-skill arrives there again with its next change. If that list is damaged, the
-copies stay, still held back from your team, and Orka stops updating them. If
-it's lost, the same holds while their record can be read. Delete such a skill's
-folders to have it delivered again.
+skill arrives there again with its next change. If that list is damaged or
+lost, the copies stay, held back from your team while their record can be read,
+and Orka stops updating them. Delete such a skill's folders to have it delivered
+again.
 
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A
