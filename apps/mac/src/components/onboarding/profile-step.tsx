@@ -6,6 +6,7 @@ import {
   RocketIcon,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
+import { PermissionSelect } from "../access/permission-select.js";
 import type { IconGlyph } from "../ui/icons.js";
 import {
   OnboardingButton,
@@ -130,6 +131,22 @@ const agents: (Option & { logo?: string })[] = [
   { value: "zed", label: "Zed", width: 26, detail: "zed", logo: "zed" },
   { value: "other", label: "Other", width: 38, detail: "other" },
 ];
+const noAnswer = "none";
+const places = [
+  { value: "x", label: "X (Twitter)" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "friend", label: "Friend or colleague" },
+  { value: "youtube", label: "YouTube" },
+  { value: "reddit", label: "Reddit" },
+  { value: "hacker-news", label: "Hacker News" },
+  { value: "github", label: "GitHub" },
+  { value: "search", label: "Google or web search" },
+  { value: "ai-assistant", label: "AI assistant (ChatGPT, Claude)" },
+  { value: "product-hunt", label: "Product Hunt" },
+  { value: "other", label: "Other" },
+];
+const placeValue = (value?: string | null) =>
+  places.some((place) => place.value === value) ? (value ?? "") : "";
 const roleValue = (value?: string | null) =>
   roles.find(
     (role) =>
@@ -218,7 +235,7 @@ export function ProfileStep({
   const [role, setRole] = useState(roleValue(profile?.jobRole));
   const [chosen, setChosen] = useState(known(profile?.agents));
   const [company, setCompany] = useState(profile?.company ?? "");
-  const [heardAbout, setHeardAbout] = useState(profile?.heardAbout ?? "");
+  const [heardAbout, setHeardAbout] = useState(placeValue(profile?.heardAbout));
   const [photo, setPhoto] = useState<string | null>(
     profile?.avatarData ?? null,
   );
@@ -244,7 +261,7 @@ export function ProfileStep({
       setRole(roleValue(profile.jobRole));
       setChosen(known(profile.agents));
       setCompany(profile.company ?? "");
-      setHeardAbout(profile.heardAbout ?? "");
+      setHeardAbout(placeValue(profile.heardAbout));
       setPhoto(profile.avatarData ?? null);
     }
   }, [profile]);
@@ -275,7 +292,7 @@ export function ProfileStep({
       jobRole: role,
       agents: chosen,
       company: company.trim(),
-      heardAbout: heardAbout.trim(),
+      heardAbout,
       avatarData: photo,
       avatarUrl: photo ? null : (profile?.avatarUrl ?? null),
     });
@@ -487,23 +504,22 @@ export function ProfileStep({
               />
             </div>
             <div className="ob-field">
-              <label
-                className="ob-field__label"
-                htmlFor="ob-profile-heard-about"
-              >
+              <p className="ob-field__label">
                 <b>Where did you hear about Thencee?</b>
                 <span>Optional</span>
-              </label>
-              <input
-                id="ob-profile-heard-about"
-                className="ob-input"
-                placeholder="A friend, a post, a search"
-                maxLength={80}
-                autoComplete="off"
+              </p>
+              <PermissionSelect
+                label="Where did you hear about Thencee?"
+                placeholder="Choose one"
                 value={heardAbout}
-                onChange={(event) => {
+                options={
+                  heardAbout
+                    ? [...places, { value: noAnswer, label: "Clear answer" }]
+                    : places
+                }
+                onChange={(value) => {
                   edit();
-                  setHeardAbout(event.target.value);
+                  setHeardAbout(value === noAnswer ? "" : value);
                 }}
               />
             </div>

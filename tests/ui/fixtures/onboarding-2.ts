@@ -774,6 +774,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                   detailsSupported: true,
                   agentsSupported: true,
                   ...options.profile,
+                  ...state.accountProfile,
                 };
               }
               if (args.action === "save-profile") {

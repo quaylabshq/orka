@@ -49,7 +49,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 ## Profile and setup choice
 
 - [x] Profile cannot continue until the required fields are filled; Company is optional. Required: name, role and at least one agent. On a server that cannot store role and agents, only the name is required.
-- [x] “Where did you hear about Thencee?” sits beside Company and is optional. The answer is saved on this Mac with the profile and is not sent to the service, which has no field for it yet. `tests/ui/onboarding-intro.spec.ts`; `account_profile.rs` for what is sent.
+- [x] “Where did you hear about Thencee?” is a list beside Company and is optional. An answer can be cleared. It is saved on this Mac with the profile and is not sent to the service, which has no field for it yet. `tests/ui/onboarding-intro.spec.ts`; `account_profile.rs` for what is sent.
 - [x] Several agents can be selected under “Agents you use”.
 - [x] With no pending invite, Setup choice shows only “With my team” and “Just for me”.
 - [x] No “Join with an invite” or invite-link button exists anywhere in onboarding.
@@ -210,7 +210,7 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 ## Telemetry
 
 - [x] Every onboarding step sends “shown”, then “completed” or “skipped”, once each, in order, with time on step. `tests/ui/onboarding-telemetry.spec.ts`, on all three paths. Fixed in milestone 9: most steps never sent “completed” or “skipped”, and Pick a project sent nothing.
-- [x] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list. `tests/ui/onboarding-controls.spec.ts` presses every control on every screen and modal and checks each event against the catalogue. Four sent nothing before milestone 9. The “Goes to” pill and the invite project selector send on a choice, not on opening.
+- [x] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list. `tests/ui/onboarding-controls.spec.ts` presses every control on every screen and modal and checks each event against the catalogue. Four sent nothing before milestone 9. The “Goes to” pill and the invite project selector send on a choice, not on opening. “Where did you hear about Thencee?” and “Schedule a call” send nothing: the event list has no control for either yet.
 - [x] Every toast sends an event with its error kind. `tests/ui/onboarding-controls.spec.ts`, every kind in the catalogue. A Terms or Privacy Policy link that would not open sent nothing before milestone 9.
 - [x] Finishing onboarding sends one “completed” event with the path taken (team, solo, invited; created or scanned project; prompt set). `tests/ui/onboarding-telemetry.spec.ts`: one `onboarding_finished` per path (team, solo, invited).
 - [x] No event carries an email, name, company, where someone heard about us, folder path, project name, prompt text, invite link, token or server address. Inspect the payloads, not the code. `tests/ui/onboarding-telemetry.spec.ts` reads every payload on all three paths.

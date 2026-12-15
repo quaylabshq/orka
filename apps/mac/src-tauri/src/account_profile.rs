@@ -98,28 +98,40 @@ fn validate(input: &Value) -> Result<Value> {
         }
         data["agents"] = json!(agents);
     }
-    for (key, problem) in [
-        ("company", "Enter a company name of up to 80 characters"),
-        (
-            "heardAbout",
-            "Say where you heard about Thencee in up to 80 characters",
-        ),
-    ] {
-        if input[key].is_null() {
-            continue;
+    if !input["company"].is_null() {
+        let company = input["company"].as_str().unwrap_or("").trim();
+        if company.chars().count() > 80 {
+            return Err("Enter a company name of up to 80 characters".into());
         }
-        let text = input[key].as_str().unwrap_or("").trim();
-        if text.chars().count() > 80 {
-            return Err(problem.into());
-        }
-        data[key] = if text.is_empty() {
+        data["company"] = if company.is_empty() {
             Value::Null
         } else {
-            json!(text)
+            json!(company)
+        };
+    }
+    if !input["heardAbout"].is_null() {
+        data["heardAbout"] = match input["heardAbout"].as_str() {
+            Some("") => Value::Null,
+            Some(place) if HEARD_ABOUT.contains(&place) => json!(place),
+            _ => return Err("Choose where you heard about Thencee from the list".into()),
         };
     }
     Ok(data)
 }
+/// Where a person can say they heard about Thencee.
+const HEARD_ABOUT: [&str; 11] = [
+    "x",
+    "linkedin",
+    "friend",
+    "youtube",
+    "reddit",
+    "hacker-news",
+    "github",
+    "search",
+    "ai-assistant",
+    "product-hunt",
+    "other",
+];
 /// The agents a person can list on their profile, as the service names them.
 const AGENTS: [&str; 10] = [
     "claude-code",
@@ -401,22 +413,22 @@ mod tests {
         assert!(!lists_agents(&json!({"profile":{"version":2}})));
     }
     #[test]
-    fn where_someone_heard_about_us_is_bounded_and_never_sent() {
-        let data = validate(&json!({"displayName":"Alex","heardAbout":" A friend "})).unwrap();
-        assert_eq!(data["heardAbout"], "A friend");
-        for agents in [true, false] {
-            let sent = for_service(&data, agents);
-            assert!(sent.get("heardAbout").is_none());
-            assert_eq!(sent["displayName"], "Alex");
+    fn where_someone_heard_about_us_comes_from_the_list_and_is_never_sent() {
+        let heard = |place: &str| validate(&json!({"displayName":"Alex","heardAbout":place}));
+        for place in HEARD_ABOUT {
+            let data = heard(place).unwrap();
+            assert_eq!(data["heardAbout"], place);
+            for agents in [true, false] {
+                let sent = for_service(&data, agents);
+                assert!(sent.get("heardAbout").is_none());
+                assert_eq!(sent["displayName"], "Alex");
+            }
         }
-        assert_eq!(
-            validate(&json!({"displayName":"Alex","heardAbout":" "})).unwrap()["heardAbout"],
-            Value::Null
-        );
+        assert_eq!(heard("").unwrap()["heardAbout"], Value::Null);
+        assert!(heard("a billboard").is_err());
         assert!(validate(&json!({"displayName":"Alex"}))
             .unwrap()
             .get("heardAbout")
             .is_none());
-        assert!(validate(&json!({"displayName":"Alex","heardAbout":"a".repeat(81)})).is_err());
     }
 }
