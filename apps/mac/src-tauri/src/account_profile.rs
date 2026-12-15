@@ -98,15 +98,24 @@ fn validate(input: &Value) -> Result<Value> {
         }
         data["agents"] = json!(agents);
     }
-    if !input["company"].is_null() {
-        let company = input["company"].as_str().unwrap_or("").trim();
-        if company.chars().count() > 80 {
-            return Err("Enter a company name of up to 80 characters".into());
+    for (key, problem) in [
+        ("company", "Enter a company name of up to 80 characters"),
+        (
+            "heardAbout",
+            "Say where you heard about Thencee in up to 80 characters",
+        ),
+    ] {
+        if input[key].is_null() {
+            continue;
         }
-        data["company"] = if company.is_empty() {
+        let text = input[key].as_str().unwrap_or("").trim();
+        if text.chars().count() > 80 {
+            return Err(problem.into());
+        }
+        data[key] = if text.is_empty() {
             Value::Null
         } else {
-            json!(company)
+            json!(text)
         };
     }
     Ok(data)
@@ -127,12 +136,15 @@ const AGENTS: [&str; 10] = [
 fn lists_agents(caps: &Value) -> bool {
     caps["profile"]["agents"] == true && caps["profile"]["company"] == true
 }
-/// The part of a profile a service that predates agents and company can store.
-fn without_agents(data: &Value) -> Value {
+/// The part of a profile the service can store. No service takes `heardAbout` yet, so it stays on this Mac.
+fn for_service(data: &Value, agents: bool) -> Value {
     let mut data = data.clone();
     if let Some(fields) = data.as_object_mut() {
-        fields.remove("agents");
-        fields.remove("company");
+        fields.remove("heardAbout");
+        if !agents {
+            fields.remove("agents");
+            fields.remove("company");
+        }
     }
     data
 }
@@ -294,17 +306,13 @@ async fn save_with_confirmation(input: Value, require_confirmation: bool) -> Res
         data["expectedRevision"] = json!(revision);
     }
     let agents = lists_agents(&caps);
-    for key in ["agents", "company"] {
+    for key in ["agents", "company", "heardAbout"] {
         if data.get(key).is_none() {
             profile[key] = old[key].clone();
         }
     }
     if supported {
-        let sent = if agents {
-            data.clone()
-        } else {
-            without_agents(&data)
-        };
+        let sent = for_service(&data, agents);
         let saved = sync::api("PUT", "/v2/profile", Some(&sent)).await?;
         profile["revision"] = saved["revision"].clone();
     }
@@ -383,12 +391,32 @@ mod tests {
         );
         assert!(validate(&json!({"displayName":"Alex","agents":["not-an-agent"]})).is_err());
         assert!(validate(&json!({"displayName":"Alex","company":"a".repeat(81)})).is_err());
-        let older = without_agents(&listed);
+        let older = for_service(&listed, false);
         assert!(older.get("agents").is_none() && older.get("company").is_none());
         assert_eq!(older["displayName"], "Alex");
+        assert_eq!(for_service(&listed, true), listed);
         assert!(lists_agents(
             &json!({"profile":{"agents":true,"company":true}})
         ));
         assert!(!lists_agents(&json!({"profile":{"version":2}})));
+    }
+    #[test]
+    fn where_someone_heard_about_us_is_bounded_and_never_sent() {
+        let data = validate(&json!({"displayName":"Alex","heardAbout":" A friend "})).unwrap();
+        assert_eq!(data["heardAbout"], "A friend");
+        for agents in [true, false] {
+            let sent = for_service(&data, agents);
+            assert!(sent.get("heardAbout").is_none());
+            assert_eq!(sent["displayName"], "Alex");
+        }
+        assert_eq!(
+            validate(&json!({"displayName":"Alex","heardAbout":" "})).unwrap()["heardAbout"],
+            Value::Null
+        );
+        assert!(validate(&json!({"displayName":"Alex"}))
+            .unwrap()
+            .get("heardAbout")
+            .is_none());
+        assert!(validate(&json!({"displayName":"Alex","heardAbout":"a".repeat(81)})).is_err());
     }
 }

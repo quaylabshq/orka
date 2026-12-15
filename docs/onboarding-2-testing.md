@@ -41,6 +41,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] A wrong code and an expired code each show an error, and a new code can be requested. _The server gives one answer for both, so the toast reads “That code is wrong or expired.”_
 - [x] “Continue with GitHub” shows the waiting-for-browser state and completes on return. **(assumed: GitHub stays)** _Checked with the browser fixture, not a real GitHub round trip._
 - [x] Custom server: an invalid address, an unreachable server and a server with no sign-in methods each show their own state.
+- [x] “Connect to your server” offers “Schedule a call”, which opens the booking page in the browser. `tests/ui/auth.spec.ts`.
 - [x] Keychain denied and Keychain locked each show their own state and recover on retry. _Checked with the browser fixture; a real Keychain refusal was not provoked._
 - [x] An invite that belongs to another server shows the “Invite on another server” state.
 - [x] The headline reads “Knowledge factory for your agents and teams”.
@@ -48,6 +49,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 ## Profile and setup choice
 
 - [x] Profile cannot continue until the required fields are filled; Company is optional. Required: name, role and at least one agent. On a server that cannot store role and agents, only the name is required.
+- [x] “Where did you hear about Thencee?” sits beside Company and is optional. The answer is saved on this Mac with the profile and is not sent to the service, which has no field for it yet. `tests/ui/onboarding-intro.spec.ts`; `account_profile.rs` for what is sent.
 - [x] Several agents can be selected under “Agents you use”.
 - [x] With no pending invite, Setup choice shows only “With my team” and “Just for me”.
 - [x] No “Join with an invite” or invite-link button exists anywhere in onboarding.
@@ -211,7 +213,7 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 - [x] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list. `tests/ui/onboarding-controls.spec.ts` presses every control on every screen and modal and checks each event against the catalogue. Four sent nothing before milestone 9. The “Goes to” pill and the invite project selector send on a choice, not on opening.
 - [x] Every toast sends an event with its error kind. `tests/ui/onboarding-controls.spec.ts`, every kind in the catalogue. A Terms or Privacy Policy link that would not open sent nothing before milestone 9.
 - [x] Finishing onboarding sends one “completed” event with the path taken (team, solo, invited; created or scanned project; prompt set). `tests/ui/onboarding-telemetry.spec.ts`: one `onboarding_finished` per path (team, solo, invited).
-- [x] No event carries an email, name, company, folder path, project name, prompt text, invite link, token or server address. Inspect the payloads, not the code. `tests/ui/onboarding-telemetry.spec.ts` reads every payload on all three paths.
+- [x] No event carries an email, name, company, where someone heard about us, folder path, project name, prompt text, invite link, token or server address. Inspect the payloads, not the code. `tests/ui/onboarding-telemetry.spec.ts` reads every payload on all three paths.
 - [x] Counts are sent as buckets (zero, one, several), never exact numbers. `tests/ui/onboarding-telemetry.spec.ts`.
 - [x] Every event name the renderer sends is in `product-events.txt`; an unlisted name is rejected. `tests/ui/onboarding-telemetry.spec.ts` checks every event against the catalogue; the native tests reject unlisted names and private values.
 - [x] On a self-hosted server nothing is sent. `tests/ui/onboarding-telemetry.spec.ts` walks a self-hosted server and records no usage call; natively a self-hosted server turns usage off.

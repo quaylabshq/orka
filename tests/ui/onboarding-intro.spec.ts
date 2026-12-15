@@ -133,6 +133,35 @@ test("profile opens with what the account already has and sends the company", as
   });
 });
 
+test("where someone heard about us is optional, is saved with the profile and can be cleared", async ({
+  page,
+}) => {
+  await profile(page, {
+    profile: {
+      displayName: "Alex Levinson",
+      jobRole: "engineering",
+      agents: ["codex"],
+      heardAbout: "A friend",
+    },
+  });
+  const heard = page.getByRole("textbox", {
+    name: "Where did you hear about Thencee?",
+  });
+  await expect(heard).toHaveValue("A friend");
+  await heard.fill(" A blog post ");
+  await advance(page).click();
+  await expect(heading(page, "How will you use Thencee?")).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(advance(page)).toBeEnabled();
+  await heard.fill("");
+  await expect(advance(page)).toBeEnabled();
+  await advance(page).click();
+  await expect(heading(page, "How will you use Thencee?")).toBeVisible();
+  expect(
+    (await actions(page, "save-profile")).map(({ heardAbout }) => heardAbout),
+  ).toEqual(["A blog post", ""]);
+});
+
 test("an empty name is reported in the footer and nothing is saved", async ({
   page,
 }) => {

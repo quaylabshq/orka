@@ -218,6 +218,7 @@ export function ProfileStep({
   const [role, setRole] = useState(roleValue(profile?.jobRole));
   const [chosen, setChosen] = useState(known(profile?.agents));
   const [company, setCompany] = useState(profile?.company ?? "");
+  const [heardAbout, setHeardAbout] = useState(profile?.heardAbout ?? "");
   const [photo, setPhoto] = useState<string | null>(
     profile?.avatarData ?? null,
   );
@@ -243,6 +244,7 @@ export function ProfileStep({
       setRole(roleValue(profile.jobRole));
       setChosen(known(profile.agents));
       setCompany(profile.company ?? "");
+      setHeardAbout(profile.heardAbout ?? "");
       setPhoto(profile.avatarData ?? null);
     }
   }, [profile]);
@@ -273,6 +275,7 @@ export function ProfileStep({
       jobRole: role,
       agents: chosen,
       company: company.trim(),
+      heardAbout: heardAbout.trim(),
       avatarData: photo,
       avatarUrl: photo ? null : (profile?.avatarUrl ?? null),
     });
@@ -464,23 +467,46 @@ export function ProfileStep({
               </button>
             ))}
           </Pills>
-          <div className="ob-field">
-            <label className="ob-field__label" htmlFor="ob-profile-company">
-              <b style={{ width: 63 }}>Company</b>
-              <span>Optional</span>
-            </label>
-            <input
-              id="ob-profile-company"
-              className="ob-input ob-input--strong"
-              placeholder="Company name"
-              maxLength={80}
-              autoComplete="organization"
-              value={company}
-              onChange={(event) => {
-                edit();
-                setCompany(event.target.value);
-              }}
-            />
+          <div className="ob-profile__pair">
+            <div className="ob-field">
+              <label className="ob-field__label" htmlFor="ob-profile-company">
+                <b style={{ width: 63 }}>Company</b>
+                <span>Optional</span>
+              </label>
+              <input
+                id="ob-profile-company"
+                className="ob-input ob-input--strong"
+                placeholder="Company name"
+                maxLength={80}
+                autoComplete="organization"
+                value={company}
+                onChange={(event) => {
+                  edit();
+                  setCompany(event.target.value);
+                }}
+              />
+            </div>
+            <div className="ob-field">
+              <label
+                className="ob-field__label"
+                htmlFor="ob-profile-heard-about"
+              >
+                <b>Where did you hear about Thencee?</b>
+                <span>Optional</span>
+              </label>
+              <input
+                id="ob-profile-heard-about"
+                className="ob-input"
+                placeholder="A friend, a post, a search"
+                maxLength={80}
+                autoComplete="off"
+                value={heardAbout}
+                onChange={(event) => {
+                  edit();
+                  setHeardAbout(event.target.value);
+                }}
+              />
+            </div>
           </div>
         </div>
         {(preparing || busy) && (

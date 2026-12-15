@@ -60,6 +60,11 @@
   flex-direction: column;
   gap: 20px;
 }
+.ob-profile__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
 .ob-field {
   display: flex;
   flex-direction: column;

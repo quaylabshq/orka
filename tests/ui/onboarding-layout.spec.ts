@@ -315,6 +315,9 @@ test("Profile: typing and choosing a role and agents moves nothing", async ({
       .getByRole("button", { name: agent, exact: true })
       .click();
   await page.getByRole("textbox", { name: "Company" }).fill("Acme Inc.");
+  await page
+    .getByRole("textbox", { name: "Where did you hear about Thencee?" })
+    .fill("A friend");
   expect(await places(page, watched)).toEqual(before);
 });
 

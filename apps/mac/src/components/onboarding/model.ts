@@ -26,6 +26,7 @@ export interface AccountProfile {
   avatarPreview?: string | null;
   agents?: string[] | null;
   company?: string | null;
+  heardAbout?: string | null;
   supported?: boolean;
   detailsSupported?: boolean;
   agentsSupported?: boolean;
