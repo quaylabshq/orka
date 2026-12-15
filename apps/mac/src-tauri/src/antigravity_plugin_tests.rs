@@ -896,7 +896,8 @@ fn a_global_server_that_runs_orka_and_cant_be_taken_away_stops_the_move_first() 
     assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
     assert_eq!(s.sidecar()["url"], HOSTED);
     assert!(s.calls().is_empty());
-    assert!(!hosted.check_or_update(true, None).transport_changed);
+    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+    assert!(!hosted.switches());
 }
 
 #[test]
@@ -912,6 +913,133 @@ fn a_global_server_the_person_removes_while_antigravity_stays_local_is_no_move()
     assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
     assert!(!updated.transport_changed);
     assert!(s.plugin("mcp_config.json").exists());
+}
+
+#[test]
+fn the_persons_global_server_at_the_service_url_is_no_move_when_it_goes_or_the_url_changes() {
+    let moved = "https://orka.example.test/mcp/moved";
+    for (case, url) in [
+        ("the person removes it", HOSTED),
+        ("the service moves", moved),
+    ] {
+        let s = setup();
+        let path = s.config.join("mcp_config.json");
+        fs::write(&path, remote(HOSTED).to_string()).unwrap();
+        s.hosted(HOSTED).install(None);
+        assert!(!s.plugin("mcp_config.json").exists(), "{case}");
+        if url == HOSTED {
+            fs::remove_file(&path).unwrap();
+        }
+        // Antigravity was on Hosted MCP through that server, so the plugin's
+        // own Hosted MCP connector isn't a move.
+        let antigravity = s.hosted(url);
+        let waiting = antigravity.check_or_update(true, Some(Status::AppLocationRequired));
+        assert_eq!(waiting.status, Status::AppLocationRequired, "{case}");
+        assert!(!waiting.switch_held, "{case}");
+        let updated = antigravity.check_or_update(true, None);
+        assert_eq!(
+            updated.status,
+            Status::Updated,
+            "{case}: {:?}",
+            updated.message
+        );
+        assert!(!updated.transport_changed, "{case}");
+        assert_eq!(s.json("mcp_config.json"), remote(url), "{case}");
+    }
+}
+
+#[test]
+fn an_install_that_stopped_before_its_connector_is_no_move_once_an_update_finishes_it() {
+    // The record an install leaves when it stops after writing some of
+    // Orka's files but not the plugin's connector: no connector was in
+    // place, and the version isn't this one yet.
+    let s = setup();
+    let hosted = s.hosted(HOSTED);
+    hosted.install(None);
+    fs::remove_file(s.plugin("mcp_config.json")).unwrap();
+    let mut sidecar = s.sidecar();
+    let record = sidecar.as_object_mut().unwrap();
+    record.remove("connected");
+    record.remove("url");
+    record.insert("version".into(), json!(""));
+    record["files"].as_object_mut().unwrap().remove(CONNECTOR);
+    fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
+
+    let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(!waiting.switch_held);
+    let finished = hosted.check_or_update(true, None);
+    assert_eq!(finished.status, Status::Updated, "{:?}", finished.message);
+    assert!(!finished.transport_changed);
+    assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
+}
+
+#[test]
+fn a_connector_the_person_deleted_or_turned_off_moves_like_orkas_own() {
+    for case in ["deleted", "turned off"] {
+        let change = |s: &Setup| {
+            if case == "deleted" {
+                fs::remove_file(s.plugin("mcp_config.json")).unwrap();
+                return;
+            }
+            let mut connector = s.json("mcp_config.json");
+            connector["mcpServers"]["orka"]["disabled"] = json!(true);
+            fs::write(s.plugin("mcp_config.json"), connector.to_string()).unwrap();
+        };
+        let s = setup();
+        s.antigravity(ORKA).install(None);
+        // Orka writes its plugin's connector again, so an update that gives it
+        // the other kind moves Antigravity.
+        change(&s);
+        let hosted = s.hosted(HOSTED);
+        let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+        assert!(waiting.switch_held, "{case}");
+        let moved = hosted.check_or_update(true, None);
+        assert_eq!(moved.status, Status::Updated, "{case}: {:?}", moved.message);
+        assert!(moved.transport_changed, "{case}");
+        assert_eq!(s.json("mcp_config.json"), remote(HOSTED), "{case}");
+
+        change(&s);
+        let local = s.antigravity(ORKA);
+        let back = local.check_or_update(true, None);
+        assert_eq!(back.status, Status::Updated, "{case}: {:?}", back.message);
+        assert!(back.transport_changed, "{case}");
+
+        // Written again as the same kind, it isn't a move.
+        change(&s);
+        let again = local.check_or_update(true, None);
+        assert_eq!(again.status, Status::Updated, "{case}: {:?}", again.message);
+        assert!(!again.transport_changed, "{case}");
+        assert!(s.calls().is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn a_move_left_unfinished_is_no_move_once_the_service_stops_offering_hosted_mcp() {
+    // `agy` left the global server after the plugin's connector moved, so
+    // Antigravity lists both. Then the service stops offering Hosted MCP,
+    // and the global server is the connector again.
+    let s = setup();
+    let path = global_bridge(&s);
+    s.antigravity(ORKA).install(None);
+    let home = s.config.parent().unwrap().parent().unwrap().to_owned();
+    fs::write(home.join("agy-keeps"), "").unwrap();
+    assert_eq!(
+        s.hosted(HOSTED).check_or_update(true, None).status,
+        Status::Error
+    );
+    assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
+
+    let local = s.antigravity(ORKA);
+    let waiting = local.check_or_update(true, Some(Status::AppLocationRequired));
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(!waiting.switch_held);
+    let updated = local.check_or_update(true, None);
+    assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
+    assert!(!updated.transport_changed);
+    assert!(!s.plugin("mcp_config.json").exists());
+    assert!(path.is_file());
+    assert_eq!(local.inspect(None).status, Status::UpToDate);
 }
 
 #[test]
@@ -1107,7 +1235,8 @@ fn settings_hears_when_an_update_moves_antigravity_between_connectors() {
     assert_eq!(moved.status, Status::Updated, "{:?}", moved.message);
     assert!(moved.transport_changed);
     assert!(!moved.switch_held);
-    assert!(!hosted.check_or_update(true, None).transport_changed);
+    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+    assert!(!hosted.switches());
 
     // A new Hosted MCP address isn't a move: Antigravity signs in the same
     // way.

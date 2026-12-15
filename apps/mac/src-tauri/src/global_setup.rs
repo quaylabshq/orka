@@ -98,8 +98,9 @@ pub(super) struct Sidecar {
     /// later, the person deleted it, so Orka leaves it deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     connected: bool,
-    /// The URL of the remote `orka` server Orka registered. A remote `orka`
-    /// server at any other URL is the person's.
+    /// The URL of the remote `orka` server Orka registered, or found in place
+    /// as exactly the connector it registers. A remote `orka` server at any
+    /// other URL is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
     /// An update began moving the `orka` entry between Hosted MCP and the
@@ -107,6 +108,14 @@ pub(super) struct Sidecar {
     /// says that it moved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     switching: bool,
+}
+
+impl Sidecar {
+    /// Whether Orka's connector was Hosted MCP when Orka last recorded it,
+    /// or none before an `orka` entry was in place.
+    pub(super) fn hosted(&self) -> Option<bool> {
+        self.connected.then_some(self.url.is_some())
+    }
 }
 
 /// What an install or update writes.

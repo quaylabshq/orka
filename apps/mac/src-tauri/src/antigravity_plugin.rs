@@ -242,24 +242,14 @@ impl Assistant for Antigravity {
         &self.setup
     }
 
-    /// How Settings says Orka connects Antigravity: through the plugin's
-    /// connector, as for the other assistants, or through the person's own
-    /// global `orka` server while it is exactly the connector Orka would add.
-    fn reported_transport(&self) -> Option<Transport> {
-        if self.shared_connector {
-            return Some(self.setup.transport.clone());
-        }
-        global::orkas_transport(self)
-    }
-
     /// The `orka` server Antigravity loads: the person's own in the global
-    /// configuration, which Orka never changes, a global one that runs Orka,
-    /// which the plugin's Hosted MCP connector replaces, or the plugin's. A
-    /// plugin connector without Orka's record of it is one an install
-    /// replaces, whatever it connects to.
+    /// configuration while it is exactly Orka's connector, which Orka never
+    /// changes, a global one that runs Orka, which the plugin's Hosted MCP
+    /// connector replaces, or the plugin's. A plugin connector without Orka's
+    /// record of it is one an install replaces, whatever it connects to.
     fn registered(&self) -> Option<Option<Connector>> {
         if self.shared_connector {
-            return Some(None);
+            return Some(Some(self.connector()));
         }
         if let Some(command) = self.global_orka() {
             return Some(Some(Connector::Local(command)));
@@ -289,16 +279,23 @@ impl Assistant for Antigravity {
         }
     }
 
-    /// As for the other assistants, and also when the update gives the
-    /// plugin Hosted MCP once the local connector Orka set up is gone, such
-    /// as a global server that runs Orka, which the person removed when Orka
-    /// couldn't take it away.
+    /// As for the other assistants, but never while the person's own global
+    /// server is the connector. Also when no turned-on `orka` server is left
+    /// and the update gives the plugin the other kind of connector than the
+    /// one Orka last recorded: once the person deleted or turned off the
+    /// plugin's, or removed a global one, such as a server that runs Orka
+    /// that Orka couldn't take away.
     fn switches(&self) -> bool {
-        let local_gone = self.connector().hosted()
-            && self.registered().is_none()
-            && matches!(self.recorded(), global::Recorded::Found(_))
-            && global::hosted_url(&self.setup.folder.join(SIDECAR)).is_none();
-        global::moves_orkas_entry(self) || local_gone
+        if self.shared_connector {
+            return false;
+        }
+        let gone = self.registered().flatten().is_none()
+            && self
+                .recorded()
+                .sidecar()
+                .and_then(global::Sidecar::hosted)
+                .is_some_and(|hosted| hosted != self.connector().hosted());
+        gone || global::moves_orkas_entry(self)
     }
 
     /// The plugin's connector moves before `agy` takes away a global server
