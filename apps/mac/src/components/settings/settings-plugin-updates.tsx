@@ -258,8 +258,6 @@ async function run(action: "check" | "update", service?: string) {
     const previous =
       pluginState.reportService === service ? pluginState.report : null;
     const hosts = result.hosts.map<PluginHostUpdate>((host) => {
-      // If an assistant offered this update is now unavailable, its update
-      // failed, whichever service the earlier report came from.
       if (
         host.status === "unavailable" &&
         updating.some((entry) => entry.host === host.host)
