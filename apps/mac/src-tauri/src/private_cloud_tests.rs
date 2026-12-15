@@ -2356,8 +2356,12 @@ async fn a_partly_tracked_copy_whose_name_git_spells_another_way_stays_held_back
     // Withdrawal can't match the files Git names to the copy's, so it keeps
     // the copy, held back from every profile's sharing.
     let held = private_cloud::delivery::hold().unwrap();
-    private_cloud::delivery::withdraw_everything(&held).unwrap_err();
+    let error = private_cloud::delivery::withdraw_everything(&held).unwrap_err();
     drop(held);
+    assert!(
+        error.contains("Git names the skill copy's folder another way"),
+        "{error}"
+    );
     assert!(skill.join("extra.md").is_file());
     indexer::scan(&db, &f.project).unwrap();
     for queued in [shared_skills(&db), shared_by_another_profile(&f.project)] {
