@@ -1,6 +1,89 @@
 # Release notes
 
-## Unreleased
+## 0.3.37
+
+### New onboarding
+
+Onboarding is rebuilt, from sign-in to your first Home screen. Its screens use
+the name Thencee, which Orka is moving to.
+
+- **Sign in** is one screen for new and returning people: continue with GitHub,
+  or enter your email address and a 6-digit code.
+- **Profile** asks for your name, role and the agents you use. **Setup** lets
+  you set up for a team or just for yourself, and shows invitations waiting for
+  you.
+- **Projects** lists the folders in your Claude Code and Codex history, most
+  recent first. **Add a folder** adds one that isn't listed.
+- **Sharing** sets Sessions, Skills and Memories separately: off, **Private
+  cloud**, which keeps a private copy in your account, or **Team shared**.
+  Sessions start private, and Skills and Memories start shared with the team.
+- Sync starts when you continue from Sharing and keeps running while you
+  finish. A pill in the header shows **Syncing**, **Synced**, **Offline** or
+  **Needs attention**, and no sync problem blocks a step.
+- **Connect agents** connects Claude Code and Codex on this Mac in one click,
+  and Claude Code on the web and Codex cloud through your server's hosted
+  address. Other agents offer **Set up**. **Try a prompt** comes next.
+- **Invite team** sends invitations to a list of email addresses, or copies an
+  invite link.
+- **Home** shows a setup checklist, and Orka offers to turn on background sync.
+  An invite link opened during onboarding offers to join its project.
+
+**Set up later** and the Sync panel's **Resume setup** are gone. If a project
+from setup doesn't sync, choose **Sync now**. The smallest window is now
+1160 × 800, up from 900 × 640.
+
+### Recent uploads
+
+The Sync menu has a **Recent** tab with the latest upload of each item in your
+projects, newest first, and what the service decided about it. It appears on
+services that report those decisions.
+
+### Changes from cloud connections
+
+**Settings → Connections** lists the changes your cloud assistant connections
+made to Team items. **Revert changes…** previews them, lets you choose which to
+revert, and reports what was reverted and what was skipped. Project Owners and
+Admins can do the same for every member under **Project settings → Members**.
+This needs a service that offers connection reverts. On a self-hosted server,
+it's the only place to revert them.
+
+### Lists, menus and dialogs
+
+- Resting the pointer on a row in Sessions, Plans, Memories or Skills opens its
+  preview after 250 ms instead of 400 ms. Moving to another row moves the same
+  preview.
+- Hovering or focusing a row in Memories, Plans or Skills prepares it, so
+  opening it shows its content without a loading state.
+- Reviews, project activity and Settings show what they last loaded straight
+  away while they refresh.
+- Popovers open at once, menus and popovers fade out in 50 ms, and dialogs grow
+  slightly as they fade in. With reduced motion, list highlights change at once.
+
+### Fixes
+
+- Assistants' Orka tools no longer answer busy while a sync runs. Tools the
+  service answers run during syncs, and tools that work on this Mac wait up to
+  five seconds before answering busy.
+- Background sync sends new memories and skills that are shared automatically
+  in the same pass that finds them. Before, they waited for the next pass.
+- Operating-system files such as `.DS_Store`, `Thumbs.db` and `__MACOSX/` no
+  longer count as part of a skill.
+
+### Self-hosted server
+
+The public server in `server/` is now the v0.7.36 backend.
+
+### Known issues
+
+- On Orka Cloud, the Claude Code on the web and Codex cloud rows in **Connect
+  agents** read **Not on this server** until the service is updated. Claude
+  Code and Codex on this Mac connect as usual.
+- If you already use Orka's OpenCode integration, **Set up** for OpenCode during
+  onboarding adds a second server, `thencee`, next to the existing `orka`.
+- Orka offers 0.3.37 as an in-app update only after it's approved for release.
+  Until then, install it from the DMG on GitHub.
+
+## 0.3.36 and earlier
 
 ### Only me items
 
