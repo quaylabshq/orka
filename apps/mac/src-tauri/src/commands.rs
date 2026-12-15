@@ -29,7 +29,7 @@ const LEGACY_PENDING_PUBLICATIONS: &str =
       AND json_extract(value,'$.sourceRemoval') IS NULL
       AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn snapshot() -> Result<Value> {
     let db = db::open()?;
     let mut daemon = db::get(&db, "daemon")?;
@@ -310,7 +310,7 @@ fn upload_source_ready(project: &Value, source_id: &Value) -> bool {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_progress() -> Result<Value> {
     let db = db::open()?;
     let running = db::daemon_running()?;
@@ -516,10 +516,10 @@ pub fn rescan_project(project_id: String) -> Result<()> {
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    let message = "Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.";
+    let message = "Scan retry queued. Allow Thencee in macOS Login Items, or turn off background sync in Settings to run it while Thencee is open.";
     #[cfg(not(target_os = "macos"))]
     let message =
-        "Scan retry queued. Turn off background sync in Settings to run it while Orka is open.";
+        "Scan retry queued. Turn off background sync in Settings to run it while Thencee is open.";
     Err(message.into())
 }
 
@@ -553,7 +553,7 @@ fn start_registered_agent() -> bool {
 pub fn cancel_sync(project_id: String) -> Result<()> {
     SyncQueue::cancel(&db::open()?, &project_id)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_queue_state() -> Result<Value> {
     SyncQueue::states(&db::open()?, SyncQueue::now())
 }
@@ -620,7 +620,7 @@ pub enum InvitePreview {
 impl InvitePreview {
     pub async fn fetch(token: &str, service: Option<String>) -> Result<Self> {
         if !INVITE_TOKEN.is_match(token) {
-            return Err("Paste a valid Orka invite link or token.".into());
+            return Err("Paste a valid Thencee invite link or token.".into());
         }
         let service = match service {
             Some(service) => service,
@@ -806,6 +806,7 @@ pub fn disconnect_project(id: String) -> Result<()> {
     if p["sources"].is_array() {
         return Err("Choose the source folder to disconnect in Settings".into());
     }
+    let root = p["path"].as_str().map(PathBuf::from);
     p["path"] = Value::Null;
     db::upsert(&db, "projects", &id, &id, &p)?;
     db.execute(
@@ -816,6 +817,9 @@ pub fn disconnect_project(id: String) -> Result<()> {
         [id],
     )
     .map_err(|e| e.to_string())?;
+    if let Some(root) = root {
+        crate::sources::remove_unused_hooks(&db, &root, p["folderIdentity"].as_str());
+    }
     Ok(())
 }
 #[tauri::command]
@@ -1274,7 +1278,7 @@ pub(crate) fn export_project_with_capture(
     if capture_only {
         if let Some(_workspace) = projects::try_lock()? {
             if db::CacheScope::current()? != *cache {
-                return Err("The Orka account or service changed during export. Export again from the project.".into());
+                return Err("The Thencee account or service changed during export. Export again from the project.".into());
             }
             let db = cache.open()?;
             cached_only = match sync::capture_held(&db, project_id) {
@@ -1379,7 +1383,7 @@ pub fn background_agent(enabled: bool) -> Result<()> {
     match set_background(enabled)? {
         Background::Set => Ok(()),
         Background::NeedsLoginItem => {
-            Err("Enable Orka in macOS Login Items to start the sync service".into())
+            Err("Enable Thencee in macOS Login Items to start the sync service".into())
         }
     }
 }

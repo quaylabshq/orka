@@ -106,7 +106,7 @@ impl Setup {
     /// that runs Orka is in the way.
     fn left(&self) -> String {
         format!(
-            "Antigravity still has an “orka” server that runs Orka’s local connector. Remove “orka” from {}, then try again.",
+            "Antigravity still has an “orka” server that runs Thencee’s local connector. Remove “orka” from {}, then try again.",
             self.config.join("mcp_config.json").display()
         )
     }
@@ -419,7 +419,7 @@ fn only_another_plugin_in_orkas_folder_stops_the_install() {
     assert_eq!(
         result.message.unwrap(),
         format!(
-            "Antigravity already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+            "Antigravity already has a plugin at {} that Thencee didn’t install. Move it away, then try again.",
             folder.display()
         )
     );
@@ -691,7 +691,7 @@ fn a_linked_plugins_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );
@@ -1193,7 +1193,7 @@ fn another_server_at_the_service_url_stops_the_move() {
             assert_eq!(installed.status, Status::InstallError, "{server}");
             assert_eq!(
                 installed.message.as_deref(),
-                Some("Antigravity already connects to this Orka service through “thencee”, so Orka changed nothing. Remove “thencee” from Antigravity’s configuration, then try again."),
+                Some("Antigravity already connects to this Thencee service through “thencee”, so Thencee changed nothing. Remove “thencee” from Antigravity’s configuration, then try again."),
                 "{server}"
             );
             assert!(!s.config.join(PLUGIN).exists(), "{server}");
