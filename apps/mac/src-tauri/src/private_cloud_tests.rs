@@ -2326,6 +2326,8 @@ async fn a_copy_the_repository_partly_tracks_in_its_own_version_stays_held_back(
     }
 }
 
+// Git composes the names it lists on macOS only.
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_partly_tracked_copy_whose_name_git_spells_another_way_stays_held_back() {
     let f = Fixture::new();
