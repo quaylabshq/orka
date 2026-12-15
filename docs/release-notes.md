@@ -73,6 +73,13 @@ it's the only place to revert them.
 
 The public server in `server/` is now the v0.7.36 backend.
 
+### Updating
+
+You can't roll back to 0.3.36 from the updater. Orka 0.3.37 delivers Only me
+skills to your other Macs as Git-ignored copies, and 0.3.36 could share those
+copies with your team. To use 0.3.36 again, restore a complete backup of Orka's
+app data taken before you updated.
+
 ### Known issues
 
 - On Orka Cloud, the Claude Code on the web and Codex cloud rows in **Connect
