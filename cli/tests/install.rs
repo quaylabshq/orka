@@ -962,7 +962,7 @@ mod hooks_and_background_sync {
         assert_eq!(registration["executable"], pinned.as_str());
         let setup = home.read_state("daemon/setup.json");
         assert_eq!(setup["binary"], pinned.as_str());
-        assert_eq!(setup.get("previousBinary"), None);
+        assert_eq!(setup.get("nextBinary"), None);
         let command = hook_command(&checkout);
         delivers(&home, &checkout, &command, "moved");
         // Nothing left to move.
@@ -1075,15 +1075,58 @@ mod hooks_and_background_sync {
         );
     }
 
+    /// A hook that runs the pinned copy already has nothing to move, even
+    /// when Git tracks its provider file or its checkout lost `.git`.
+    /// thencee can't move a hook whose provider file it can't read, such as
+    /// a symbolic link it won't follow or a file that isn't JSON, whichever
+    /// copy it runs. `thencee install` leaves them alone, and succeeds.
+    #[test]
+    fn install_leaves_alone_a_hook_it_neednt_or_cant_move() {
+        let (_server, home, checkout) = installed();
+        let unmoved = |run: Run| {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["hooks"], json!([]));
+        };
+        git(&checkout.root, &["add", "--force", CLAUDE_FILE]);
+        unmoved(home.run(&home.path, &["install", "--json"]));
+        git(&checkout.root, &["rm", "--cached", "--quiet", CLAUDE_FILE]);
+
+        let repository = checkout.root.join(".git");
+        let aside = checkout.root.with_file_name("git-aside");
+        fs::rename(&repository, &aside).unwrap();
+        unmoved(home.run(&home.path, &["install", "--json"]));
+        fs::rename(&aside, &repository).unwrap();
+
+        let file = checkout.root.join(CLAUDE_FILE);
+        let linked = checkout.root.with_file_name("settings.json");
+        point(&files(&home, &checkout)[..2], &pinned(&home), &npm());
+        fs::rename(&file, &linked).unwrap();
+        std::os::unix::fs::symlink(&linked, &file).unwrap();
+        unmoved(home.run(&home.path, &["install", "--json"]));
+        fs::remove_file(&file).unwrap();
+        fs::rename(&linked, &file).unwrap();
+        point(&files(&home, &checkout)[..2], &npm(), &pinned(&home));
+
+        let settings = checkout.read(CLAUDE_FILE);
+        for runs in [pinned(&home), npm()] {
+            let broken = format!("{},", settings.replace(&pinned(&home), &runs));
+            checkout.write(CLAUDE_FILE, &broken);
+            unmoved(home.run(&home.path, &["install", "--json"]));
+            assert_eq!(checkout.read(CLAUDE_FILE), broken);
+        }
+    }
+
     /// A move of background sync killed after it saved its settings, before
     /// the scheduler changed, leaves the scheduler running npm's copy and the
     /// settings naming both copies. Passes that either one starts run, until
-    /// `thencee install` finishes the move.
+    /// `thencee install` finishes the move. A thencee from before the pinned
+    /// copy checks only `binary`, so that names the copy the scheduler runs.
     #[test]
     fn background_sync_whose_move_was_cut_short_runs_until_install_finishes_it() {
         let (_server, home, checkout) = installed();
         let (pinned, npm) = (pinned(&home), npm());
         point(&files(&home, &checkout)[2..], &pinned, &npm);
+        let before = home.read_state("daemon/setup.json");
         let hold = home.path.join("hold");
         let made = std::process::Command::new("mkfifo")
             .arg(&hold)
@@ -1105,27 +1148,28 @@ mod hooks_and_background_sync {
             serde_json::from_str(&fs::read_to_string(&setup).unwrap()).unwrap_or_default()
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        while settings()["binary"] != pinned.as_str() {
+        while settings() == before || settings().is_null() {
             assert!(moving.try_wait().unwrap().is_none(), "install ended");
             assert!(std::time::Instant::now() < deadline, "{}", settings());
             thread::sleep(Duration::from_millis(10));
         }
         moving.kill().unwrap();
         moving.wait().unwrap();
-        assert_eq!(settings()["previousBinary"], npm.as_str());
         assert_eq!(fs::read_to_string(job(&home)).unwrap(), format!("{npm}\n"));
         for program in [cargo().to_owned(), home.pinned()] {
             let pass = home.run_program(&program, &["daemon", "run", "--json"], &[]);
             assert_eq!(pass.code, 0, "{program:?}: {}{}", pass.stdout, pass.stderr);
             assert_eq!(pass.json()["projects"][0]["outcome"], "synced");
         }
+        assert_eq!(settings()["binary"], npm.as_str());
+        assert_eq!(settings()["nextBinary"], pinned.as_str());
 
         let finished = home.run(&home.path, &["install", "--json"]);
         assert_eq!(finished.code, 0, "{}{}", finished.stdout, finished.stderr);
         assert_eq!(finished.json()["daemon"], "moved");
         let saved = home.read_state("daemon/setup.json");
         assert_eq!(saved["binary"], pinned.as_str());
-        assert_eq!(saved.get("previousBinary"), None);
+        assert_eq!(saved.get("nextBinary"), None);
         assert_eq!(
             fs::read_to_string(job(&home)).unwrap(),
             format!("{pinned}\n")
@@ -1138,12 +1182,56 @@ mod hooks_and_background_sync {
         );
     }
 
+    /// A move of background sync whose scheduler fails after it changed the
+    /// job, as launchd does when it wrote the agent's file and can't load
+    /// it, leaves the settings naming both copies, since the scheduler may
+    /// run either. Passes that either one starts run, and the next `thencee
+    /// install` finishes the move.
+    #[test]
+    fn a_background_sync_move_that_fails_partway_runs_either_copy_until_install_finishes_it() {
+        let (_server, home, checkout) = installed();
+        let (pinned, npm) = (pinned(&home), npm());
+        point(&files(&home, &checkout)[2..], &pinned, &npm);
+        let failed = home.run_with(
+            &home.path,
+            &["install", "--json"],
+            &[("THENCEE_TEST_JOB_ERROR", "1")],
+        );
+        assert_eq!(failed.code, 1, "{}{}", failed.stdout, failed.stderr);
+        assert!(
+            failed.json()["daemon"]["error"].is_string(),
+            "{}",
+            failed.stdout
+        );
+        assert_eq!(
+            fs::read_to_string(job(&home)).unwrap(),
+            format!("{pinned}\n")
+        );
+        for program in [home.pinned(), cargo().to_owned()] {
+            let pass = home.run_program(&program, &["daemon", "run", "--json"], &[]);
+            assert_eq!(pass.code, 0, "{program:?}: {}{}", pass.stdout, pass.stderr);
+            assert_eq!(pass.json()["projects"][0]["outcome"], "synced");
+        }
+        let setup = home.read_state("daemon/setup.json");
+        assert_eq!(setup["binary"], npm.as_str());
+        assert_eq!(setup["nextBinary"], pinned.as_str());
+
+        let finished = home.run(&home.path, &["install", "--json"]);
+        assert_eq!(finished.code, 0, "{}{}", finished.stdout, finished.stderr);
+        assert_eq!(finished.json()["daemon"], "moved");
+        let saved = home.read_state("daemon/setup.json");
+        assert_eq!(saved["binary"], pinned.as_str());
+        assert_eq!(saved.get("nextBinary"), None);
+    }
+
     #[test]
     fn background_sync_you_removed_stays_removed() {
         let (_server, home, checkout) = installed();
         let files = files(&home, &checkout);
         point(&files[2..], &pinned(&home), &npm());
-        // As `launchctl bootout` or `systemctl disable` leaves it.
+        // As deleting the launch agent's file, `systemctl --user disable` or
+        // deleting the task leaves it. A launch agent that launchd merely
+        // unloaded still counts, since it loads again at the next login.
         fs::remove_file(job(&home)).unwrap();
         let kept = home.run(&home.path, &["install", "--json"]);
         assert_eq!(kept.code, 0, "{}{}", kept.stdout, kept.stderr);
@@ -1200,6 +1288,55 @@ mod hooks_and_background_sync {
             "{}",
             text.stdout
         );
+    }
+
+    /// A provider file thencee can't read may still run the pinned copy, so
+    /// while the hook's record lists the copy, `thencee uninstall` keeps it
+    /// and says why, and it finishes once the file is whole again. A hook
+    /// whose record never listed the copy doesn't hold it.
+    #[test]
+    fn uninstall_keeps_the_copy_while_a_hook_it_cant_read_may_run_it() {
+        let (_server, home, checkout) = installed();
+        let settings = checkout.read(CLAUDE_FILE);
+        checkout.write(CLAUDE_FILE, &format!("{settings},"));
+        let npms = Checkout::new("npm", None);
+        hook(&home, &npms);
+        let npm_files = [npms.root.join(CLAUDE_FILE), hook_record(&home, &npms)];
+        point(&npm_files, &pinned(&home), &npm());
+        let npm_settings = npms.read(CLAUDE_FILE);
+        npms.write(CLAUDE_FILE, &format!("{npm_settings},"));
+        let kept = home.run(&home.path, &["uninstall", "--json"]);
+        assert_eq!(kept.code, 1, "{}{}", kept.stdout, kept.stderr);
+        let json = kept.json();
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["daemon"], true);
+        let checkout_path = checkout.root.display().to_string();
+        assert_eq!(json["hooks"].as_array().unwrap().len(), 1, "{json}");
+        assert_eq!(json["hooks"][0]["checkout"], checkout_path.as_str());
+        assert_eq!(json["hooks"][0]["provider"], "claude");
+        assert!(json["hooks"][0]["error"].is_string(), "{json}");
+        assert_eq!(json.get("removed"), None);
+        assert!(home.pinned().is_file());
+        let again = home.run(&home.path, &["uninstall"]);
+        assert_eq!(again.code, 1, "{}{}", again.stdout, again.stderr);
+        assert_eq!(
+            again.stdout,
+            format!(
+                "Couldn't remove the claude prompt hook in {checkout_path}: The provider's local hook file contains invalid JSON.\n\
+                 The pinned copy stays while these run it. Run thencee uninstall again to finish.\n"
+            )
+        );
+
+        checkout.write(CLAUDE_FILE, &settings);
+        let finished = home.run(&home.path, &["uninstall", "--json"]);
+        assert_eq!(finished.code, 0, "{}{}", finished.stdout, finished.stderr);
+        assert_eq!(finished.json()["daemon"], false);
+        assert_eq!(finished.json()["hooks"].as_array().unwrap().len(), 1);
+        assert_eq!(finished.json()["hooks"][0]["error"], Value::Null);
+        assert_eq!(finished.json()["removed"], true);
+        assert!(!home.state("bin").exists());
+        // npm's hook is left as it was.
+        assert_eq!(npms.read(CLAUDE_FILE), format!("{npm_settings},"));
     }
 
     fn pin_version(home: &Home) -> Value {

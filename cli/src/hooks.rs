@@ -378,15 +378,20 @@ fn registrations() -> Result<Vec<(PathBuf, Provider, Registration)>> {
 }
 
 /// The checkouts whose prompt hooks run `executable`, as their provider
-/// files say. A checkout that is gone runs none.
+/// files say. A checkout that is gone runs none. A hook whose provider file
+/// thencee can't read counts when its record lists the command.
 pub(crate) fn running(executable: &Path) -> Result<Vec<(PathBuf, Provider)>> {
     Ok(registrations()?
         .into_iter()
         .filter_map(|(_, provider, registration)| {
             let root = PathBuf::from(registration.scope.root());
             let command = command(executable, &root, provider, &registration.id).ok()?;
-            let config = read_config(existing(&root, provider).ok()?.as_deref()).ok()?;
-            let runs = command_hooks(&config).any(|existing| existing == command);
+            let runs = match existing(&root, provider)
+                .and_then(|previous| read_config(previous.as_deref()))
+            {
+                Ok(config) => command_hooks(&config).any(|existing| existing == command),
+                Err(_) => registration.commands.contains(&command),
+            };
             runs.then_some((root, provider))
         })
         .collect())
@@ -438,9 +443,14 @@ fn move_hook(base: &Path, root: &Path, provider: Provider, executable: &Path) ->
     let Some(earlier) = registration(base, provider)? else {
         return Ok(false);
     };
-    protect(root, provider)?;
-    let previous = existing(root, provider)?;
-    let config = read_config(previous.as_deref())?;
+    // thencee can't change a provider file it can't read, nor tell what it
+    // runs.
+    let Ok(previous) = existing(root, provider) else {
+        return Ok(false);
+    };
+    let Ok(config) = read_config(previous.as_deref()) else {
+        return Ok(false);
+    };
     let target = command(executable, root, provider, &earlier.id)?;
     let runs: Vec<&str> = command_hooks(&config)
         .filter(|existing| earlier.commands.iter().any(|own| own == existing))
@@ -450,6 +460,7 @@ fn move_hook(base: &Path, root: &Path, provider: Provider, executable: &Path) ->
     if runs.is_empty() || (runs == [target.as_str()] && earlier.executable == executable) {
         return Ok(false);
     }
+    protect(root, provider)?;
     let hook = Hook {
         command: target,
         id: earlier.id.clone(),
