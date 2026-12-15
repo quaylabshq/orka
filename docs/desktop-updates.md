@@ -34,7 +34,7 @@ The background comes from **Orka Brand and Marketing → Landing Page 2 → Mac 
 Rollout-capable desktops can discover the approved release with a fresh signed policy after approval. Clients that read only the public feed discover updates after protected promotion, including the first build they install with account-based eligibility. The managed API provides a read-only check at `GET /v2/desktop-updates`. Pass `installedVersion` to compare with the current Mac version.
 
 ```sh
-curl --fail --silent --show-error 'https://api.tryorka.ai/v2/desktop-updates?installedVersion=0.3.15'
+curl --fail --silent --show-error 'https://api.thencee.com/v2/desktop-updates?installedVersion=0.3.15'
 ```
 
 The response includes the approved version and signed candidate for the current audience, or a null manifest. Eligibility, architecture, data epoch and the latest signed withdrawal policy all affect which candidate a Mac can install.
@@ -56,6 +56,8 @@ Orka 0.3.14 uses data epoch 3. It freezes the selected session version for a que
 Orka 0.3.19 uses data epoch 4. For a connected subfolder or worktree, Orka can bind Claude memory to the repository's native memory directory. Older versions expect a different directory and can interpret an absent memory file as a deletion. Forward updates keep existing bindings. The recovery helper requires another epoch 4 build for a local restore.
 
 The session storage update uses data epoch 5. The desktop reads private session metadata from the existing catalog and uses the native transcript as the source for new catalog rows. Epoch 4 builds expect stored transcript bytes for those rows. Forward upgrades preserve existing catalog snapshots and pending work. The updater requires an epoch 5 build when offering a local restore. To use an older app again, restore a complete epoch 4 app-data backup taken before upgrading.
+
+Orka 0.3.37 uses data epoch 6. It delivers Only me skills into connected folders as Git-ignored copies, and keeps those copies out of Team sharing through its record of the copies it installed. 0.3.36 and earlier don't read that record, so they can share a delivered copy with the team as a new local skill, for example under another account or after the item is deleted. Forward updates keep existing local data. The updater offers a local restore only to another epoch 6 build. To use an older app again, first sign out of each Orka profile in 0.3.37, which removes the delivered copies nobody changed. Then delete any delivered copies still there: a checkout's `.git/info/orka-only-me.json`, or `.orka/only-me/copies.json` in a folder outside Git, lists them. Then restore a complete epoch 5 app-data backup taken before upgrading.
 
 ### Reclaiming old session snapshots
 

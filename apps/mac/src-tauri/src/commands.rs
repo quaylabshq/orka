@@ -152,6 +152,7 @@ pub fn snapshot() -> Result<Value> {
         "user":db::get(&db,"user")?, "config":config,
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "privateItems":crate::private_cloud::saved(&db)?,
+        "onlyMeHeld":crate::private_cloud::delivery::held(&db)?,
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
         "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[])?,
         "resources":resources, "bindings":scoped("bindings")?, "conflicts":scoped("conflicts")?,
@@ -394,8 +395,8 @@ pub fn switch_service(config: Value) -> Result<()> {
 }
 fn legal_link_url(document: &str) -> Option<&'static str> {
     match document {
-        "terms" => Some("https://tryorka.ai/docs/terms"),
-        "privacy" => Some("https://tryorka.ai/docs/privacy"),
+        "terms" => Some("https://www.thencee.com/docs/terms"),
+        "privacy" => Some("https://www.thencee.com/docs/privacy"),
         _ => None,
     }
 }
@@ -1492,11 +1493,11 @@ mod legal_link_tests {
     fn legal_links_open_only_the_published_docs() {
         assert_eq!(
             legal_link_url("terms"),
-            Some("https://tryorka.ai/docs/terms")
+            Some("https://www.thencee.com/docs/terms")
         );
         assert_eq!(
             legal_link_url("privacy"),
-            Some("https://tryorka.ai/docs/privacy")
+            Some("https://www.thencee.com/docs/privacy")
         );
         assert_eq!(legal_link_url("https://example.com"), None);
         assert_eq!(legal_link_url(""), None);
