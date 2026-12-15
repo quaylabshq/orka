@@ -49,6 +49,7 @@ export async function settingsFixture(
   options: {
     noProjects?: boolean;
     privateCloudBulk?: boolean;
+    automaticCapture?: { enabled: boolean; noticed: boolean };
     /** The service keeps Only me items in projects and offers the Owner switch. */
     oneSpace?: boolean;
     /** The service refuses the Owner's Only me saving change. */
@@ -98,6 +99,8 @@ export async function settingsFixture(
     pluginUpdateStatusDelay?: number;
     pluginAccount?: PluginAccount | null;
     deferPluginChecks?: boolean;
+    /** Holds member list answers until the test calls `settingsControls.finishCatalog()`. */
+    deferCatalog?: boolean;
     pluginSessionCount?: number;
     pluginUpdates?: {
       status: PluginUpdateStatus;
@@ -477,6 +480,13 @@ export async function settingsFixture(
         governance: [{ projectId: "one", catalog: { members, access: {} } }],
       });
     let allowMcpRead = true;
+    const capture = options.automaticCapture && {
+      captureItems: options.automaticCapture.enabled,
+      captureNoticeAt: options.automaticCapture.noticed
+        ? "2026-12-10T09:00:00Z"
+        : null,
+      captureKinds: ["session", "skill", "memory"],
+    };
     let analyticsOptOut = options.analyticsOptOut ?? false;
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
@@ -505,6 +515,12 @@ export async function settingsFixture(
       deferPluginCheck("connection");
       deferPluginCheck("plugins");
     }
+    let finishCatalog = () => {};
+    const pendingCatalog = options.deferCatalog
+      ? new Promise<void>((resolve) => {
+          finishCatalog = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -554,6 +570,7 @@ export async function settingsFixture(
         finishPluginChecks.delete(check);
         pluginChecks.delete(check);
       },
+      finishCatalog,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -1047,10 +1064,21 @@ export async function settingsFixture(
             return {
               auth: { password: true, github: true, magicLink: true },
               ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
+              ...((window as any).connectionReverts && {
+                connectionReverts: 1,
+              }),
               ...(options.accountPreferences && { accountPreferences: 1 }),
             };
           }
           if (command === "settings_command") {
+            if (args.action === "connection-revert") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              return (window as any).connectionReverts.handle(args.input);
+            }
             if (args.action === "acknowledge-session-files-notice") {
               if (
                 options.failSessionFilesNotice ||
@@ -1071,6 +1099,15 @@ export async function settingsFixture(
             }
             if (args.action === "private-cloud-settings")
               return { allowMcpRead };
+            if (args.action === "private-capture-settings")
+              return capture ?? null;
+            if (args.action === "set-private-capture" && capture) {
+              if (typeof args.input.captureItems === "boolean")
+                capture.captureItems = args.input.captureItems;
+              if (args.input.noticeSeen && !capture.captureNoticeAt)
+                capture.captureNoticeAt = "2026-12-10T09:00:00Z";
+              return { ...capture };
+            }
             if (args.action === "set-private-mcp-access") {
               allowMcpRead = args.input.allowMcpRead;
               return { allowMcpRead };
@@ -1186,6 +1223,7 @@ export async function settingsFixture(
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
+              await pendingCatalog;
               if (controls.failRefresh) throw new Error("Members unavailable");
               return result;
             }

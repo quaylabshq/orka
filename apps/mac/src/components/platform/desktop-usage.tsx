@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -122,9 +123,24 @@ class DesktopUsage {
 }
 
 let foregroundUsage: DesktopUsage | undefined;
+let signedIn = false;
+const held: ProductSignal[] = [];
 
-export function productAction() {
-  const usage = isForeground() ? foregroundUsage : undefined;
+export function productActionOrHold() {
+  const record = productAction();
+  return (
+    event: ProductEvent,
+    ...dimensions: (string | number | boolean)[]
+  ) => {
+    if (signedIn || foregroundUsage) return record(event, ...dimensions);
+    if (held.length < batchLimit)
+      held.push(dimensions.length ? `${event}:${dimensions.join(":")}` : event);
+    return false;
+  };
+}
+
+function productRecorder(scope: DesktopUsage | undefined) {
+  const usage = isForeground() ? scope : undefined;
   return (
     event: ProductEvent,
     ...dimensions: (string | number | boolean)[]
@@ -137,6 +153,15 @@ export function productAction() {
 }
 
 const UsageContext = createContext<DesktopUsage | undefined>(undefined);
+
+export function productAction() {
+  return productRecorder(foregroundUsage);
+}
+
+export function useProductAction() {
+  const usage = useContext(UsageContext);
+  return useCallback(() => productRecorder(usage), [usage]);
+}
 
 export function DesktopUsageProvider({
   state,
@@ -158,11 +183,13 @@ export function DesktopUsageProvider({
   useLayoutEffect(() => {
     usage?.start();
     foregroundUsage = usage;
+    signedIn = Boolean(accountId);
+    if (signedIn) for (const signal of held.splice(0)) usage?.feature(signal);
     return () => {
       usage?.stop();
       if (foregroundUsage === usage) foregroundUsage = undefined;
     };
-  }, [usage]);
+  }, [usage, accountId]);
   return (
     <UsageContext.Provider value={usage}>{children}</UsageContext.Provider>
   );

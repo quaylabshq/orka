@@ -59,6 +59,9 @@ pub fn is_ticket(value: &str) -> bool {
 /// A place the operating system keeps secrets.
 pub trait Keyring {
     fn get(&self) -> std::result::Result<Option<String>, String>;
+    fn get_quietly(&self) -> std::result::Result<Option<String>, String> {
+        self.get()
+    }
     fn set(&self, secret: &str) -> std::result::Result<(), String>;
     fn delete(&self) -> std::result::Result<(), String>;
 }
@@ -127,6 +130,42 @@ fn cant_ask(_: &keyring::Error) -> bool {
 impl Keyring for SystemKeyring {
     fn get(&self) -> std::result::Result<Option<String>, String> {
         Self::call(|entry| found(entry.get_password()))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn get_quietly(&self) -> std::result::Result<Option<String>, String> {
+        use security_framework::os::macos::keychain::SecKeychain;
+        let _interaction = SecKeychain::disable_user_interaction().map_err(|e| e.to_string())?;
+        self.get()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn get_quietly(&self) -> std::result::Result<Option<String>, String> {
+        use secret_service::{blocking::SecretService, EncryptionType};
+        Self::call(|_| {
+            // keyring's regular read unlocks items and can open a prompt.
+            let service = SecretService::connect(EncryptionType::Dh).map_err(|e| e.to_string())?;
+            let matches = service
+                .search_items(
+                    [
+                        ("service", "thencee"),
+                        ("username", "cli"),
+                        ("target", "default"),
+                    ]
+                    .into(),
+                )
+                .map_err(|e| e.to_string())?;
+            if !matches.locked.is_empty() {
+                return Err("The thencee credential is locked.".into());
+            }
+            match matches.unlocked.as_slice() {
+                [] => Ok(None),
+                [item] => String::from_utf8(item.get_secret().map_err(|e| e.to_string())?)
+                    .map(Some)
+                    .map_err(|_| "The thencee credential is unreadable.".into()),
+                _ => Err("Multiple thencee credentials were found.".into()),
+            }
+        })
     }
 
     fn set(&self, secret: &str) -> std::result::Result<(), String> {
@@ -248,7 +287,11 @@ impl<'a> Vault<'a> {
     /// by an earlier build that didn't store its server, is refused, so it is
     /// never sent to a server it wasn't made for.
     pub fn load(&self, store: Store, server: &str) -> Result<Option<Secret>> {
-        match self.stored(store)? {
+        self.load_with(store, server, true)
+    }
+
+    fn load_with(&self, store: Store, server: &str, interactive: bool) -> Result<Option<Secret>> {
+        match self.stored_with(store, interactive)? {
             Some((_, None)) => Err(Error::sign_in(format!(
                 "{EARLIER}, so thencee didn't send it. Sign in again. {SIGN_IN}"
             ))),
@@ -263,22 +306,32 @@ impl<'a> Vault<'a> {
     /// The credential in `store`, with the server it is for: `None` for one
     /// an earlier build stored.
     pub fn stored(&self, store: Store) -> Result<Option<(Secret, Option<String>)>> {
+        self.stored_with(store, true)
+    }
+
+    fn stored_with(
+        &self,
+        store: Store,
+        interactive: bool,
+    ) -> Result<Option<(Secret, Option<String>)>> {
         let stored = match store {
-            Store::Keychain => self
-                .keyring
-                .get()
-                .map_err(|error| {
-                    Error::failed(format!(
-                        "Can't read the thencee credential from the system keychain: {error}"
-                    ))
-                })?
-                .map(|text| {
-                    // Earlier builds kept the credential alone.
-                    serde_json::from_str::<Stored>(&text).unwrap_or(Stored {
-                        credential: text,
-                        server: String::new(),
-                    })
-                }),
+            Store::Keychain => (if interactive {
+                self.keyring.get()
+            } else {
+                self.keyring.get_quietly()
+            })
+            .map_err(|error| {
+                Error::failed(format!(
+                    "Can't read the thencee credential from the system keychain: {error}"
+                ))
+            })?
+            .map(|text| {
+                // Earlier builds kept the credential alone.
+                serde_json::from_str::<Stored>(&text).unwrap_or(Stored {
+                    credential: text,
+                    server: String::new(),
+                })
+            }),
             Store::File => paths::read_json::<Stored>(&config::credentials_path()?)?,
         };
         Ok(stored
@@ -444,6 +497,28 @@ pub fn require(config: &Config, keyring: &dyn Keyring, linked: Option<&str>) -> 
             "thencee isn't signed in. {SIGN_IN}"
         ))),
     }
+}
+
+/// The signed-in user's credential only. Scheduled runs ignore shell overrides.
+pub fn require_saved(config: &Config, interactive: bool) -> Result<Credential> {
+    let session = config.session.as_ref().ok_or_else(|| {
+        Error::sign_in(format!(
+            "Background sync needs a saved thencee sign-in. {SIGN_IN}"
+        ))
+    })?;
+    let keyring = system_keyring();
+    let secret = Vault::new(keyring.as_ref())
+        .load_with(session.store, &session.server, interactive)?
+        .ok_or_else(|| {
+            Error::sign_in(format!(
+                "The saved thencee credential is missing. {SIGN_IN}"
+            ))
+        })?;
+    Ok(Credential {
+        secret,
+        server: session.server.clone(),
+        origin: Origin::Stored(session.store),
+    })
 }
 
 #[cfg(test)]

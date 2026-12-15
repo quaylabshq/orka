@@ -5,7 +5,8 @@
 //! rules that compare saved folder paths never apply here.
 
 use crate::error::{Error, Result};
-use crate::git::key_for_remote;
+pub use orka_core::sources::is_active_source as is_active;
+use orka_core::sources::{has_repository, key_for_remote, linked_keys, matches_pin};
 use serde_json::Value;
 use std::path::Path;
 
@@ -16,42 +17,6 @@ pub fn available(project: &Value) -> bool {
         && project["purged"] != true
         && project["revoked"] != true
         && project["detachedAt"].is_null()
-}
-
-/// Mirrors `sources::is_active_source`.
-pub fn is_active(source: &Value) -> bool {
-    source["removedAt"].is_null() && source["mergedIntoSourceId"].is_null()
-}
-
-/// Mirrors `sources::has_repository`.
-fn has_repository(source: &Value) -> bool {
-    source["remoteKey"].is_string() || source["repository"]["cloneUrl"].is_string()
-}
-
-/// Mirrors `sources::linked_keys`.
-fn linked_keys(repository: &Value) -> Vec<String> {
-    repository["cloneUrl"]
-        .as_str()
-        .into_iter()
-        .chain(
-            repository["previousCloneUrls"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        )
-        .filter_map(key_for_remote)
-        .collect()
-}
-
-/// Mirrors `sources::matches_pin`.
-fn matches_pin(pinned: &str, repository: &Value, keys: &[String]) -> bool {
-    if repository["cloneUrl"].is_string() {
-        let linked = linked_keys(repository);
-        linked.iter().any(|key| key == pinned) && linked.iter().any(|key| keys.contains(key))
-    } else {
-        keys.iter().any(|key| key == pinned)
-    }
 }
 
 /// Mirrors `sources::check_pin`, as a yes or no.
