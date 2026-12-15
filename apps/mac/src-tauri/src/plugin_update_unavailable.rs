@@ -45,4 +45,15 @@ pub(crate) async fn advertised_by(_origin: &str) -> Option<Transports> {
     None
 }
 
-pub(crate) fn account_changed(_next: Option<&Transports>) {}
+#[derive(Default)]
+pub(crate) struct Moved;
+
+pub(crate) fn move_assistants(_next: &Transports) -> Moved {
+    Moved
+}
+
+pub(crate) fn account_changed(_moved: Moved, _account_left: bool) {}
+
+pub(crate) fn assistants_set_up() -> bool {
+    false
+}

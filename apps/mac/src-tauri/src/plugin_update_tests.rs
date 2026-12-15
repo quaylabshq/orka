@@ -1453,7 +1453,7 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
     crate::test_support::install_memory_keychain();
     let home = hosted_everywhere(HOSTED);
     signed_in_as(&new_account(), SERVICE);
-    crate::commands::sign_out().await.unwrap();
+    crate::commands::sign_out(None).await.unwrap();
     let all = [
         "codex: mcp logout orka",
         "claude: mcp logout plugin:orka:orka",
@@ -1468,7 +1468,7 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
     assert_eq!(status["signOuts"], json!(["antigravity"]));
 
     // Signed out already, signing out again signs nothing out.
-    crate::commands::sign_out().await.unwrap();
+    crate::commands::sign_out(None).await.unwrap();
     assert_eq!(signed_out(&home), all);
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
 
@@ -1497,7 +1497,7 @@ async fn an_assistant_without_orkas_hosted_mcp_server_has_nothing_to_sign_out() 
         .unwrap();
     let before = [runs(&home, "codex"), runs(&home, "claude")];
     signed_in_as(&new_account(), SERVICE);
-    crate::commands::sign_out().await.unwrap();
+    crate::commands::sign_out(None).await.unwrap();
     assert!(signed_out(&home).is_empty());
     assert_eq!([runs(&home, "codex"), runs(&home, "claude")], before);
     assert!(pending_sign_outs().is_empty());
@@ -1518,10 +1518,15 @@ async fn signing_in_as_another_account_signs_each_assistant_out() {
         vec![maya.clone(), sam.clone(), maya.clone()],
     ));
     let home = hosted_everywhere(HOSTED);
+    // Maya signed in before Orka remembered whom the assistants act for.
     signed_in_as(&maya, &origin);
     let sign_in = |email: &str| crate::commands::sign_in(email.into(), "fixture-password".into());
+    // Sign in in the sync panel, after the service ended the session.
+    let sign_in_again = || crate::commands::sign_out(Some(true));
 
     // Maya's session lapsed, and she signs in again.
+    sign_in_again().await.unwrap();
+    assert_eq!(db::CacheScope::current().unwrap().account(), None);
     assert_eq!(
         sign_in("maya@example.test").await.unwrap()["signedIn"],
         true
@@ -1529,7 +1534,9 @@ async fn signing_in_as_another_account_signs_each_assistant_out() {
     assert!(signed_out(&home).is_empty());
     assert!(pending_sign_outs().is_empty());
 
-    // Sam signs in on the same Mac.
+    // It lapses again, and Sam signs in on the same Mac.
+    sign_in_again().await.unwrap();
+    assert!(signed_out(&home).is_empty());
     assert_eq!(sign_in("sam@example.test").await.unwrap()["signedIn"], true);
     assert_eq!(
         db::CacheScope::current().unwrap().account(),
@@ -1539,7 +1546,7 @@ async fn signing_in_as_another_account_signs_each_assistant_out() {
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
 
     // After signing out, which signs them out, the next sign-in doesn't.
-    crate::commands::sign_out().await.unwrap();
+    crate::commands::sign_out(None).await.unwrap();
     assert_eq!(signed_out(&home).len(), 6);
     assert_eq!(
         sign_in("maya@example.test").await.unwrap()["signedIn"],
@@ -1568,10 +1575,10 @@ async fn switching_service_signs_each_assistant_out() {
         .unwrap();
     assert_eq!(db::CacheScope::current().unwrap().origin(), origin);
     assert_eq!(db::CacheScope::current().unwrap().account(), None);
-    // Codex and Claude Code move to the new service's Hosted MCP server,
-    // then sign out. Pi's and Antigravity's setups also run this app, which
-    // Orka can't set up from a test build, so they wait for Update in
-    // Settings, and sign out where they are.
+    // Codex and Claude Code sign out, move to the new service's Hosted MCP
+    // server and sign out again. Pi's and Antigravity's setups also run this
+    // app, which Orka can't set up from a test build, so they wait for Update
+    // in Settings, and sign out where they are.
     let root = marketplace_root().unwrap();
     let moved = hosted(&format!("{origin}/mcp/hosted")).key();
     for (name, record, add, logout) in [
@@ -1591,11 +1598,65 @@ async fn switching_service_signs_each_assistant_out() {
         assert_eq!(fs::read_to_string(root.join(record)).unwrap(), moved);
         let runs = runs(&home, name);
         let added = runs.iter().rposition(|run| run == add).unwrap();
+        assert!(runs[..added].iter().any(|run| run == logout), "{runs:?}");
         assert_eq!(runs[added + 1..].last().unwrap(), logout, "{runs:?}");
     }
-    assert_eq!(signed_out(&home).len(), 3);
+    assert_eq!(signed_out(&home).len(), 6);
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
     service.abort();
+}
+
+#[tokio::test]
+async fn choosing_another_service_while_signed_out_moves_the_assistants() {
+    let _fixture = crate::tests::Fixture::new();
+    crate::test_support::install_memory_keychain();
+    let mut services = Vec::new();
+    let mut origins = Vec::new();
+    for hosted_at in [None, Some("/mcp/hosted")] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let url = hosted_at.map_or(HOSTED.to_owned(), |path| format!("{origin}{path}"));
+        services.push(tokio::spawn(fixture_service(
+            listener,
+            url,
+            json!(["codex", "claude_code", "pi", "antigravity"]),
+            Vec::new(),
+        )));
+        origins.push(origin);
+    }
+    let home = hosted_everywhere(HOSTED);
+    signed_in_as(&new_account(), SERVICE);
+    crate::commands::sign_out(None).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 3);
+    dismiss_assistant_sign_out(Tool::Antigravity).await.unwrap();
+    // Signing out returns to the fixture's own database, which it signed in.
+    db::set(&db::open().unwrap(), "user", &Value::Null).unwrap();
+    let configure =
+        |origin: &str| crate::commands::configure(json!({"apiUrl": origin, "syncMinutes": 15}));
+
+    // A service whose Hosted MCP server the assistants already reach moves
+    // none of them, and with nobody signed in, none signs out.
+    configure(&origins[0]).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 3);
+    assert!(pending_sign_outs().is_empty());
+
+    // Another moves Codex and Claude Code, and each assistant it moves
+    // signs out, before and after the move.
+    configure(&origins[1]).await.unwrap();
+    let moved = hosted(&format!("{}/mcp/hosted", origins[1])).key();
+    let root = marketplace_root().unwrap();
+    for record in [".codex-transport", ".claude-transport"] {
+        assert_eq!(fs::read_to_string(root.join(record)).unwrap(), moved);
+    }
+    assert_eq!(signed_out(&home).len(), 3 + 6);
+    assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+
+    // Saving the same service again changes nothing.
+    configure(&origins[1]).await.unwrap();
+    assert_eq!(signed_out(&home).len(), 3 + 6);
+    for service in services {
+        service.abort();
+    }
 }
 
 #[test]
@@ -1616,12 +1677,20 @@ fn a_new_service_moves_only_the_assistants_whose_connector_it_changes() {
         "mode": "self-hosted", "hostedMcp": 1,
         "hostedMcpServer": {"url": HOSTED, "localAssistants": ["codex", "claude_code", "pi"]},
     }));
-    move_assistants(&next, None);
+    let moved = move_each(&next, None);
+    assert_eq!(moved.moving, [Tool::Pi, Tool::Antigravity]);
+    assert_eq!(
+        moved.reached,
+        [
+            (Tool::Pi, SignOut::Done),
+            (Tool::Antigravity, SignOut::Left)
+        ]
+    );
     assert_eq!([runs(&home, "codex"), runs(&home, "claude")], ran);
-    // Orka checks Pi's version first.
+    // Pi signs out of the service left, and Orka checks its version first.
     assert_eq!(
         pi_calls()[before.len()..],
-        format!("--version\nmcp add orka --exposure direct --url {HOSTED}\n")
+        format!("--version\nmcp logout orka\n--version\nmcp add orka --exposure direct --url {HOSTED}\n")
     );
     let antigravity = antigravity::config_dir()
         .unwrap()
@@ -1631,7 +1700,7 @@ fn a_new_service_moves_only_the_assistants_whose_connector_it_changes() {
 
     // Nothing left to move runs no CLI.
     let before = pi_calls();
-    move_assistants(&next, None);
+    assert!(move_each(&next, None).moving.is_empty());
     assert_eq!(pi_calls(), before);
     assert!(!home.join("agy-calls").exists());
 }

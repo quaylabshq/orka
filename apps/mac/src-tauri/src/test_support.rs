@@ -129,7 +129,9 @@ pub fn run() {
                     .map(|_| json!({})),
                 "setup" => {
                     crate::auth::sign_out()?;
-                    crate::commands::configure(json!({"apiUrl":input["url"],"syncMinutes":15}))?;
+                    runtime.block_on(crate::commands::configure(
+                        json!({"apiUrl":input["url"],"syncMinutes":15}),
+                    ))?;
                     let session = if input["session"].is_object() {
                         input["session"].clone()
                     } else {
@@ -194,7 +196,7 @@ pub fn run() {
                 }
                 "plugin-refresh" => crate::auth::test_session(&input["session"]).map(|_| json!({})),
                 "plugin-sign-out" => runtime
-                    .block_on(crate::commands::sign_out())
+                    .block_on(crate::commands::sign_out(None))
                     .map(|_| json!({})),
                 "governance" => runtime.block_on(crate::governance::governance_command(
                     input["operation"]

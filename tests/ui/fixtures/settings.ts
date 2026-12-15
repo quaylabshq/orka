@@ -580,6 +580,7 @@ export async function settingsFixture(
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
       pluginRemoveError: options.pluginUpdates?.removeError ?? false,
+      pluginDismissError: false,
       hostedConnectionsError: options.hostedConnections?.error ?? "",
       finishHostedConnections: () => finishHostedConnections(),
       finishPluginInstall,
@@ -898,6 +899,10 @@ export async function settingsFixture(
             return clone(installed);
           }
           if (command === "dismiss_assistant_sign_out") {
+            if (controls.pluginDismissError) {
+              controls.pluginDismissError = false;
+              throw "Couldn’t save that. Try again.";
+            }
             const report = controls.pluginUpdateStatus;
             report.signOuts = report.signOuts?.filter(
               (host) => host !== args.host,

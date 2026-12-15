@@ -1028,11 +1028,11 @@ const states: Record<string, State> = {
         exact: true,
       });
       await expect(surface.getByRole("alert")).toHaveText(
-        "Couldn’t sign Codex out of Orka. Sign out with codex mcp logout orka.",
+        "Couldn’t sign Codex out of Thencee. Sign out with codex mcp logout orka.",
       );
       await surface
         .getByRole("button", {
-          name: "Done signing Codex out of Orka",
+          name: "Done signing Codex out of Thencee",
           exact: true,
         })
         .click({ trial: true });

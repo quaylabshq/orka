@@ -109,6 +109,11 @@ export function SettingsAccount({
                   You’ll be signed out. Existing projects and queued changes
                   stay with the current service and account.
                 </p>
+                <p>
+                  Thencee updates your assistants for this service and signs out
+                  the ones that connect through Hosted MCP. Restart any that are
+                  open.
+                </p>
                 <div className="settings-inline-actions">
                   <Button disabled={busy} onClick={() => setStage("choose")}>
                     Back

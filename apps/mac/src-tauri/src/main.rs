@@ -378,7 +378,7 @@ fn desktop(mut args: Vec<String>) {
         let input: Value = serde_json::from_str(&raw).expect("Test JSON");
         let result:db::Result<Value>=match input["action"].as_str().unwrap_or("") {
             "rpc"=>native::Rpc::connect().and_then(|mut rpc|rpc.call(input["method"].as_str().unwrap_or(""),input["params"].clone())),
-            "configure"=>commands::configure(input["config"].clone()).map(|_|json!({"ok":true})),
+            "configure"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::configure(input["config"].clone())).map(|_|json!({"ok":true})),
             "record-desktop-usage"=>desktop_usage::test_record(input),
             "test-session"=>auth::test_session(&input["session"]).map(|_|json!({"ok":true})),
             "switch-service"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(commands::switch_service(input["config"].clone())).map(|_|json!({"ok":true})),

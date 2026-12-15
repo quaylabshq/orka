@@ -368,25 +368,59 @@ fn service_config(config: &Value) -> Result<Value> {
     }] = json!(url);
     Ok(next)
 }
+/// Choosing another service while signed out moves the assistants Orka set
+/// up to it, as Switch service does: what the new service asks them to
+/// connect with is read first, before the lock, and signing them out after
+/// the move runs once the lock is released.
 #[tauri::command]
-pub fn configure(config: Value) -> Result<()> {
-    let _lock = projects::lock()?;
-    let next = service_config(&config)?;
-    let db = db::open()?;
-    let old = db::get(&db, "config")?;
-    if db::get(&db, "user")?.is_string() && old["apiUrl"] != next["apiUrl"] {
-        return Err("Use Switch service to change your connection".into());
-    }
-    if old["apiUrl"] != next["apiUrl"] {
-        auth::cancel()?;
-    }
-    db::set(&db, "config", &next)?;
-    SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
+pub async fn configure(config: Value) -> Result<()> {
+    let origin = service_config(&config)?["apiUrl"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    // Signed in, only Switch service changes the service.
+    let another = {
+        let db = db::open()?;
+        !db::get(&db, "user")?.is_string() && db::get(&db, "config")?["apiUrl"] != origin.as_str()
+    };
+    let assistants = if another && crate::plugin_update::assistants_set_up() {
+        crate::plugin_update::advertised_by(&origin).await
+    } else {
+        None
+    };
+    tokio::task::spawn_blocking(move || {
+        let moved = {
+            let _lock = projects::lock()?;
+            let next = service_config(&config)?;
+            let db = db::open()?;
+            let changed = db::get(&db, "config")?["apiUrl"] != next["apiUrl"];
+            if db::get(&db, "user")?.is_string() && changed {
+                return Err("Use Switch service to change your connection".into());
+            }
+            if changed {
+                auth::cancel()?;
+            }
+            db::set(&db, "config", &next)?;
+            let moved = assistants
+                .as_ref()
+                .filter(|_| changed)
+                .map(crate::plugin_update::move_assistants);
+            SyncQueue::request(&db, WORKSPACE, Priority::User, "service")?;
+            moved
+        };
+        if let Some(moved) = moved {
+            crate::plugin_update::account_changed(moved, false);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 /// Signing out waits for a token refresh under way, and moving the assistants
-/// to the new service runs their CLIs, so both run off the async runtime.
-/// What the new service asks the assistants to connect with is read first,
-/// before the lock.
+/// to the new service and signing them out run their CLIs, so all of it runs
+/// off the async runtime. What the new service asks the assistants to connect
+/// with is read first, before the lock, and the assistants sign out after the
+/// move once the lock is released.
 #[tauri::command]
 pub async fn switch_service(config: Value) -> Result<()> {
     let origin = service_config(&config)?["apiUrl"]
@@ -395,13 +429,23 @@ pub async fn switch_service(config: Value) -> Result<()> {
         .to_owned();
     let assistants = crate::plugin_update::advertised_by(&origin).await;
     tokio::task::spawn_blocking(move || {
-        let _lock = projects::lock()?;
-        let next = service_config(&config)?;
-        auth::sign_out()?;
-        let db = db::open()?;
-        db::set(&db, "config", &next)?;
-        crate::plugin_update::account_changed(assistants.as_ref());
-        SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
+        let (moved, account_left) = {
+            let _lock = projects::lock()?;
+            let next = service_config(&config)?;
+            let account_left = assistants_account().is_some();
+            auth::sign_out()?;
+            let db = db::open()?;
+            db::set(&db, "config", &next)?;
+            let moved = assistants
+                .as_ref()
+                .map(crate::plugin_update::move_assistants)
+                .unwrap_or_default();
+            SyncQueue::request(&db, WORKSPACE, Priority::User, "service")?;
+            (moved, account_left)
+        };
+        crate::plugin_update::account_changed(moved, account_left);
+        forget_assistants_account();
+        Ok(())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -448,9 +492,8 @@ pub async fn pending_email_sign_in() -> Result<Value> {
 }
 #[tauri::command]
 pub async fn complete_sign_in(callback: Option<String>, code: Option<String>) -> Result<Value> {
-    let before = signed_in_account();
     let value = auth::complete(callback, code).await?;
-    signed_in(before).await?;
+    signed_in().await?;
     Ok(value)
 }
 #[tauri::command]
@@ -464,12 +507,11 @@ pub fn cancel_sign_in() -> Result<()> {
 }
 #[tauri::command]
 pub async fn retry_sign_in_storage() -> Result<Value> {
-    let before = signed_in_account();
     let value = tokio::task::spawn_blocking(auth::retry_storage)
         .await
         .map_err(|error| error.to_string())??;
     if value["signedIn"] == true {
-        signed_in(before).await?;
+        signed_in().await?;
     }
     Ok(value)
 }
@@ -479,30 +521,40 @@ pub fn sign_in_problem(error: String) -> &'static str {
 }
 #[tauri::command]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
-    let before = signed_in_account();
     let r = auth::sign_in(email, password).await?;
     if r["signedIn"] == true {
-        signed_in(before).await?;
+        signed_in().await?;
     }
     Ok(r)
 }
 /// Signing out waits for a token refresh under way, and signing the
-/// assistants out runs their CLIs, so both run off the async runtime.
+/// assistants out runs their CLIs, so both run off the async runtime, the
+/// assistants' once the lock is released. The sync panel's Sign in, after
+/// the service ended the session, signs out `sign_in_again`: the assistants
+/// keep their sign-in unless another account signs in next.
 #[tauri::command]
-pub async fn sign_out() -> Result<()> {
-    tokio::task::spawn_blocking(|| {
-        let _lock = projects::lock()?;
-        let config = db::open().ok().and_then(|db| {
-            db::get(&db, "user")
-                .ok()?
-                .is_string()
-                .then(|| db::get(&db, "config").ok())
-                .flatten()
-        });
-        let account = signed_in_account();
-        auth::sign_out()?;
-        if account.is_some() {
-            crate::plugin_update::account_changed(None);
+pub async fn sign_out(sign_in_again: Option<bool>) -> Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let (config, account) = {
+            let _lock = projects::lock()?;
+            let config = db::open().ok().and_then(|db| {
+                db::get(&db, "user")
+                    .ok()?
+                    .is_string()
+                    .then(|| db::get(&db, "config").ok())
+                    .flatten()
+            });
+            let account = assistants_account();
+            auth::sign_out()?;
+            (config, account)
+        };
+        match account {
+            Some(account) if sign_in_again == Some(true) => remember_assistants_account(&account),
+            Some(_) => {
+                crate::plugin_update::account_changed(Default::default(), true);
+                forget_assistants_account();
+            }
+            None => {}
         }
         if let Some(config) = config {
             crate::desktop_usage::lifecycle(&config, "auth_signout_completed");
@@ -517,15 +569,53 @@ pub async fn sign_out() -> Result<()> {
 fn signed_in_account() -> Option<String> {
     db::CacheScope::current().ok()?.account().map(str::to_owned)
 }
-/// Learns the account's analytics choice before the first sync, but never holds sign-in for long.
-/// A sign-in as another account than `before`, the one signed in last, first
-/// signs the assistants out, so that they don't keep acting for it.
-async fn signed_in(before: Option<String>) -> Result<()> {
-    if before.is_some_and(|before| signed_in_account() != Some(before)) {
-        tokio::task::spawn_blocking(|| crate::plugin_update::account_changed(None))
-            .await
-            .map_err(|error| error.to_string())?;
+/// Where Orka remembers the account the assistants last acted for: the
+/// account last signed in, kept through signing out to sign in again, until
+/// Sign out or Switch service signs the assistants out.
+fn assistants_account_path() -> Option<PathBuf> {
+    db::root().ok().map(|root| root.join("assistants-account"))
+}
+fn remembered_assistants_account() -> Option<String> {
+    std::fs::read_to_string(assistants_account_path()?).ok()
+}
+/// The account the assistants last acted for, or the account signed in, from
+/// before Orka remembered one.
+fn assistants_account() -> Option<String> {
+    remembered_assistants_account().or_else(signed_in_account)
+}
+fn remember_assistants_account(account: &str) {
+    if let Some(path) = assistants_account_path() {
+        if let Err(error) = db::atomic(&path, account.as_bytes()) {
+            eprintln!("Thencee couldn’t remember the account the assistants act for: {error}");
+        }
     }
+}
+fn forget_assistants_account() {
+    if let Some(path) = assistants_account_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+/// A sign-in as another account than the assistants last acted for signs
+/// them out, so that they don't keep acting for it.
+fn assistants_follow_sign_in() {
+    let Some(account) = signed_in_account() else {
+        return;
+    };
+    let last = remembered_assistants_account();
+    if last.as_ref().is_some_and(|last| *last != account) {
+        crate::plugin_update::account_changed(Default::default(), true);
+    }
+    if last.as_ref() != Some(&account) {
+        remember_assistants_account(&account);
+    }
+}
+/// Signs the assistants out when another account signed in, then learns the
+/// account's analytics choice before the first sync without holding sign-in
+/// long for it.
+async fn signed_in() -> Result<()> {
+    tokio::task::spawn_blocking(assistants_follow_sign_in)
+        .await
+        .map_err(|error| error.to_string())?;
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         crate::settings::pull_opt_out(),

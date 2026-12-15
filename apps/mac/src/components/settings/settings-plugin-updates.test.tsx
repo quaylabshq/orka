@@ -409,16 +409,16 @@ test("an assistant Orka couldn't sign out asks the person to, until they're done
     .getAllByRole("alert")
     .map((alert) => alert.textContent);
   expect(failures).toEqual([
-    "Couldn’t sign Claude Code out of Orka. Sign out with claude mcp logout plugin:orka:orka.",
-    "Couldn’t sign OpenCode out of Orka. Sign out with opencode mcp logout orka.",
-    "Couldn’t sign Pi out of Orka. Sign out with pi mcp logout orka.",
+    "Couldn’t sign Claude Code out of Thencee. Sign out with claude mcp logout plugin:orka:orka.",
+    "Couldn’t sign OpenCode out of Thencee. Sign out with opencode mcp logout orka.",
+    "Couldn’t sign Pi out of Thencee. Sign out with pi mcp logout orka.",
   ]);
   expect(screen.getByText("claude mcp logout plugin:orka:orka").tagName).toBe(
     "CODE",
   );
   // Antigravity has no command that signs it out.
   const antigravity = screen.getByText(
-    "Sign out of Orka in Antigravity from MCP Servers → Sign Out.",
+    "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
   );
   expect(antigravity.getAttribute("role")).toBeNull();
   expect(antigravity.getAttribute("aria-live")).toBe("polite");
@@ -429,30 +429,77 @@ test("an assistant Orka couldn't sign out asks the person to, until they're done
   });
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Done signing Antigravity out of Orka",
+      name: "Done signing Antigravity out of Thencee",
     }),
   );
   await act(async () => {});
   expect(native.invoke).toHaveBeenLastCalledWith("dismiss_assistant_sign_out", {
     host: "antigravity",
   });
-  expect(screen.queryByText(/Sign out of Orka in Antigravity/)).toBeNull();
+  expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
   expect(screen.getAllByRole("alert")).toHaveLength(3);
 });
 
-test("a notice whose Done fails stays", async () => {
+test("a notice whose Done fails stays, and says so", async () => {
   await mount({
     ...report("0.4.8", { host: "codex", status: "up_to_date" }),
     signOuts: ["codex"],
   });
-  native.invoke.mockRejectedValue("Couldn’t save that. Try again.");
+  const done = screen.getByRole("button", {
+    name: "Done signing Codex out of Thencee",
+  });
+  native.invoke.mockRejectedValueOnce("Couldn’t save that. Try again.");
+  fireEvent.click(done);
+  await act(async () => {});
+  expect(
+    screen.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toEqual([
+    "Couldn’t sign Codex out of Thencee. Sign out with codex mcp logout orka.",
+    "Couldn’t save that Codex is signed out. Try again.",
+  ]);
+
+  native.invoke.mockResolvedValueOnce(null);
+  fireEvent.click(done);
+  await act(async () => {});
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a notice dismissed while an install runs stays dismissed", async () => {
+  await mount({
+    ...report(
+      "0.4.10",
+      { host: "codex", status: "up_to_date" },
+      { host: "opencode", status: "not_installed", installedVersion: null },
+    ),
+    signOuts: ["antigravity"],
+  });
+  const installed = Promise.withResolvers<Host>();
+  native.invoke.mockImplementation(async (command: string) => {
+    if (command === "install_orka_plugin") return installed.promise;
+    if (command === "dismiss_assistant_sign_out") return null;
+    throw new Error(`Unexpected command ${command}`);
+  });
   fireEvent.click(
-    screen.getByRole("button", { name: "Done signing Codex out of Orka" }),
+    screen.getByRole("button", { name: "Install Orka plugin for OpenCode" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Done signing Antigravity out of Thencee",
+    }),
   );
   await act(async () => {});
-  expect(screen.getByRole("alert").textContent).toBe(
-    "Couldn’t sign Codex out of Orka. Sign out with codex mcp logout orka.",
+  expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
+  await act(async () =>
+    installed.resolve({
+      host: "opencode",
+      status: "installed",
+      installedVersion: "0.4.10",
+    }),
   );
+  expect(
+    await screen.findByText("Reopen OpenCode to use the plugin."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/in Antigravity from MCP Servers/)).toBeNull();
 });
 
 test("without assistants to sign out, the card shows no sign-out notice", async () => {

@@ -2719,13 +2719,13 @@ for (const viewport of [
       hasText: "Antigravity",
     });
     await expect(claude.getByRole("alert")).toHaveText(
-      "Couldn’t sign Claude Code out of Orka. Sign out with claude mcp logout plugin:orka:orka.",
+      "Couldn’t sign Claude Code out of Thencee. Sign out with claude mcp logout plugin:orka:orka.",
     );
     await expect(
       claude.locator("code", { hasText: "claude mcp logout plugin:orka:orka" }),
     ).toHaveCSS("font-family", /IBM Plex Mono/);
     await expect(antigravity).toHaveText(
-      "Sign out of Orka in Antigravity from MCP Servers → Sign Out.Done",
+      "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.Done",
     );
     await expect(antigravity.getByRole("alert")).toHaveCount(0);
     // Each notice keeps its text and its Done button on one row, inside the card.
@@ -2746,7 +2746,7 @@ for (const viewport of [
     ).toEqual([]);
 
     await antigravity
-      .getByRole("button", { name: "Done signing Antigravity out of Orka" })
+      .getByRole("button", { name: "Done signing Antigravity out of Thencee" })
       .focus();
     await page.keyboard.press("Enter");
     await expect(antigravity).toHaveCount(0);
@@ -2762,6 +2762,27 @@ for (const viewport of [
       },
     ]);
 
+    // A Done that can't be saved keeps the notice, and says so.
+    await page.evaluate(() => {
+      (window as any).settingsControls.pluginDismissError = true;
+    });
+    await claude
+      .getByRole("button", { name: "Done signing Claude Code out of Thencee" })
+      .click();
+    const unsaved = plugins.getByRole("alert").filter({
+      hasText: "Couldn’t save that Claude Code is signed out. Try again.",
+    });
+    await expect(unsaved).toBeVisible();
+    await expect(claude).toBeVisible();
+    await capture(page, `assistant-sign-out-unsaved-${viewport.width}`);
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
     // Done stays done when Connections opens again.
     await page.getByRole("button", { name: "Profile", exact: true }).click();
     await page
@@ -2769,7 +2790,10 @@ for (const viewport of [
       .click();
     await expect(
       panel.getByRole("region", { name: "Orka plugin", exact: true }),
-    ).toContainText("Couldn’t sign Claude Code out of Orka.");
+    ).toContainText("Couldn’t sign Claude Code out of Thencee.");
     await expect(panel.locator(".connector-plugin-sign-out")).toHaveCount(1);
+    await expect(
+      panel.getByText("Couldn’t save that Claude Code is signed out."),
+    ).toHaveCount(0);
   });
 }

@@ -41,34 +41,33 @@ const hostedSignIn: Record<PluginHost, ReactNode> = {
   antigravity: "Sign in from MCP Servers → Authenticate",
 };
 
-// After the Orka account or service changes, Orka signs each assistant out
-// with its own command. Antigravity has none, and a command can fail.
 const signOutNotices: Record<PluginHost, ReactNode> = {
   codex: (
     <>
-      Couldn’t sign Codex out of Orka. Sign out with{" "}
+      Couldn’t sign Codex out of Thencee. Sign out with{" "}
       <code>codex mcp logout orka</code>.
     </>
   ),
   claude: (
     <>
-      Couldn’t sign Claude Code out of Orka. Sign out with{" "}
+      Couldn’t sign Claude Code out of Thencee. Sign out with{" "}
       <code>claude mcp logout plugin:orka:orka</code>.
     </>
   ),
   opencode: (
     <>
-      Couldn’t sign OpenCode out of Orka. Sign out with{" "}
+      Couldn’t sign OpenCode out of Thencee. Sign out with{" "}
       <code>opencode mcp logout orka</code>.
     </>
   ),
   pi: (
     <>
-      Couldn’t sign Pi out of Orka. Sign out with{" "}
+      Couldn’t sign Pi out of Thencee. Sign out with{" "}
       <code>pi mcp logout orka</code>.
     </>
   ),
-  antigravity: "Sign out of Orka in Antigravity from MCP Servers → Sign Out.",
+  antigravity:
+    "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.",
 };
 
 interface PluginHostUpdate {
@@ -104,7 +103,6 @@ interface PluginHostUpdate {
 export interface PluginUpdateStatus {
   bundledVersion: string;
   hosts: PluginHostUpdate[];
-  /** The assistants the person signs out of Orka in themselves. */
   signOuts?: PluginHost[];
 }
 
@@ -205,6 +203,7 @@ interface PluginState {
   reason: string | null;
   removal: PluginHost | null;
   removed: boolean;
+  signOutUnsaved?: PluginHost;
 }
 
 // Native plugin operations outlive the Settings card that starts them.
@@ -282,7 +281,12 @@ async function run(action: "check" | "update", service?: string) {
         )
       : [];
   let settled: PluginHostUpdate[] = [];
-  setPluginState({ pending: action, failed: null, removed: false });
+  setPluginState({
+    pending: action,
+    failed: null,
+    removed: false,
+    signOutUnsaved: undefined,
+  });
   try {
     const result = await invoke<PluginUpdateStatus>(
       action === "check" ? "plugin_update_status" : "update_orka_plugins",
@@ -350,10 +354,7 @@ async function install(host: PluginHost) {
       ? { ...result, status: "install_error" }
       : result;
   record("plugin_install_finished", host, "install", finished(outcome.status));
-  const hosts = report.hosts.map((entry) =>
-    entry.host === host ? outcome : entry,
-  );
-  setPluginState({ report: { ...report, hosts }, pending: null });
+  setPluginState({ report: withHost(host, outcome), pending: null });
 }
 
 async function remove(host: PluginHost) {
@@ -372,11 +373,8 @@ async function remove(host: PluginHost) {
       host,
     });
     record("plugin_install_finished", host, "remove", "done");
-    const hosts = report.hosts.map((entry) =>
-      entry.host === result.host ? result : entry,
-    );
     setPluginState({
-      report: { ...report, hosts },
+      report: withHost(result.host, result),
       pending: null,
       removed: true,
     });
@@ -385,11 +383,8 @@ async function remove(host: PluginHost) {
     const latest = await invoke<PluginUpdateStatus>("plugin_update_status")
       .then(({ hosts }) => hosts.find((entry) => entry.host === host))
       .catch(() => undefined);
-    const hosts = report.hosts.map((entry) =>
-      latest && entry.host === latest.host ? latest : entry,
-    );
     setPluginState({
-      report: { ...report, hosts },
+      report: withHost(host, latest),
       pending: null,
       failed: "remove",
       reason: typeof error === "string" ? error : null,
@@ -397,25 +392,46 @@ async function remove(host: PluginHost) {
   }
 }
 
+function withHost(host: PluginHost, update: PluginHostUpdate | undefined) {
+  const { report } = pluginState;
+  return (
+    report && {
+      ...report,
+      hosts: report.hosts.map((entry) =>
+        update && entry.host === host ? update : entry,
+      ),
+    }
+  );
+}
+
 async function dismissSignOut(host: PluginHost) {
   try {
     await invoke("dismiss_assistant_sign_out", { host });
   } catch {
+    setPluginState({ signOutUnsaved: host });
     return;
   }
-  const { report } = pluginState;
-  if (report)
-    setPluginState({
-      report: {
-        ...report,
-        signOuts: report.signOuts?.filter((entry) => entry !== host),
-      },
-    });
+  const { report, signOutUnsaved } = pluginState;
+  setPluginState({
+    report: report && {
+      ...report,
+      signOuts: report.signOuts?.filter((entry) => entry !== host),
+    },
+    signOutUnsaved: signOutUnsaved === host ? undefined : signOutUnsaved,
+  });
 }
 
 export function SettingsPluginUpdates({ service }: { service?: string }) {
-  const { report, reportService, pending, failed, reason, removal, removed } =
-    useSyncExternalStore(subscribe, getPluginState);
+  const {
+    report,
+    reportService,
+    pending,
+    failed,
+    reason,
+    removal,
+    removed,
+    signOutUnsaved,
+  } = useSyncExternalStore(subscribe, getPluginState);
   const modesKnown = reportService === service;
 
   useEffect(() => {
@@ -611,13 +627,21 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
           <Button
             className="connector-action-button"
             size="sm"
-            aria-label={`Done signing ${hostNames[host]} out of Orka`}
+            aria-label={`Done signing ${hostNames[host]} out of Thencee`}
             onClick={() => void dismissSignOut(host)}
           >
             Done
           </Button>
         </div>
       ))}
+      {signOutUnsaved && report?.signOuts?.includes(signOutUnsaved) && (
+        <div className="connector-card-section">
+          <p role="alert">
+            Couldn’t save that {hostNames[signOutUnsaved]} is signed out. Try
+            again.
+          </p>
+        </div>
+      )}
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">
