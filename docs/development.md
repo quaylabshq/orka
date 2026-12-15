@@ -22,6 +22,10 @@ Maintainers with backend release artifacts run `bun run backend:update -- vX.Y.Z
 
 Build the debug executable and run `bun run test:plugin-native`. The runner uses an isolated broker, a synthetic service, a test Keychain, and disposable agent homes. Use `python3 -B scripts/plugin-native-acceptance.py --binary <path>` to select another debug executable. See the [plugin guide](../plugins/orka/README.md).
 
+## thencee CLI
+
+`cli/` holds thencee, a standalone command-line client for machines without the desktop app, such as cloud agents and CI. It has its own Cargo workspace and lock file and links the portable `orka-core` and `orka-sync` crates by path. Run their tests from the repository root with `cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml -p orka-core -p orka-sync`. For behavior the hosts implement separately, `cli/mirror.lock` records a hash of each app item thencee copies or follows. If `bun run check:repository` detects a change, update the corresponding CLI code where it applies, regenerate the fixtures and run `bun scripts/cli-mirror.ts --update`. The [CLI guide](../cli/README.md#development) has the commands.
+
 ## Native session storage benchmark
 
 Use `scripts/benchmark-session-storage.py` on macOS with a pinned base, repeated runs, and a separate output file. The harness measures the same synthetic session catalog, reads, exports, and retry fixtures across the two revisions.

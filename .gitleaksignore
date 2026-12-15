@@ -23,3 +23,6 @@ a200e192b7972ef9fc4fe42448c54e1fd1fd93bf:pr-402/7fc09a12452136e6088562cdea56b396
 
 # Literal placeholder in the immutable composer escape redaction test.
 fc8417274e382ae92909d78773c17cb6d1684da8:apps/mac/src-tauri/src/session_redaction_tests.rs:generic-api-key:43
+
+# Verified SHA-256 digests of two PR #406 PNG captures whose names contain "access".
+f723d60c0ba2b630e43b596b1bc05347b3b2b00a:pr-406/88d1e01e852b55f9e2ee677b5edefe94a88ee576/e36f28d60146/capture.json:generic-api-key:1

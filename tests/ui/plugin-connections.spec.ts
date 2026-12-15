@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { PluginUpdateStatus } from "../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import { settled } from "./fixtures/preview-card.js";
 import { join } from "node:path";
 
 async function capture(page: Page, state: string) {
@@ -485,10 +486,7 @@ test("connections show reconnect instructions and refresh recorded approval", as
     "Connection checked. Reconnect required",
   );
   await expect(
-    panel.getByText(
-      "Review new requests here. Orka remembers access for verified assistants on this Mac.",
-      { exact: true },
-    ),
+    panel.getByText(/Review requests from local connectors here\./),
   ).toBeVisible();
   await page.screenshot({
     path: info.outputPath("desktop-reconnect.png"),
@@ -1936,6 +1934,7 @@ test("long connector identities scroll inside consent without moving its actions
   await expect(
     dialog.getByRole("heading", { name: /^Connect Fixture Assistant/ }),
   ).toBeVisible();
+  await settled(dialog);
   const footer = await dialog.locator("footer").boundingBox();
   await dialog.locator(".connector-consent-note").scrollIntoViewIfNeeded();
   expect(await dialog.locator("footer").boundingBox()).toEqual(footer);

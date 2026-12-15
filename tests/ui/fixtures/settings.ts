@@ -49,6 +49,7 @@ export async function settingsFixture(
   options: {
     noProjects?: boolean;
     privateCloudBulk?: boolean;
+    automaticCapture?: { enabled: boolean; noticed: boolean };
     /** The service keeps Only me items in projects and offers the Owner switch. */
     oneSpace?: boolean;
     /** The service refuses the Owner's Only me saving change. */
@@ -59,8 +60,24 @@ export async function settingsFixture(
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
     emailInvites?: boolean;
-    pendingInvites?: { email: string; expiresAt: string }[];
+    /** An invite without an email was made as a link. */
+    pendingInvites?: {
+      email?: string;
+      expiresAt: string;
+      knowledgeRole?: "contributor" | "consumer" | null;
+    }[];
+    /** The service offers knowledge roles, and project one uses them or not yet. */
+    knowledgeRoles?: "unconverted" | "converted";
+    /** Rules the Owner set on single items in project one. */
+    resourceRules?: {
+      resourceId: string;
+      userId: string;
+      rule: { mode: "hidden" | "read" | "suggest" | "publish" };
+    }[];
+    /** Fourteen more Admins and Members. */
+    manySeats?: boolean;
     failEmailInvite?: boolean;
+    failInviteCapabilities?: boolean;
     emailInviteError?: string;
     revokeMissing?: boolean;
     update?: UpdateStatus;
@@ -79,6 +96,8 @@ export async function settingsFixture(
     pluginUpdateStatusDelay?: number;
     pluginAccount?: PluginAccount | null;
     deferPluginChecks?: boolean;
+    /** Holds member list answers until the test calls `settingsControls.finishCatalog()`. */
+    deferCatalog?: boolean;
     pluginSessionCount?: number;
     pluginUpdates?: {
       status: PluginUpdateStatus;
@@ -100,6 +119,7 @@ export async function settingsFixture(
     queued?: boolean;
     pendingRequests?: boolean;
     interval?: number;
+    intervalMigrated?: boolean;
     devices?: "empty" | "unavailable";
     handoffs?:
       | "empty"
@@ -193,6 +213,8 @@ export async function settingsFixture(
     restoreError?: string;
     failDeletionCapabilities?: boolean;
     policyFailure?: "drop" | "offline" | "conflict";
+    /** The first check of a policy operation fails, or finds no record yet. */
+    operationCheck?: "offline" | "not_found";
     withoutStructuredClone?: boolean;
     legacy?: boolean;
     long?: boolean;
@@ -250,14 +272,48 @@ export async function settingsFixture(
         email: "jamie@example.com",
         role: "member",
       },
-    ];
+      ...(options.manySeats
+        ? [
+            "Priya Natarajan",
+            "Samuel Okafor",
+            "Lena Fischer",
+            "Diego Hernández",
+            "Hana Suzuki",
+            "Oliver Bennett",
+            "Amara Nwosu",
+            "Mateo Rossi",
+            "Chloe Dubois",
+            "Arjun Mehta with a very long display name for a compact window",
+            "Sofia Lindqvist",
+            "Noah Williams",
+            "Yara Haddad",
+            "Ethan Clarke",
+          ].map((name, index) => ({
+            id: `seat-${index + 1}`,
+            name,
+            email: `seat${index + 1}@example.com`,
+            role: index % 4 === 0 ? "admin" : "member",
+          }))
+        : []),
+    ].map((member) => ({
+      ...member,
+      // The service names each seat's role once the project converts.
+      knowledgeRole:
+        options.knowledgeRoles === "converted"
+          ? member.role === "member"
+            ? "consumer"
+            : "contributor"
+          : null,
+    }));
     const user: string = options.role ?? "owner";
+    const converted = options.knowledgeRoles === "converted";
+    const ownRole = () =>
+      members.find((member) => member.id === user)?.knowledgeRole ?? null;
     const off = {
       memory: false,
       session: false,
       plan: false,
       skill: false,
-      env: false,
     };
     const profile = {
       displayName: "Morgan Taylor",
@@ -315,6 +371,10 @@ export async function settingsFixture(
             lifecycleRevision: 1,
             policyRevision: 1,
             governed: true,
+            ...(options.knowledgeRoles && {
+              knowledgeRoles: converted,
+              knowledgeRole: ownRole(),
+            }),
           },
           {
             id: "two",
@@ -387,6 +447,7 @@ export async function settingsFixture(
       background: options.missingPreferences ? null : true,
       memoryNewestEditWins: options.memoryNewestEditWins,
       sessionFilesNoticePending: options.pendingSessionFilesNotice ?? false,
+      syncMinutesMigrated: options.intervalMigrated ?? false,
     };
     const catalog = {
       owner: user === "owner",
@@ -398,12 +459,16 @@ export async function settingsFixture(
       ...(options.pendingInvites
         ? { pendingInvites: clone(options.pendingInvites) }
         : {}),
+      ...(options.knowledgeRoles && {
+        knowledgeRoles: converted,
+        knowledgeRole: ownRole(),
+      }),
       policy: {
         instructions: { mode: "suggest", create: "suggest", canShare: false },
         memory: { mode: "read", create: "hidden", canShare: false },
       },
       memberRules: [],
-      resourceRules: [],
+      resourceRules: clone(options.resourceRules ?? []),
       resourceCount: 0,
       requests,
     };
@@ -412,13 +477,21 @@ export async function settingsFixture(
         governance: [{ projectId: "one", catalog: { members, access: {} } }],
       });
     let allowMcpRead = true;
+    const capture = options.automaticCapture && {
+      captureItems: options.automaticCapture.enabled,
+      captureNoticeAt: options.automaticCapture.noticed
+        ? "2026-12-10T09:00:00Z"
+        : null,
+      captureKinds: ["session", "skill", "memory"],
+    };
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
     let failedSharing = false,
       failedBackground = false,
       failedSnapshot = false,
       failedRename = false,
-      policyFailed = false;
+      policyFailed = false,
+      operationChecked = false;
     let finishPluginInstall = () => {};
     const pendingPluginInstall = options.pluginUpdates?.deferInstall
       ? new Promise<void>((resolve) => {
@@ -438,6 +511,12 @@ export async function settingsFixture(
       deferPluginCheck("connection");
       deferPluginCheck("plugins");
     }
+    let finishCatalog = () => {};
+    const pendingCatalog = options.deferCatalog
+      ? new Promise<void>((resolve) => {
+          finishCatalog = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -446,6 +525,9 @@ export async function settingsFixture(
       failService: false,
       failSwitch: false,
       policyFailure: options.policyFailure ?? "",
+      convertedElsewhere: false,
+      operationChecksOffline: false,
+      operationChecksForbidden: false,
       delay: options.delay ?? 0,
       update: options.update ?? { installedVersion: "0.3.0" },
       updateError: options.updateError ?? "",
@@ -484,6 +566,7 @@ export async function settingsFixture(
         finishPluginChecks.delete(check);
         pluginChecks.delete(check);
       },
+      finishCatalog,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -977,9 +1060,20 @@ export async function settingsFixture(
             return {
               auth: { password: true, github: true, magicLink: true },
               ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
+              ...((window as any).connectionReverts && {
+                connectionReverts: 1,
+              }),
             };
           }
           if (command === "settings_command") {
+            if (args.action === "connection-revert") {
+              if (
+                args.context?.user !== state.user ||
+                args.context?.service !== state.config.apiUrl
+              )
+                throw "Account or service changed. Reopen Settings.";
+              return (window as any).connectionReverts.handle(args.input);
+            }
             if (args.action === "acknowledge-session-files-notice") {
               if (
                 options.failSessionFilesNotice ||
@@ -992,6 +1086,15 @@ export async function settingsFixture(
             }
             if (args.action === "private-cloud-settings")
               return { allowMcpRead };
+            if (args.action === "private-capture-settings")
+              return capture ?? null;
+            if (args.action === "set-private-capture" && capture) {
+              if (typeof args.input.captureItems === "boolean")
+                capture.captureItems = args.input.captureItems;
+              if (args.input.noticeSeen && !capture.captureNoticeAt)
+                capture.captureNoticeAt = "2026-12-10T09:00:00Z";
+              return { ...capture };
+            }
             if (args.action === "set-private-mcp-access") {
               allowMcpRead = args.input.allowMcpRead;
               return { allowMcpRead };
@@ -1039,6 +1142,7 @@ export async function settingsFixture(
                     ...(options.sourceMerge ? { sourcesMerge: 1 } : {}),
                     sourceRemoteKey: 1,
                     ...(options.oneSpace ? { oneSpace: 1 } : {}),
+                    ...(options.knowledgeRoles ? { knowledgeRoles: 1 } : {}),
                   };
             await wait(controls.delay);
             if (options.devices === "unavailable" || controls.failRefresh)
@@ -1071,8 +1175,34 @@ export async function settingsFixture(
             return {};
           }
           if (command === "governance_command") {
+            // Another Mac converted the project to knowledge roles.
+            if (controls.convertedElsewhere && !catalog.knowledgeRoles) {
+              for (const member of catalog.members)
+                member.knowledgeRole =
+                  member.role === "member" ? "consumer" : "contributor";
+              catalog.policyRevision++;
+              Object.assign(catalog, {
+                knowledgeRoles: true,
+                knowledgeRole: ownRole(),
+              });
+            }
             if (args.action === "catalog") {
               const result = clone(catalog);
+              // The catalog lists email invites only.
+              result.pendingInvites = result.pendingInvites?.filter(
+                (invite) => invite.email,
+              );
+              // The catalog names an invite's role once the project converts,
+              // and an invite without one joins as a consumer.
+              if (options.knowledgeRoles)
+                result.pendingInvites = result.pendingInvites?.map(
+                  (invite) => ({
+                    ...invite,
+                    knowledgeRole: result.knowledgeRoles
+                      ? (invite.knowledgeRole ?? "consumer")
+                      : null,
+                  }),
+                );
               if (args.input.projectId === "two") {
                 result.owner = false;
                 result.role = "member";
@@ -1080,6 +1210,7 @@ export async function settingsFixture(
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
+              await pendingCatalog;
               if (controls.failRefresh) throw new Error("Members unavailable");
               return result;
             }
@@ -1095,6 +1226,24 @@ export async function settingsFixture(
                 );
               return { privateSaving: args.input.enabled };
             }
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksOffline
+            )
+              throw new Error("Service unavailable");
+            // The Owner role changed after the review loaded.
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksForbidden
+            )
+              throw new Error("403: Only the Owner can check role changes");
+            if (args.action === "policy-operation" && !operationChecked) {
+              operationChecked = true;
+              if (options.operationCheck === "offline")
+                throw new Error("Service unavailable");
+              if (options.operationCheck === "not_found")
+                return { status: "not_found" };
+            }
             if (args.action === "policy-operation")
               return operations.has(args.input.operationId)
                 ? {
@@ -1102,6 +1251,15 @@ export async function settingsFixture(
                     ...(operations.get(args.input.operationId) as object),
                   }
                 : { status: "not_found" };
+            // A converted project refuses the old role-policy endpoints.
+            if (
+              catalog.knowledgeRoles &&
+              (args.action === "save-role-policy" ||
+                args.action === "migration-preview")
+            )
+              throw new Error(
+                "422: This project now uses knowledge roles. Update Orka to change who can publish.",
+              );
             if (args.action === "save-role-policy") {
               const authorizedAtSubmission = catalog.role === "owner";
               await wait(options.saveDelay ?? 0);
@@ -1147,6 +1305,254 @@ export async function settingsFixture(
                   pending: [],
                 },
               };
+            if (args.action === "knowledge-roles-preview") {
+              await wait(controls.delay);
+              if (catalog.role !== "owner")
+                throw new Error(
+                  "403: Only the Owner can review knowledge roles",
+                );
+              if (catalog.knowledgeRoles)
+                throw new Error(
+                  "409: This project already uses knowledge roles",
+                );
+              const reads = { mode: "read", create: "hidden" };
+              const publishes = { mode: "publish", create: "publish" };
+              const categories = [
+                "instructions",
+                "memory",
+                "skill",
+                "plan",
+                "session",
+              ];
+              const seat = (
+                member: (typeof members)[number],
+                index: number,
+              ) => {
+                // Jamie suggests and can't see sessions or plans; the admins
+                // publish; other members read.
+                const reasons = Object.fromEntries(
+                  categories.map((category) => [
+                    category,
+                    member.role === "admin"
+                      ? category === "instructions"
+                        ? "suggest"
+                        : "publish"
+                      : member.id === "member"
+                        ? category === "instructions"
+                          ? "suggest"
+                          : category === "plan" || category === "session"
+                            ? "hidden"
+                            : "read"
+                        : index % 3 === 0
+                          ? "create"
+                          : "read",
+                  ]),
+                );
+                const classified = Object.values(reasons).some(
+                  (reason) => reason === "publish" || reason === "create",
+                )
+                  ? "contributor"
+                  : "consumer";
+                return {
+                  userId: member.id,
+                  role: member.role,
+                  access: {
+                    ...Object.fromEntries(
+                      categories.map((category) => [
+                        category,
+                        reasons[category] === "publish" ? publishes : reads,
+                      ]),
+                    ),
+                    env: member.role === "admin" ? publishes : reads,
+                  },
+                  reasons,
+                  classified,
+                  proposed: classified,
+                  gainsRead: categories.filter(
+                    (category) => reasons[category] === "hidden",
+                  ),
+                  gainsPublishing: categories.filter(
+                    (category) => reasons[category] !== "publish",
+                  ),
+                  losesSuggest: Object.values(reasons).includes("suggest"),
+                  deletesToday:
+                    member.role === "admin" || classified === "contributor",
+                  losesDelete:
+                    member.role === "member" && classified === "contributor",
+                  narrowedItems: member.id === "member" ? ["source-one"] : [],
+                  previousEnv: member.role === "admin" ? publishes : reads,
+                  env: member.role === "admin" ? publishes : reads,
+                  envChanged: false,
+                  losesEnvRecipients: false,
+                };
+              };
+              return {
+                seats: catalog.members
+                  .filter((member) => member.role !== "owner")
+                  .map(seat),
+                pendingInvites: (catalog.pendingInvites ?? []).map(
+                  (invite) => ({
+                    email: invite.email ?? null,
+                    expiresAt: invite.expiresAt,
+                    knowledgeRole: invite.knowledgeRole ?? null,
+                  }),
+                ),
+                resourceRules: [
+                  {
+                    userId: "member",
+                    resourceId: "source-one",
+                    rule: { mode: "read", create: "hidden" },
+                  },
+                ],
+                accessRequests: [
+                  {
+                    id: "access-request",
+                    projectId: "one",
+                    author: "member",
+                    type: "access",
+                    resourceId: "one",
+                    title: "Sessions access request",
+                    status: "pending",
+                    baseRevision: 0,
+                    policyRevision: catalog.policyRevision,
+                    previewHash: "access-preview",
+                    requestedMode: "read",
+                    requestedClass: "session",
+                    createdAt: "2026-12-01T12:00:00Z",
+                  },
+                ],
+                conversionHash: catalog.members.length
+                  .toString(16)
+                  .padStart(2, "0")
+                  .repeat(32),
+                policyRevision: catalog.policyRevision,
+              };
+            }
+            if (args.action === "knowledge-roles-confirm") {
+              await wait(options.saveDelay ?? 0);
+              if (controls.policyFailure === "offline")
+                throw new Error("Cloud unavailable; local work stays queued");
+              if (operations.has(args.input.operationId))
+                return operations.get(args.input.operationId);
+              if (catalog.knowledgeRoles)
+                throw new Error(
+                  "409: This project already uses knowledge roles",
+                );
+              if (controls.policyFailure === "conflict" && !policyFailed) {
+                // Someone joins between the preview and the confirmation.
+                policyFailed = true;
+                catalog.members.push({
+                  id: "riley",
+                  name: "Riley Park",
+                  email: "riley@example.com",
+                  role: "member",
+                  knowledgeRole: null,
+                });
+                catalog.policyRevision++;
+                throw new Error(
+                  "409: Members or permissions changed; review the conversion again",
+                );
+              }
+              if (catalog.role !== "owner")
+                throw new Error(
+                  "403: Only the Owner can convert to knowledge roles",
+                );
+              if (args.input.expectedPolicyRevision !== catalog.policyRevision)
+                throw new Error(
+                  "409: Permissions changed; review the latest values",
+                );
+              const roles = new Map(
+                args.input.roles.map(
+                  (role: { userId: string; knowledgeRole: string }) => [
+                    role.userId,
+                    role.knowledgeRole,
+                  ],
+                ),
+              );
+              const seats = catalog.members.filter(
+                (member) => member.role !== "owner",
+              );
+              if (
+                roles.size !== seats.length ||
+                seats.some((member) => !roles.has(member.id))
+              )
+                throw new Error(
+                  "400: Choose a knowledge role for every current member",
+                );
+              for (const member of catalog.members)
+                member.knowledgeRole =
+                  member.role === "owner"
+                    ? "contributor"
+                    : (roles.get(member.id) as string);
+              catalog.policyRevision++;
+              Object.assign(catalog, {
+                knowledgeRoles: true,
+                knowledgeRole: catalog.members.find(
+                  (member) => member.id === user,
+                )?.knowledgeRole,
+              });
+              Object.assign(projects[0], {
+                knowledgeRoles: true,
+                knowledgeRole: catalog.knowledgeRole,
+              });
+              const conversion = {
+                operationId: args.input.operationId,
+                knowledgeRoles: true,
+                roles: args.input.roles,
+                policyRevision: catalog.policyRevision,
+              };
+              operations.set(args.input.operationId, conversion);
+              if (controls.policyFailure === "drop" && !policyFailed) {
+                policyFailed = true;
+                throw new Error("Cloud unavailable; local work stays queued");
+              }
+              return conversion;
+            }
+            if (args.action === "knowledge-role") {
+              await wait(options.saveDelay ?? 0);
+              if (!catalog.knowledgeRoles)
+                throw new Error(
+                  "409: Convert this project to knowledge roles first",
+                );
+              if (catalog.role === "member")
+                throw new Error(
+                  "403: Only the Owner or an Admin can change knowledge roles",
+                );
+              if (controls.policyFailure === "offline")
+                throw new Error("Service unavailable");
+              const target = catalog.members.find(
+                (member) => member.id === args.input.userId,
+              );
+              if (controls.policyFailure === "conflict" && !policyFailed) {
+                // Another Admin changed the same seat a moment earlier.
+                policyFailed = true;
+                if (target) target.knowledgeRole = args.input.knowledgeRole;
+                catalog.policyRevision++;
+                throw new Error(
+                  "409: Membership changed; refresh and review again",
+                );
+              }
+              if (args.input.expectedPolicyRevision !== catalog.policyRevision)
+                throw new Error(
+                  "409: Membership changed; refresh and review again",
+                );
+              if (!target) throw new Error("400: Choose a current member");
+              if (target.role === "owner")
+                throw new Error("400: The Owner is always a contributor");
+              if (target.role === "admin" && catalog.role !== "owner")
+                throw new Error(
+                  "403: Only the Owner can change an Admin's knowledge role",
+                );
+              if (target.knowledgeRole !== args.input.knowledgeRole) {
+                target.knowledgeRole = args.input.knowledgeRole;
+                catalog.policyRevision++;
+              }
+              return {
+                userId: target.id,
+                knowledgeRole: target.knowledgeRole,
+                policyRevision: catalog.policyRevision,
+              };
+            }
             if (args.action === "member-role") {
               members.find((member) => member.id === args.input.userId)!.role =
                 args.input.role;
@@ -1165,8 +1571,14 @@ export async function settingsFixture(
           if (
             command === "cloud_action" &&
             args.action === "invite-capabilities"
-          )
-            return { email: options.emailInvites ?? false };
+          ) {
+            if (options.failInviteCapabilities)
+              throw new Error("Cloud unavailable; local work stays queued");
+            return {
+              email: options.emailInvites ?? false,
+              ...(options.knowledgeRoles && { knowledgeRoles: true }),
+            };
+          }
           if (
             command === "cloud_action" &&
             args.action === "invite" &&
@@ -1184,6 +1596,9 @@ export async function settingsFixture(
               {
                 email: args.input.email,
                 expiresAt: new Date(Date.now() + 86400000).toISOString(),
+                ...(options.knowledgeRoles && {
+                  knowledgeRole: args.input.knowledgeRole ?? null,
+                }),
               },
             ];
             return { sent: true, email: args.input.email };
@@ -1249,7 +1664,7 @@ export async function settingsFixture(
               ).toISOString();
               if (options.queued)
                 throw new Error(
-                  "Sync queued changes and finish pending ENV publications before deleting this project",
+                  "Sync queued changes before deleting this project.",
                 );
               if (args.input.confirmation !== project.name)
                 throw new Error("Type the project name to confirm deletion");
@@ -1281,7 +1696,7 @@ export async function settingsFixture(
             if (args.action === "leave") {
               if (options.queued)
                 throw new Error(
-                  "Sync queued changes and finish pending ENV publications before leaving this project",
+                  "Sync queued changes before leaving this project.",
                 );
               Object.assign(project, {
                 revoked: true,

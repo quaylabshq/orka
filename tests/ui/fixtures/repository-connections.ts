@@ -108,7 +108,6 @@ export async function repositoryConnectionsFixture(
       session: false,
       skill: false,
       plan: false,
-      env: false,
     };
     const projects = [
       {

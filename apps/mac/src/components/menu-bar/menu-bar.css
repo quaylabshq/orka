@@ -86,9 +86,7 @@ html[data-system-tray] {
   font-variant-numeric: tabular-nums;
 }
 .menu-bar-progress .menu-bar-detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply truncate;
 }
 .menu-bar-status progress {
   display: block;
@@ -165,11 +163,6 @@ html[data-system-tray] {
 @keyframes menu-bar-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .menu-bar-spinning {
-    animation: none;
   }
 }
 @media (prefers-reduced-transparency: reduce) {

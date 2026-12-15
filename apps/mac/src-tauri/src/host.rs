@@ -13,6 +13,14 @@ pub(crate) trait Progress: Send + Sync {
 /// Tells the app, once, that a step it waits for has finished.
 pub(crate) type Completion = Box<dyn FnOnce() + Send>;
 
+/// The connection an assistant's request came through, such as one of the
+/// app's plugin connections. The app can revoke it while the request runs.
+pub(crate) trait AssistantConnection: Sync {
+    /// Fails once the connection is no longer approved for the signed-in
+    /// account and service.
+    fn check_current(&self) -> Result<()>;
+}
+
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 
@@ -28,17 +36,32 @@ pub(crate) trait TokenSource: Sync {
     fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>>;
 }
 
+/// A service's capabilities on their way from the host.
+pub(crate) type CapabilitiesFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
+
+pub(crate) const CHECKOUT_CHANGED: &str =
+    "The linked Git checkout or its primary remote changed before sync.";
+
 pub(crate) trait Host: Sync {
     fn tokens(&self) -> &dyn TokenSource;
+    /// The standalone host holds a scoped CLI credential and an isolated cache.
+    fn standalone_project(&self) -> Option<&str> {
+        None
+    }
+    /// A scoped checkout must still match the identity its launcher approved.
+    fn check_checkout(&self) -> Result<()> {
+        Ok(())
+    }
+    fn service_error_text(&self, message: &str) -> String {
+        message.to_owned()
+    }
+    /// A scoped host may remember a definitive denial from an access route.
+    fn observe_service_refusal(&self, _path: &str, _status: u16, _body: &Value) {}
     /// Runs before the signed-in account or the service changes. An error
     /// stops the change.
     fn account_changing(&self, reason: &str) -> Result<()>;
     /// Runs after the signed-in account or the service changed.
     fn account_changed(&self);
-    /// Whether this build offers ENVs.
-    fn env_enabled(&self) -> bool;
-    /// Discards the ENV drafts held in memory.
-    fn clear_env(&self);
     /// Records usage events for `account` at the service `origin` in one batch.
     fn record_usage(
         &self,
@@ -48,12 +71,41 @@ pub(crate) trait Host: Sync {
         limited: Option<LimitedSignal>,
     );
     /// Whether an app update is being installed, so background sync waits.
+    /// Whether a newer build is taking over: the app installs an update, or
+    /// thencee pinned another copy in place of the engine that runs. Background
+    /// sync then stops waiting, so the new one can run.
     fn update_pending(&self) -> bool;
     /// The profile this process runs. Hook and agent commands pass it back
     /// with `--profile`, and device IDs and service names include it.
     fn profile(&self) -> &str;
-    /// The program that hooks and agents run to call back into the app.
+    /// The program that hooks and agents run to call back into the app, or
+    /// for the thencee engine into thencee.
     fn executable(&self) -> std::io::Result<PathBuf>;
+    /// What the service at `origin` supports, as its `/v2/instance` reports.
+    /// A service that answers 401 or 404 there predates that route, and gets
+    /// version 0 with password sign-in only.
+    fn capabilities(&self, origin: String) -> CapabilitiesFuture<'_>;
+    /// The signed-in user as the sign-in service describes them, with their
+    /// email and `user_metadata`.
+    fn signed_in_user(&self) -> Result<Value>;
+    /// Records a usage event for the outcome of a governance action, such as a
+    /// saved memory candidate. Unlike `record_usage`, the host may hold it
+    /// until the action ends, so that a process that runs one action for an
+    /// agent can send it before exiting.
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str);
+    /// Turns on background sync. Only the app runs a background agent.
+    fn turn_on_background_sync(&self) -> Result<Background> {
+        Err("Only the app can turn on background sync.".into())
+    }
+}
+
+/// What turning background sync on or off came to. macOS can refuse to start the
+/// agent until the person allows it under Login Items.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Background {
+    Set,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NeedsLoginItem,
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
