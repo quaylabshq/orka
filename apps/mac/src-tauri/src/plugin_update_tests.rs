@@ -242,6 +242,38 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
 }
 
 #[test]
+fn a_held_switch_holds_the_package_both_hosts_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    let (codex, claude) = (temp.path().join("codex"), temp.path().join("claude"));
+    let (mut archive, version) = bundle().unwrap();
+    let earlier = Transports {
+        codex: hosted(HOSTED),
+        claude: hosted(HOSTED),
+    };
+    create_marketplace(&root, &mut archive, &earlier).unwrap();
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, true, &version),
+        cli(&claude, &root, Tool::Claude, true, &version),
+    ];
+    for assistant in &assistants {
+        db::atomic(
+            &assistant.transport_record(&root),
+            earlier.codex.key().as_bytes(),
+        )
+        .unwrap();
+    }
+    // Codex keeps Hosted MCP and only needs the newer plugin. Claude Code
+    // moves to the local connector, which can't find this copy of the app.
+    let now = Transports::advertised(&instance("self-hosted", Some(json!(["codex"]))));
+    let blocked = now.install_blocked(Some(Status::AppLocationRequired));
+    let held = check_or_update(&root, &assistants, true, blocked, &now).unwrap();
+    assert_eq!(statuses(&held.hosts), [Status::AppLocationRequired; 2]);
+    assert!(package_matches_bundle(&root, &mut archive, &earlier));
+    assert!(!codex.join("calls").exists() && !claude.join("calls").exists());
+}
+
+#[test]
 fn where_the_app_is_matters_while_the_package_holds_a_local_connector() {
     let hosted_pair = Transports {
         codex: hosted(HOSTED),
