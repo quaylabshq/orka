@@ -617,6 +617,7 @@ fn desktop(mut args: Vec<String>) {
                 commands::background_agent,
                 updates::update_ready,
                 updates::update_status,
+                updates::update_prepare,
                 updates::update_install,
                 updates::open_update_changelog
             ];
