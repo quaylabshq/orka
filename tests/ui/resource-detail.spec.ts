@@ -2854,7 +2854,9 @@ test("failed app discovery offers an accessible retry and recovers", async ({
   await expect
     .poll(async () => (await calls(page, "session_launch_options")).length)
     .toBe(before + 1);
-  await expect(menu.getByRole("status")).toHaveText("Checking compatible apps…");
+  await expect(menu.getByRole("status")).toHaveText(
+    "Checking compatible apps…",
+  );
   await expect(retry).toBeFocused();
   await expect(retry).toBeDisabled();
   await page.keyboard.press("Enter");
