@@ -1127,7 +1127,8 @@ fn check_or_update(
         let mut switch_held = false;
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
             let current = host.status == Status::UpToDate && host.has_version(&version);
-            let outdated = held && host.status == Status::UpdateAvailable;
+            let outdated =
+                held && matches!(host.status, Status::UpdateAvailable | Status::Disabled);
             if (current || outdated) && !assistant.transport_matches(root, transports) {
                 switch_held |= held;
                 host.status = if !host.enabled_for_update {
