@@ -76,10 +76,26 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
         fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o600))
             .map_err(|error| write_error(path, &error))?;
     }
-    staged
-        .persist(path)
-        .map_err(|error| write_error(path, &error.error))?;
-    Ok(())
+    // Windows won't replace a file while another process has it open, even
+    // for the moment it takes to read it, so it gets half a second to close.
+    let mut tries = 0;
+    loop {
+        match staged.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(error) if tries < 50 && in_use(&error.error) => {
+                tries += 1;
+                staged = error.file;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => return Err(write_error(path, &error.error)),
+        }
+    }
+}
+
+/// Whether Windows refused to change a file because another process has it
+/// open: `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION`.
+fn in_use(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32))
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
@@ -156,6 +172,25 @@ mod tests {
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&file), 0o600);
         assert_eq!(fs::read(&file).unwrap(), b"{\"changed\":true}");
+    }
+
+    /// Windows won't replace a file that another process is reading, so the
+    /// write waits for the reader to close it.
+    #[cfg(windows)]
+    #[test]
+    fn a_write_waits_for_a_reader_to_close_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("version.json");
+        fs::write(&file, "old").unwrap();
+        let reader = fs::File::open(&file).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(reader);
+            });
+            write_private(&file, b"new").unwrap();
+        });
+        assert_eq!(fs::read(&file).unwrap(), b"new");
     }
 
     /// tempfile's errors name its temporary file; a message names the file

@@ -790,7 +790,6 @@ pub fn compare(left: &str, right: &str) -> Option<Ordering> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     struct Fixture {
         _folder: tempfile::TempDir,
@@ -1171,15 +1170,13 @@ mod tests {
                 assert_eq!(files::digest(&engine), record.engine.unwrap().sha256);
             }
         };
-        let done = AtomicBool::new(false);
         std::thread::scope(|scope| {
-            scope.spawn(|| {
-                fixture.pin(&next, false, true);
-                done.store(true, Relaxed);
-            });
-            while !done.load(Relaxed) {
+            // A pin that fails ends the test, not just the thread.
+            let pinning = scope.spawn(|| fixture.pin(&next, false, true));
+            while !pinning.is_finished() {
                 check();
             }
+            pinning.join().unwrap();
         });
         assert_eq!(fixture.record().thencee.version, "0.2.0");
         check();
