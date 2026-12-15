@@ -703,10 +703,10 @@ fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
     local_codex["mcpServers"]["orka"]["env_vars"] =
         serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
     let (claude_url, codex_url) = (hosted(&claude, true), hosted(&codex, false));
-    // Each host's manifest runs the local connector or names the service's
-    // one Hosted MCP endpoint.
+    // Each host's manifest runs the local connector, which Linux packages at a
+    // fixed path, or names the service's one Hosted MCP endpoint.
     (claude == server(CLAUDE_BRIDGE) || claude_url.is_some())
-        && (codex == local_codex || codex_url.is_some())
+        && (codex == local_codex || codex == server(LEGACY_BRIDGE) || codex_url.is_some())
         && (claude_url.is_none() || codex_url.is_none() || claude_url == codex_url)
         && codex_manifest["mcpServers"] == CODEX_MCP
 }
@@ -1123,13 +1123,14 @@ fn check_or_update(
         reason,
         None | Some(Status::PackageUpdateRequired | Status::AppLocationRequired)
     ) {
+        let held = reason == Some(Status::AppLocationRequired);
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
-            if host.status == Status::UpToDate
-                && host.has_version(&version)
-                && !assistant.transport_matches(root, transports)
-            {
-                host.status = if reason == Some(Status::AppLocationRequired) {
-                    // Switching needs a copy of the app the local connector can find.
+            let current = host.status == Status::UpToDate && host.has_version(&version);
+            let outdated = held && host.status == Status::UpdateAvailable;
+            if (current || outdated) && !assistant.transport_matches(root, transports) {
+                host.status = if held {
+                    // The package still holds a local connector, which can't
+                    // find this copy of the app. Switching waits until it moves.
                     Status::AppLocationRequired
                 } else if host.enabled_for_update {
                     Status::UpdateAvailable

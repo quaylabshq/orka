@@ -149,30 +149,38 @@ fn hosted_install_uses_the_advertised_endpoint_in_both_host_manifests() {
 
 #[test]
 fn one_package_holds_hosted_mcp_for_one_host_and_the_local_connector_for_the_other() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("marketplace");
     let (mut archive, version) = bundle().unwrap();
-    let mixed = Transports::advertised(&instance("self-hosted", Some(json!(["codex"]))));
-    create_marketplace(&root, &mut archive, &mixed).unwrap();
-    // Orka recognizes its own package, so a later check can update it.
-    assert_eq!(local_source_version(&root), Some(version.clone()));
-    assert!(package_matches_bundle(&root, &mut archive, &mixed));
-    for other in [LOCAL, Transports::advertised(&instance("cloud", None))] {
-        assert!(!package_matches_bundle(&root, &mut archive, &other));
+    let elsewhere = reqwest::Url::parse("https://other.example.test/mcp").unwrap();
+    for (listed, hosted_path, local_path) in [
+        ("codex", CODEX_MCP, CLAUDE_MCP),
+        ("claude_code", CLAUDE_MCP, CODEX_MCP),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("marketplace");
+        let mixed = Transports::advertised(&instance("self-hosted", Some(json!([listed]))));
+        create_marketplace(&root, &mut archive, &mixed).unwrap();
+        // Orka recognizes its own package, so a later check can update it.
+        assert_eq!(
+            local_source_version(&root),
+            Some(version.clone()),
+            "{listed}"
+        );
+        assert!(package_matches_bundle(&root, &mut archive, &mixed));
+        for other in [LOCAL, Transports::advertised(&instance("cloud", None))] {
+            assert!(!package_matches_bundle(&root, &mut archive, &other));
+        }
+        let source = root.join(PLUGIN_PATH);
+        let server =
+            |path: &str| json_file(&source.join(path)).unwrap()["mcpServers"]["orka"].clone();
+        assert_eq!(server(hosted_path)["url"], HOSTED);
+        assert_eq!(server(local_path)["args"], json!(["--orka-plugin"]));
+        // Orka names one Hosted MCP endpoint, so a package naming two isn't its own.
+        put(
+            &source.join(local_path),
+            hosted_manifest(&elsewhere, local_path == CLAUDE_MCP),
+        );
+        assert_eq!(local_source_version(&root), None, "{listed}");
     }
-    let source = root.join(PLUGIN_PATH);
-    assert_eq!(
-        json_file(&source.join(CODEX_MCP)),
-        Some(json!({"mcpServers":{"orka":{"url":HOSTED}}}))
-    );
-    assert_eq!(
-        json_file(&source.join(CLAUDE_MCP)).unwrap()["mcpServers"]["orka"]["args"],
-        json!(["--orka-plugin"])
-    );
-    // Orka names one Hosted MCP endpoint, so a package naming two isn't its own.
-    let other = reqwest::Url::parse("https://other.example.test/mcp").unwrap();
-    put(&source.join(CLAUDE_MCP), hosted_manifest(&other, true));
-    assert_eq!(local_source_version(&root), None);
 }
 
 #[test]
@@ -195,7 +203,6 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
             binary: None,
         },
     ];
-    fs::copy(codex.join("new"), codex.join("installed")).unwrap();
     db::atomic(
         &assistants[0].transport_record(&root),
         earlier.codex.key().as_bytes(),
@@ -204,13 +211,21 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
     let now = Transports::advertised(&instance("self-hosted", None));
 
     // The local connector can't find a copy of the app run from a disk image,
-    // so Orka asks for the app to be moved before it switches.
+    // so Orka asks for the app to be moved before it switches, with or without
+    // a newer plugin.
     let blocked = now.install_blocked(Some(Status::AppLocationRequired));
-    for update in [false, true] {
-        let held = check_or_update(&root, &assistants, update, blocked, &now).unwrap();
-        assert_eq!(held.hosts[0].status, Status::AppLocationRequired);
+    for installed in ["old", "new"] {
+        fs::copy(codex.join(installed), codex.join("installed")).unwrap();
+        for update in [false, true] {
+            let held = check_or_update(&root, &assistants, update, blocked, &now).unwrap();
+            assert_eq!(
+                held.hosts[0].status,
+                Status::AppLocationRequired,
+                "{installed}"
+            );
+        }
+        assert!(package_matches_bundle(&root, &mut archive, &earlier));
     }
-    assert!(package_matches_bundle(&root, &mut archive, &earlier));
 
     let found = check_or_update(&root, &assistants, false, None, &now).unwrap();
     assert_eq!(found.hosts[0].status, Status::UpdateAvailable);
