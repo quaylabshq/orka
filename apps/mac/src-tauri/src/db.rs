@@ -96,7 +96,8 @@ pub fn daemon_lock() -> Result<fs::File> {
 pub fn daemon_running() -> Result<bool> {
     use fs2::FileExt;
     let lock = daemon_lock()?;
-    match lock.try_lock_exclusive() {
+    // Polling commands can probe together. Only the worker holds an exclusive lock.
+    match FileExt::try_lock_shared(&lock) {
         Ok(()) => {
             FileExt::unlock(&lock).map_err(|e| e.to_string())?;
             Ok(false)
@@ -109,23 +110,40 @@ pub fn profile(id: &str) -> Result<()> {
     Uuid::parse_str(id).map_err(|e| e.to_string())?;
     let r = root()?;
     fs::create_dir_all(&r).map_err(|e| e.to_string())?;
-    let changed = fs::read_to_string(r.join("account")).ok().as_deref() != Some(id);
-    if changed {
-        crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    let account = r.join("account");
+    if fs::read_to_string(&account).ok().as_deref() == Some(id) {
+        return atomic(&account, id.as_bytes());
     }
-    atomic(&r.join("account"), id.as_bytes())?;
-    if changed {
-        crate::host::get().account_changed();
-    }
-    Ok(())
+    crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    change_account(|| atomic(&account, id.as_bytes()))
 }
 pub fn guest() -> Result<()> {
     crate::host::get()
         .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
-    let p = root()?.join("account");
-    if p.exists() {
-        fs::remove_file(p).map_err(|e| e.to_string())?;
+    let account = root()?.join("account");
+    change_account(|| {
+        if account.exists() {
+            fs::remove_file(&account).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+/// Makes an account change with `change`, after taking the Only me items
+/// delivered here off this machine while the account leaving is still signed
+/// in. Delivery waits until the change is made, so nothing arrives for that
+/// account after. Switching or signing out goes ahead if withdrawing fails:
+/// the next account's first sync removes what is left.
+fn change_account(change: impl FnOnce() -> Result<()>) -> Result<()> {
+    let delivery = crate::private_cloud::delivery::hold();
+    let withdrawn = delivery
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(crate::private_cloud::delivery::withdraw_everything);
+    if let Err(error) = withdrawn {
+        eprintln!("Orka Only me delivery: {error}");
     }
+    change()?;
+    drop(delivery);
     crate::host::get().account_changed();
     Ok(())
 }
@@ -180,8 +198,17 @@ impl CacheScope {
     }
 
     pub(crate) fn record_usage(&self, name: &'static str) {
+        self.record_usages(&[name], None);
+    }
+
+    /// Records `names` and a limited signal in one batch.
+    pub(crate) fn record_usages(
+        &self,
+        names: &[&str],
+        limited: Option<crate::host::LimitedSignal>,
+    ) {
         if self.account != "guest" && !self.origin.is_empty() {
-            crate::host::get().record_usage(&self.account, &self.origin, name);
+            crate::host::get().record_usage(&self.account, &self.origin, names, limited);
         }
     }
 
@@ -261,6 +288,61 @@ pub fn profile_path(id: &str, origin: &str) -> Result<PathBuf> {
         .join(digest(origin.as_bytes()))
         .join(id))
 }
+/// Hook commands name the profile but do not identify its account or service.
+pub(crate) fn has_other_connected_cache(db: &Connection) -> Result<bool> {
+    let root = root()?.canonicalize().map_err(|error| error.to_string())?;
+    let current = fs::canonicalize(db.path().ok_or("Missing active cache path")?)
+        .map_err(|error| error.to_string())?;
+    let services = root.join("services");
+    let account_dir = |name: &str| name == "guest" || Uuid::parse_str(name).is_ok();
+    let entries = walkdir::WalkDir::new(&root)
+        .max_depth(4)
+        .into_iter()
+        .filter_entry(|entry| {
+            let name = entry.file_name().to_str().unwrap_or_default();
+            match entry.depth() {
+                0 => true,
+                1 => name == "services" || account_dir(name),
+                2 if entry.path().parent() == Some(services.as_path()) => {
+                    name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }
+                3 if entry.path().starts_with(&services) => account_dir(name),
+                2 | 4 => name == "sync.sqlite",
+                _ => false,
+            }
+        });
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.path_is_symlink() {
+            return Ok(true);
+        }
+        if entry.file_name() != "sync.sqlite" || entry.path() == current {
+            continue;
+        }
+        let other =
+            Connection::open_with_flags(entry.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|error| error.to_string())?;
+        // A connection in another cache makes ownership uncertain. Disconnected
+        // projects and the empty guest cache created before sign-in have no hooks to keep.
+        let has_connections = other
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM projects
+                    WHERE json_type(value, '$.path') = 'text'
+                       OR EXISTS(SELECT 1 FROM json_each(projects.value, '$.sources') AS source
+                                 WHERE json_type(source.value, '$.path') = 'text')
+                )",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if has_connections {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn open_at(root: &Path) -> Result<Connection> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     crate::compat::set_permissions_owner_rwx(root)?;
@@ -311,6 +393,8 @@ pub fn open_at(root: &Path) -> Result<Connection> {
          );
          CREATE INDEX IF NOT EXISTS intake_pending_acks ON intake_receipts(seen_at,id)
          WHERE ack_token IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS intake_receipts_decided
+         ON intake_receipts(coalesce(decided_at,seen_at*1000000),project);
          CREATE TRIGGER IF NOT EXISTS clear_intake_dispatch AFTER DELETE ON outbox BEGIN
             DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
          END;
@@ -413,7 +497,7 @@ fn migrate_share_destinations(db: &Connection) -> Result<()> {
     }
     tx.commit().map_err(|e| e.to_string())
 }
-fn global_setting(key: &str) -> Result<Value> {
+pub(crate) fn global_setting(key: &str) -> Result<Value> {
     match fs::read(root()?.join(format!("{key}.json"))) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
@@ -436,7 +520,10 @@ pub(crate) fn matches_cloud_account(account: &str, origin: &str) -> Result<bool>
 }
 
 pub fn get(db: &Connection, key: &str) -> Result<Value> {
-    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
+    if matches!(
+        key,
+        "config" | "background" | "memoryNewestEditWins" | "preAuthAnalyticsOptOut"
+    ) {
         return global_setting(key);
     }
     let raw = db.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
@@ -449,7 +536,10 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
     }
 }
 pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
-    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
+    if matches!(
+        key,
+        "config" | "background" | "memoryNewestEditWins" | "preAuthAnalyticsOptOut"
+    ) {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
@@ -681,4 +771,8 @@ pub fn validate_url(raw: &str) -> Result<reqwest::Url> {
         return Err("Invalid service URL".into());
     }
     Ok(u)
+}
+
+pub(crate) fn is_managed_origin(origin: &str) -> bool {
+    matches!(origin, "https://api.thencee.com" | "https://api.tryorka.ai")
 }

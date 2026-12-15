@@ -26,6 +26,11 @@ const PROJECT_GRANT_REMOVED: u8 = 2;
 const MEMORY_GRANT_REMOVED: u8 = 3;
 const CLI_LOGIN_DISABLED: u8 = 4;
 const CREDENTIAL_DENIED: u8 = 5;
+const ENGINE: &str = if cfg!(windows) {
+    "thencee-engine.exe"
+} else {
+    "thencee-engine"
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -71,7 +76,7 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
             let refused = Arc::new(AtomicU8::new(0));
             let (code, mut result) = match execute(input, Arc::clone(&refused)) {
                 Ok(result) => (0, result),
-                Err(error) => (1, json!({"ok":false,"error":error})),
+                Err(error) => (1, json!({"ok":false,"error":said(error)})),
             };
             if wants_prompt {
                 result["promptAccess"] = match refused.load(Ordering::Relaxed) {
@@ -99,6 +104,20 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
         }
         "--thencee-engine" | "--thencee-engine-version" => Some(2),
         _ => None,
+    }
+}
+
+/// What this engine says when it stops waiting for another sync because
+/// thencee pinned another copy.
+const UPDATED: &str = "thencee was updated while this sync waited for another one. Run it again.";
+
+/// What a pass that failed with `error` says. Sync's own message for that
+/// stop is about an app update.
+fn said(error: String) -> String {
+    if error == sync::UPDATE_PENDING {
+        UPDATED.into()
+    } else {
+        error
     }
 }
 
@@ -160,6 +179,7 @@ fn execute(input: Input, refused: Arc<AtomicU8>) -> db::Result<Value> {
         input.binding
     ]);
     let key = db::digest(state.to_string().as_bytes());
+    let pinned = Pinned::watch(&home, std::env::current_exe().ok().as_deref());
     let host = Box::leak(Box::new(StandaloneHost {
         bearer: input.bearer,
         account: input.account,
@@ -169,6 +189,7 @@ fn execute(input: Input, refused: Arc<AtomicU8>) -> db::Result<Value> {
         binding: input.binding.clone(),
         primary_remote: input.primary_remote.clone(),
         refused,
+        pinned,
     }));
     host::register(host);
     tokio::runtime::Runtime::new()
@@ -470,6 +491,41 @@ struct StandaloneHost {
     binding: String,
     primary_remote: Option<String>,
     refused: Arc<AtomicU8>,
+    pinned: Pinned,
+}
+
+/// The copy of thencee pinned in `~/.thencee/bin` for prompt hooks and
+/// background sync, as this engine found it. thencee pins its engine beside
+/// it, and replaces both when a newer one lands.
+struct Pinned {
+    /// `version.json`, which thencee writes once a copy is in place, and what
+    /// it held as this engine started.
+    record: PathBuf,
+    seen: Option<Vec<u8>>,
+    /// Whether this engine is the pinned one.
+    here: bool,
+}
+
+impl Pinned {
+    fn watch(home: &Path, engine: Option<&Path>) -> Self {
+        let folder = home.join(".thencee").join("bin");
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        let record = folder.join("version.json");
+        Self {
+            here: engine
+                .and_then(|engine| std::fs::canonicalize(engine).ok())
+                .is_some_and(|engine| engine == folder.join(ENGINE)),
+            seen: std::fs::read(&record).ok(),
+            record,
+        }
+    }
+
+    /// Whether thencee pinned another copy since this engine, the pinned
+    /// one, started. Its scheduler then starts the new one. A copy that was
+    /// removed doesn't count: there is no new one to start.
+    fn changed(&self) -> bool {
+        self.here && std::fs::read(&self.record).is_ok_and(|now| self.seen.as_ref() != Some(&now))
+    }
 }
 
 impl StandaloneHost {
@@ -549,9 +605,9 @@ impl host::Host for StandaloneHost {
         Ok(())
     }
     fn account_changed(&self) {}
-    fn record_usage(&self, _: &str, _: &str, _: &'static str) {}
+    fn record_usage(&self, _: &str, _: &str, _: &[&str], _: Option<host::LimitedSignal>) {}
     fn update_pending(&self) -> bool {
-        false
+        self.pinned.changed()
     }
     fn profile(&self) -> &str {
         "thencee"
@@ -568,4 +624,67 @@ impl host::Host for StandaloneHost {
         Ok(json!({"id":self.account}))
     }
     fn record_outcome(&self, _: &str, _: &str, _: &'static str) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::Host;
+    use std::fs;
+
+    /// The host `execute` makes for the engine at `engine`.
+    fn host(home: &Path, engine: &Path) -> StandaloneHost {
+        StandaloneHost {
+            bearer: String::new(),
+            account: String::new(),
+            project: String::new(),
+            origin: String::new(),
+            checkout: PathBuf::new(),
+            binding: String::new(),
+            primary_remote: None,
+            refused: Arc::default(),
+            pinned: Pinned::watch(home, Some(engine)),
+        }
+    }
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn the_pinned_engine_stops_waiting_once_another_copy_lands() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(folder.path()).unwrap();
+        let pinned = home.join(".thencee/bin");
+        write(&pinned.join(ENGINE), "engine");
+        write(&pinned.join("version.json"), "first");
+        let npm = home.join("npm").join(ENGINE);
+        write(&npm, "engine");
+
+        let engine = host(&home, &pinned.join(ENGINE));
+        let other = host(&home, &npm);
+        assert!(!engine.update_pending() && !other.update_pending());
+        write(&pinned.join("version.json"), "second");
+        assert!(engine.update_pending());
+        // An engine npm runs isn't the one that was replaced.
+        assert!(!other.update_pending());
+        // A copy that was removed has nothing to start instead.
+        fs::remove_file(pinned.join("version.json")).unwrap();
+        assert!(!engine.update_pending());
+        // It says so in thencee's words, not the app's.
+        assert_eq!(said(sync::UPDATE_PENDING.into()), UPDATED);
+        assert_eq!(said(sync::SYNC_BUSY.into()), sync::SYNC_BUSY);
+    }
+
+    #[test]
+    fn with_no_record_yet_the_first_copy_pinned_counts_as_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(folder.path()).unwrap();
+        write(&home.join(".thencee/bin").join(ENGINE), "engine");
+        let unrecorded = Pinned::watch(&home, Some(&home.join(".thencee/bin").join(ENGINE)));
+        assert!(unrecorded.here && !unrecorded.changed());
+        write(&home.join(".thencee/bin/version.json"), "first");
+        assert!(unrecorded.changed());
+    }
 }

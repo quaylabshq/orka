@@ -787,6 +787,172 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
     service.await.unwrap();
 }
 
+/// Orka refuses the local connector only to an assistant it sets up with the
+/// service's Hosted MCP.
+#[tokio::test]
+async fn the_local_connector_serves_assistants_that_cant_use_hosted_mcp() {
+    let f = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    crate::test_support::install_memory_keychain();
+    db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
+    sign_in_connector_fixture(&f);
+    let advertised = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    let instance = advertised.clone();
+    let service = tokio::spawn(async move {
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (route, _) = crate::test_http::read_request(&mut socket).await;
+            assert_eq!(route, "GET /v2/instance");
+            let body = instance.lock().unwrap().clone();
+            crate::test_http::respond(socket, 200, &body).await;
+        }
+    });
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let secret = "f".repeat(64);
+    let mut sessions = Vec::new();
+    for app in [
+        AssistantApp::Codex,
+        AssistantApp::ClaudeCode,
+        AssistantApp::OpenCode,
+    ] {
+        let id = Uuid::new_v4().to_string();
+        let request =
+            plugin_connection::initialize_session(&id, &secret, "Fixture", &peer, Some(app))
+                .unwrap();
+        let approval = json!({"requestId":request["requestId"],"scopes":["orka.read"]});
+        assert_eq!(
+            plugin_connection::plugin_authorization("approve".into(), approval).await,
+            Ok(json!({"approved":true}))
+        );
+        sessions.push(id);
+    }
+    let refused = Err(crate::plugin_update::USE_HOSTED.to_owned());
+    for (mode, listed, expected) in [
+        // A self-hosted service's redirect allowlist refuses the loopback
+        // callbacks that Codex and Claude Code sign in to Hosted MCP with.
+        ("self-hosted", None, [Ok(()), Ok(()), Ok(())]),
+        ("cloud", None, [refused.clone(), refused.clone(), Ok(())]),
+        (
+            "self-hosted",
+            Some(json!(["claude_code"])),
+            [Ok(()), refused.clone(), Ok(())],
+        ),
+        (
+            "cloud",
+            Some(json!(["codex"])),
+            [refused.clone(), Ok(()), Ok(())],
+        ),
+    ] {
+        let mut instance = json!({
+            "version":1,"auth":{},"desktopConnector":1,"mode":mode,"hostedMcp":1,
+            "hostedMcpServer":{"url":"https://orka.example.test/mcp/hosted"}
+        });
+        if let Some(listed) = listed {
+            instance["hostedMcpServer"]["localAssistants"] = listed;
+        }
+        *advertised.lock().unwrap() = instance.clone();
+        for (id, expected) in sessions.iter().zip(expected) {
+            let binding = plugin_connection::authorize(id, &secret, &["orka.read"]).unwrap();
+            assert_eq!(
+                crate::plugin_update::require_legacy_connector(&binding).await,
+                expected,
+                "{instance}"
+            );
+        }
+    }
+    service.abort();
+}
+
+/// OpenCode keeps its local connector on a service whose Hosted MCP accepts
+/// it, until Orka has moved OpenCode to that Hosted MCP.
+#[tokio::test]
+async fn opencode_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp() {
+    let f = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    crate::test_support::install_memory_keychain();
+    db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
+    sign_in_connector_fixture(&f);
+    let advertised = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    let instance = advertised.clone();
+    let service = tokio::spawn(async move {
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (route, _) = crate::test_http::read_request(&mut socket).await;
+            assert_eq!(route, "GET /v2/instance");
+            let body = instance.lock().unwrap().clone();
+            crate::test_http::respond(socket, 200, &body).await;
+        }
+    });
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let (id, secret) = (Uuid::new_v4().to_string(), "e".repeat(64));
+    let request = plugin_connection::initialize_session(
+        &id,
+        &secret,
+        "Fixture",
+        &peer,
+        Some(AssistantApp::OpenCode),
+    )
+    .unwrap();
+    let approval = json!({"requestId":request["requestId"],"scopes":["orka.read"]});
+    assert_eq!(
+        plugin_connection::plugin_authorization("approve".into(), approval).await,
+        Ok(json!({"approved":true}))
+    );
+    let hosted = "https://orka.example.test/mcp/hosted";
+    let other = "https://other.example.test/mcp/hosted";
+    let config = db::home().unwrap().join(".config/opencode");
+    let sidecar = config.join("plugins/orka/orka-hook.json");
+    fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+    let refused = Err(crate::plugin_update::OPENCODE_USE_HOSTED.to_owned());
+    let remote = |url: &str| json!({"type":"remote","url":url});
+    let local = json!({"type":"local","command":["/usr/local/bin/orka-bridge","--orka-plugin"]});
+    for (listed, recorded, orka, expected) in [
+        // Orka hasn't moved OpenCode yet.
+        (json!(["opencode"]), None, local.clone(), Ok(())),
+        // Orka moved it to another service's Hosted MCP.
+        (json!(["opencode"]), Some(other), remote(other), Ok(())),
+        (json!(["opencode"]), Some(hosted), remote(hosted), refused),
+        // The person then replaced that server with a command of their own.
+        (json!(["opencode"]), Some(hosted), local, Ok(())),
+        // The service no longer accepts OpenCode, so Orka moves it back.
+        (json!(["codex"]), Some(hosted), remote(hosted), Ok(())),
+    ] {
+        let mut record = json!({"command":"/Applications/Orka.app/Contents/MacOS/portable-workspace-mac","profile":"default","version":"0.3.40"});
+        if let Some(recorded) = recorded {
+            record["url"] = json!(recorded);
+        }
+        fs::write(&sidecar, record.to_string()).unwrap();
+        fs::write(
+            config.join("opencode.json"),
+            json!({"mcp":{"servers":{"orka":orka}}}).to_string(),
+        )
+        .unwrap();
+        *advertised.lock().unwrap() = json!({
+            "version":1,"auth":{},"desktopConnector":1,"mode":"cloud","hostedMcp":1,
+            "hostedMcpServer":{"url":hosted,"localAssistants":listed}
+        });
+        let binding = plugin_connection::authorize(&id, &secret, &["orka.read"]).unwrap();
+        assert_eq!(
+            crate::plugin_update::require_legacy_connector(&binding).await,
+            expected,
+            "{record}"
+        );
+    }
+    service.abort();
+}
+
 #[tokio::test]
 async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_interface() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
