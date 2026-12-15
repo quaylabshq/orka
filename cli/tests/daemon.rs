@@ -342,7 +342,20 @@ fn a_pass_during_uninstall_doesnt_claim_an_update() {
         "{}",
         pass.stdout
     );
-    assert!(!home.state("bin").exists());
+    // Windows can't remove a program while it runs, only move it aside, so
+    // the copy that ran this pass stays in the folder, as uninstall says.
+    if cfg!(windows) {
+        let left: Vec<_> = std::fs::read_dir(home.state("bin"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            matches!(&left[..], [aside] if aside.starts_with(".thencee.exe.") && aside.ends_with(".old")),
+            "{left:?}"
+        );
+    } else {
+        assert!(!home.state("bin").exists());
+    }
     assert!(!home.state("daemon/setup.json").exists());
     assert!(!home.state("daemon/last-run.json").exists());
 }

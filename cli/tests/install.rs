@@ -427,7 +427,7 @@ fn the_pinned_copy_cant_repair_itself_and_says_how_to_pin_it_again() {
         "failed",
         &format!(
             "{}, the record of the pinned thencee, is missing, and the pinned copy can't vouch for itself. Pin thencee again from npm: npx thencee install.",
-            home.state("bin/version.json").display()
+            home.state("bin").join("version.json").display()
         ),
     );
     assert!(!home.state("bin/version.json").exists());
