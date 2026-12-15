@@ -1,4 +1,6 @@
 use super::*;
+use serde_json::json;
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 const LOCAL: Transports = Transports {
     codex: Transport::Local,
@@ -89,17 +91,28 @@ fn settings_shows_each_host_transport() {
         codex: hosted(HOSTED),
         claude: Transport::Local,
     };
-    let shown = [Tool::Codex, Tool::Claude, Tool::OpenCode].map(|tool| {
-        let host = HostStatus::new(tool, Status::UpToDate, None);
-        serde_json::to_value(host.with_transport(Some(&transports))).unwrap()["transport"].clone()
+    let shown = [
+        HostStatus::new(Tool::Codex, Status::UpToDate, None).with_transport(&transports),
+        HostStatus::new(Tool::Claude, Status::UpToDate, None).with_transport(&transports),
+        HostStatus::new(Tool::OpenCode, Status::UpToDate, None),
+        // Without the service, Orka can't tell how it will connect Codex.
+        HostStatus::new(Tool::Codex, Status::Unavailable, None),
+    ]
+    .map(|host| {
+        serde_json::to_value(host)
+            .unwrap()
+            .get("transport")
+            .cloned()
     });
-    assert_eq!(shown, [json!("hosted"), json!("local"), json!("local")]);
-    // Without the service, Orka can't tell how it will connect Codex.
-    let unknown = HostStatus::new(Tool::Codex, Status::Unavailable, None).with_transport(None);
-    assert!(serde_json::to_value(unknown)
-        .unwrap()
-        .get("transport")
-        .is_none());
+    assert_eq!(
+        shown,
+        [
+            Some(json!("hosted")),
+            Some(json!("local")),
+            Some(json!("local")),
+            None
+        ]
+    );
 }
 
 #[test]
@@ -153,9 +166,13 @@ fn one_package_holds_hosted_mcp_for_one_host_and_the_local_connector_for_the_oth
         Some(json!({"mcpServers":{"orka":{"url":HOSTED}}}))
     );
     assert_eq!(
-        json_file(&source.join(CLAUDE_MCP)).unwrap()["mcpServers"]["orka"]["command"],
-        CLAUDE_BRIDGE
+        json_file(&source.join(CLAUDE_MCP)).unwrap()["mcpServers"]["orka"]["args"],
+        json!(["--orka-plugin"])
     );
+    // Orka names one Hosted MCP endpoint, so a package naming two isn't its own.
+    let other = reqwest::Url::parse("https://other.example.test/mcp").unwrap();
+    put(&source.join(CLAUDE_MCP), hosted_manifest(&other, true));
+    assert_eq!(local_source_version(&root), None);
 }
 
 #[test]
@@ -186,10 +203,20 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
     .unwrap();
     let now = Transports::advertised(&instance("self-hosted", None));
 
+    // The local connector can't find a copy of the app run from a disk image,
+    // so Orka asks for the app to be moved before it switches.
+    let blocked = now.install_blocked(Some(Status::AppLocationRequired));
+    for update in [false, true] {
+        let held = check_or_update(&root, &assistants, update, blocked, &now).unwrap();
+        assert_eq!(held.hosts[0].status, Status::AppLocationRequired);
+    }
+    assert!(package_matches_bundle(&root, &mut archive, &earlier));
+
     let found = check_or_update(&root, &assistants, false, None, &now).unwrap();
     assert_eq!(found.hosts[0].status, Status::UpdateAvailable);
     let updated = check_or_update(&root, &assistants, true, None, &now).unwrap();
     assert_eq!(updated.hosts[0].status, Status::Updated);
+    assert_eq!(updated.hosts[0].transport, Some(Transport::Local));
     assert!(package_matches_bundle(&root, &mut archive, &LOCAL));
     assert_eq!(
         fs::read_to_string(assistants[0].transport_record(&root)).unwrap(),
@@ -198,8 +225,32 @@ fn a_self_hosted_service_moves_a_hosted_install_back_to_the_local_connector() {
     let settled = check_or_update(&root, &assistants, false, None, &now).unwrap();
     assert_eq!(settled.hosts[0].status, Status::UpToDate);
 }
-use serde_json::json;
-use std::os::unix::fs::{symlink, PermissionsExt};
+
+#[test]
+fn where_the_app_is_matters_while_the_package_holds_a_local_connector() {
+    let hosted_pair = Transports {
+        codex: hosted(HOSTED),
+        claude: hosted(HOSTED),
+    };
+    let mixed = Transports {
+        codex: hosted(HOSTED),
+        claude: Transport::Local,
+    };
+    for (transports, location) in [
+        (&LOCAL, Some(Status::AppLocationRequired)),
+        (&mixed, Some(Status::AppLocationRequired)),
+        (&hosted_pair, None),
+    ] {
+        assert_eq!(
+            transports.install_blocked(Some(Status::AppLocationRequired)),
+            location
+        );
+        for status in [Status::DefaultProfileRequired, Status::Unavailable] {
+            assert_eq!(transports.install_blocked(Some(status)), Some(status));
+        }
+        assert_eq!(transports.install_blocked(None), None);
+    }
+}
 
 fn statuses(hosts: &[HostStatus]) -> Vec<Status> {
     hosts.iter().map(|host| host.status).collect()

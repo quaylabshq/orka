@@ -74,7 +74,7 @@ struct Transports {
 struct HostedMcpServer {
     url: String,
     /// The assistants on a person's computer that can sign in to Hosted MCP
-    /// on this service. Services from before the list leave it out.
+    /// on this service, when the service lists them.
     local_assistants: Option<Vec<String>>,
 }
 
@@ -87,17 +87,17 @@ fn advertised_transport(instance: &Value, tool: Tool) -> Transport {
     let name = match tool {
         Tool::Codex => "codex",
         Tool::Claude => "claude_code",
-        // Only the Codex and Claude Code plugin can point at Hosted MCP so far.
+        // Orka sets up only the local connector for the others.
         Tool::Pi | Tool::OpenCode | Tool::Antigravity => return Transport::Local,
     };
     let Ok(server) = HostedMcpServer::deserialize(&instance["hostedMcpServer"]) else {
         return Transport::Local;
     };
     let accepted = match server.local_assistants {
-        Some(listed) => listed.iter().any(|listed| listed == name),
-        // Before the list, only Orka Cloud accepted the random loopback
-        // callbacks these CLIs sign in with. A self-hosted server's allowlist
-        // refuses them.
+        Some(listed) => listed.iter().any(|assistant| assistant == name),
+        // Without the list, only Orka Cloud accepts the random loopback
+        // callbacks these CLIs sign in with. A self-hosted server's redirect
+        // allowlist refuses them.
         None => instance["mode"] == "cloud",
     };
     match db::validate_url(&server.url) {
@@ -269,7 +269,9 @@ impl HostStatus {
             host,
             status,
             installed_version,
-            transport: None,
+            // Orka sets up only the local connector for these assistants.
+            transport: matches!(host, Tool::Pi | Tool::OpenCode | Tool::Antigravity)
+                .then_some(Transport::Local),
             enabled_for_update: true,
             message: None,
             kept: Vec::new(),
@@ -278,13 +280,9 @@ impl HostStatus {
         }
     }
 
-    /// Records the plugin hosts' transports on the current service, when Orka
-    /// could read them, or the local connector the other assistants get.
-    fn with_transport(mut self, plugin: Option<&Transports>) -> Self {
-        self.transport = match self.host {
-            Tool::Codex | Tool::Claude => plugin.map(|plugin| plugin.of(self.host).clone()),
-            Tool::Pi | Tool::OpenCode | Tool::Antigravity => Some(Transport::Local),
-        };
+    /// Records how Orka connects Codex or Claude Code on the current service.
+    fn with_transport(mut self, transports: &Transports) -> Self {
+        self.transport = Some(transports.of(self.host).clone());
         self
     }
 
@@ -689,7 +687,7 @@ fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
         manifest["mcpServers"]["orka"]["url"]
             .as_str()
             .and_then(|url| db::validate_url(url).ok())
-            .is_some_and(|url| *manifest == hosted_manifest(&url, claude))
+            .filter(|url| *manifest == hosted_manifest(url, claude))
     };
     let Some(claude) = json_file(&source.join(CLAUDE_MCP)) else {
         return false;
@@ -697,15 +695,20 @@ fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
     if claude == server(LEGACY_BRIDGE) {
         return true;
     }
-    let mut codex = server("./libexec/orka-mcp");
-    codex["mcpServers"]["orka"]["cwd"] = ".".into();
-    codex["mcpServers"]["orka"]["env_vars"] =
+    let Some(codex) = json_file(&source.join(CODEX_MCP)) else {
+        return false;
+    };
+    let mut local_codex = server("./libexec/orka-mcp");
+    local_codex["mcpServers"]["orka"]["cwd"] = ".".into();
+    local_codex["mcpServers"]["orka"]["env_vars"] =
         serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
-    // Each host's manifest runs the local connector or names Hosted MCP.
-    (claude == server(CLAUDE_BRIDGE) || hosted(&claude, true))
+    let (claude_url, codex_url) = (hosted(&claude, true), hosted(&codex, false));
+    // Each host's manifest runs the local connector or names the service's
+    // one Hosted MCP endpoint.
+    (claude == server(CLAUDE_BRIDGE) || claude_url.is_some())
+        && (codex == local_codex || codex_url.is_some())
+        && (claude_url.is_none() || codex_url.is_none() || claude_url == codex_url)
         && codex_manifest["mcpServers"] == CODEX_MCP
-        && json_file(&source.join(CODEX_MCP))
-            .is_some_and(|manifest| manifest == codex || hosted(&manifest, false))
 }
 
 fn bridge_record(home: &Path, profile: &str) -> PathBuf {
@@ -1116,13 +1119,19 @@ fn check_or_update(
         .iter()
         .map(|assistant| assistant.inspect_installation(root, &version, source.as_ref(), reason))
         .collect();
-    if matches!(reason, None | Some(Status::PackageUpdateRequired)) {
+    if matches!(
+        reason,
+        None | Some(Status::PackageUpdateRequired | Status::AppLocationRequired)
+    ) {
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
             if host.status == Status::UpToDate
                 && host.has_version(&version)
                 && !assistant.transport_matches(root, transports)
             {
-                host.status = if host.enabled_for_update {
+                host.status = if reason == Some(Status::AppLocationRequired) {
+                    // Switching needs a copy of the app the local connector can find.
+                    Status::AppLocationRequired
+                } else if host.enabled_for_update {
                     Status::UpdateAvailable
                 } else {
                     Status::Disabled
@@ -1178,7 +1187,10 @@ fn check_or_update(
     }
     Ok(PluginUpdates {
         bundled_version: version.to_string(),
-        hosts,
+        hosts: hosts
+            .into_iter()
+            .map(|host| host.with_transport(transports))
+            .collect(),
     })
 }
 
@@ -1228,11 +1240,6 @@ fn plugin_updates(update: bool, transports: Option<&Transports>) -> Result<Plugi
             Ok(antigravity) => antigravity.check_or_update(update, blocked),
             Err(_) => HostStatus::new(Tool::Antigravity, Status::Unavailable, None),
         });
-    updates.hosts = updates
-        .hosts
-        .into_iter()
-        .map(|host| host.with_transport(transports))
-        .collect();
     Ok(updates)
 }
 
@@ -1275,27 +1282,21 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
         Tool::Claude => "claude",
         Tool::OpenCode => {
             return tauri::async_runtime::spawn_blocking(|| {
-                Ok(opencode::OpenCode::current()?
-                    .install(packaged_install_blocked())
-                    .with_transport(None))
+                Ok(opencode::OpenCode::current()?.install(packaged_install_blocked()))
             })
             .await
             .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
         }
         Tool::Pi => {
             return tauri::async_runtime::spawn_blocking(|| {
-                Ok(pi::Pi::current()?
-                    .install(packaged_install_blocked())
-                    .with_transport(None))
+                Ok(pi::Pi::current()?.install(packaged_install_blocked()))
             })
             .await
             .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
         }
         Tool::Antigravity => {
             return tauri::async_runtime::spawn_blocking(|| {
-                Ok(antigravity::Antigravity::current()?
-                    .install(packaged_install_blocked())
-                    .with_transport(None))
+                Ok(antigravity::Antigravity::current()?.install(packaged_install_blocked()))
             })
             .await
             .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
@@ -1315,7 +1316,7 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
         };
         let blocked = transports.install_blocked(packaged_install_blocked());
         install_plugin(&marketplace_root()?, &assistant, blocked, &transports)
-            .map(|status| status.with_transport(Some(&transports)))
+            .map(|status| status.with_transport(&transports))
     })
     .await
     .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
@@ -1338,7 +1339,6 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
             Tool::Antigravity => antigravity::Antigravity::current()?.remove(),
             _ => opencode::OpenCode::current()?.remove(),
         }
-        .map(|status| status.with_transport(None))
     })
     .await
     .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
