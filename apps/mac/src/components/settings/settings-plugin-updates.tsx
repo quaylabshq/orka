@@ -63,6 +63,7 @@ interface PluginHostUpdate {
   installedVersion: string | null;
   transport?: Transport;
   transportChanged?: boolean;
+  switchHeld?: boolean;
   message?: string;
   kept?: string[];
   removable?: boolean;
@@ -74,7 +75,7 @@ export interface PluginUpdateStatus {
   hosts: PluginHostUpdate[];
 }
 
-const moveOrka = "Move Orka to Applications and reopen it to";
+const moveOrka = "Move Orka to Applications and reopen it";
 
 const statusLabels: Record<PluginHostUpdate["status"], string> = {
   not_installed: "Not installed",
@@ -89,7 +90,7 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   installed: "Installed",
   install_error: "Couldn’t install",
   marketplace_conflict: "The local Orka marketplace name is already in use",
-  app_location_required: `${moveOrka} install`,
+  app_location_required: `${moveOrka} to install`,
   default_profile_required: "Open the default Orka profile to install",
   host_update_required: "Update the command-line tools to install",
   package_update_required: "Update the local plugin package to install",
@@ -107,19 +108,21 @@ const transportNames: Record<Transport, string> = {
   local: "the local connector",
 };
 
-function statusLabel(
-  {
-    status,
-    installedVersion,
-    transport,
-  }: Pick<PluginHostUpdate, "status" | "installedVersion" | "transport">,
-  bundledVersion: string,
-) {
+function statusLabel({
+  status,
+  installedVersion,
+  transport,
+  switchHeld,
+}: Pick<
+  PluginHostUpdate,
+  "status" | "installedVersion" | "transport" | "switchHeld"
+>) {
   if (status !== "app_location_required" || !installedVersion)
     return statusLabels[status];
-  return installedVersion === bundledVersion && transport
-    ? `${moveOrka} switch to ${transportNames[transport]}`
-    : `${moveOrka} update`;
+  if (!transport) return moveOrka;
+  return switchHeld
+    ? `${moveOrka} to switch to ${transportNames[transport]}`
+    : `${moveOrka} to update`;
 }
 
 const sampleReport: PluginUpdateStatus = {
@@ -433,14 +436,12 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
                     {installedVersion && status !== "not_found"
                       ? `${installedVersion} · `
                       : ""}
-                    {statusLabel(
-                      {
-                        status,
-                        installedVersion,
-                        transport: modesKnown ? entry.transport : undefined,
-                      },
-                      shown.bundledVersion,
-                    )}
+                    {statusLabel({
+                      status,
+                      installedVersion,
+                      transport: modesKnown ? entry.transport : undefined,
+                      switchHeld: entry.switchHeld,
+                    })}
                     {status === "not_found" && entry.removable
                       ? " · Orka plugin files remain"
                       : ""}

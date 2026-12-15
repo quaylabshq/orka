@@ -252,6 +252,10 @@ pub struct HostStatus {
     /// can use Orka again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     transport_changed: bool,
+    /// Moving the assistant between Hosted MCP and the local connector waits
+    /// until Orka runs from Applications.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    switch_held: bool,
     #[serde(skip)]
     enabled_for_update: bool,
     /// Why an install or update couldn't finish, written for people.
@@ -278,6 +282,7 @@ impl HostStatus {
             transport: matches!(host, Tool::Pi | Tool::OpenCode | Tool::Antigravity)
                 .then_some(Transport::Local),
             transport_changed: false,
+            switch_held: false,
             enabled_for_update: true,
             message: None,
             kept: Vec::new(),
@@ -333,31 +338,34 @@ impl Assistant {
         })
     }
 
-    /// Whether the recorded transport is the local connector, or `None` when
-    /// Orka can't tell, as after a switch that didn't finish.
-    fn recorded_local(&self, root: &Path) -> Option<bool> {
+    /// The recorded transport's key. An install from before transports were
+    /// recorded has the local connector. `None` means the record can't be read.
+    fn recorded_key(&self, root: &Path) -> Option<String> {
         let path = self.transport_record(root);
         match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() => match fs::read_to_string(path).ok()?.as_str() {
-                "pending" => None,
-                installed => Some(installed == Transport::Local.key()),
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(true),
+            Ok(metadata) if metadata.is_file() => fs::read_to_string(path).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Some(Transport::Local.key())
+            }
             _ => None,
         }
     }
 
     fn transport_matches(&self, root: &Path, transports: &Transports) -> bool {
-        let transport = transports.of(self.tool);
-        let path = self.transport_record(root);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {
-                fs::read_to_string(path).is_ok_and(|installed| installed == transport.key())
+        self.recorded_key(root)
+            .is_some_and(|installed| installed == transports.of(self.tool).key())
+    }
+
+    /// Whether reaching `transports` moves the assistant between Hosted MCP
+    /// and the local connector. A new Hosted MCP address isn't a move: people
+    /// sign in the same way. A switch that didn't finish counts as one.
+    fn switches(&self, root: &Path, transports: &Transports) -> bool {
+        let local = matches!(transports.of(self.tool), Transport::Local);
+        match self.recorded_key(root) {
+            Some(installed) if installed != "pending" => {
+                (installed == Transport::Local.key()) != local
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                *transport == Transport::Local
-            }
-            _ => false,
+            _ => true,
         }
     }
 
@@ -572,10 +580,7 @@ impl Assistant {
         };
         let record = self.transport_record(root);
         let transport_changed = !self.transport_matches(root, transports);
-        // A new Hosted MCP address isn't a switch: people sign in the same way.
-        let switched = transport_changed
-            && self.recorded_local(root)
-                != Some(matches!(transports.of(self.tool), Transport::Local));
+        let switched = transport_changed && self.switches(root, transports);
         // The marketplace package may already contain the new URL even when
         // the host keeps its old copy. Leave a retryable marker across both
         // failures and process exits. A matching version cannot clear it.
@@ -1165,6 +1170,8 @@ fn check_or_update(
                 } else {
                     Status::UpdateAvailable
                 };
+                host.switch_held = host.status == Status::AppLocationRequired
+                    && assistant.switches(root, transports);
             }
         }
         // Both hosts read one package, so updating either would also switch
