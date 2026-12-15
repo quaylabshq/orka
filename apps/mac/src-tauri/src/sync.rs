@@ -3238,6 +3238,8 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        // Before the service, which may be out of reach, and before any scan.
+        crate::private_cloud::delivery::protect_copies();
         progress(db, "Connecting to sync service", None, 0, None)?;
         let origin = db::get(db, "config")?["apiUrl"]
             .as_str()
@@ -4281,6 +4283,25 @@ pub(crate) fn signed_out(error: &str) -> bool {
                 | "Sync authentication: Sign in required"
                 | "Sync authentication: Session is invalid"
         )
+}
+
+/// A fixed word for a failed sync that is safe to report without its message.
+pub(crate) fn error_kind(error: &str) -> &'static str {
+    if offline_error(error) {
+        return "network";
+    }
+    if signed_out(error) {
+        return "auth";
+    }
+    match SyncError(error).status() {
+        Some(408) => "network",
+        Some(403) => "access",
+        Some(409 | 412) => "conflict",
+        Some(429) => "rate_limited",
+        Some(500..=599) => "server",
+        _ if SyncError(error).access().is_some() => "access",
+        _ => "other",
+    }
 }
 
 fn failed_status(previous: &Value, error: &str) -> Value {

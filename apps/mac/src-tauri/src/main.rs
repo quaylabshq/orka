@@ -138,8 +138,14 @@ impl host::Host for DesktopHost {
     fn account_changed(&self) {
         transcript::close_all();
     }
-    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
-        desktop_usage::native_event(account, origin, name);
+    fn record_usage(
+        &self,
+        account: &str,
+        origin: &str,
+        names: &[&str],
+        limited: Option<host::LimitedSignal>,
+    ) {
+        desktop_usage::native_events(account, origin, names, limited);
     }
     fn update_pending(&self) -> bool {
         updates::installation_pending()
@@ -506,6 +512,7 @@ fn desktop(mut args: Vec<String>) {
             }
             #[cfg(unix)]
             _app.manage(plugin_broker::start().map_err(std::io::Error::other)?);
+            tauri::async_runtime::spawn(settings::pull_opt_out());
             onboarding::resume_sync();
             sync::start_foreground();
             profiles::watch_focus_requests(_app.handle().clone());
