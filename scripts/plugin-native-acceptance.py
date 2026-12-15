@@ -764,12 +764,22 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert pi_servers()["orka"] == remote, pi_servers()
             assert json.loads(sidecar.read_text())["url"] == hosted
             assert pi_setup("status")["status"] == "up_to_date"
+            # Settings says how Pi connects only while its `orka` server is
+            # Orka's, so not once the person deletes it.
+            pi_json = home / ".pi/agent/mcp.json"
+            kept = pi_json.read_text()
+            pi_json.write_text(json.dumps({**json.loads(kept), "mcpServers": {}}))
+            status = pi_setup("status")
+            assert status["status"] == "up_to_date" and "transport" not in status, status
+            pi_json.write_text(kept)
+            assert pi_setup("status").get("transport") == "hosted"
             # Another server at the same URL, then the service stops offering it.
             pi("mcp", "add", "thencee", "--url", hosted)
             thencee = pi_servers()["thencee"]
             hosted_assistants = ["codex"]
             status = pi_setup("update")
-            assert (status["status"], status.get("transport")) == ("updated", "local"), status
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "local", True), status
             assert pi_servers() == {"orka": entry, "thencee": thencee}, pi_servers()
             assert "url" not in json.loads(sidecar.read_text())
             # It offers it again, but `thencee` already reaches it.
@@ -781,7 +791,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             # own remote server.
             pi("mcp", "remove", "thencee")
             status = pi_setup("update")
-            assert (status["status"], status.get("transport")) == ("updated", "hosted"), status
+            moved = (status["status"], status.get("transport"), status.get("transportChanged"))
+            assert moved == ("updated", "hosted", True), status
             assert pi_servers() == {"orka": remote}, pi_servers()
             status = pi_setup("remove")
             assert status["status"] == "not_installed" and status["connectorRemoved"], status
