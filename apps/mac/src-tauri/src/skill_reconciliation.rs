@@ -499,6 +499,11 @@ pub(crate) fn reconcile(
         archive_retained_captures(&tx, project_id, id, copies)?;
         binding["installationState"] = json!("retained");
         binding["availableRevision"] = shared["revision"].clone();
+        binding["heldSkillEvidence"] = if candidate.is_some() {
+            json!({"score":1,"reason":"unverified_combination"})
+        } else {
+            json!({"score":0,"reason":"conflicting_versions"})
+        };
         binding["skillReviewFingerprint"] = json!(fingerprint);
         binding["skillDecisionVersion"] = json!(SKILL_DECISION_VERSION);
         clear_review_errors(&tx, project, shared)?;
