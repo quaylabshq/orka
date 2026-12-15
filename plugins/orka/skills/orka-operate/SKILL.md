@@ -48,7 +48,7 @@ When asked to assign a handoff, read its full details for the latest `revision` 
 
 ## Skills
 
-With Hosted MCP, find accepted shared skills with `list_skills` and read their files with `get_skill_file`. To install them in the checkout, call `sync` and follow the instructions it returns, or run `thencee sync` there. Never approve a skill's scripts yourself: the user reviews them and runs `thencee approve <skill>` in their own terminal.
+With Hosted MCP, find accepted shared skills with `list_skills` and read their files with `get_skill_file`. To install them in the checkout, sync the project as the Synchronization section below describes. Never approve a skill's scripts yourself: the user reviews them and runs `thencee approve <skill>` in their own terminal.
 
 With the local connector, `list_skills` discovers accepted shared skills and `list_local_skills` discovers local, global and available shared install packages on this Mac. Use `install_skill` only for a user-requested skill and destination. Pass the selected local discovery entry’s exact `skillId`, `origin` and `snapshotHash`, plus `expectedRevision` for a shared entry. Select the supported project or agent target. It installs the complete package, including supporting files and executable modes. Explain a conflicting destination and preserve its files; do not replace it manually to bypass an installation refusal. Installing a skill does not authorize running its scripts or sharing local content.
 
@@ -58,17 +58,17 @@ With Hosted MCP, use `list_requests` to find requests. The user approves or reje
 
 With the local connector, inspect `get_permissions` before changing access. Use `update_permissions` only for the member/resource and access change the user requests, with the current policy revision. Respect denials and owner-review requirements; a tool's availability does not imply authority.
 
-Use `list_requests` to discover requests and `review_request` to inspect the selected request before a requested approval or rejection. Check its author, affected resources, proposed content/permissions and current status. Inspection alone is read-only. Only submit the user's intended decision, preserving the request's revision checks. Report accepted, rejected, stale or pending outcomes accurately.
+With the local connector, use `list_requests` to discover requests and `review_request` to inspect the selected request before a requested approval or rejection. Check its author, affected resources, proposed content/permissions and current status. Inspection alone is read-only. Only submit the user's intended decision, preserving the request's revision checks. Report accepted, rejected, stale or pending outcomes accurately.
 
 ## Synchronization
 
-With Hosted MCP, `get_sync_status` reports the service's record: this account's Orka apps and thencee machines with their latest runs, and each project's open session conflicts, pending reviews and held memories. When the user asks to sync, call `sync` and follow the instructions it returns. It asks this account's running Orka apps to sync and, when the service offers one, returns a thencee command for this machine. The service's record cannot confirm local file changes. The user resolves conflicts in the Orka app, under **Needs you** in its sync status.
+With Hosted MCP, `get_sync_status` reports the service's record: this account's Orka apps and thencee machines with their latest runs, and each project's open session conflicts, pending reviews and held memories. When the user asks to sync, retry or repair, call `sync` and follow the instructions it returns. It asks this account's running Orka apps to sync and, when the service offers one, returns a thencee command for this machine. If the connection doesn't offer `sync`, which needs write access, or `thencee sync` refuses its sign-in, the user chooses **Sync now** on the project in the Orka app. The service's record cannot confirm local file changes. The user resolves conflicts in the Orka app, under **Needs you** in its sync status.
 
 With the local connector, `get_sync_status`, `retry_sync` and `repair_sync` operate on this Mac through the running Orka desktop and require an approved connector session. Do not switch accounts or services to bypass an error.
 
-Start with status. Retry failed or pending work when requested. For a repair request, use the tool's recoverable repair path and report skipped items, remaining conflicts and errors. Preserve queued bytes and request identities; never reset the database, remove the outbox or discard local files to make status green. Report queued/retried work as pending until a subsequent status establishes completion.
+Start with status either way. With the local connector, use `retry_sync` for failed or pending work when requested, and `repair_sync` for a repair request; report skipped items, remaining conflicts and errors. Preserve queued bytes and request identities; never reset the database, remove the outbox or discard local files to make status green. Report queued/retried work as pending until a subsequent status establishes completion.
 
-Use `resolve_conflict` to inspect the exact conflicting versions before applying the selected resolution. Re-read if the current revision changes. Do not choose a destructive winner solely because one revision is newer. Preserve unresolved work when the intended resolution cannot be inferred.
+With the local connector, use `resolve_conflict` to inspect the exact conflicting versions before applying the selected resolution. Re-read if the current revision changes. Do not choose a destructive winner solely because one revision is newer. Preserve unresolved work when the intended resolution cannot be inferred.
 
 Writes require `orka.write`. With the local connector, permission changes and review decisions also require `orka.manage`, in addition to the user's existing Orka authority. If the connection lacks a scope, explain the required reconnection/consent. Existing `orka.read` grants cannot mutate data. Follow the host's permission prompts and use existing task authorization without adding routine confirmation steps.
 

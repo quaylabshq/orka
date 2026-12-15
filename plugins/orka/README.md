@@ -2,7 +2,7 @@
 
 The plugin gives an assistant Orka's tools and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Orka desktop installs it and chooses how the assistant connects:
 
-- **Hosted MCP.** The assistant connects to the service itself, and you sign in from the assistant. Codex and Claude Code connect this way on Orka Cloud.
+- **Hosted MCP.** The assistant connects to the service itself, and you sign in from the assistant. Codex and Claude Code connect this way when the service offers Hosted MCP for them, as Orka Cloud does.
 - **Local connector.** The assistant connects through the running Orka desktop and uses the account signed in there. OpenCode, Pi and Antigravity connect this way, and so does every assistant on a service without Hosted MCP.
 
 The skills work with either. Hosted MCP can't act on files on this Mac, so for those actions the skills point to thencee or the Orka app. [Access and tools](#access-and-tools) lists where each one is.
@@ -15,9 +15,9 @@ The skills work with either. Hosted MCP can't act on files on this Mac, so for t
 
 ### Hosted MCP
 
-Each assistant keeps its own Hosted MCP sign-in, separate from Orka desktop's, so it works while Orka desktop is closed. A connection lasts 30 days, then the assistant asks you to sign in again. To give it another project, choose its projects again under **Cloud connections** in the Orka Dashboard, or on the Hosted MCP connections page of a self-hosted service. Revoke it in the same place.
+Each assistant keeps its own Hosted MCP sign-in, separate from Orka desktop's, so it works while Orka desktop is closed. A connection lasts 30 days, then the assistant asks you to sign in again. To give it another project, use **Choose projects** under **Account → Cloud connections** in the Orka Dashboard, or on a self-hosted service's `/hosted-mcp/connections` page. Revoke it in the same place.
 
-The thencee commands that the skills suggest need their own sign-in, which a service offers only when thencee sign-in is on. An assistant connected through Hosted MCP signs thencee in with `create_cli_login` when its connection allows it.
+The thencee commands that the skills suggest need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
 
 ### Local connector
 
@@ -160,7 +160,7 @@ OpenCode and Antigravity can fetch shared memories, skills and sessions, and bot
 
 With Hosted MCP, you choose the projects, data types and permissions when you approve the connection, and the service checks them on every call. With the local connector, reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded either way.
 
-Hosted MCP lists the tools its connection allows. Its reads can include your Only me items, and its `get_sync_status` reports the service's record of your Orka apps and thencee machines, not this Mac's sync queue.
+Hosted MCP always lists its read tools and refuses a call outside the connection's access. It lists the write, inbox, browser handoff, feedback, `sync` and `create_cli_login` tools only when the connection allows them. Its reads can include your Only me items, and its `get_sync_status` reports the service's record of your Orka apps and thencee machines, not this Mac's sync queue.
 
 | Area                      | Local connector                                                                                                                                             | Hosted MCP                                                     |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -180,17 +180,17 @@ Hosted MCP lists the tools its connection allows. Its reads can include your Onl
 
 With Hosted MCP, the actions that only the local connector offers are in thencee or the Orka app:
 
-| Action                        | With Hosted MCP                                                                                                                                                                                                               |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check the connection          | `get_profile` names the account. The assistant's own MCP settings, such as `/mcp` in Claude Code, show the connection.                                                                                                        |
-| Find items on this Mac        | `search_resources` and `list_sessions` can include your Only me items. Everything else is in the Orka app.                                                                                                                    |
-| Share a selected item         | `thencee share <path> --project <project ID>` shares an instruction file, a Claude memory file, a Codex or Claude plan, or a skill folder. To share a session, choose **Share with team…** on it in Sessions in the Orka app. |
-| Install a shared skill        | `list_skills` and `get_skill_file` read it. `sync` or `thencee sync` installs it in the checkout.                                                                                                                             |
-| Open a session                | `thencee open <session ID> --project <project ID>` saves a Markdown handoff. **Continue or fork in…** on the session in Sessions in the Orka app opens it.                                                                    |
-| Retry or repair sync          | `sync` asks your running Orka apps to sync, and `thencee sync` runs a sync from the terminal. `get_sync_status` shows the result.                                                                                             |
-| Change members or permissions | **Settings → Members** and **Settings → Permissions** in the Orka app.                                                                                                                                                        |
-| Approve or reject a request   | **Reviews** in the Orka app.                                                                                                                                                                                                  |
-| Resolve a sync conflict       | **Needs you** in the Orka app's sync status.                                                                                                                                                                                  |
+| Action                        | With Hosted MCP                                                                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check the connection          | `get_profile` names the account. The assistant's own MCP settings, such as `/mcp` in Claude Code, show the connection.                                                                                                                                                                                                                      |
+| Find items on this Mac        | `search_resources` and `list_sessions` can include your Only me items. Everything else is in the Orka app.                                                                                                                                                                                                                                  |
+| Share a selected item         | `thencee share <path> --project <project ID>` shares an instruction file, a Claude memory file, a Codex or Claude plan, or a skill folder at once, without a preview. Anything else, including a session, is shared with **Share with team…** on the item in the Orka app.                                                                  |
+| Install a shared skill        | `list_skills` and `get_skill_file` read it. Syncing the project installs it, as in the next row.                                                                                                                                                                                                                                            |
+| Retry or repair sync          | `sync`, offered to connections with write access, asks your running Orka apps to sync. `thencee sync` starts the app's sync from the terminal when its sign-in can write and covers sessions, skills, memories, plans and Only me items. Otherwise, choose **Sync now** on the project in the Orka app. `get_sync_status` shows the result. |
+| Open a session                | `thencee open <session ID> --project <project ID>` prints a Markdown handoff of a Team session, or saves it with `--out <file>`. **Continue or fork in…** on the session in Sessions in the Orka app opens it, or **Start in Antigravity…** for an Antigravity session.                                                                     |
+| Change members or permissions | **Settings → Members** and **Settings → Permissions** in the Orka app.                                                                                                                                                                                                                                                                      |
+| Approve or reject a request   | **Reviews** in the Orka app.                                                                                                                                                                                                                                                                                                                |
+| Resolve a sync conflict       | **Needs you** in the Orka app's sync status.                                                                                                                                                                                                                                                                                                |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
 skills. Sessions expose only their latest complete shared snapshot, including

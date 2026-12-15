@@ -42,7 +42,20 @@ const values = new Set([
   "save-candidate",
 ]);
 
-const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
+// Each paragraph, with the heading it sits under.
+const paragraphs = (text: string) => {
+  let heading = "";
+  return text.split(/\n\s*\n/).map((block) => {
+    if (block.startsWith("#")) heading = block;
+    return { heading, block };
+  });
+};
+
+// Each sentence, with the heading it sits under.
+const sentences = (text: string) =>
+  paragraphs(text).flatMap(({ heading, block }) =>
+    block.split(/(?<=[.!?])\s+/).map((sentence) => ({ heading, sentence })),
+  );
 
 await test("each tool a plugin skill names is served by Hosted MCP or the local connector", () => {
   assert.equal(skills.length, 5);
@@ -56,25 +69,70 @@ await test("each tool a plugin skill names is served by Hosted MCP or the local 
       .filter((tool) => !values.has(tool) && !known.has(tool))
       .map((tool) => `${name}: ${tool}`),
   );
-  assert.deepEqual(unknown, []);
+  assert.deepEqual(
+    unknown,
+    [],
+    "Name only tools that Hosted MCP or the local connector serves, or add the value to values.",
+  );
+});
+
+await test("plugin skills say which transport serves a tool that only one of them has", () => {
+  const transports = [
+    {
+      says: /local connector/i,
+      only: local.filter((tool) => !hosted.includes(tool)),
+    },
+    {
+      says: /Hosted MCP/,
+      only: hosted.filter((tool) => !local.includes(tool)),
+    },
+  ];
+  const problems = skills.flatMap(({ name, text }) =>
+    paragraphs(text).flatMap(({ heading, block }) =>
+      transports
+        .filter(({ says }) => !says.test(`${heading}\n${block}`))
+        .flatMap(({ only }) =>
+          only.filter((tool) => block.includes(`\`${tool}\``)),
+        )
+        .map((tool) => `${name}: ${tool}`),
+    ),
+  );
+  assert.deepEqual(
+    problems,
+    [],
+    "Name the transport that serves each of these tools in its paragraph or heading.",
+  );
 });
 
 await test("plugin skills check the connection with get_profile on Hosted MCP before the local connector's get_connection_status", () => {
   assert.ok(!hosted.includes("get_connection_status"));
   const problems = skills.flatMap(({ name, text }) => {
     const all = sentences(text);
-    const checks = all.filter((s) => s.includes("`get_connection_status`"));
+    const checks = all.filter(({ sentence }) =>
+      sentence.includes("`get_connection_status`"),
+    );
     if (checks.length === 0) return [];
     const first = all.indexOf(checks[0]);
     const unconditional = checks
-      .filter((s) => !/local connector/i.test(s))
-      .map((s) => `${name}: ${s}`);
+      .filter(
+        ({ heading, sentence }) =>
+          !/local connector/i.test(`${heading}\n${sentence}`),
+      )
+      .map(({ sentence }) => `${name}: ${sentence}`);
     const hostedFirst = all
       .slice(0, first)
-      .some((s) => s.includes("Hosted MCP") && s.includes("`get_profile`"));
+      .some(
+        ({ heading, sentence }) =>
+          sentence.includes("`get_profile`") &&
+          `${heading}\n${sentence}`.includes("Hosted MCP"),
+      );
     return hostedFirst
       ? unconditional
       : [...unconditional, `${name}: no Hosted MCP get_profile step first`];
   });
-  assert.deepEqual(problems, []);
+  assert.deepEqual(
+    problems,
+    [],
+    "Start with get_profile on Hosted MCP, and call get_connection_status only on the local connector.",
+  );
 });
