@@ -49,18 +49,12 @@ fn retrying_a_scan_only_queues_the_affected_project() {
 }
 
 #[test]
-fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to_resume() {
+fn a_retry_goes_to_the_app_while_the_registered_worker_is_stopped() {
     let f = Fixture::new();
     let project = f.project["id"].as_str().unwrap();
     db::set(&f.db, "background", &json!(true)).unwrap();
     assert!(!db::daemon_running().unwrap());
-    let error = crate::commands::rescan_project(project.into()).unwrap_err();
-    let recovery_hint = if cfg!(target_os = "macos") {
-        "Allow Orka in macOS Login Items"
-    } else {
-        "Turn off background sync in Settings"
-    };
-    assert!(error.contains(recovery_hint), "{error}");
+    crate::commands::rescan_project(project.into()).unwrap();
     let jobs = queue(&f);
     assert_eq!(jobs.len(), 1);
     assert_user(&jobs[0], project, "retry");

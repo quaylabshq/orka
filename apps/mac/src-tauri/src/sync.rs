@@ -4924,14 +4924,24 @@ async fn heartbeat() -> Result<()> {
 pub(crate) fn background_default() -> bool {
     cfg!(target_os = "macos") && crate::host::get().profile() == "default"
 }
-pub(crate) fn foreground_enabled(db: &rusqlite::Connection) -> Result<bool> {
-    let enabled = db::get(db, "background")?.as_bool().unwrap_or_else(|| {
+pub(crate) fn background_enabled(db: &rusqlite::Connection) -> Result<bool> {
+    Ok(db::get(db, "background")?.as_bool().unwrap_or_else(|| {
         crate::onboarding::snapshot(db)
             .map(|v| v["active"] != true && background_default())
             .unwrap_or(false)
-    });
-    Ok(!enabled && db::get(db, "backgroundHandoff")? != true)
+    }))
 }
+/// Whether the app syncs itself: with background sync off, or while the
+/// background worker that should run doesn't.
+pub(crate) fn foreground_enabled(db: &rusqlite::Connection) -> Result<bool> {
+    if db::get(db, "backgroundHandoff")? == true {
+        return Ok(false);
+    }
+    Ok(!background_enabled(db)? || (!crate::host::get().update_pending() && !db::agent_running()?))
+}
+/// How long the app leaves a background worker that isn't running to start
+/// before it syncs in its place.
+const AGENT_START: Duration = Duration::from_secs(5);
 pub fn start_foreground() {
     std::thread::spawn(|| {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
@@ -4942,11 +4952,17 @@ pub fn start_foreground() {
         };
         runtime.block_on(async {
             loop {
-                if db::open()
-                    .and_then(|db| foreground_enabled(&db))
-                    .unwrap_or(false)
-                {
-                    run_mode(true).await;
+                let enabled = || db::open().and_then(|db| foreground_enabled(&db));
+                if enabled().unwrap_or(false) {
+                    if db::open()
+                        .and_then(|db| background_enabled(&db))
+                        .unwrap_or(false)
+                    {
+                        tokio::time::sleep(AGENT_START).await;
+                    }
+                    if enabled().unwrap_or(false) {
+                        run_mode(true).await;
+                    }
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
@@ -4973,9 +4989,29 @@ fn network_state() -> String {
     String::new()
 }
 
+/// Waits for a lock the background worker needs, unless an update starts to
+/// install first.
+async fn acquire(lock: &std::fs::File) -> bool {
+    while lock.try_lock_exclusive().is_err() {
+        if crate::host::get().update_pending() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    true
+}
+
 pub(crate) async fn run_mode(foreground: bool) {
-    let Ok(lock) = db::daemon_lock() else { return };
-    if lock.try_lock_exclusive().is_err() {
+    let (Ok(agent), Ok(lock)) = (db::agent_lock(), db::daemon_lock()) else {
+        return;
+    };
+    if foreground {
+        if lock.try_lock_exclusive().is_err() {
+            return;
+        }
+    // Holding the agent lock makes the app's worker stop after its current
+    // job and release the other one.
+    } else if !acquire(&agent).await || !acquire(&lock).await {
         return;
     }
     let executable_identity = db::executable_identity().unwrap_or_default();
