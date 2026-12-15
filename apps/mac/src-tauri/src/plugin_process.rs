@@ -2,7 +2,7 @@
 use crate::db::Result;
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
-use std::{os::fd::AsRawFd, os::unix::net::UnixStream};
+use std::os::fd::AsRawFd;
 
 #[cfg(target_os = "macos")]
 use security_framework::os::macos::code_signing::{
@@ -250,7 +250,7 @@ impl Peer {
     }
 
     #[cfg(unix)]
-    pub(crate) fn read(stream: &UnixStream) -> Result<Self> {
+    pub(crate) fn read(stream: &impl AsRawFd) -> Result<Self> {
         crate::plugin_broker::verify_peer(stream)?;
         #[cfg(target_os = "macos")]
         let pid = {
