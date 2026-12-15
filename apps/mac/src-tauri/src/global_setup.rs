@@ -60,6 +60,16 @@ pub(super) enum Connector {
     Hosted(reqwest::Url),
 }
 
+impl Connector {
+    /// The URL the sidecar records for this connector: a remote server's.
+    fn url(&self) -> Option<String> {
+        match self {
+            Connector::Hosted(url) => Some(url.to_string()),
+            Connector::Local(_) => None,
+        }
+    }
+}
+
 /// How messages name an assistant and Orka's plugin for it.
 pub(super) struct Words {
     /// Like "OpenCode".
@@ -638,9 +648,14 @@ pub(super) trait Assistant {
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
         // The record starts as what is on disk now: each file Orka will
         // replace keeps its recorded digest until it is written, and the
-        // connector keeps its URL until Orka registers another.
+        // connector keeps its URL until Orka registers another. An entry
+        // that is already this Orka's connector is Orka's, as a command that
+        // runs this app is, such as the one Remove leaves.
         let mut sidecar = self.sidecar(&plan.kept, connected);
-        sidecar.url = recorded.as_ref().and_then(|recorded| recorded.url.clone());
+        sidecar.url = match self.registered() {
+            Some(Some(entry)) if entry == self.connector() => entry.url(),
+            _ => recorded.as_ref().and_then(|recorded| recorded.url.clone()),
+        };
         for (path, ..) in &plan.writes {
             match previous.and_then(|files| files.get(path)) {
                 Some(digest) => sidecar.files.insert(path.clone(), digest.clone()),
@@ -730,10 +745,7 @@ pub(super) trait Assistant {
             self.registered()
                 .filter(|entry| entry.as_ref() == Some(connector))
                 .ok_or(Problem::Unregistered)?;
-            sidecar.url = match connector {
-                Connector::Hosted(url) => Some(url.to_string()),
-                Connector::Local(_) => None,
-            };
+            sidecar.url = connector.url();
         }
         Ok(())
     }

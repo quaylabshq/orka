@@ -978,8 +978,6 @@ fn the_persons_remote_orka_server_at_another_url_stays() {
         mine,
         // OpenCode 1.x's shape.
         json!({"mcp": {"orka": {"type": "remote", "url": "https://mine.example.test/mcp"}}}),
-        // At the service's URL, it is already the connector Orka would add.
-        json!({"mcp": {"servers": {"orka": {"type": "remote", "url": HOSTED}}}}),
     ] {
         let s = setup();
         fs::create_dir_all(&s.config).unwrap();
@@ -1008,6 +1006,36 @@ fn the_persons_remote_orka_server_at_another_url_stays() {
             fs::read_to_string(s.config.join("opencode.json")).unwrap(),
             config.to_string()
         );
+    }
+}
+
+#[test]
+fn install_takes_a_remote_server_at_the_service_url_as_orkas() {
+    // Remove leaves the `orka` entry, and the person may have added the same
+    // server themselves. Either way it is already what Orka would add.
+    let removed = setup();
+    let opencode = removed.hosted(HOSTED);
+    opencode.install(None);
+    opencode.remove().unwrap();
+    assert!(!removed.config.join(SIDECAR).exists());
+    let added = setup();
+    fs::create_dir_all(&added.config).unwrap();
+    fs::write(
+        added.config.join("opencode.json"),
+        json!({"mcp": {"servers": {"orka": {"type": "remote", "url": HOSTED}}}}).to_string(),
+    )
+    .unwrap();
+    for (s, calls) in [(removed, 1), (added, 0)] {
+        assert_eq!(s.hosted(HOSTED).install(None).status, Status::Installed);
+        assert_eq!(s.calls().len(), calls);
+        assert_eq!(s.sidecar()["url"], HOSTED);
+        // So a service change moves it, as it would Orka's own.
+        let moved = "https://orka.example.test/mcp/moved";
+        let service = s.hosted(moved);
+        assert_eq!(service.check_or_update(true, None).status, Status::Updated);
+        assert_eq!(s.calls().len(), calls + 1);
+        assert_eq!(s.servers()["orka"], json!({"type": "remote", "url": moved}));
+        assert_eq!(s.sidecar()["url"], moved);
     }
 }
 
