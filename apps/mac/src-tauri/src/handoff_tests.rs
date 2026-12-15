@@ -1301,7 +1301,18 @@ async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
     assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
 
     let before = crate::scan_cache::FileStamp::of(&path).unwrap();
-    select_preview(&mut input, &review().await);
+    let current = review().await;
+    // The file stamp and title can still match after a same-size edit on a
+    // filesystem that only exposes modification time. A stale dialogue hash
+    // must never authorize a send even when the revision check succeeds.
+    input["sessionSnapshot"]["localContentRevision"] =
+        current["sessionSnapshot"]["localContentRevision"].clone();
+    assert_eq!(
+        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+    select_preview(&mut input, &current);
     let receipt = handoffs::create(input).await.unwrap();
     assert_eq!(receipt["url"], link);
     assert_eq!(receipt["messageCount"], 3);

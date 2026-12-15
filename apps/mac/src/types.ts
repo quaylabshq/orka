@@ -245,6 +245,7 @@ export type SessionSnapshotSelection =
 
 export type LocalHandoffSelection = {
   localContentRevision: string;
+  conversationHash?: string;
   conflictId?: never;
 };
 

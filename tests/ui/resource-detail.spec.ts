@@ -238,7 +238,11 @@ async function detailFixture(page: Page, options: Options = {}) {
                 messageCount: 2,
                 toolCallCount: 0,
               },
-              sessionSnapshot: { localContentRevision, title: session.title },
+              sessionSnapshot: {
+                localContentRevision,
+                conversationHash: `dialogue-${session.resourceId}`,
+                title: session.title,
+              },
               memories: [],
             };
           }
@@ -2007,7 +2011,11 @@ for (const [width, height] of [
       expect((await calls(page, "create_handoff")).at(-1)).toMatchObject({
         input: {
           sessionId: id,
-          sessionSnapshot: { localContentRevision: `original-${id}`, title },
+          sessionSnapshot: {
+            localContentRevision: `original-${id}`,
+            conversationHash: `dialogue-${id}`,
+            title,
+          },
           includeToolCalls: false,
         },
       });

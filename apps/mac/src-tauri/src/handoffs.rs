@@ -750,12 +750,27 @@ impl Session {
             None => transcript(&self.records, include_tools),
         }
     }
+
+    fn original_conversation_hash(&self) -> Result<Option<String>> {
+        self.original_turns
+            .as_ref()
+            .map(|turns| {
+                serde_json::to_vec(turns)
+                    .map(|bytes| db::digest(&bytes))
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum HandoffSessionSelection {
-    Original { local_content_revision: String },
+    Original {
+        local_content_revision: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation_hash: Option<String>,
+    },
     Snapshot(SessionSnapshotSelection),
 }
 
@@ -775,6 +790,7 @@ fn session(
     let (resource, records, original_turns) = match selection {
         Some(HandoffSessionSelection::Original {
             local_content_revision,
+            ..
         }) => {
             if !resource["oversizedLocalSession"].is_object() {
                 return Err(REVIEW_CHANGED.into());
@@ -1065,8 +1081,10 @@ pub(crate) fn candidates_with(
     let selection = match selection {
         Some(HandoffSessionSelection::Original {
             local_content_revision,
+            ..
         }) => HandoffSessionSelection::Original {
             local_content_revision: local_content_revision.clone(),
+            conversation_hash: session.original_conversation_hash()?,
         },
         _ => HandoffSessionSelection::Snapshot(SessionSnapshotSelection::hashed(
             selection.and_then(|selection| match selection {
@@ -1263,6 +1281,18 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
     let title = clamp_title(&redactor.text(&session_title(&session)));
     if title != request.snapshot.title {
         return Err(REVIEW_CHANGED.into());
+    }
+    if let HandoffSessionSelection::Original {
+        conversation_hash, ..
+    } = &request.snapshot.selection
+    {
+        // Some filesystems cannot distinguish a same-size edit from the
+        // reviewed file stamp. Require the exact dialogue reviewed in preview.
+        if conversation_hash.is_none()
+            || *conversation_hash != session.original_conversation_hash()?
+        {
+            return Err(REVIEW_CHANGED.into());
+        }
     }
     let include_tools = session.original_turns.is_none()
         && request.include_tools
