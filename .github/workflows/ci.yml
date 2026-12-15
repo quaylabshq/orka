@@ -398,6 +398,15 @@ jobs:
         with:
           key: ui-map-${{ github.sha }}
           path: artifacts/ui-map.json
+  sync-queue-model:
+    name: Sync queue model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: tests/model/sync-queue/check.sh
   mac-recovery:
     name: macOS recovery (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
