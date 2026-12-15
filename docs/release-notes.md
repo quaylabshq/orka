@@ -69,6 +69,13 @@ it's the only place to revert them.
 - Operating-system files such as `.DS_Store`, `Thumbs.db` and `__MACOSX/` no
   longer count as part of a skill.
 
+### Orka plugin
+
+Orka includes plugin 0.3.6. Its skills now start with Hosted MCP, which Codex
+and Claude Code use on Orka Cloud, and keep the local connector's steps for
+assistants that connect through it. To update an installed plugin, choose
+**Update Orka Plugin** in **Settings → Connections**.
+
 ### Self-hosted server
 
 The public server in `server/` is now the v0.7.36 backend.
