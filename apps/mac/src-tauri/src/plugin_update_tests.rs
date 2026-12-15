@@ -103,12 +103,12 @@ fn settings_shows_each_host_transport() {
     let transports = Transports {
         codex: hosted(HOSTED),
         claude: Transport::Local,
-        opencode: hosted(HOSTED),
+        opencode: Transport::Local,
     };
+    // OpenCode's setup says how it connects; its own tests cover that.
     let shown = [
         HostStatus::new(Tool::Codex, Status::UpToDate, None).with_transport(&transports),
         HostStatus::new(Tool::Claude, Status::UpToDate, None).with_transport(&transports),
-        HostStatus::new(Tool::OpenCode, Status::UpToDate, None).with_transport(&transports),
         HostStatus::new(Tool::Pi, Status::UpToDate, None),
         // Without the service, Orka can't tell how it will connect Codex or
         // OpenCode.
@@ -126,7 +126,6 @@ fn settings_shows_each_host_transport() {
         [
             Some(json!("hosted")),
             Some(json!("local")),
-            Some(json!("hosted")),
             Some(json!("local")),
             None,
             None

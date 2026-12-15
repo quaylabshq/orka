@@ -98,6 +98,11 @@ pub(super) struct Sidecar {
     /// server at any other URL is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    /// An update began moving the `orka` entry between Hosted MCP and the
+    /// local connector and didn't finish. The update that finishes the move
+    /// says that it moved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    switching: bool,
 }
 
 /// What an install or update writes.
@@ -331,6 +336,7 @@ pub(super) trait Assistant {
             status,
             installed.map(|version| version.to_string()),
         );
+        host.transport = self.reported_transport();
         host.removable = !matches!(recorded, Recorded::Missing);
         host.switch_held = host.status == Status::AppLocationRequired && self.switches();
         host
@@ -470,6 +476,7 @@ pub(super) trait Assistant {
                 .collect(),
             connected,
             url: None,
+            switching: false,
         }
     }
 
@@ -538,15 +545,18 @@ pub(super) trait Assistant {
             .is_some_and(|version| version.cmp_precedence(&self.setup().version).is_gt())
     }
 
-    /// Whether registering this Orka's connector moves the assistant between
-    /// Hosted MCP and the local connector, because the `orka` entry is
-    /// Orka's and the other kind. A new Hosted MCP address isn't a move:
-    /// people sign in the same way.
+    /// Whether an update moves the assistant between Hosted MCP and the
+    /// local connector: the `orka` entry is Orka's and the other kind, or an
+    /// update began that move and didn't finish. A new Hosted MCP address
+    /// isn't a move: people sign in the same way.
     fn switches(&self) -> bool {
         let recorded = self.recorded();
+        let sidecar = recorded.sidecar();
         let hosted = |connector: &Connector| matches!(connector, Connector::Hosted(_));
         self.registered().flatten().is_some_and(|entry| {
-            hosted(&entry) != hosted(&self.connector()) && self.orkas(&entry, recorded.sidecar())
+            self.orkas(&entry, sidecar)
+                && (hosted(&entry) != hosted(&self.connector())
+                    || sidecar.is_some_and(|sidecar| sidecar.switching))
         })
     }
 
@@ -624,9 +634,13 @@ pub(super) trait Assistant {
         sidecar.command == expected.command
             && sidecar.profile == expected.profile
             && sidecar.version == expected.version
+            && !sidecar.switching
             && files.eq(&expected.files)
             && plan.writes.is_empty()
             && match self.registered() {
+                // This Orka's connector counts once the sidecar records it,
+                // so that a later service change still moves it.
+                Some(Some(entry)) if entry == self.connector() => sidecar.url == entry.url(),
                 Some(entry) => !self.stale_connector(&entry, Some(sidecar)),
                 None => sidecar.connected,
             }
@@ -696,6 +710,7 @@ pub(super) trait Assistant {
         // Decided before anything is written, so that a server in the way
         // stops the install with nothing changed.
         let registration = self.registration(recorded.as_ref())?;
+        let switching = self.switches();
         let previous = recorded.as_ref().map(|recorded| &recorded.files);
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
         // The record starts as what is on disk now: each file Orka will
@@ -736,6 +751,8 @@ pub(super) trait Assistant {
                 .as_ref()
                 .map(|recorded| recorded.version.clone())
                 .unwrap_or_default();
+            // Nor a finished move, even if the CLI wrote the new entry.
+            sidecar.switching = switching;
         }
         // Even after a failure, record the files Orka wrote so far, so an
         // update or removal still recognizes them.

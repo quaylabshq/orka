@@ -1,4 +1,4 @@
-use super::super::{global::shown, Status};
+use super::super::{global::shown, HostStatus, Status};
 use super::*;
 use serde_json::{json, Value};
 use std::{
@@ -189,9 +189,10 @@ fn an_existing_orka_connector_is_kept_and_the_config_is_never_written() {
         fs::create_dir_all(&s.config).unwrap();
         fs::write(s.config.join("opencode.jsonc"), config).unwrap();
         let opencode = s.opencode(ORKA);
-        assert_eq!(opencode.install(None).status, Status::Installed);
+        let installed = opencode.install(None);
+        assert_eq!(installed.status, Status::Installed);
         assert!(s.calls().is_empty());
-        assert_eq!(opencode.reported_transport(), None);
+        assert_eq!(installed.transport, None);
         assert_eq!(
             fs::read_to_string(s.config.join("opencode.jsonc")).unwrap(),
             config
@@ -976,16 +977,23 @@ fn settings_hears_when_an_update_moves_opencode_between_connectors() {
 #[test]
 fn settings_shows_how_opencode_connects_only_through_orkas_own_server() {
     let hosted = Transport::Hosted(reqwest::Url::parse(HOSTED).unwrap());
+    let shown = |status: HostStatus| (status.status, status.transport);
     let s = setup();
     let local = s.opencode(ORKA);
-    assert_eq!(local.install(None).status, Status::Installed);
-    assert_eq!(local.reported_transport(), Some(Transport::Local));
+    assert_eq!(
+        shown(local.install(None)),
+        (Status::Installed, Some(Transport::Local))
+    );
     // Before an update moves Orka's server, the row says where it goes.
     let service = s.hosted(HOSTED);
-    assert_eq!(service.inspect(None).status, Status::UpdateAvailable);
-    assert_eq!(service.reported_transport(), Some(hosted.clone()));
-    assert_eq!(service.check_or_update(true, None).status, Status::Updated);
-    assert_eq!(service.reported_transport(), Some(hosted.clone()));
+    assert_eq!(
+        shown(service.inspect(None)),
+        (Status::UpdateAvailable, Some(hosted.clone()))
+    );
+    assert_eq!(
+        shown(service.check_or_update(true, None)),
+        (Status::Updated, Some(hosted.clone()))
+    );
 
     // Up to date, but not through a server of Orka's.
     let config = s.config.join("opencode.json");
@@ -998,8 +1006,11 @@ fn settings_shows_how_opencode_connects_only_through_orkas_own_server() {
         ("unreadable", json!({"orka": {"type": "remote"}})),
     ] {
         fs::write(&config, json!({"mcp": {"servers": servers}}).to_string()).unwrap();
-        assert_eq!(service.inspect(None).status, Status::UpToDate, "{case}");
-        assert_eq!(service.reported_transport(), None, "{case}");
+        assert_eq!(
+            shown(service.inspect(None)),
+            (Status::UpToDate, None),
+            "{case}"
+        );
     }
 
     // A newer Orka's setup stays as it is, so its server counts only while it
@@ -1009,9 +1020,11 @@ fn settings_shows_how_opencode_connects_only_through_orkas_own_server() {
     let mut sidecar = s.sidecar();
     sidecar["version"] = json!("99.0.0");
     fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
-    assert_eq!(service.reported_transport(), Some(hosted));
-    assert_eq!(local.inspect(None).status, Status::UpToDate);
-    assert_eq!(local.reported_transport(), None);
+    assert_eq!(
+        shown(service.inspect(None)),
+        (Status::UpToDate, Some(hosted))
+    );
+    assert_eq!(shown(local.inspect(None)), (Status::UpToDate, None));
 }
 
 #[test]
@@ -1293,6 +1306,64 @@ fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
         Status::Updated
     );
     assert!(s.calls()[2].ends_with(&format!("mcp add --global orka --url {moved}")));
+}
+
+#[test]
+fn a_move_that_stopped_partway_is_announced_by_the_update_that_finishes_it() {
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    let cli = fs::read_to_string(&s.cli).unwrap();
+    for (service, server) in [
+        (s.hosted(HOSTED), json!({"type": "remote", "url": HOSTED})),
+        (
+            s.opencode(ORKA),
+            json!({"type": "local", "command": [ORKA, "--orka-plugin"]}),
+        ),
+    ] {
+        // OpenCode wrote the server, then failed or ran out of time.
+        fs::write(&s.cli, format!("{cli}sys.exit(1)\n")).unwrap();
+        assert_eq!(service.check_or_update(true, None).status, Status::Error);
+        assert_eq!(s.servers()["orka"], server);
+        fs::write(&s.cli, &cli).unwrap();
+        let calls = s.calls().len();
+
+        let waiting = service.check_or_update(true, Some(Status::AppLocationRequired));
+        assert_eq!(waiting.status, Status::AppLocationRequired);
+        assert!(waiting.switch_held);
+        let finished = service.check_or_update(true, None);
+        assert_eq!(finished.status, Status::Updated, "{:?}", finished.message);
+        assert!(finished.transport_changed);
+        // The server was already in place.
+        assert_eq!(s.calls().len(), calls);
+        assert_eq!(service.inspect(None).status, Status::UpToDate);
+    }
+}
+
+#[test]
+fn orka_records_its_hosted_mcp_server_when_it_finds_one_in_place() {
+    // Orka quit after OpenCode wrote the server and before it recorded it, or
+    // the person added Orka's connector themselves.
+    let s = setup();
+    s.opencode(ORKA).install(None);
+    let remote = json!({"type": "remote", "url": HOSTED});
+    fs::write(
+        s.config.join("opencode.json"),
+        json!({"mcp": {"servers": {"orka": remote}}}).to_string(),
+    )
+    .unwrap();
+    let service = s.hosted(HOSTED);
+    assert_eq!(service.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(service.check_or_update(true, None).status, Status::Updated);
+    assert_eq!(s.calls().len(), 1);
+    assert_eq!(s.sidecar()["url"], HOSTED);
+
+    // So a service change still moves it.
+    let moved = "https://orka.example.test/mcp/moved";
+    assert_eq!(
+        s.hosted(moved).check_or_update(true, None).status,
+        Status::Updated
+    );
+    assert!(s.calls()[1].ends_with(&format!("mcp add --global orka --url {moved}")));
 }
 
 #[test]

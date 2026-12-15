@@ -118,6 +118,11 @@ impl Assistant for Pi {
         &self.setup
     }
 
+    /// Orka sets up only the local connector for Pi.
+    fn reported_transport(&self) -> Option<Transport> {
+        Some(Transport::Local)
+    }
+
     /// Orka's connector entry in Pi's global `mcp.json`, if any, as its
     /// command and arguments. The file is only read.
     fn registered(&self) -> Option<Option<Connector>> {

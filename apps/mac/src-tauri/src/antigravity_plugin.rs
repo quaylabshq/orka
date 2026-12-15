@@ -198,6 +198,12 @@ impl Assistant for Antigravity {
         &self.setup
     }
 
+    /// Orka sets up only the local connector for Antigravity. A global `orka`
+    /// server that runs this app is one too.
+    fn reported_transport(&self) -> Option<Transport> {
+        Some(Transport::Local)
+    }
+
     /// The `orka` server Antigravity loads: the person's own in the global
     /// configuration, which Orka never changes, or the plugin's.
     fn registered(&self) -> Option<Option<Connector>> {
