@@ -74,6 +74,8 @@ export interface PluginUpdateStatus {
   hosts: PluginHostUpdate[];
 }
 
+const moveOrka = "Move Orka to Applications and reopen it to";
+
 const statusLabels: Record<PluginHostUpdate["status"], string> = {
   not_installed: "Not installed",
   update_available: "Update available",
@@ -87,7 +89,7 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   installed: "Installed",
   install_error: "Couldn’t install",
   marketplace_conflict: "The local Orka marketplace name is already in use",
-  app_location_required: "Move Orka to Applications and reopen it to install",
+  app_location_required: `${moveOrka} install`,
   default_profile_required: "Open the default Orka profile to install",
   host_update_required: "Update the command-line tools to install",
   package_update_required: "Update the local plugin package to install",
@@ -99,6 +101,26 @@ const currentPluginStatuses = new Set<PluginHostUpdate["status"]>([
   "updated",
   "installed",
 ]);
+
+const transportNames: Record<Transport, string> = {
+  hosted: "Hosted MCP",
+  local: "the local connector",
+};
+
+function statusLabel(
+  {
+    status,
+    installedVersion,
+    transport,
+  }: Pick<PluginHostUpdate, "status" | "installedVersion" | "transport">,
+  bundledVersion: string,
+) {
+  if (status !== "app_location_required" || !installedVersion)
+    return statusLabels[status];
+  return installedVersion === bundledVersion && transport
+    ? `${moveOrka} switch to ${transportNames[transport]}`
+    : `${moveOrka} update`;
+}
 
 const sampleReport: PluginUpdateStatus = {
   bundledVersion: "0.0.0",
@@ -401,7 +423,10 @@ export function SettingsPluginUpdates() {
                     {installedVersion && status !== "not_found"
                       ? `${installedVersion} · `
                       : ""}
-                    {statusLabels[status]}
+                    {statusLabel(
+                      { status, installedVersion, transport: entry.transport },
+                      shown.bundledVersion,
+                    )}
                     {status === "not_found" && entry.removable
                       ? " · Orka plugin files remain"
                       : ""}

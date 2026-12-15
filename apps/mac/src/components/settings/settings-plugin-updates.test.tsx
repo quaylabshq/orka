@@ -100,6 +100,50 @@ test("the local connector, and setups that don't match yet, show no sign-in", as
     ).toBeNull();
 });
 
+test("moving Orka to Applications says what it unblocks", async () => {
+  await mount(
+    report(
+      "0.4.5",
+      // Installed at this version, so only the switch waits for the app.
+      {
+        host: "codex",
+        status: "app_location_required",
+        transport: "hosted",
+      },
+      {
+        host: "claude",
+        status: "app_location_required",
+        transport: "local",
+      },
+      {
+        host: "opencode",
+        status: "app_location_required",
+        installedVersion: "0.4.4",
+        transport: "local",
+      },
+      {
+        host: "pi",
+        status: "app_location_required",
+        installedVersion: null,
+        transport: "local",
+      },
+    ),
+  );
+  for (const [assistant, label] of [
+    [
+      "Codex",
+      "0.4.5 · Move Orka to Applications and reopen it to switch to Hosted MCP",
+    ],
+    [
+      "Claude Code",
+      "0.4.5 · Move Orka to Applications and reopen it to switch to the local connector",
+    ],
+    ["OpenCode", "0.4.4 · Move Orka to Applications and reopen it to update"],
+    ["Pi", "Move Orka to Applications and reopen it to install"],
+  ])
+    expect((await row(assistant)).querySelector("dd")?.textContent).toBe(label);
+});
+
 test("an update that moves assistants to Hosted MCP says what to do next", async () => {
   await mount(
     report(
