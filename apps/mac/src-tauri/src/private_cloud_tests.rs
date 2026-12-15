@@ -2586,6 +2586,34 @@ async fn a_changed_copy_that_stays_after_withdrawal_stays_out_of_a_repository_ma
     assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
 }
 
+// Git composes the names it reads on macOS only.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_whose_name_git_composes_stays_out_of_a_repository_made_since() {
+    let f = Fixture::new();
+    // A name with an accent, decomposed as the folder keeps it.
+    let name = "cafe\u{301}";
+    let service = Service::start(&f).await;
+    let (cafe, read_cafe) = only_me_skill(&f.project, name, skill_files(name));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![cafe]), reads_allowed(true), read_cafe]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(f.root.join(".claude/skills").join(name).is_dir());
+    // The folder becomes a repository, where Git composes the accent.
+    git(&f.root, &["init", "--quiet", "--template="]);
+    git(&f.root, &["config", "core.precomposeunicode", "true"]);
+    sync_offline().await;
+    assert_eq!(git_status(&f.root), "");
+    // Withdrawn, the copies go with the rules for both spellings.
+    withdraw_everything();
+    assert!(!f.root.join(".claude/skills").join(name).exists());
+    let excludes = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap();
+    assert!(!excludes.contains("caf"), "{excludes}");
+}
+
 #[tokio::test]
 async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
     let f = Fixture::new();

@@ -1,5 +1,6 @@
 use crate::db::{self, Result};
 use fs2::FileExt;
+use icu_normalizer::ComposingNormalizerBorrowed;
 use std::{
     collections::BTreeMap,
     fs,
@@ -183,6 +184,23 @@ fn rule(relative: &Path) -> Result<String> {
     Ok(rule)
 }
 
+/// The rules for `relative`: as written, and with its accents composed when
+/// that spells it another way. Git on macOS composes the names it reads, but
+/// not its rules, so there only the composed rule matches, and elsewhere only
+/// the one as written.
+fn rules(relative: &Path) -> Result<Vec<String>> {
+    let written = rule(relative)?;
+    let path = relative.to_string_lossy();
+    let composed = rule(Path::new(
+        &*ComposingNormalizerBorrowed::new_nfc().normalize(&path),
+    ))?;
+    Ok(if composed == written {
+        vec![written]
+    } else {
+        vec![written, composed]
+    })
+}
+
 pub(crate) struct Excludes {
     _lock: fs::File,
     path: PathBuf,
@@ -268,24 +286,32 @@ impl Excludes {
         retain: bool,
     ) -> std::result::Result<(), ProtectionError> {
         untracked(checkout, relative)?;
-        let rule = rule(relative)?;
-        let previous = self.rules.get(&rule).copied();
-        let retain = retain || previous == Some(true);
-        if previous != Some(retain) {
-            self.rules.insert(rule.clone(), retain);
+        let rules = rules(relative)?;
+        let previous: Vec<_> = rules
+            .iter()
+            .map(|rule| self.rules.get(rule).copied())
+            .collect();
+        let retain = retain || previous.contains(&Some(true));
+        let changed = previous.iter().any(|previous| *previous != Some(retain));
+        if changed {
+            for rule in &rules {
+                self.rules.insert(rule.clone(), retain);
+            }
             self.write()?;
         }
         let output = git(checkout, &["check-ignore", "--no-index", "-q"], relative);
         if output.as_ref().is_ok_and(|output| output.status.success()) {
             return Ok(());
         }
-        if previous != Some(retain) {
-            match previous {
-                Some(retain) => {
-                    self.rules.insert(rule, retain);
-                }
-                None => {
-                    self.rules.remove(&rule);
+        if changed {
+            for (rule, previous) in rules.into_iter().zip(previous) {
+                match previous {
+                    Some(retain) => {
+                        self.rules.insert(rule, retain);
+                    }
+                    None => {
+                        self.rules.remove(&rule);
+                    }
                 }
             }
             self.write()?;
@@ -303,15 +329,22 @@ impl Excludes {
         }
     }
 
-    /// Whether the block has the rule for `relative`.
+    /// Whether the block has the rules for `relative`.
     pub(crate) fn has(&self, relative: &Path) -> Result<bool> {
-        Ok(self.rules.contains_key(&rule(relative)?))
+        Ok(rules(relative)?
+            .iter()
+            .all(|rule| self.rules.contains_key(rule)))
     }
 
     pub(crate) fn release(&mut self, relative: &Path) -> Result<()> {
-        let rule = rule(relative)?;
-        if self.rules.get(&rule) == Some(&false) {
-            self.rules.remove(&rule);
+        let mut released = false;
+        for rule in rules(relative)? {
+            if self.rules.get(&rule) == Some(&false) {
+                self.rules.remove(&rule);
+                released = true;
+            }
+        }
+        if released {
             self.write()?;
         }
         Ok(())
