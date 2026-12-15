@@ -69,7 +69,7 @@ Pi connects through Hosted MCP when the service offers it for Pi, and through th
 
 If another server in Pi's `mcp.json` already connects to the service's Hosted MCP, such as one you added under another name, **Install** names it and changes nothing. Remove that server from Pi's configuration, then install again.
 
-Before the first **Install**, or after **Remove**, Orka has no record of its setup, so it can't tell a remote `orka` server you added from one it added for another service. **Install** then stops at a remote `orka` server other than the service's Hosted MCP for Pi and changes nothing, so that Pi isn't left on another service. Remove that server from Pi's configuration, then install again.
+Without a record of its setup, such as before the first **Install** or after **Remove**, Orka can't tell a remote `orka` server you added from one it added for another service. **Install** then stops at a remote `orka` server other than the service's Hosted MCP for Pi and changes nothing, so that Pi isn't left on another service. Remove that server from Pi's configuration, then install again.
 
 Orka never edits Pi's `mcp.json` itself and doesn't use `pi install`. Installing again leaves an unchanged setup alone. Pi loads extensions only when it starts, so restart Pi, or run `/reload` in a session that is already open.
 

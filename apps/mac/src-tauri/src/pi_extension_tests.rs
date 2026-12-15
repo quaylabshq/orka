@@ -9,7 +9,7 @@ use std::{
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
-const ELSEWHERE: &str = "Pi already has an “orka” server that connects somewhere else, so Orka changed nothing. Remove “orka” from Pi’s configuration, then try again.";
+const ELSEWHERE: &str = "Pi already has a remote “orka” server that Orka has no record of adding, so Orka changed nothing. Remove “orka” from Pi’s configuration, then try again.";
 const SKILLS: [&str; 5] = [
     "orka-claude-handoff",
     "orka-operate",
