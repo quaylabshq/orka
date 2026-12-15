@@ -1,4 +1,9 @@
-import type { Project, Snapshot, SyncQueueEntry } from "../../types.js";
+import type {
+  Project,
+  Snapshot,
+  SyncQueueEntry,
+  SyncReceipt,
+} from "../../types.js";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 import { homeRelativePath } from "../projects/project-sources.js";
@@ -22,6 +27,12 @@ import {
   retryIn,
   queueScheduleTitle,
 } from "./sync-queue.js";
+import {
+  awaitsChoice,
+  needsChoice,
+  receiptStatus,
+  receiptTitles,
+} from "./sync-receipts.js";
 
 export type NowState =
   | { kind: "signedOut" }
@@ -62,7 +73,6 @@ export type SyncPanelAction =
   | { kind: "copyPath"; path: string }
   | { kind: "retryUploads"; projectId: string }
   | { kind: "rescanProject"; projectId: string }
-  | { kind: "resumeSetup" }
   | { kind: "reconnect"; projectId: string; sourceId?: string; path?: string }
   | { kind: "open"; projectId: string; resourceId: string }
   | { kind: "review"; projectId: string; item: AttentionItem }
@@ -73,7 +83,6 @@ export type SyncPanelAction =
 
 const navigations = new Set<SyncPanelAction["kind"]>([
   "signIn",
-  "resumeSetup",
   "open",
   "review",
   "reviewUpload",
@@ -255,8 +264,6 @@ interface Subjects {
   issue: { projectId: string; item: AttentionItem; error: string };
   projectIssue: { projectId: string; heading: string; error: string };
   unindexedFile: { heading: string; reason: string; path?: string };
-  setupPaused: { synced: number; total: number };
-  setupSaved: Record<string, never>;
   setupError: { name: string; error: string };
   actionError: { title: string; error: string };
   refreshError: { error: string };
@@ -383,23 +390,10 @@ const rowKinds: {
     copy: ({ heading, reason }) => [heading, reason],
     action: ({ path }) => (path ? { kind: "copyPath", path } : null),
   },
-  setupPaused: {
-    label: "Resume",
-    copy: ({ synced, total }) => [
-      "Setup paused",
-      `${synced} of ${count(total, "project", "projects")} synced`,
-    ],
-    action: () => ({ kind: "resumeSetup" }),
-  },
-  setupSaved: {
-    label: "Resume",
-    copy: () => ["Setup saved", "Pick up where you left off"],
-    action: () => ({ kind: "resumeSetup" }),
-  },
   setupError: {
     label: "Retry",
     copy: ({ name, error }) => [name, `Setup failed · ${error}`],
-    action: () => ({ kind: "resumeSetup" }),
+    action: () => ({ kind: "syncNow" }),
   },
   actionError: {
     label: "Dismiss",
@@ -414,14 +408,23 @@ const rowKinds: {
 };
 const kindOrder = Object.keys(rowKinds) as RowKind[];
 
-export interface NeedsYouRow {
+interface ListRow {
   key: string;
-  kind: RowKind;
   heading: string;
   reason: string;
+  decidedAt?: string;
+}
+
+export interface ActionRow extends ListRow {
   label: string;
   accessibleLabel?: string;
   action: SyncPanelAction | null;
+}
+
+export type PanelRow = ActionRow | (ListRow & { action: null });
+
+export interface NeedsYouRow extends ActionRow {
+  kind: RowKind;
 }
 
 export interface SessionRecoveryRow {
@@ -477,13 +480,14 @@ export interface ChipState {
   count: number;
 }
 
-export type SyncTab = "needsYou" | "upNext";
+export type SyncTab = "needsYou" | "upNext" | "recent";
 
 export interface SyncPanel {
   now: NowState;
   needsYou: NeedsYouGroup[];
   needsYouCount: number;
   upNext: UpNextRow[];
+  recent: PanelRow[] | null;
   tabs: SyncTab[];
   defaultTab: SyncTab;
   chip: ChipState;
@@ -646,26 +650,16 @@ function folderRows(project: Project): NeedsYouRow[] {
 
 function setupRows(state: Snapshot): NeedsYouRow[] {
   const setup = state.onboarding?.setup;
-  if (!setup) return [];
-  if (setup.deferred) return [row("setup", "setupSaved", {})];
-  if (setup.step === "syncing" || setup.step === "retrying") return [];
-  const projects = setup.projects.filter((p) =>
-    setup.selected.includes(p.path),
-  );
-  const failed = projects.filter((p) => p.status === "error");
-  return failed.length
-    ? failed.map((p) =>
-        row(`setup:${p.path}`, "setupError", {
-          name: p.name,
-          error: p.error || "Couldn’t sync",
-        }),
-      )
-    : [
-        row("setup", "setupPaused", {
-          synced: projects.filter((p) => p.status === "synced").length,
-          total: projects.length,
-        }),
-      ];
+  if (!setup || setup.step === "syncing" || setup.step === "retrying")
+    return [];
+  return setup.projects
+    .filter((p) => setup.selected.includes(p.path) && p.status === "error")
+    .map((p) =>
+      row(`setup:${p.path}`, "setupError", {
+        name: p.name,
+        error: p.error || "Couldn’t sync",
+      }),
+    );
 }
 
 function resolveNow(
@@ -910,9 +904,64 @@ export function indexSyncPanelAttention(
   );
 }
 
+type LiveRow = Pick<ActionRow, "label" | "accessibleLabel" | "action">;
+const choiceKinds = new Set<RowKind>([
+  "conflict",
+  "skillCopies",
+  "review",
+  "uploadRejected",
+]);
+
+function recentRows(
+  receipts: SyncReceipt[],
+  {
+    projectId,
+    projects,
+    live,
+    title,
+  }: {
+    projectId?: string;
+    projects: Map<string, Project>;
+    live: Map<string, LiveRow>;
+    title: ReturnType<typeof receiptTitles>;
+  },
+): PanelRow[] {
+  return receipts.flatMap((receipt): PanelRow[] => {
+    const project = projects.get(receipt.projectId);
+    const status = receiptStatus(receipt);
+    if (!project || !status) return [];
+    const name = title(receipt);
+    const elsewhere = project.id !== projectId;
+    const key = `receipt:${receipt.id}`;
+    const heading = elsewhere ? `${projectLabel(project)} · ${name}` : name;
+    const { decidedAt } = receipt;
+    const choice = awaitsChoice(receipt)
+      ? live.get(`${project.id}:${receipt.resourceId}`)
+      : undefined;
+    if (!choice)
+      return [{ key, heading, reason: status, decidedAt, action: null }];
+    return [
+      {
+        key,
+        heading,
+        reason: needsChoice,
+        decidedAt,
+        label: choice.label,
+        accessibleLabel:
+          choice.accessibleLabel ??
+          (elsewhere
+            ? `${choice.label} ${name} in ${projectLabel(project)}`
+            : `${choice.label} ${name}`),
+        action: choice.action,
+      },
+    ];
+  });
+}
+
 export function resolveSyncPanel(
   input: SyncPanelInput,
   indexedAttention?: ReturnType<typeof indexSyncPanelAttention>,
+  receiptTitle?: ReturnType<typeof receiptTitles>,
 ): SyncPanel {
   const { state, queue, now } = input;
   const projects = new Map(state.projects.map((p) => [p.id, p]));
@@ -934,8 +983,15 @@ export function resolveSyncPanel(
       )
       .map((entry) => entry.projectId),
   );
+  const live = new Map<string, LiveRow>();
   const projectGroups = attention.flatMap(({ project, items, episodes }) => {
     const folders = folderRows(project);
+    for (const { sessions } of episodes)
+      for (const { id } of sessions)
+        live.set(`${project.id}:${id}`, {
+          label: "View",
+          action: { kind: "open", projectId: project.id, resourceId: id },
+        });
     const rows = [
       ...episodes.map((episode): SessionRecoveryRow => ({
         kind: "sessionRecovery",
@@ -943,11 +999,18 @@ export function resolveSyncPanel(
         projectId: project.id,
         episode,
       })),
-      ...items.flatMap(
-        (item) =>
-          itemRow(project, item, input, retrying.has(project.id), folders) ??
-          [],
-      ),
+      ...items.flatMap((item) => {
+        const row = itemRow(
+          project,
+          item,
+          input,
+          retrying.has(project.id),
+          folders,
+        );
+        if (row && item.resourceId && choiceKinds.has(row.kind))
+          live.set(`${project.id}:${item.resourceId}`, row);
+        return row ?? [];
+      }),
     ].sort((a, b) => rowPriority(a.kind) - rowPriority(b.kind));
     return folders.length || rows.length
       ? [
@@ -1022,21 +1085,32 @@ export function resolveSyncPanel(
         ),
       ];
 
-  const tabs: SyncTab[] = hideQueue
-    ? needsYouCount
-      ? ["needsYou"]
-      : []
-    : needsYouCount || upNext.length
-      ? ["needsYou", "upNext"]
-      : [];
+  const receipts = signedOut ? null : state.receipts;
+  const recent = receipts
+    ? recentRows(receipts, {
+        projectId: input.projectId,
+        projects,
+        live,
+        title: receiptTitle ?? receiptTitles(receipts, state),
+      })
+    : null;
+  const lists: SyncTab[] = hideQueue ? ["needsYou"] : ["needsYou", "upNext"];
+  if (recent) lists.push("recent");
+  const tabs = needsYouCount || upNext.length || recent?.length ? lists : [];
   return {
     now: nowState,
     needsYou,
     needsYouCount,
     upNext,
+    recent,
     tabs,
-    defaultTab:
-      needsYouCount || !tabs.includes("upNext") ? "needsYou" : "upNext",
+    defaultTab: needsYouCount
+      ? "needsYou"
+      : upNext.length
+        ? "upNext"
+        : recent?.length
+          ? "recent"
+          : "needsYou",
     chip: resolveChip(nowState, needsYouCount),
   };
 }

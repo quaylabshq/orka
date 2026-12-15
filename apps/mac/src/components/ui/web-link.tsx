@@ -35,3 +35,45 @@ export function WebLink({
     </a>
   );
 }
+
+const legal = {
+  terms: "https://tryorka.ai/docs/terms",
+  privacy: "https://tryorka.ai/docs/privacy",
+} as const;
+
+export function LegalLink({
+  document,
+  onOpen,
+  onFail,
+  children,
+}: {
+  document: keyof typeof legal;
+  onOpen?: () => void;
+  onFail?: () => void;
+  children: ReactNode;
+}) {
+  const { notify } = useToasts();
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button > 1 || !isTauri()) return;
+    event.preventDefault();
+    onOpen?.();
+    void invoke("open_legal_link", { document }).catch(() => {
+      onFail?.();
+      notify({
+        kind: "error",
+        title: "Couldn’t open the link in your browser.",
+      });
+    });
+  };
+  return (
+    <a
+      href={legal[document]}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={open}
+      onAuxClick={open}
+    >
+      {children}
+    </a>
+  );
+}

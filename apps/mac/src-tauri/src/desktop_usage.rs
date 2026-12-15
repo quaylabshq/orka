@@ -2,7 +2,10 @@ use crate::{db, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    sync::LazyLock,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        LazyLock,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -102,13 +105,24 @@ fn valid_signal(origin: &str, wire: &str) -> bool {
     false
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum UsageSupport {
     Disabled,
     Standard,
     Expanded,
     Catalogue,
+    Onboarding,
 }
+
+const ONBOARDING_EVENTS: [&str; 7] = [
+    "onboarding_step_shown",
+    "onboarding_step_completed",
+    "onboarding_step_skipped",
+    "onboarding_control_used",
+    "onboarding_toast_shown",
+    "onboarding_choice_made",
+    "onboarding_finished",
+];
 
 impl UsageSupport {
     fn from_instance(value: &Value) -> Self {
@@ -118,6 +132,12 @@ impl UsageSupport {
             || value["desktopUsageAnalytics"] != 1
         {
             return Self::Disabled;
+        }
+        if value["desktopUsageEventSet"]
+            .as_u64()
+            .is_some_and(|set| set >= 4)
+        {
+            return Self::Onboarding;
         }
         if value["desktopUsageEventSet"]
             .as_u64()
@@ -153,7 +173,12 @@ impl UsageSupport {
                     | UsageEvent::MemoryShared
             ),
             Self::Expanded => !matches!(event, UsageEvent::Catalogue(_)),
-            Self::Catalogue => true,
+            Self::Catalogue => !matches!(
+                event,
+                UsageEvent::Catalogue(signal)
+                    if ONBOARDING_EVENTS.contains(&signal.0.split(':').next().unwrap_or_default())
+            ),
+            Self::Onboarding => true,
         }
     }
 }
@@ -286,7 +311,7 @@ async fn submit_usage(
         return false;
     };
     let support = transport.support(&service_origin).await;
-    if connector && support != UsageSupport::Catalogue {
+    if connector && support < UsageSupport::Catalogue {
         return false;
     }
     if matches!(support, UsageSupport::Standard | UsageSupport::Expanded) {
@@ -343,7 +368,7 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         let Ok(mut transport) = TRANSPORT.try_lock() else {
             return;
         };
-        if transport.support(&origin).await != UsageSupport::Catalogue {
+        if transport.support(&origin).await < UsageSupport::Catalogue {
             return;
         }
         if let Some(client) = CLIENT.as_ref() {
@@ -359,20 +384,28 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         }
     });
 }
+static CONTEXT_CALL: AtomicBool = AtomicBool::new(false);
 static CLI_OUTCOME: std::sync::OnceLock<(String, String, &'static str)> =
     std::sync::OnceLock::new();
 
+/// Marks this process as an agent's `--orka-context` call, which exits as
+/// soon as it prints its result. From then on, `governance_event` holds the
+/// outcome for `finish_context` instead of sending it in the background.
+pub(crate) fn start_context() {
+    CONTEXT_CALL.store(true, Ordering::Relaxed);
+}
+
+/// Sends the outcome of a governance action, or holds it for
+/// `finish_context` after `start_context`.
 pub(crate) fn governance_event(account: &str, origin: &str, name: &'static str) {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--orka-context")
-    {
+    if CONTEXT_CALL.load(Ordering::Relaxed) {
         let _ = CLI_OUTCOME.set((account.to_owned(), origin.to_owned(), name));
     } else {
         native_event(account, origin, name);
     }
 }
 
+/// Sends the outcome held since `start_context`, waiting up to 750 ms.
 pub(crate) async fn finish_context() {
     if let Some((account, origin, name)) = CLI_OUTCOME.get() {
         let event = UsageEvent::Catalogue(CatalogueSignal((*name).to_owned()));
@@ -621,6 +654,36 @@ mod tests {
     }
 
     #[test]
+    fn onboarding_events_wait_for_a_server_that_lists_them_and_carry_fixed_words_only() {
+        let instance = |set: u64| {
+            UsageSupport::from_instance(
+                &json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":set}),
+            )
+        };
+        let events: Vec<UsageEvent> = serde_json::from_value(json!([
+            "onboarding_step_shown:projects",
+            "onboarding_step_completed:projects:under_30s",
+            "onboarding_control_used:agents:agent_connect:claude_local",
+            "onboarding_toast_shown:invite:invite_send",
+            "onboarding_choice_made:project_count:several",
+            "onboarding_finished:team:scanned:a"
+        ]))
+        .unwrap();
+        assert!(events.iter().all(|event| !instance(3).accepts(event)));
+        assert!(events.iter().all(|event| instance(4).accepts(event)));
+        let earlier: UsageEvent = serde_json::from_value(json!("project_home_viewed")).unwrap();
+        assert!(instance(3).accepts(&earlier));
+        for private in [
+            "onboarding_control_used:invite:invite_send:maya@acme.test",
+            "onboarding_choice_made:project_count:7",
+            "onboarding_step_completed:projects:42",
+            "onboarding_toast_shown:sign_in:Could not reach https://orka.acme.test",
+        ] {
+            assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
+        }
+    }
+
+    #[test]
     fn desktop_usage_downgrades_bare_product_actions_for_older_event_sets() {
         for (bare, legacy) in [
             ("session_resumed", "feature:session_resumed"),
@@ -677,5 +740,109 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<Vec<UsageEvent>>(input).is_err());
         }
+    }
+
+    /// Runs `outcome_case` in a new test process, because an agent's context
+    /// call holds outcomes for the rest of its process.
+    #[cfg(unix)]
+    fn check_outcome(context_call: bool) {
+        let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::outcome_case")])
+            .args(["--ignored", "--test-threads=1"])
+            .env("ORKA_OUTCOME_CONTEXT_CALL", context_call.to_string())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "context call {context_call}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// Runs the `context` action for a cloud account, through an agent's
+    /// `--orka-context` call or as the app does, and checks that its outcome
+    /// reaches the service. The service answers the usage capability probe
+    /// after 200 ms, so an outcome sent in the background arrives only after
+    /// the call returns, while a held one still arrives within
+    /// `finish_context`'s 750 ms.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "Runs in a fresh process started by the outcome tests"]
+    fn outcome_case() {
+        let Ok(context_call) = std::env::var("ORKA_OUTCOME_CONTEXT_CALL") else {
+            return;
+        };
+        let f = crate::tests::Fixture::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events = received.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let mut socket = BufReader::new(socket);
+                    let (route, body) = crate::test_http::read_request(&mut socket).await;
+                    if route == "GET /v2/instance" {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        let capability = json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":3});
+                        crate::test_http::respond(socket, 200, &capability).await;
+                    } else {
+                        events.lock().unwrap().push((route, body));
+                        crate::test_http::respond(socket, 204, &Value::Null).await;
+                    }
+                }
+            })
+        });
+        db::set(&f.db, "config", &json!({ "apiUrl": origin })).unwrap();
+        crate::test_support::install_memory_keychain();
+        let account = db::get(&f.db, "user").unwrap();
+        crate::auth::test_session(
+            &json!({"user":{"id":account},"access_token":"agent","refresh_token":"unused"}),
+        )
+        .unwrap();
+        let project = f.project["id"].as_str().unwrap();
+        db::upsert(&db::open().unwrap(), "projects", project, "", &f.project).unwrap();
+        let input = json!({ "projectId": project });
+        let sent = [(
+            "POST /v2/analytics/desktop".to_owned(),
+            json!({"events":["context_retrieved"]}),
+        )];
+        if context_call == "true" {
+            crate::context_call(&json!({"action":"context","input":input}).to_string()).unwrap();
+        } else {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(crate::governance::governance_command(
+                    "context".into(),
+                    input,
+                ))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while received.lock().unwrap().is_empty() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert_eq!(*received.lock().unwrap(), sent);
+    }
+
+    /// An agent's context call exits as soon as it prints its result, so it
+    /// sends the outcome before it returns.
+    #[cfg(unix)]
+    #[test]
+    fn desktop_usage_sends_an_agent_context_calls_outcome_before_it_returns() {
+        check_outcome(true);
+    }
+
+    /// The app, hooks and the plugin send outcomes in the background, as they
+    /// happen.
+    #[cfg(unix)]
+    #[test]
+    fn desktop_usage_sends_other_outcomes_in_the_background() {
+        check_outcome(false);
     }
 }

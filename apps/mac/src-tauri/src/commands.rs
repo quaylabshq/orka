@@ -140,10 +140,16 @@ pub fn snapshot() -> Result<Value> {
     }
     crate::session_forks::annotate(&db, &mut resources)?;
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
+    let config = db::get(&db, "config")?;
+    let receipts = crate::intake_receipts::recent(
+        &db,
+        config["apiUrl"].as_str().unwrap_or_default(),
+        &visible,
+    )?;
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
         "platform":std::env::consts::OS,
-        "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
+        "user":db::get(&db,"user")?, "config":config,
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "privateItems":crate::private_cloud::saved(&db)?,
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
@@ -153,7 +159,7 @@ pub fn snapshot() -> Result<Value> {
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,
         "reviewRequests":db::rows(&db,&format!("SELECT json_each.value FROM meta,json_each(meta.value) WHERE meta.key LIKE 'requests:%' AND json_each.type='object' AND substr(meta.key,10) IN ({visible})"),&[])?,
         "activity":db::rows(&db,&format!("SELECT value FROM activity WHERE json_extract(value,'$.resourceId') IN (SELECT id FROM resources WHERE project IN ({visible})) ORDER BY rowid DESC LIMIT 30"),&[])?,
-        "outbox":outbox,
+        "outbox":outbox, "receipts":receipts,
         "errors":db::rows(&db,&format!("SELECT json_object('source',source,'error',error) FROM errors WHERE source IN ({visible}) OR source NOT IN (SELECT id FROM projects)"),&[])?,
         "sync":db::get(&db,"sync")?, "syncProgress":sync::current_progress(&db,daemon["running"]==true)?,
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background,
@@ -449,6 +455,10 @@ pub fn retry_sign_in_storage() -> Result<Value> {
     Ok(value)
 }
 #[tauri::command]
+pub fn sign_in_problem(error: String) -> &'static str {
+    auth::problem(&error)
+}
+#[tauri::command]
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let r = auth::sign_in(email, password).await?;
     if r["signedIn"] == true {
@@ -580,8 +590,16 @@ pub enum InvitePreview {
         project_name: String,
         #[serde(rename = "expiresAt")]
         expires_at: String,
+        /// Who sent the invite and how many people the project has, when the server says.
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        teammates: Option<u64>,
     },
-    Unavailable,
+    Unavailable {
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+    },
     Unsupported,
 }
 
@@ -618,6 +636,11 @@ impl InvitePreview {
         };
         let status = response.status().as_u16();
         let body: Value = response.json().await.unwrap_or(Value::Null);
+        let invited_by = body["invitedBy"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
         Ok(match status {
             200 => Self::Available {
                 project_name: body["projectName"]
@@ -628,8 +651,10 @@ impl InvitePreview {
                     .as_str()
                     .ok_or("Unreadable invite preview")?
                     .into(),
+                invited_by,
+                teammates: body["teammates"].as_u64(),
             },
-            410 => Self::Unavailable,
+            410 => Self::Unavailable { invited_by },
             _ => Self::Unsupported,
         })
     }
@@ -678,9 +703,19 @@ mod invite_tests {
                 json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z"}),
             ),
             (
+                200,
+                r#"{"projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}"#,
+                json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}),
+            ),
+            (
                 410,
                 r#"{"error":"This invite is no longer valid. Ask the project owner for a new invite."}"#,
                 json!({"status":"unavailable"}),
+            ),
+            (
+                410,
+                r#"{"error":"Expired","invitedBy":" Maya "}"#,
+                json!({"status":"unavailable","invitedBy":"Maya"}),
             ),
             (
                 404,
@@ -1325,8 +1360,24 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
         SyncQueue::request_all(&db::open()?, Priority::User, "retry")
     }
 }
+/// What turning background sync on or off came to. macOS can refuse to start the
+/// agent until the person allows it under Login Items.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Background {
+    Set,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NeedsLoginItem,
+}
 #[tauri::command]
 pub fn background_agent(enabled: bool) -> Result<()> {
+    match set_background(enabled)? {
+        Background::Set => Ok(()),
+        Background::NeedsLoginItem => {
+            Err("Enable Orka in macOS Login Items to start the sync service".into())
+        }
+    }
+}
+pub(crate) fn set_background(enabled: bool) -> Result<Background> {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
         if enabled {
@@ -1335,13 +1386,14 @@ pub fn background_agent(enabled: bool) -> Result<()> {
                     .into(),
             );
         }
-        return db::set(&db::open()?, "background", &json!(false));
+        db::set(&db::open()?, "background", &json!(false))?;
+        return Ok(Background::Set);
     }
     configure_background_agent(enabled)
 }
 
 #[cfg(target_os = "linux")]
-fn configure_background_agent(enabled: bool) -> Result<()> {
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     let db = db::open()?;
     let previous = db::get(&db, "background")?.as_bool().unwrap_or(false);
     db::set(&db, "backgroundHandoff", &json!(enabled))?;
@@ -1353,19 +1405,20 @@ fn configure_background_agent(enabled: bool) -> Result<()> {
         saved
     });
     db::set(&db, "backgroundHandoff", &json!(false))?;
-    result
+    result.map(|()| Background::Set)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn configure_background_agent(enabled: bool) -> Result<()> {
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     if enabled {
         return Err("Background sync is unavailable on this platform".into());
     }
-    db::set(&db::open()?, "background", &json!(false))
+    db::set(&db::open()?, "background", &json!(false))?;
+    Ok(Background::Set)
 }
 
 #[cfg(target_os = "macos")]
-fn configure_background_agent(enabled: bool) -> Result<()> {
+fn configure_background_agent(enabled: bool) -> Result<Background> {
     let home = db::home()?;
     let directory = home.join("Library/LaunchAgents");
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -1381,7 +1434,7 @@ fn configure_background_agent(enabled: bool) -> Result<()> {
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &domain, &path.to_string_lossy()])
         .output();
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Background> {
         if enabled {
             let exe = crate::updates::executable()
                 .map_err(|e| e.to_string())?
@@ -1399,12 +1452,13 @@ fn configure_background_agent(enabled: bool) -> Result<()> {
                 .output()
                 .map_err(|e| e.to_string())?;
             if !output.status.success() {
-                return Err("Enable Orka in macOS Login Items to start the sync service".into());
+                return Ok(Background::NeedsLoginItem);
             }
         } else if path.exists() {
             fs::remove_file(path).map_err(|e| e.to_string())?;
         }
-        db::set(&db, "background", &json!(enabled))
+        db::set(&db, "background", &json!(enabled))?;
+        Ok(Background::Set)
     })();
     db::set(&db, "backgroundHandoff", &json!(false))?;
     result
