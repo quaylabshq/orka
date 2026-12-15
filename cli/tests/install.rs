@@ -1076,10 +1076,11 @@ mod hooks_and_background_sync {
     }
 
     /// A hook that runs the pinned copy already has nothing to move, even
-    /// when Git tracks its provider file or its checkout lost `.git`.
-    /// thencee can't move a hook whose provider file it can't read, such as
-    /// a symbolic link it won't follow or a file that isn't JSON, whichever
-    /// copy it runs. `thencee install` leaves them alone, and succeeds.
+    /// when Git tracks its provider file. A hook whose checkout lost `.git`
+    /// doesn't run, and thencee can't move a hook whose provider file it
+    /// can't read, such as a symbolic link it won't follow or a file that
+    /// isn't JSON, whichever copy they run. `thencee install` leaves them
+    /// alone, and succeeds.
     #[test]
     fn install_leaves_alone_a_hook_it_neednt_or_cant_move() {
         let (_server, home, checkout) = installed();
@@ -1095,6 +1096,11 @@ mod hooks_and_background_sync {
         let aside = checkout.root.with_file_name("git-aside");
         fs::rename(&repository, &aside).unwrap();
         unmoved(home.run(&home.path, &["install", "--json"]));
+        point(&files(&home, &checkout)[..2], &pinned(&home), &npm());
+        let settings = checkout.read(CLAUDE_FILE);
+        unmoved(home.run(&home.path, &["install", "--json"]));
+        assert_eq!(checkout.read(CLAUDE_FILE), settings);
+        point(&files(&home, &checkout)[..2], &npm(), &pinned(&home));
         fs::rename(&aside, &repository).unwrap();
 
         let file = checkout.root.join(CLAUDE_FILE);
@@ -1121,6 +1127,8 @@ mod hooks_and_background_sync {
     /// settings naming both copies. Passes that either one starts run, until
     /// `thencee install` finishes the move. A thencee from before the pinned
     /// copy checks only `binary`, so that names the copy the scheduler runs.
+    /// This build stands in for npm's copy, so the test checks `binary`
+    /// rather than running an older thencee.
     #[test]
     fn background_sync_whose_move_was_cut_short_runs_until_install_finishes_it() {
         let (_server, home, checkout) = installed();
@@ -1183,10 +1191,10 @@ mod hooks_and_background_sync {
     }
 
     /// A move of background sync whose scheduler fails after it changed the
-    /// job, as launchd does when it wrote the agent's file and can't load
-    /// it, leaves the settings naming both copies, since the scheduler may
+    /// job leaves the settings naming both copies, since the scheduler may
     /// run either. Passes that either one starts run, and the next `thencee
-    /// install` finishes the move.
+    /// install` finishes the move. The test scheduler fails here as launchd
+    /// does when it wrote the agent's file and can't load it.
     #[test]
     fn a_background_sync_move_that_fails_partway_runs_either_copy_until_install_finishes_it() {
         let (_server, home, checkout) = installed();
@@ -1243,6 +1251,34 @@ mod hooks_and_background_sync {
         assert!(!job(&home).exists());
         assert!(!home.state("daemon/setup.json").exists());
         assert!(!home.state("bin").exists());
+    }
+
+    /// A first `daemon enable` whose scheduler fails after it set up the
+    /// job takes the job down again. Without settings nothing would find
+    /// it, and `thencee uninstall` would remove the copy it runs.
+    #[test]
+    fn a_first_daemon_enable_that_fails_partway_leaves_no_job() {
+        let server = service();
+        let home = Home::new();
+        home.sign_in(
+            &server.origin,
+            json!({"projectIds":[PROJECT],"kinds":["memory"]}),
+        );
+        let failed = home.run_with(
+            &home.path,
+            &["daemon", "enable", "--json"],
+            &[("THENCEE_TEST_JOB_ERROR", "1")],
+        );
+        assert_eq!(failed.code, 1, "{}{}", failed.stdout, failed.stderr);
+        assert!(!job(&home).exists());
+        assert!(!home.state("daemon/setup.json").exists());
+
+        let enabled = home.run(&home.path, &["daemon", "enable", "--json"]);
+        assert_eq!(enabled.code, 0, "{}{}", enabled.stdout, enabled.stderr);
+        assert_eq!(
+            fs::read_to_string(job(&home)).unwrap(),
+            format!("{}\n", pinned(&home))
+        );
     }
 
     #[test]

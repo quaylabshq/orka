@@ -183,7 +183,9 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
 /// `binary` and the new one as `nextBinary`, so a pass that either starts
 /// counts, an older thencee's too. A change that fails may have changed the
 /// job before it failed, so the earlier settings it puts back name both as
-/// well. `thencee install` or `daemon enable` finishes the move.
+/// well. `thencee install` or `daemon enable` finishes the move. With no
+/// earlier settings, a failed change also takes down what it can of any job
+/// it set up, since nothing would find that job without settings.
 fn schedule(
     scheduler: &Scheduler,
     path: &Path,
@@ -206,7 +208,11 @@ fn schedule(
     if let Err(error) = scheduler.install(&settings.binary) {
         match &previous {
             Some(previous) => paths::write_json(path, &changing(previous))?,
-            None => paths::remove_file(path)?,
+            None => {
+                // The change's own error says what went wrong.
+                let _ = scheduler.uninstall();
+                paths::remove_file(path)?;
+            }
         }
         return Err(error);
     }
