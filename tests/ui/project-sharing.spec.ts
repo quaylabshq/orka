@@ -38,6 +38,7 @@ async function fixture(
       ];
       type Args = {
         action?: string;
+        apiUrl?: string;
         input?: {
           name?: string;
           sharing: ProjectSharing;
@@ -80,8 +81,13 @@ async function fixture(
             calls.push({ command, args });
             if (command === "plugin:dialog|open") return "/test/new-project";
             if (command.startsWith("plugin:")) return null;
-            if (command === "auth_capabilities")
+            if (command === "auth_capabilities") {
+              if (!args.apiUrl)
+                throw new Error(
+                  "command auth_capabilities missing required key apiUrl",
+                );
               return { repositories: { github: repositoryEnabled ? 1 : 0 } };
+            }
             if (command === "governance_command" && args.action === "catalog")
               return {
                 owner: true,

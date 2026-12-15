@@ -10,6 +10,9 @@ vi.mock("@tauri-apps/api/core", () => ({
     constructor(readonly onmessage: (value: unknown) => void) {}
   },
 }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: async () => ["/test/atlas"],
+}));
 vi.mock("../ui/toasts.js", () => ({ useToastNotice: () => vi.fn() }));
 
 const token = "ab".repeat(24);
@@ -145,4 +148,79 @@ test("cancelling while waiting for sync closes the dialog without an error", asy
   expect(onError).not.toHaveBeenCalledWith(
     expect.stringContaining("Cancelled"),
   );
+});
+
+const githubService = "https://github.example";
+const folderService = "https://folder.example";
+
+// Like the native command, this rejects a call without a service URL.
+function serviceCapabilities() {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== "auth_capabilities") return {};
+    const apiUrl = (args as { apiUrl?: string } | undefined)?.apiUrl;
+    if (!apiUrl)
+      throw new Error("command auth_capabilities missing required key apiUrl");
+    return { repositories: { github: apiUrl === githubService ? 1 : 0 } };
+  });
+}
+
+test("without a configured service, repository setup stays off without calling auth_capabilities", () => {
+  serviceCapabilities();
+  const { result } = renderHook(() => useProjectSetup(vi.fn(), vi.fn()));
+  expect(result.current.repositoryEnabled).toBe(false);
+  expect(result.current.sourceMode).toBe("folder");
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "auth_capabilities"),
+  ).toEqual([]);
+});
+
+test("a service with GitHub repositories starts a new project from GitHub", async () => {
+  serviceCapabilities();
+  const { result } = renderHook(() =>
+    useProjectSetup(vi.fn(), vi.fn(), githubService),
+  );
+  await act(async () => result.current.show("create"));
+  expect(result.current.repositoryEnabled).toBe(true);
+  expect(result.current.sourceMode).toBe("github");
+});
+
+test("switching to a service without GitHub repositories removes the choice", async () => {
+  serviceCapabilities();
+  const { result, rerender } = renderHook(
+    ({ apiUrl }) => useProjectSetup(vi.fn(), vi.fn(), apiUrl),
+    { initialProps: { apiUrl: githubService } },
+  );
+  await waitFor(() => expect(result.current.repositoryEnabled).toBe(true));
+  act(() => result.current.setSourceMode("github"));
+  rerender({ apiUrl: folderService });
+  expect(result.current.repositoryEnabled).toBe(false);
+  expect(result.current.sourceMode).toBe("folder");
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("auth_capabilities", {
+      apiUrl: folderService,
+    }),
+  );
+  expect(result.current.repositoryEnabled).toBe(false);
+  expect(result.current.sourceMode).toBe("folder");
+});
+
+test("folders picked before the capability check returns stay selected", async () => {
+  let respond: (value: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command !== "auth_capabilities") return {};
+    return new Promise((resolve) => {
+      respond = resolve;
+    });
+  });
+  const { result } = renderHook(() =>
+    useProjectSetup(vi.fn(), vi.fn(), githubService),
+  );
+  await act(async () => result.current.show("create"));
+  await act(async () => result.current.selection.choose());
+  await act(async () => respond({ repositories: { github: 1 } }));
+  expect(result.current.repositoryEnabled).toBe(true);
+  expect(result.current.sourceMode).toBe("folder");
+  expect(result.current.selection.folders).toEqual(["/test/atlas"]);
 });
