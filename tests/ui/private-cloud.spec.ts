@@ -3,7 +3,7 @@ import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
-import { pauseClock } from "./fixtures/clock.js";
+import { pauseClockAhead } from "./fixtures/clock.js";
 
 const sessionRow = (page: Page, title: string) =>
   page
@@ -71,7 +71,7 @@ test("review and save a session as Only me with an explicit tool choice", async 
   await expect(
     dialog.getByText("2.4 KB before compression", { exact: false }),
   ).toBeVisible();
-  await pauseClock(page);
+  await pauseClockAhead(page);
   await dialog
     .getByRole("button", { name: "Save as Only me", exact: true })
     .click();

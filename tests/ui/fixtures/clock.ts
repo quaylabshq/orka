@@ -1,10 +1,10 @@
 import type { Page } from "../support/test.js";
 
 /**
- * Pauses the page's installed clock. The clock runs on until the pause reaches the page, and a
- * loaded runner has taken over 100 ms between reading the page's time and pausing it. So pause
- * 5 s past the time read, as long as an assertion waits by default. Pausing jumps the clock
- * there and fires the timers due by then once.
+ * Pauses the page's installed clock 5 s ahead of the page's time. The clock runs on until the
+ * pause reaches the page, so a target only just ahead can already be past on a busy runner.
+ * 5 s is Playwright's default `expect` timeout. Pausing jumps the clock there and fires the
+ * timers due by then once.
  */
-export const pauseClock = async (page: Page) =>
+export const pauseClockAhead = async (page: Page) =>
   page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
