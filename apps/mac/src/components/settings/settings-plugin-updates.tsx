@@ -258,16 +258,15 @@ async function run(action: "check" | "update", service?: string) {
     const previous =
       pluginState.reportService === service ? pluginState.report : null;
     const hosts = result.hosts.map<PluginHostUpdate>((host) => {
-      const old = previous?.hosts.find((entry) => entry.host === host.host);
+      // If an assistant offered this update is now unavailable, its update
+      // failed, whichever service the earlier report came from.
       if (
-        action === "update" &&
         host.status === "unavailable" &&
-        (old?.status === "update_available" ||
-          old?.status === "package_update_required" ||
-          old?.status === "error")
+        updating.some((entry) => entry.host === host.host)
       ) {
         return { ...host, status: "error" };
       }
+      const old = previous?.hosts.find((entry) => entry.host === host.host);
       // Keep the reopen guidance while the native check confirms the same version.
       if (
         (host.status === "up_to_date" &&

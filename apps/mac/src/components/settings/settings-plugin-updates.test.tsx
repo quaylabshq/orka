@@ -500,4 +500,57 @@ describe("usage events", () => {
 
     expect(events()).toEqual([`plugin_install_finished:pi:remove:${outcome}`]);
   });
+
+  test("records an update that loses its assistant as failed after a change of service", async () => {
+    const first = Promise.withResolvers<PluginUpdateStatus>();
+    const updates = [
+      first.promise,
+      report("0.4.9", {
+        host: "codex",
+        status: "unavailable",
+        installedVersion: null,
+      }),
+    ];
+    native.invoke.mockImplementation(async (command: string) => {
+      if (command === "plugin_update_status")
+        return report("0.4.9", {
+          host: "codex",
+          status: "update_available",
+          installedVersion: "0.4.8",
+        });
+      if (command === "update_orka_plugins") return updates.shift();
+    });
+    const card = (service: string) => (
+      <DesktopUsageProvider state={alice}>
+        <SettingsPluginUpdates service={service} />
+      </DesktopUsageProvider>
+    );
+    const view = render(card("https://one.example.test"));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Update Orka Plugin" }));
+    await settle();
+    // The new service's check waits for the update, so the card keeps the
+    // first service's report.
+    view.rerender(card("https://two.example.test"));
+    first.resolve(
+      report("0.4.9", {
+        host: "codex",
+        status: "error",
+        installedVersion: "0.4.8",
+      }),
+    );
+    await settle();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retry plugin update" }),
+    );
+    await settle();
+
+    expect(events()).toEqual([
+      "plugin_install_finished:codex:update:failed",
+      "plugin_install_finished:codex:update:failed",
+    ]);
+    expect(
+      screen.getByRole("button", { name: "Retry plugin update" }),
+    ).toBeTruthy();
+  });
 });
