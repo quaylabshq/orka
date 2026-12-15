@@ -2401,6 +2401,46 @@ async fn no_profile_shares_a_copy_whose_folder_becomes_a_repository() {
 }
 
 #[tokio::test]
+async fn the_next_sync_after_a_folder_gains_or_loses_its_repository_lists_again() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        // Listed again once the folder is a repository,
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        // and once it no longer is.
+        listed(vec![notes]),
+        reads_allowed(true),
+    ]);
+    let one_space = capabilities(true).3;
+    let sync = || async {
+        private_cloud::reconcile(&db, &one_space, &owner, &origin)
+            .await
+            .unwrap();
+    };
+    sync().await;
+    // The next sync, well before the listing is due, keeps the copies out of
+    // Git once the folder becomes a repository.
+    git(&f.root, &["init", "--quiet", "--template="]);
+    sync().await;
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    // Deleting the repository deletes the record in its Git folder, and the
+    // next sync records the copies again, out of every profile's sharing.
+    fs::remove_dir_all(f.root.join(".git")).unwrap();
+    sync().await;
+    finished(server).await;
+    assert_eq!(shared_by_another_profile(&f.project), Vec::<Value>::new());
+}
+
+#[tokio::test]
 async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
     let f = Fixture::new();
     let service = Service::start(&f).await;

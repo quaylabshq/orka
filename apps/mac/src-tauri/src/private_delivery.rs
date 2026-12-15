@@ -210,15 +210,20 @@ fn projects_here(db: &Connection) -> Result<BTreeMap<String, Value>> {
     .collect())
 }
 
-/// The connected folders of the projects delivery reaches. A change to them
-/// has the account's items listed again, so a folder connected since the last
-/// listing gets its skills at the next sync.
+/// The connected folders of the projects delivery reaches, and whether each
+/// is in a Git repository. A change to them has the account's items listed
+/// again at the next sync. So a folder connected since the last listing gets
+/// its skills then, one that became a repository gets the exclude rules of
+/// its copies, and one that stopped being one gets their record again.
 pub(crate) fn folders(db: &Connection) -> Result<Value> {
     let mut folders: Vec<Value> = projects_here(db)?
         .values()
         .flat_map(sources::views)
-        .filter(|view| view["path"].is_string())
-        .map(|view| json!([view["id"], view["sourceId"], view["path"]]))
+        .filter_map(|view| {
+            let path = view["path"].as_str()?;
+            let git = indexer::has_git_repository(Path::new(path));
+            Some(json!([view["id"], view["sourceId"], path, git]))
+        })
         .collect();
     folders.sort_by_key(Value::to_string);
     Ok(json!(folders))
