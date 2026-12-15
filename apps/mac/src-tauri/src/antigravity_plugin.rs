@@ -289,6 +289,16 @@ impl Assistant for Antigravity {
         }
     }
 
+    /// The plugin's connector moves before `agy` takes away a global server
+    /// that runs Orka, so a move has begun once the plugin's connector is the
+    /// new kind, even while that server stays.
+    fn arrived(&self, entry: Option<&Connector>) -> bool {
+        let hosted = self.connector().hosted();
+        let plugin = connector(&self.setup.folder.join(CONNECTOR)).flatten();
+        entry.is_some_and(|entry| entry.hosted() == hosted)
+            || plugin.is_some_and(|plugin| plugin.hosted() == hosted)
+    }
+
     /// The plugin's `mcp_config.json` is one of the files an install writes.
     /// Once it moves to Hosted MCP, `agy mcp remove` takes away a global
     /// `orka` server that runs Orka, which the person may have added by hand

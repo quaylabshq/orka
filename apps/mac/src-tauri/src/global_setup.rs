@@ -69,7 +69,7 @@ impl Connector {
         }
     }
 
-    fn hosted(&self) -> bool {
+    pub(super) fn hosted(&self) -> bool {
         matches!(self, Connector::Hosted(_))
     }
 }
@@ -311,6 +311,12 @@ pub(super) trait Assistant {
         _connector: &Connector,
     ) -> std::result::Result<(), Problem> {
         Ok(())
+    }
+
+    /// Whether an update that failed had begun the move: `entry`, the
+    /// `orka` entry after it, is already the kind the update moves to.
+    fn arrived(&self, entry: Option<&Connector>) -> bool {
+        entry.is_some_and(|entry| entry.hosted() == self.connector().hosted())
     }
 
     /// Every other server in the assistant's configuration that it reaches at
@@ -772,10 +778,7 @@ pub(super) trait Assistant {
         let outcome = self.write(cli, &plan, &obsolete, registration.as_ref(), &mut sidecar);
         let entry = self.registered();
         sidecar.connected = connected || entry.is_some();
-        let arrived = matches!(
-            &entry,
-            Some(Some(entry)) if entry.hosted() == self.connector().hosted()
-        );
+        let arrived = self.arrived(entry.as_ref().and_then(Option::as_ref));
         // An entry that is this Orka's connector is Orka's, as a command that
         // runs this app is: the one just registered, even if the CLI failed
         // after writing it, or one already in place, such as the one Remove

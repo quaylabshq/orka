@@ -1250,10 +1250,10 @@ fn a_move_orka_quit_during_is_announced_by_the_update_that_finishes_it() {
 }
 
 #[test]
-fn orka_records_the_plugins_hosted_connector_when_it_finds_it_unrecorded() {
+fn a_move_the_person_finishes_by_hand_is_recorded_and_announced() {
     // `agy` reported success but left the global server, and then the person
-    // removed it by hand: the plugin's connector moved without Orka
-    // recording its URL.
+    // removed it by hand, as the update's message asks: the plugin's
+    // connector moved without Orka recording its URL.
     let s = setup();
     let path = global_bridge(&s);
     s.antigravity(ORKA).install(None);
@@ -1273,10 +1273,16 @@ fn orka_records_the_plugins_hosted_connector_when_it_finds_it_unrecorded() {
     assert_eq!(s.json("mcp_config.json"), remote(HOSTED));
     assert_eq!(s.sidecar().get("url"), None);
 
-    // So that Orka refuses the local connector, and a service change still
-    // moves it.
+    // The next update records it, so that Orka refuses the local connector
+    // and a service change still moves it, and it announces the move.
     assert_eq!(hosted.inspect(None).status, Status::UpdateAvailable);
-    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
+    let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(waiting.switch_held);
+    let finished = hosted.check_or_update(true, None);
+    assert_eq!(finished.status, Status::Updated, "{:?}", finished.message);
+    assert!(finished.transport_changed);
     assert_eq!(s.sidecar()["url"], HOSTED);
     assert_eq!(s.calls().len(), 1);
+    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
 }
