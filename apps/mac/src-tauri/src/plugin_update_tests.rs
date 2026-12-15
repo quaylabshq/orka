@@ -1250,6 +1250,19 @@ fn only_a_plugin_turned_on_with_hosted_mcp_is_signed_out() {
         fs::write(&record, "pending").unwrap();
         assert_eq!(on.sign_out_of_orka(&root), SignOut::Done);
         assert_eq!(sign_outs(&directory).len(), 1);
+
+        // A list that doesn't say whether the plugin is on leaves it to the
+        // sign-out.
+        let installed = directory.join("installed");
+        let mut list: Value = serde_json::from_slice(&fs::read(&installed).unwrap()).unwrap();
+        let entries = match tool {
+            Tool::Codex => &mut list["installed"],
+            _ => &mut list,
+        };
+        entries[0].as_object_mut().unwrap().remove("enabled");
+        put(&installed, list);
+        assert_eq!(on.sign_out_of_orka(&root), SignOut::Done);
+        assert_eq!(sign_outs(&directory).len(), 2);
     }
 }
 
