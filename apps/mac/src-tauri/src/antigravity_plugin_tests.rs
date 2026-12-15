@@ -1181,30 +1181,46 @@ fn settings_shows_how_antigravity_connects_through_orkas_server_or_the_persons_o
 
 #[test]
 fn a_move_that_stopped_partway_is_announced_by_the_update_that_finishes_it() {
-    let s = setup();
-    global_bridge(&s);
-    s.antigravity(ORKA).install(None);
-    // `agy` reports success but leaves the global server.
-    let keeps = s
-        .config
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("agy-keeps");
-    fs::write(&keeps, "").unwrap();
-    let hosted = s.hosted(HOSTED);
-    assert_eq!(hosted.check_or_update(true, None).status, Status::Error);
-    fs::remove_file(&keeps).unwrap();
+    for (case, keeps) in [
+        // `agy` reports success but leaves the global server.
+        ("agy left the global server", true),
+        // `agy` took the global server away, then failed.
+        ("agy failed after taking it away", false),
+    ] {
+        let s = setup();
+        global_bridge(&s);
+        s.antigravity(ORKA).install(None);
+        let home = s.config.parent().unwrap().parent().unwrap().to_owned();
+        let agy = fs::read_to_string(&s.agy).unwrap();
+        if keeps {
+            fs::write(home.join("agy-keeps"), "").unwrap();
+        } else {
+            fs::write(&s.agy, format!("{agy}sys.exit(1)\n")).unwrap();
+        }
+        let hosted = s.hosted(HOSTED);
+        assert_eq!(
+            hosted.check_or_update(true, None).status,
+            Status::Error,
+            "{case}"
+        );
+        let _ = fs::remove_file(home.join("agy-keeps"));
+        fs::write(&s.agy, &agy).unwrap();
 
-    let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
-    assert_eq!(waiting.status, Status::AppLocationRequired);
-    assert!(waiting.switch_held);
-    let finished = hosted.check_or_update(true, None);
-    assert_eq!(finished.status, Status::Updated, "{:?}", finished.message);
-    assert!(finished.transport_changed);
-    assert_eq!(s.calls().len(), 2);
-    assert_eq!(hosted.inspect(None).status, Status::UpToDate);
+        let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+        assert_eq!(waiting.status, Status::AppLocationRequired, "{case}");
+        assert!(waiting.switch_held, "{case}");
+        let finished = hosted.check_or_update(true, None);
+        assert_eq!(
+            finished.status,
+            Status::Updated,
+            "{case}: {:?}",
+            finished.message
+        );
+        assert!(finished.transport_changed, "{case}");
+        // `agy` runs again only while the global server is there.
+        assert_eq!(s.calls().len(), if keeps { 2 } else { 1 }, "{case}");
+        assert_eq!(hosted.inspect(None).status, Status::UpToDate, "{case}");
+    }
 }
 
 #[test]
