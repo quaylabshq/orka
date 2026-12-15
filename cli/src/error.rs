@@ -7,15 +7,26 @@ pub enum Kind {
     Usage,
     SignIn,
     Desktop,
+    SignInMismatch,
+    DesktopMismatch,
+    DesktopSignIn,
+    DesktopUpdate,
+    DesktopBusy,
+    /// Background sync stopped because another thencee was pinned, so the
+    /// scheduler starts it again on that one.
+    Updated,
 }
 
 impl Kind {
     pub fn exit_code(self) -> i32 {
         match self {
-            Kind::Failed => 1,
+            Kind::Failed | Kind::SignInMismatch => 1,
             Kind::Usage => 2,
             Kind::SignIn => 3,
-            Kind::Desktop => 4,
+            Kind::Desktop | Kind::DesktopMismatch | Kind::DesktopSignIn => 4,
+            Kind::DesktopUpdate => 5,
+            Kind::DesktopBusy => 6,
+            Kind::Updated => 7,
         }
     }
 
@@ -25,6 +36,11 @@ impl Kind {
             Kind::Usage => "usage",
             Kind::SignIn => "sign_in_required",
             Kind::Desktop => "desktop_owns_sync",
+            Kind::SignInMismatch | Kind::DesktopMismatch => "sign_in_mismatch",
+            Kind::DesktopSignIn => "desktop_not_signed_in",
+            Kind::DesktopUpdate => "update_in_progress",
+            Kind::DesktopBusy => "busy",
+            Kind::Updated => "updated",
         }
     }
 }

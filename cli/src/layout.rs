@@ -4,7 +4,7 @@
 //! renamed to `.thencee/`.
 
 use crate::error::{Error, Result};
-use crate::files::{is_env_path, safe_relative};
+use crate::files::{is_env_path, is_os_metadata, safe_relative};
 use crate::memory;
 use crate::paths;
 use crate::resources::{plan_unknown_source, validate_plan_manifest};
@@ -96,6 +96,31 @@ impl Unit {
                 ..file.clone()
             })
             .collect()
+    }
+}
+
+/// Where a file staged at `path` goes when you take its copy, with the
+/// place it goes in: `X` for `X.incoming`, and for a file of a skill's copy
+/// in `INCOMING_SKILLS`, the same file in each skill folder of its name.
+pub fn taken_places(path: &str) -> Vec<(String, String)> {
+    match path
+        .strip_prefix(&format!("{INCOMING_SKILLS}/"))
+        .and_then(|rest| rest.split_once('/'))
+    {
+        Some((name, file)) => SKILL_FOLDERS
+            .iter()
+            .map(|folder| {
+                (
+                    format!("{folder}/{name}"),
+                    format!("{folder}/{name}/{file}"),
+                )
+            })
+            .collect(),
+        None => path
+            .strip_suffix(".incoming")
+            .map(|place| (place.to_owned(), place.to_owned()))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -240,7 +265,8 @@ fn instruction_unit(resource: &Value, governed: bool) -> Result<Unit> {
 }
 
 /// Mirrors the skill branch of `sync::materialize_install`: the whole package
-/// in both `.agents/skills/<name>` and `.claude/skills/<name>`.
+/// in both `.agents/skills/<name>` and `.claude/skills/<name>`, but for any
+/// operating-system metadata that the revision still holds.
 fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
     let logical = resource["logicalPath"]
         .as_str()
@@ -265,6 +291,7 @@ fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
             let path = format!("{folder}/{logical}");
             let targets = files
                 .iter()
+                .filter(|file| !file["path"].as_str().is_some_and(is_os_metadata))
                 .map(|file| {
                     let relative = file["path"].as_str().ok_or("Missing file path")?;
                     safe_relative(relative)?;

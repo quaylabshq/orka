@@ -3,21 +3,20 @@
 //! first. Both run before the Tauri builder, so they never open a window. A
 //! bare `--orka-sync` keeps its old behaviour in `main`.
 use crate::{
-    auth, db, projects, session_cleanup,
+    db, projects,
     sync::{self, shorten},
-    updates,
 };
+#[cfg(feature = "desktop")]
+use crate::{session_cleanup, updates};
 use serde_json::{json, Value};
-use std::{
-    collections::HashSet,
-    io::Write,
-    time::{Duration, Instant},
-};
+#[cfg(feature = "desktop")]
+use std::time::Instant;
+use std::{collections::HashSet, io::Write, time::Duration};
 use uuid::Uuid;
 
 /// The version of the `--orka-sync` contract this app keeps: its flags, exit
 /// codes and JSON. thencee reads it with `--orka-version` before delegating.
-const SYNC_CONTRACT: u32 = 1;
+const SYNC_CONTRACT: u32 = 2;
 
 const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--project <uuid>] [--wait <seconds>]";
 
@@ -30,11 +29,13 @@ const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs `--orka-version`, or `--orka-sync` with flags, and returns its exit
 /// code, or `None` for any other launch, a bare `--orka-sync` included.
+#[cfg(feature = "desktop")]
 pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
     run_to(args, &mut std::io::stdout(), &mut std::io::stderr())
 }
 
 /// [`run`], printing to `out` and `err` in place of stdout and stderr.
+#[cfg(feature = "desktop")]
 fn run_to(args: &mut Vec<String>, out: &mut impl Write, err: &mut impl Write) -> Option<i32> {
     if args.get(1).is_some_and(|arg| arg == "--orka-version") {
         return Some(print_version(&args[2..], out, err));
@@ -194,6 +195,7 @@ struct Request {
     wait: Option<u64>,
 }
 
+#[cfg(feature = "desktop")]
 impl Request {
     fn parse(flags: &[String]) -> Result<Self, Failure> {
         let mut request = Self::default();
@@ -362,7 +364,9 @@ impl Request {
 /// that fails or takes too long changes nothing.
 async fn report(scope: &Scope, projects: &[ProjectRun], error: Option<&str>) {
     let send = async {
-        let instance = auth::capabilities(scope.service.clone()).await?;
+        let instance = crate::host::get()
+            .capabilities(scope.service.clone())
+            .await?;
         if instance["syncHeartbeat"] != 1 {
             return Ok(());
         }
@@ -387,7 +391,7 @@ async fn report(scope: &Scope, projects: &[ProjectRun], error: Option<&str>) {
 /// The report of a run: the API's `syncReportRequest`, in
 /// `packages/protocol/src/sync.ts` of orka-api. `written` counts what the pull
 /// brought and applied, and `failed` the project's items with an error. The
-/// app keeps no count of unchanged or held files, so those stay 0. A pass
+/// app keeps no count of unchanged files, so that count stays 0. A pass
 /// that left a project with errors failed too, and reports the first of them.
 fn report_body(device: &str, projects: &[ProjectRun], error: Option<&str>) -> Value {
     let error = error.or_else(|| {
@@ -403,14 +407,17 @@ fn report_body(device: &str, projects: &[ProjectRun], error: Option<&str>) -> Va
                 "projectId": run.summary["id"],
                 "written": run.summary["pulled"],
                 "unchanged": 0,
-                "held": 0,
+                "held": run.summary["held"].as_array().map_or(0, Vec::len),
                 "failed": run.failed,
             })
         })
         .collect::<Vec<_>>();
+    let held = projects
+        .iter()
+        .any(|project| project["held"].as_u64().unwrap_or_default() > 0);
     json!({
         "deviceId": device,
-        "outcome": if error.is_some() { "failed" } else { "synced" },
+        "outcome": if error.is_some() { "failed" } else if held { "held" } else { "synced" },
         "projects": projects,
         "error": error.map(|error| shorten(error, 500)),
     })
@@ -459,19 +466,65 @@ fn summary(
                 .filter(|error| seen.insert(error.clone()))
                 .map(Value::from)
                 .collect();
-            Ok(ProjectRun {
-                summary: json!({
+            let held = db::rows(&db, "SELECT json_extract(b.value,'$.pendingSkillScripts')
+                FROM bindings b JOIN resources r ON r.id=b.id AND r.project=b.project
+                WHERE b.project=? AND json_extract(r.value,'$.access.mode') IS NOT 'hidden'
+                  AND json_extract(r.value,'$.deleted') IS NOT 1
+                  AND json_extract(b.value,'$.pendingSkillScripts.revision')=json_extract(r.value,'$.revision')
+                ORDER BY b.id", &[&id])?;
+            // Team items whose local copy holds edits that wait for someone's
+            // review: a copy of a skill, or instructions, that a scan found
+            // edited. A pass doesn't send them.
+            let held_edits = db::rows(&db, "SELECT json_object('resourceId',r.id,'kind',json_extract(r.value,'$.kind'),'logicalPath',json_extract(r.value,'$.logicalPath'))
+                FROM resources r
+                WHERE r.project=?1 AND coalesce(json_extract(r.value,'$.revision'),0)>0
+                  AND json_extract(r.value,'$.access.mode') IS NOT 'hidden'
+                  AND json_extract(r.value,'$.deleted') IS NOT 1
+                  AND (EXISTS(SELECT 1 FROM errors e WHERE e.source=r.id AND e.error IN (?2,?3))
+                    OR EXISTS(SELECT 1 FROM drafts d WHERE d.project=?1
+                      AND json_extract(d.value,'$.resource.resourceId')=r.id
+                      AND json_extract(d.value,'$.status')='local'
+                      AND json_extract(d.value,'$.conflictReview')=1))
+                ORDER BY json_extract(r.value,'$.logicalPath'), r.id", &[&id, &crate::skill_reconciliation::LOCAL_EDITS, &crate::indexer::SKILL_MIRROR_REVIEW])?;
+            let mut summary = json!({
                     "id": id,
                     "name": projects::display_name(project),
                     "pulled": moved.pulled,
                     "pushed": moved.pushed,
                     "conflicts": conflicts,
                     "errors": errors,
-                }),
-                failed,
-            })
+            });
+            if !held.is_empty() {
+                summary["held"] = json!(held);
+            }
+            if !held_edits.is_empty() {
+                summary["heldEdits"] = json!(held_edits);
+            }
+            // A governed project that no pass pulled yet had only its folders
+            // checked, and is scanned after its first complete pull.
+            if sync::scan_awaits_pull(&db, project)? {
+                summary["waitingForFirstPull"] = json!(true);
+            }
+            Ok(ProjectRun { summary, failed })
         })
         .collect()
+}
+
+pub(crate) async fn standalone_summary(
+    account: &str,
+    origin: &str,
+    project: &str,
+    headless: &sync::Headless,
+) -> db::Result<Value> {
+    let scope = Scope {
+        cache: db::CacheScope::current()?,
+        account: account.to_owned(),
+        service: origin.to_owned(),
+    };
+    let projects = summary(&scope, Some(project), headless)?;
+    let ok = !projects.is_empty() && projects.iter().all(|run| run.failed == 0);
+    report(&scope, &projects, None).await;
+    Ok(json!({"ok":ok,"projects":projects.into_iter().map(|run| run.summary).collect::<Vec<_>>() }))
 }
 
 /// Prints the result, as one JSON line on stdout with `--json`, and returns

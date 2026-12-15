@@ -1,4 +1,4 @@
-import { productAction } from "../platform/desktop-usage.js";
+import { productAction, useProductAction } from "../platform/desktop-usage.js";
 import {
   useCallback,
   useEffect,
@@ -113,6 +113,7 @@ export function useRepositories(
   refresh: () => Promise<unknown>,
 ) {
   const call = useRepositoryCommand(state);
+  const startProductAction = useProductAction();
   const scope = useWorkspaceScope();
   const capabilities = useQuery({
     queryKey: ["repository-capabilities", scope],
@@ -400,7 +401,7 @@ export function useRepositories(
     directory: string,
     folderName: string,
   ) => {
-    const record = productAction();
+    const record = startProductAction();
     let recorded = false;
     const connected = new Channel<boolean>((confirmed) => {
       if (!confirmed || recorded) return;

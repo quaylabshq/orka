@@ -11,7 +11,7 @@ use std::{
 };
 
 /// The managed service, as the desktop app's account settings use it.
-pub const DEFAULT_SERVER: &str = "https://api.tryorka.ai";
+pub const DEFAULT_SERVER: &str = "https://api.thencee.com";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +42,25 @@ pub struct Session {
     pub signed_in_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<String>,
+}
+
+impl Session {
+    pub fn same_sign_in(&self, other: &Self) -> bool {
+        self.server == other.server
+            && self.account_id == other.account_id
+            && self.credential_id == other.credential_id
+            && self.signed_in_at == other.signed_in_at
+            && self.store == other.store
+    }
+
+    pub fn matches_confirmation(&self, credential: &Value) -> bool {
+        credential["accountId"] == self.account_id
+            && credential["credentialId"].as_str().is_none_or(|id| {
+                self.credential_id
+                    .as_deref()
+                    .is_none_or(|stored| stored == id)
+            })
+    }
 }
 
 /// Where the credential is kept.
@@ -81,7 +100,32 @@ pub fn load() -> Result<Config> {
 }
 
 pub fn save(config: &Config) -> Result<()> {
+    let _lock = hold_config()?;
     paths::write_json(&config_path()?, config)
+}
+
+pub fn update<T>(change: impl FnOnce(&mut Config) -> (T, bool)) -> Result<T> {
+    let _lock = hold_config()?;
+    let mut config = load()?;
+    let (value, changed) = change(&mut config);
+    if changed {
+        paths::write_json(&config_path()?, &config)?;
+    }
+    Ok(value)
+}
+
+fn hold_config() -> Result<crate::exclude::Lock> {
+    let root = paths::state_root()?;
+    paths::private_dir(&root)?;
+    crate::exclude::Lock::on(
+        &root.join("config.lock"),
+        crate::exclude::WAIT,
+        false,
+        "Another command is updating thencee's sign-in settings",
+    )?
+    .ok_or_else(|| {
+        Error::failed("Thencee's sign-in settings need a file system that supports locking.")
+    })
 }
 
 impl Config {
@@ -140,7 +184,18 @@ pub struct Link {
     pub source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
+    /// Older links have only a path and need explicit confirmation before a
+    /// background worker can start writing into them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_binding: Option<CheckoutBinding>,
     pub linked_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutBinding {
+    pub fingerprint: String,
+    pub primary_remote: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -162,6 +217,15 @@ pub fn link_for(root: &Path) -> Result<Option<Link>> {
 
 /// Records `link`, replacing any earlier link for the same checkout.
 pub fn save_link(link: Link) -> Result<()> {
+    let root = paths::state_root()?;
+    paths::private_dir(&root)?;
+    let _lock = crate::exclude::Lock::on(
+        &root.join("links.lock"),
+        crate::exclude::WAIT,
+        false,
+        "Another command is saving a thencee link",
+    )?
+    .ok_or("Linked checkout settings need a file system that supports locking.")?;
     let mut links = links()?;
     links.retain(|existing| existing.root != link.root);
     links.push(link);
@@ -207,7 +271,7 @@ mod tests {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
         assert_eq!(
             server("api.tryorka.ai").unwrap_err().message,
-            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai."
+            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.thencee.com."
         );
         for bad in [
             "https://user:secret@example.com".to_owned(),
@@ -218,7 +282,7 @@ mod tests {
             let message = server(&bad).unwrap_err().message;
             assert_eq!(
                 message,
-                "That isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai.",
+                "That isn't a valid server address. Use an https:// address, such as https://api.thencee.com.",
                 "{bad}"
             );
         }

@@ -1,6 +1,5 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,12 +11,7 @@ static BASE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// The outbox path of a snapshot queued for one-off sharing.
 pub const SELECTED_SHARE_PATH: &str = "/local/selected-share";
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-pub fn digest(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
+pub use orka_core::{digest, hex};
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
@@ -115,23 +109,40 @@ pub fn profile(id: &str) -> Result<()> {
     Uuid::parse_str(id).map_err(|e| e.to_string())?;
     let r = root()?;
     fs::create_dir_all(&r).map_err(|e| e.to_string())?;
-    let changed = fs::read_to_string(r.join("account")).ok().as_deref() != Some(id);
-    if changed {
-        crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    let account = r.join("account");
+    if fs::read_to_string(&account).ok().as_deref() == Some(id) {
+        return atomic(&account, id.as_bytes());
     }
-    atomic(&r.join("account"), id.as_bytes())?;
-    if changed {
-        crate::host::get().account_changed();
-    }
-    Ok(())
+    crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
+    change_account(|| atomic(&account, id.as_bytes()))
 }
 pub fn guest() -> Result<()> {
     crate::host::get()
         .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
-    let p = root()?.join("account");
-    if p.exists() {
-        fs::remove_file(p).map_err(|e| e.to_string())?;
+    let account = root()?.join("account");
+    change_account(|| {
+        if account.exists() {
+            fs::remove_file(&account).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+}
+/// Makes an account change with `change`, after taking the Only me items
+/// delivered here off this machine while the account leaving is still signed
+/// in. Delivery waits until the change is made, so nothing arrives for that
+/// account after. Switching or signing out goes ahead if withdrawing fails:
+/// the next account's first sync removes what is left.
+fn change_account(change: impl FnOnce() -> Result<()>) -> Result<()> {
+    let delivery = crate::private_cloud::delivery::hold();
+    let withdrawn = delivery
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(crate::private_cloud::delivery::withdraw_everything);
+    if let Err(error) = withdrawn {
+        eprintln!("Orka Only me delivery: {error}");
     }
+    change()?;
+    drop(delivery);
     crate::host::get().account_changed();
     Ok(())
 }
@@ -186,8 +197,17 @@ impl CacheScope {
     }
 
     pub(crate) fn record_usage(&self, name: &'static str) {
+        self.record_usages(&[name], None);
+    }
+
+    /// Records `names` and a limited signal in one batch.
+    pub(crate) fn record_usages(
+        &self,
+        names: &[&str],
+        limited: Option<crate::host::LimitedSignal>,
+    ) {
         if self.account != "guest" && !self.origin.is_empty() {
-            crate::host::get().record_usage(&self.account, &self.origin, name);
+            crate::host::get().record_usage(&self.account, &self.origin, names, limited);
         }
     }
 
@@ -275,7 +295,9 @@ pub fn open_at(root: &Path) -> Result<Connection> {
         .map_err(|e| e.to_string())?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,project TEXT NOT NULL,path TEXT NOT NULL,value TEXT NOT NULL,error TEXT); CREATE TABLE IF NOT EXISTS cursors(project TEXT PRIMARY KEY,cursor INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS conflicts(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS activity(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active(native_id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS errors(source TEXT PRIMARY KEY,error TEXT NOT NULL); CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS clear_reviewed_memory_push AFTER DELETE ON outbox BEGIN
+        "CREATE INDEX IF NOT EXISTS resources_project ON resources(project);
+         CREATE INDEX IF NOT EXISTS outbox_project ON outbox(project);
+         CREATE TRIGGER IF NOT EXISTS clear_reviewed_memory_push AFTER DELETE ON outbox BEGIN
            DELETE FROM meta WHERE key='reviewed-memory-push:'||OLD.id;
          END;
          CREATE TRIGGER IF NOT EXISTS clear_memory_edit_time AFTER DELETE ON outbox BEGIN
@@ -308,6 +330,24 @@ pub fn open_at(root: &Path) -> Result<Connection> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS local_resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS worktree_routes(scope TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS worktree_sessions(tool TEXT NOT NULL,native_id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tool,native_id));").map_err(|e| e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_queue(project TEXT PRIMARY KEY,priority INTEGER NOT NULL,reason TEXT NOT NULL,requested_at INTEGER NOT NULL,not_before INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);").map_err(|e|e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS intake_receipts(
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, request TEXT NOT NULL,
+            value TEXT NOT NULL, decided_at INTEGER, seen_at INTEGER NOT NULL, ack_token TEXT
+         );
+         CREATE INDEX IF NOT EXISTS intake_pending_acks ON intake_receipts(seen_at,id)
+         WHERE ack_token IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS intake_receipts_decided
+         ON intake_receipts(coalesce(decided_at,seen_at*1000000),project);
+         CREATE TRIGGER IF NOT EXISTS clear_intake_dispatch AFTER DELETE ON outbox BEGIN
+            DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clear_replaced_intake_dispatch AFTER UPDATE OF id ON outbox
+         WHEN OLD.id<>NEW.id BEGIN
+            DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
+         END;",
+    )
+    .map_err(|e| e.to_string())?;
     migrate_share_destinations(&db)?;
     Ok(db)
 }
@@ -675,4 +715,8 @@ pub fn validate_url(raw: &str) -> Result<reqwest::Url> {
         return Err("Invalid service URL".into());
     }
     Ok(u)
+}
+
+pub(crate) fn is_managed_origin(origin: &str) -> bool {
+    matches!(origin, "https://api.thencee.com" | "https://api.tryorka.ai")
 }

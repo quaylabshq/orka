@@ -3,20 +3,27 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
-import { detectLibc, locate } from "../lib/platform.mjs";
+import { detectLibc, fullPackageName, locate } from "../lib/platform.mjs";
 
+const require = createRequire(import.meta.url);
 const found = locate({
   os: process.platform,
   cpu: process.arch,
   libc: detectLibc(),
-  resolve: createRequire(import.meta.url).resolve,
+  resolve: require.resolve,
+  full: require("../package.json").name === fullPackageName,
 });
 if (found.error) {
   console.error(`thencee: ${found.error}`);
   process.exit(1);
 }
 
-const child = spawn(found.binary, process.argv.slice(2), { stdio: "inherit" });
+// THENCEE_LAUNCHER tells the binary that npm started it, so a newer one
+// updates the copy in ~/.thencee/bin that prompt hooks and background sync run.
+const child = spawn(found.binary, process.argv.slice(2), {
+  stdio: "inherit",
+  env: { ...process.env, THENCEE_LAUNCHER: "npm" },
+});
 // The terminal signals the whole process group; a signal sent to this
 // process alone is passed on so the binary can stop the same way.
 const forwarded = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGBREAK"];

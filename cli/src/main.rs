@@ -2,18 +2,24 @@
 
 mod api;
 mod apply;
+mod approvals;
 mod args;
 mod commands;
 mod config;
 mod credentials;
+mod daemon_service;
 mod desktop;
+mod download_cache;
 mod error;
 mod exclude;
 mod files;
 mod git;
+mod hook_context;
+mod hooks;
 mod layout;
 mod memory;
 mod paths;
+mod pin;
 mod resources;
 mod snapshot;
 mod sources;
@@ -29,22 +35,36 @@ use std::io::Write;
 fn main() {
     let words: Vec<_> = std::env::args_os().skip(1).collect();
     let json = words.iter().any(|word| word == "--json");
-    let code = match args::parse(words).and_then(|args| run(args.command)) {
+    if let Err(error) = paths::refuse_test_home() {
+        std::process::exit(fail(error, json));
+    }
+    if words.first().is_some_and(|word| word == hooks::RUN_FLAG) {
+        hooks::run(&words[1..]);
+        return;
+    }
+    let code = match args::parse(words).and_then(|args| {
+        // A newer thencee that npm started updates the pinned copy first.
+        // `install` and `uninstall` change it themselves.
+        if !matches!(args.command, Command::Install { .. } | Command::Uninstall) {
+            pin::refresh_from_npm();
+        }
+        run(args.command, args.json)
+    }) {
         Ok(output) => print(output, json),
         Err(error) => fail(error, json),
     };
     std::process::exit(code);
 }
 
-fn run(command: Command) -> error::Result<Output> {
+fn run(command: Command, json: bool) -> error::Result<Output> {
     match command {
         Command::Help(topic) => Ok(Output::new(
             args::help(topic.as_deref()),
             json!({"usage":args::help(topic.as_deref())}),
         )),
         Command::Version => Ok(Output::new(
-            format!("thencee {}\n", env!("CARGO_PKG_VERSION")),
-            json!({"version":env!("CARGO_PKG_VERSION")}),
+            format!("thencee {}\n", pin::version()),
+            json!({"version":pin::version()}),
         )),
         Command::Login {
             ticket,
@@ -54,15 +74,42 @@ fn run(command: Command) -> error::Result<Output> {
         } => commands::login(ticket, server, label, replace),
         Command::Logout => commands::logout(),
         Command::Status => commands::status(),
+        Command::Install { force } => commands::install(force),
+        Command::Uninstall => commands::uninstall(),
+        Command::OnlyMe(action) => commands::only_me(action, json),
         Command::Link { project } => commands::link(project),
-        Command::Pull => commands::pull(),
+        Command::Pull => commands::pull(json),
+        Command::Sync {
+            project,
+            server,
+            account,
+            full,
+            engine,
+            publish,
+            wait,
+        } => commands::sync(
+            commands::SyncOptions {
+                project,
+                server,
+                account,
+                full,
+                engine,
+                publish,
+                wait,
+            },
+            json,
+        ),
+        Command::Approve { skill, project } => commands::approve(&skill, project.as_deref(), json),
+        Command::Daemon(action) => commands::daemon(action),
+        Command::Hook { install, provider } => commands::hook(install, provider),
         Command::Share { path, project } => commands::share(path, project),
         Command::Join { link } => commands::join(link),
         Command::Open {
             target,
             project,
             out,
-        } => commands::open(target, project, out),
+            native,
+        } => commands::open(target, project, out, native),
     }
 }
 
