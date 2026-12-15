@@ -23,9 +23,15 @@ mod codex_trust_live_tests;
 mod connection_revert_tests;
 #[path = "context_sharing_tests.rs"]
 mod context_sharing_tests;
+#[path = "hosted_connections_tests.rs"]
+mod hosted_connections_tests;
+#[path = "session_fork_tests.rs"]
+mod session_fork_tests;
 #[cfg(target_os = "macos")]
 #[path = "session_storage_bench.rs"]
 mod session_storage_bench;
+#[path = "snapshot_bench.rs"]
+mod snapshot_bench;
 #[path = "sync_request_tests.rs"]
 mod sync_request_tests;
 #[path = "transcript_tests.rs"]
