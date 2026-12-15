@@ -1224,6 +1224,27 @@ mod hooks_and_background_sync {
         assert_eq!(saved.get("nextBinary"), None);
     }
 
+    /// While background sync moves to the pinned copy, the scheduler may run
+    /// the copy already, so `thencee uninstall` removes background sync
+    /// before the copy.
+    #[test]
+    fn uninstall_during_a_background_sync_move_removes_it_with_the_copy() {
+        let (_server, home, checkout) = installed();
+        point(&files(&home, &checkout)[2..], &pinned(&home), &npm());
+        let failed = home.run_with(
+            &home.path,
+            &["install", "--json"],
+            &[("THENCEE_TEST_JOB_ERROR", "1")],
+        );
+        assert_eq!(failed.code, 1, "{}{}", failed.stdout, failed.stderr);
+        let removed = home.run(&home.path, &["uninstall", "--json"]);
+        assert_eq!(removed.code, 0, "{}{}", removed.stdout, removed.stderr);
+        assert_eq!(removed.json()["daemon"], true);
+        assert!(!job(&home).exists());
+        assert!(!home.state("daemon/setup.json").exists());
+        assert!(!home.state("bin").exists());
+    }
+
     #[test]
     fn background_sync_you_removed_stays_removed() {
         let (_server, home, checkout) = installed();
