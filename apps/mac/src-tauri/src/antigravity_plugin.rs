@@ -409,10 +409,11 @@ impl Assistant for Antigravity {
     }
 }
 
-/// The `orka` server in an `mcp_config.json`, if any: a remote server's URL,
-/// as `serverUrl` or `url`, or a local server's command and arguments. None
-/// for a turned-off server. Antigravity's agent loads the file with comments,
-/// although `agy mcp` refuses to read it then.
+/// The `orka` server in an `mcp_config.json`, if there is one: a remote
+/// server's URL, as `serverUrl` or `url`, a local server's command and
+/// arguments, or none for a server that is turned off or that Orka can't
+/// read. Antigravity's agent loads the file with comments, although `agy mcp`
+/// refuses to read it then.
 fn connector(path: &Path) -> Option<Option<Connector>> {
     let config = jsonc(&std::fs::read_to_string(path).ok()?)?;
     let entry = config["mcpServers"]

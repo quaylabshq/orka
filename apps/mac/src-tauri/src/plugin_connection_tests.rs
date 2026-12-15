@@ -1032,6 +1032,9 @@ async fn antigravity_keeps_the_local_connector_until_orka_moves_it_to_hosted_mcp
     for (listed, recorded, orka, expected) in [
         // Orka hasn't moved Antigravity yet.
         (json!(["antigravity"]), None, local.clone(), Ok(())),
+        // The plugin's server is the service's, but Orka hasn't recorded the
+        // move, as after `agy` failed to take away a global one.
+        (json!(["antigravity"]), None, remote(hosted), Ok(())),
         // Orka moved it to another service's Hosted MCP.
         (json!(["antigravity"]), Some(other), remote(other), Ok(())),
         (

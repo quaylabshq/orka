@@ -142,11 +142,11 @@ async fn current_transports() -> Result<(db::CacheScope, Transports)> {
 }
 
 /// Refuses the local connector to a verified assistant that Orka sets up with
-/// Hosted MCP on this service. For OpenCode and Antigravity, only while their
-/// `orka` server is the one Orka moved them to on this service's Hosted MCP,
-/// so that they keep their local connector until the person updates Orka's
-/// plugin, or once they put a local one back. Pi has no signature to verify,
-/// so moving Pi replaces Orka's local `orka` entry instead.
+/// Hosted MCP on this service. For OpenCode and Antigravity, only while the
+/// `orka` server Orka moved them to on this service's Hosted MCP is still in
+/// place and turned on, so that they keep their local connector until the
+/// person updates Orka's plugin. Pi has no signature to verify, so moving Pi
+/// replaces Orka's local `orka` entry instead.
 pub(crate) async fn require_legacy_connector(
     binding: &crate::plugin_connection::Binding,
 ) -> Result<()> {

@@ -828,8 +828,12 @@ fn moving_to_hosted_mcp_takes_away_a_global_server_that_runs_orka() {
 
     let hosted = s.hosted(HOSTED);
     assert_eq!(hosted.inspect(None).status, Status::UpdateAvailable);
+    let waiting = hosted.check_or_update(true, Some(Status::AppLocationRequired));
+    assert_eq!(waiting.status, Status::AppLocationRequired);
+    assert!(waiting.switch_held);
     let updated = hosted.check_or_update(true, None);
     assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
+    assert!(updated.transport_changed);
     let home = s.config.parent().unwrap().parent().unwrap();
     assert_eq!(s.calls(), [format!("{}|mcp remove orka", home.display())]);
     let global: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
