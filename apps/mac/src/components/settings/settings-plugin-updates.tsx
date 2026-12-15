@@ -146,6 +146,7 @@ type Action = "check" | "update" | "remove";
 
 interface PluginState {
   report: PluginUpdateStatus | null;
+  reportService?: string;
   pending: Action | PluginHost | null;
   failed: Action | null;
   reason: string | null;
@@ -218,14 +219,15 @@ function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
     : `${connects} through the Orka app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
 }
 
-async function run(action: "check" | "update") {
+async function run(action: "check" | "update", service?: string) {
   if (pluginState.pending) return;
   setPluginState({ pending: action, failed: null, removed: false });
   try {
     const result = await invoke<PluginUpdateStatus>(
       action === "check" ? "plugin_update_status" : "update_orka_plugins",
     );
-    const previous = pluginState.report;
+    const previous =
+      pluginState.reportService === service ? pluginState.report : null;
     const hosts = result.hosts.map<PluginHostUpdate>((host) => {
       const old = previous?.hosts.find((entry) => entry.host === host.host);
       if (
@@ -248,7 +250,11 @@ async function run(action: "check" | "update") {
       }
       return host;
     });
-    setPluginState({ report: { ...result, hosts }, pending: null });
+    setPluginState({
+      report: { ...result, hosts },
+      reportService: service,
+      pending: null,
+    });
   } catch {
     setPluginState({ failed: action, pending: null });
   }
@@ -313,13 +319,14 @@ async function remove(host: PluginHost) {
   }
 }
 
-export function SettingsPluginUpdates() {
-  const { report, pending, failed, reason, removal, removed } =
+export function SettingsPluginUpdates({ service }: { service?: string }) {
+  const { report, reportService, pending, failed, reason, removal, removed } =
     useSyncExternalStore(subscribe, getPluginState);
+  const modesKnown = reportService === service;
 
   useEffect(() => {
-    void run("check");
-  }, []);
+    void run("check", service);
+  }, [service]);
 
   const hasUpdate = report?.hosts.some(
     ({ status }) =>
@@ -342,6 +349,7 @@ export function SettingsPluginUpdates() {
       report?.hosts
         .filter(
           (entry) =>
+            modesKnown &&
             entry.status === "updated" &&
             entry.transportChanged &&
             entry.transport === transport,
@@ -395,7 +403,9 @@ export function SettingsPluginUpdates() {
               failed === "update"
             )
           }
-          onClick={() => void run(failed === "check" ? "check" : "update")}
+          onClick={() =>
+            void run(failed === "check" ? "check" : "update", service)
+          }
         >
           {pending === "update" && <ActivityIndicator />}
           {buttonText}
@@ -424,21 +434,27 @@ export function SettingsPluginUpdates() {
                       ? `${installedVersion} · `
                       : ""}
                     {statusLabel(
-                      { status, installedVersion, transport: entry.transport },
+                      {
+                        status,
+                        installedVersion,
+                        transport: modesKnown ? entry.transport : undefined,
+                      },
                       shown.bundledVersion,
                     )}
                     {status === "not_found" && entry.removable
                       ? " · Orka plugin files remain"
                       : ""}
-                    {entry.transport && currentPluginStatuses.has(status) && (
-                      <span className="connector-plugin-mode">
-                        {entry.transport === "hosted" ? (
-                          <>Hosted MCP · {hostedSignIn[host]}</>
-                        ) : (
-                          "Local connector · Approve its request here"
-                        )}
-                      </span>
-                    )}
+                    {modesKnown &&
+                      entry.transport &&
+                      currentPluginStatuses.has(status) && (
+                        <span className="connector-plugin-mode">
+                          {entry.transport === "hosted" ? (
+                            <>Hosted MCP · {hostedSignIn[host]}</>
+                          ) : (
+                            "Local connector · Approve its request here"
+                          )}
+                        </span>
+                      )}
                   </span>
                   {entry.removable && status !== "default_profile_required" && (
                     <Button

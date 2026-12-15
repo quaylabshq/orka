@@ -2,16 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { ExternalLinkIcon } from "lucide-react";
 import type { Snapshot } from "../../types.js";
 import { invoke } from "../platform/product-command.js";
-import { serviceMessage } from "../sync/sync-issues.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { LoadingRegion } from "../ui/loading-region.js";
+import { revertProblem } from "./connection-changes-model.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 
-interface HostedConnection {
+export interface HostedConnection {
   id: string;
   clientName: string;
-  createdAt: string;
   expiresAt: string;
   lastUsedAt: string | null;
   expired: boolean;
@@ -23,14 +22,13 @@ type HostedConnections =
       hostedMcp: true;
       manageUrl: string | null;
       connections: HostedConnection[];
-      projectsWithHostedMcpOff: { id: string; name: string }[];
+      projectsWithHostedMcpOff: string[];
     };
 
 const sampleConnections: HostedConnection[] = [
   {
     id: "sample-1",
     clientName: "Claude Code",
-    createdAt: "2026-01-01T12:00:00Z",
     expiresAt: "2026-01-31T12:00:00Z",
     lastUsedAt: "2026-01-02T12:00:00Z",
     expired: false,
@@ -38,7 +36,6 @@ const sampleConnections: HostedConnection[] = [
   {
     id: "sample-2",
     clientName: "Codex",
-    createdAt: "2026-01-01T12:00:00Z",
     expiresAt: "2026-01-31T12:00:00Z",
     lastUsedAt: null,
     expired: false,
@@ -60,14 +57,13 @@ const day = (value: string) => {
 const details = ({ lastUsedAt, expiresAt, expired }: HostedConnection) =>
   `${lastUsedAt ? `Last used ${day(lastUsedAt)}` : "Never used"} · ${expired ? "Expired" : "Expires"} ${day(expiresAt)}`;
 
-function projectsOff(projects: readonly { name: string }[]) {
-  const names = projects.map(({ name }) => name);
+function projectsOff(names: readonly string[], manageable: boolean) {
   const shown =
     names.length > 3
       ? [...names.slice(0, 3), `${names.length - 3} more`]
       : names;
   const one = names.length === 1;
-  return `Hosted MCP is off for ${one ? "a project" : `${names.length} projects`} you own: ${listFormat.format(shown)}. Assistants can’t use ${one ? "it" : "them"} until you turn it on.`;
+  return `Hosted MCP is off for ${one ? "a project" : `${names.length} projects`} you own: ${listFormat.format(shown)}. Assistants can’t use ${one ? "it" : "them"} until you turn it on${manageable ? " from Manage" : ""}.`;
 }
 
 function useHostedMcp(user: string | null, service?: string) {
@@ -157,8 +153,7 @@ export function SettingsHostedConnections({ state }: { state: Snapshot }) {
         error={
           !listed && query.error ? (
             <p role="alert" className="connector-card-section">
-              Couldn’t check hosted connections:{" "}
-              {serviceMessage(query.error).replace(/[\s.]+$/, "")}.{" "}
+              Couldn’t check hosted connections: {revertProblem(query.error)}.{" "}
               <Button size="sm" onClick={() => void query.refresh()}>
                 Retry
               </Button>
@@ -182,9 +177,16 @@ export function SettingsHostedConnections({ state }: { state: Snapshot }) {
           </ul>
         )}
       </LoadingRegion>
+      {query.extended && (
+        <p className="connector-card-section">
+          Still checking hosted connections. You can use the other settings.
+        </p>
+      )}
       {listed && listed.projectsWithHostedMcpOff.length > 0 && (
         <div className="connector-card-section">
-          <p>{projectsOff(listed.projectsWithHostedMcpOff)}</p>
+          <p>
+            {projectsOff(listed.projectsWithHostedMcpOff, Boolean(manageUrl))}
+          </p>
         </div>
       )}
       {openError && (

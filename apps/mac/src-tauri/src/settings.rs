@@ -211,7 +211,6 @@ struct HostedConnectionList {
 struct HostedConnection {
     id: String,
     client_name: String,
-    created_at: String,
     expires_at: String,
     last_used_at: Option<String>,
     /// The connection's own access ended. A thencee sign-in that lasts keeps
@@ -222,7 +221,6 @@ struct HostedConnection {
 
 #[derive(Deserialize)]
 struct OwnedProject {
-    id: String,
     name: String,
     /// Whether members can give their Hosted MCP connections this project.
     enabled: bool,
@@ -244,11 +242,11 @@ async fn hosted_connections(owner: &str, origin: &str) -> Result<Value> {
     };
     let listed: HostedConnectionList = serde_json::from_value(listed)
         .map_err(|_| "The Orka service returned an unreadable connection list.")?;
-    let off: Vec<Value> = listed
+    let off: Vec<String> = listed
         .owned_projects
         .into_iter()
         .filter(|project| !project.enabled)
-        .map(|project| json!({"id": project.id, "name": project.name}))
+        .map(|project| project.name)
         .collect();
     Ok(json!({
         "hostedMcp": true,
@@ -261,19 +259,15 @@ async fn hosted_connections(owner: &str, origin: &str) -> Result<Value> {
 /// Orka Cloud manages connections in its Dashboard. Other services, and Orka
 /// Cloud without a Dashboard, serve their own page.
 fn manage_url(instance: &Value, origin: &str) -> Option<String> {
-    let dashboard = instance["auth"]["browserOrigin"]
-        .as_str()
-        .filter(|_| instance["mode"] == "cloud");
-    let Some(dashboard) = dashboard else {
+    if instance["mode"] != "cloud" || instance["auth"]["browserOrigin"].is_null() {
         return Some(format!(
             "{}/hosted-mcp/connections",
             origin.trim_end_matches('/')
         ));
-    };
-    db::validate_url(dashboard)
+    }
+    crate::handoffs::browser_origin(instance)
         .ok()
-        .filter(|url| url.path() == "/" && url.host_str().is_some())
-        .and_then(|url| url.join("connections").ok())
+        .and_then(|dashboard| dashboard.join("connections").ok())
         .map(String::from)
 }
 

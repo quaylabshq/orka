@@ -82,22 +82,62 @@ test("the local connector, and setups that don't match yet, show no sign-in", as
   await mount(
     report(
       "0.4.2",
-      { host: "codex", status: "up_to_date", transport: "local" },
       // The installed plugin may still use the other transport.
-      { host: "claude", status: "update_available", transport: "hosted" },
-      { host: "opencode", status: "not_installed", transport: "local" },
-      { host: "pi", status: "not_found", transport: "local" },
+      { host: "codex", status: "update_available", transport: "hosted" },
       // Without the service, Orka can't tell.
-      { host: "antigravity", status: "up_to_date" },
+      { host: "claude", status: "up_to_date" },
+      { host: "opencode", status: "up_to_date", transport: "local" },
+      { host: "pi", status: "not_found", transport: "local" },
+      { host: "antigravity", status: "not_installed", transport: "local" },
     ),
   );
-  expect((await row("Codex")).textContent).toContain(
+  expect((await row("OpenCode")).textContent).toContain(
     "Local connector · Approve its request here",
   );
-  for (const assistant of ["Claude Code", "OpenCode", "Pi", "Antigravity"])
+  for (const assistant of ["Codex", "Claude Code", "Pi", "Antigravity"])
     expect(
       (await row(assistant)).querySelector(".connector-plugin-mode"),
     ).toBeNull();
+});
+
+test("connection modes wait for the check of a newly chosen service", async () => {
+  const later = Promise.withResolvers<PluginUpdateStatus>();
+  const checks = [
+    report("0.4.6", {
+      host: "codex",
+      status: "up_to_date",
+      transport: "hosted",
+    }),
+    later.promise,
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "plugin_update_status") return checks.shift();
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const card = (service: string) => (
+    <LoadingProvider scope="plugin-updates">
+      <SettingsPluginUpdates service={service} />
+    </LoadingProvider>
+  );
+  const view = render(card("https://one.example.test"));
+  await screen.findByText("Version 0.4.6 included with Orka");
+  expect((await row("Codex")).textContent).toContain("Hosted MCP");
+  view.rerender(card("https://two.example.test"));
+  expect(
+    (await row("Codex")).querySelector(".connector-plugin-mode"),
+  ).toBeNull();
+  later.resolve(
+    report("0.4.6", {
+      host: "codex",
+      status: "up_to_date",
+      transport: "local",
+    }),
+  );
+  expect(
+    await within(await row("Codex")).findByText(
+      "Local connector · Approve its request here",
+    ),
+  ).toBeTruthy();
 });
 
 test("moving Orka to Applications says what it unblocks", async () => {

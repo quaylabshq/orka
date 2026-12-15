@@ -94,16 +94,16 @@ async fn settings_lists_hosted_connections_with_only_what_it_shows() {
             "connections": [
                 {
                     "id": "connection-1", "clientName": "Claude Code",
-                    "createdAt": "2026-12-01T10:00:00Z", "expiresAt": "2026-12-31T10:00:00Z",
+                    "expiresAt": "2026-12-31T10:00:00Z",
                     "lastUsedAt": "2026-12-14T09:00:00Z", "expired": false,
                 },
                 {
                     "id": "connection-2", "clientName": "Codex",
-                    "createdAt": "2026-10-01T10:00:00Z", "expiresAt": "2026-10-31T10:00:00Z",
+                    "expiresAt": "2026-10-31T10:00:00Z",
                     "lastUsedAt": null, "expired": true,
                 },
             ],
-            "projectsWithHostedMcpOff": [{"id": "project-2", "name": "Research"}],
+            "projectsWithHostedMcpOff": ["Research"],
         })
     );
     finished(server).await;

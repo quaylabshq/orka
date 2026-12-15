@@ -321,7 +321,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
           )}
         </section>
       )}
-      <SettingsPluginUpdates />
+      <SettingsPluginUpdates service={state.config?.apiUrl} />
       <SettingsHostedConnections key={scope} state={state} />
       <section
         className="settings-group connector-setup"

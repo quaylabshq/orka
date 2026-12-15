@@ -1,5 +1,6 @@
 import { expect, type Page } from "../support/test.js";
 import type { PluginAccount } from "../../../apps/mac/src/components/connectors/plugin-authorization.js";
+import type { HostedConnection } from "../../../apps/mac/src/components/settings/settings-hosted-connections.js";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
@@ -115,15 +116,8 @@ export async function settingsFixture(
     };
     /** The service offers Hosted MCP and lists the account's connections. */
     hostedConnections?: {
-      connections?: {
-        id: string;
-        clientName: string;
-        createdAt: string;
-        expiresAt: string;
-        lastUsedAt: string | null;
-        expired: boolean;
-      }[];
-      projectsWithHostedMcpOff?: { id: string; name: string }[];
+      connections?: HostedConnection[];
+      projectsWithHostedMcpOff?: string[];
       manageUrl?: string | null;
       /** The first read fails with this error. */
       error?: string;
