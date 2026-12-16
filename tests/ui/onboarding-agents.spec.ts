@@ -145,20 +145,36 @@ test("Set up copies a prompt for that agent with the server address and enables 
   }
 });
 
-test("“Prompt copied” goes back to Set up, the main button stays enabled, and the prompt can be copied again", async ({
+test("a keyboard user can copy a setup prompt again without refocusing the row", async ({
   page,
 }) => {
+  await page.clock.install();
   await open(page, "agents");
-  await page.getByRole("button", { name: "Set up Cursor" }).click();
-  await expect(row(page, "Cursor")).toContainText("Prompt copied");
-  await expect(
-    page.getByRole("button", { name: "Set up Cursor" }),
-  ).toBeVisible();
-  await expect(page.getByText("Prompt copied")).toHaveCount(0);
+  const cursor = row(page, "Cursor");
+  const button = cursor.getByRole("button");
+  await button.focus();
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 1000);
+  await page.keyboard.press("Enter");
+  await expect(cursor).toContainText("Prompt copied");
+  await expect(button).toBeFocused({ timeout: 1000 });
+  await expect(button).toBeDisabled();
+  await page.keyboard.press("Enter");
+  expect(await onboardingCopied(page)).toHaveLength(1);
+
+  await page.clock.runFor(1999);
+  await expect(button).toHaveAccessibleName("Prompt copied for Cursor");
+  await page.clock.runFor(1);
+  await expect(button).toHaveAccessibleName("Set up Cursor");
+  await expect(button).toBeEnabled();
+  await expect(button).toBeFocused();
   await expect(main(page, "Try a prompt")).toBeEnabled();
-  await page.getByRole("button", { name: "Set up Cursor" }).click();
-  await expect(row(page, "Cursor")).toContainText("Prompt copied");
-  expect(await onboardingCopied(page)).toHaveLength(2);
+
+  await page.keyboard.press("Space");
+  await expect(cursor).toContainText("Prompt copied");
+  const copies = await onboardingCopied(page);
+  expect(copies).toHaveLength(2);
+  expect(copies[1]).toBe(copies[0]);
 });
 
 test("a setup prompt that cannot be copied says so and leaves the row as it was", async ({

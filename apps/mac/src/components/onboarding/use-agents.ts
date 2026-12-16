@@ -208,11 +208,15 @@ export function useAgents(scope: Scope) {
     if (!url) return;
     void navigator.clipboard.writeText(setupPrompt(row.id, row.name, url)).then(
       () => {
+        if (!live.current) return;
         set(row.id, "copied");
         clearTimeout(copied.current.get(row.id));
         copied.current.set(
           row.id,
-          setTimeout(() => set(row.id, "prompted"), PROMPT_COPIED_MS),
+          setTimeout(() => {
+            copied.current.delete(row.id);
+            set(row.id, "prompted");
+          }, PROMPT_COPIED_MS),
         );
       },
       () => {
