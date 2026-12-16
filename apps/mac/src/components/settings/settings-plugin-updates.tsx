@@ -165,7 +165,10 @@ function statusLabel({
 
 const sampleReport: PluginUpdateStatus = {
   bundledVersion: "0.0.0",
-  hosts: [{ host: "codex", status: "not_installed", installedVersion: null }],
+  hosts: [
+    { host: "codex", status: "up_to_date", installedVersion: "0.0.0" },
+    { host: "claude", status: "up_to_date", installedVersion: "0.0.0" },
+  ],
 };
 
 const unavailableReport: PluginUpdateStatus = {
