@@ -70,7 +70,9 @@ test("the sidebar project picker truncates long names without clipping its icon 
   await expect(trigger.getByText("owner", { exact: true })).toBeVisible();
   await expect(label).toHaveCSS("text-overflow", "ellipsis");
   expect(
-    await label.evaluate((element) => element.scrollWidth > element.clientWidth),
+    await label.evaluate(
+      (element) => element.scrollWidth > element.clientWidth,
+    ),
   ).toBe(true);
 
   const button = (await trigger.boundingBox())!;
