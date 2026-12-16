@@ -55,6 +55,26 @@ async function open(
   ).toBeVisible();
 }
 
+test("one line separates the Agents header from the first row", async ({
+  page,
+}) => {
+  await open(page, "agents");
+  const lines = await page.evaluate(() => {
+    const width = (selector: string, side: "Top" | "Bottom") =>
+      parseFloat(
+        getComputedStyle(document.querySelector(selector)!)[
+          `border${side}Width`
+        ],
+      );
+    return [
+      width(".ob-agents > header", "Bottom"),
+      width(".ob-agents__row:first-child", "Top"),
+      width(".ob-agents__row:nth-child(2)", "Top"),
+    ];
+  });
+  expect(lines).toEqual([1, 0, 1]);
+});
+
 test("a hosted agent opens the browser, waits, and turns green when the connection arrives", async ({
   page,
 }) => {

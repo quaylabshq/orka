@@ -45,6 +45,9 @@
   padding: 20px 16px;
   border-top: 1px solid var(--border-default);
 }
+.ob-agents__row:first-child {
+  border-top: 0;
+}
 .ob-agents__who {
   display: flex;
   flex: 1 1 0;
