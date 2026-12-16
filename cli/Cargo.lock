@@ -1216,6 +1216,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "libc",
+ "memchr",
  "orka-core",
  "regex",
  "serde_json",
@@ -1871,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "thencee"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "dirs",

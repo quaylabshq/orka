@@ -2083,6 +2083,7 @@ for (const [width, height] of [
       await expect(
         dialog.getByRole("switch", { name: "Include tool calls" }),
       ).toBeDisabled();
+      await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
       await dialog.getByRole("button", { name: "Create handoff link" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
         "Test stopped after recording the request.",
@@ -4130,6 +4131,7 @@ test("hands off the reviewed incoming version from the detail menu and session l
       .getByRole("menuitem", { name: "Share handoff link…", exact: true })
       .click();
     const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+    await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
       "Test stopped after recording the request.",

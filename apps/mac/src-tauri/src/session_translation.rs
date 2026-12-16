@@ -1,21 +1,12 @@
 use crate::db::Result;
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeSet, HashMap},
-    path::Path,
-};
+use std::{collections::BTreeSet, path::Path};
 use uuid::Uuid;
 
-/// Codex ends an answer that used its memories with a citation block, and
-/// records the same answer for display without it. Returns the answer and block.
-fn split_memory_citation(text: &str) -> Option<(&str, &str)> {
-    let start = text.rfind("<oai-mem-citation>")?;
-    let block = &text[start..];
-    block
-        .trim_end()
-        .ends_with("</oai-mem-citation>")
-        .then(|| (&text[..start], block))
-}
+use orka_sync::session_dialogue::{
+    self, full_content, message_fields, split_memory_citation, text_content, View,
+};
+pub use orka_sync::session_dialogue::{starts_turn, Message};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -203,68 +194,6 @@ fn antigravity_format(meta: &Value, records: &[Value]) -> Result<Format> {
     Ok(Format::Antigravity)
 }
 
-#[derive(Clone)]
-pub struct Message {
-    pub role: &'static str,
-    pub text: String,
-    pub full_text: String,
-    pub hidden: bool,
-}
-
-impl Message {
-    pub(crate) fn transcript_parts(&self) -> [&str; 5] {
-        ["## ", self.role, "\n\n", &self.full_text, "\n\n"]
-    }
-}
-
-fn text_content(content: &Value) -> String {
-    if let Some(text) = content.as_str() {
-        return text.into();
-    }
-    content
-        .as_array()
-        .map(|parts| {
-            parts
-                .iter()
-                .filter(|part| {
-                    matches!(
-                        part["type"].as_str(),
-                        Some("text" | "input_text" | "output_text" | "Text")
-                    )
-                })
-                .filter_map(|part| part["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
-}
-
-fn full_content(content: &Value) -> String {
-    if let Some(parts) = content.as_array() {
-        parts
-            .iter()
-            .map(|part| {
-                if matches!(
-                    part["type"].as_str(),
-                    Some("text" | "input_text" | "output_text" | "Text")
-                ) && part["text"].is_string()
-                {
-                    part["text"].as_str().unwrap_or_default().to_owned()
-                } else {
-                    format!("```json\n{part}\n```")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else if let Some(text) = content.as_str() {
-        text.to_owned()
-    } else if content.is_null() {
-        String::new()
-    } else {
-        format!("```json\n{content}\n```")
-    }
-}
-
 fn opencode_message(value: &Value) -> Option<Message> {
     let (role, content, hidden) = match value["type"].as_str()? {
         "user" => ("user", &value["text"], false),
@@ -318,22 +247,6 @@ fn antigravity_message(record: &Value) -> Option<Message> {
     }
 }
 
-fn message_fields<'a>(kind: &str, record: &'a Value) -> Option<(&'a Value, usize)> {
-    match kind {
-        "response_item" => Some((&record["payload"], 0)),
-        "event_msg" => {
-            let event = &record["payload"];
-            match event["type"].as_str()? {
-                "item_completed" => Some((&event["item"], 1)),
-                "user_message" | "agent_message" => Some((event, 2)),
-                _ => None,
-            }
-        }
-        "user" | "assistant" | "message" => Some((&record["message"], 0)),
-        _ => None,
-    }
-}
-
 pub(crate) fn is_transcript_candidate(record: &Value) -> bool {
     record["type"].as_str().is_some_and(|kind| {
         matches!(kind, "opencode.message" | "antigravity.step")
@@ -349,60 +262,7 @@ pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
     if kind == "antigravity.step" {
         return antigravity_message(record).map(|message| (message, 0));
     }
-    let (value, tier) = message_fields(kind, record)?;
-    let role = match value["role"]
-        .as_str()
-        .or_else(|| matches!(kind, "user" | "assistant").then_some(kind))
-        .or_else(|| value["type"].as_str())
-        .unwrap_or(kind)
-    {
-        "user" | "user_message" | "UserMessage" | "userMessage" => "user",
-        "agent_message" if tier == 0 && value["author"].is_string() => "Tool record",
-        "assistant" | "agent_message" | "AgentMessage" | "agentMessage" => "assistant",
-        "system" => "system",
-        "developer" => "developer",
-        _ if tier <= 1 && value["type"] != "message" => "Tool record",
-        _ => return None,
-    };
-    let content = if tier == 2 {
-        &value["message"]
-    } else if value["content"].is_null() && tier == 1 {
-        &value["text"]
-    } else {
-        &value["content"]
-    };
-    let mut text = text_content(content);
-    if matches!(kind, "response_item" | "event_msg") {
-        // Match Codex's display copy for deduplication. The full transcript
-        // retains both citations and the skill bodies that Codex injects.
-        if role == "assistant" {
-            if let Some((answer, _)) = split_memory_citation(&text) {
-                text = answer.to_owned();
-            }
-        } else if role == "user"
-            && text.trim().starts_with("<skill>\n<name>")
-            && text.trim().ends_with("</skill>")
-        {
-            text.clear();
-        }
-    }
-    let full_text = if role == "Tool record" {
-        format!("```json\n{value}\n```")
-    } else {
-        full_content(content)
-    };
-    if full_text.is_empty() {
-        return None;
-    }
-    Some((
-        Message {
-            role,
-            text,
-            full_text,
-            hidden: record["isMeta"] == true || value["channel"] == "analysis",
-        },
-        tier,
-    ))
+    session_dialogue::message(record, View::Transcript)
 }
 
 pub fn user_text(record: &Value) -> Option<String> {
@@ -456,15 +316,6 @@ pub(crate) fn memory_citations(records: &[Value]) -> MemoryCitations {
     cited
 }
 
-pub(crate) fn starts_turn(record: &Value) -> bool {
-    record["type"] == "session_meta"
-        || (record["type"] == "event_msg"
-            && matches!(
-                record["payload"]["type"].as_str(),
-                Some("task_started" | "user_message")
-            ))
-}
-
 pub fn messages(records: &[Value]) -> Vec<Message> {
     if records
         .first()
@@ -486,63 +337,11 @@ pub fn messages(records: &[Value]) -> Vec<Message> {
 /// Deduplicated Claude or Codex messages with the index of the record each
 /// came from, so callers can interleave other records chronologically.
 pub(crate) fn indexed_messages(records: &[Value]) -> Vec<(usize, Message)> {
-    let mut turn = 0;
-    let mut candidates: Vec<(Message, usize, usize, usize)> = Vec::new();
+    let mut candidates = session_dialogue::Candidates::default();
     for (index, record) in records.iter().enumerate() {
-        let found = message(record);
-        // A legacy user event can follow the response it mirrors, even past
-        // reasoning or tool records; it only starts a turn when it does not
-        // repeat this turn's latest visible message.
-        let mirrors_last = record["payload"]["type"] == "user_message"
-            && found.as_ref().is_some_and(|(event, _)| {
-                candidates
-                    .iter()
-                    .rev()
-                    .take_while(|(_, _, at, _)| *at == turn)
-                    .find(|(candidate, ..)| {
-                        !candidate.hidden
-                            && matches!(candidate.role, "user" | "assistant")
-                            && !candidate.text.is_empty()
-                    })
-                    .is_some_and(|(last, tier, ..)| {
-                        *tier < 2 && last.role == "user" && last.text == event.text
-                    })
-            });
-        if starts_turn(record) && !mirrors_last {
-            turn += 1;
-        }
-        if let Some((message, tier)) = found {
-            candidates.push((message, tier, turn, index));
-        }
+        candidates.push(index, record, message(record));
     }
-    // Rollouts often contain the same message as a response, completed item,
-    // and legacy event. Prefer responses while retaining repeated user turns.
-    let mut counts = HashMap::<(usize, &str, &str), [usize; 3]>::new();
-    for (message, tier, turn, _) in &candidates {
-        if !message.text.is_empty() {
-            counts
-                .entry((*turn, message.role, &message.text))
-                .or_default()[*tier] += 1;
-        }
-    }
-    let mut seen = HashMap::<(usize, &str, &str), [usize; 3]>::new();
-    candidates
-        .iter()
-        .filter_map(|(message, tier, turn, index)| {
-            if *tier > 0 {
-                let key = (*turn, message.role, message.text.as_str());
-                let occurrence = &mut seen.entry(key).or_default()[*tier];
-                *occurrence += 1;
-                if counts
-                    .get(&key)
-                    .is_some_and(|n| n[..*tier].iter().any(|n| *n >= *occurrence))
-                {
-                    return None;
-                }
-            }
-            Some((*index, message.clone()))
-        })
-        .collect()
+    candidates.finish()
 }
 
 pub fn relocate_codex(record: &mut Value, ids: &[&str], id: &str, root: &Path) {

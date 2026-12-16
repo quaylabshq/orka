@@ -375,6 +375,7 @@ const states: Record<string, State> = {
         .getByRole("menuitem", { name: "Share handoff link…", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+      await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
       await dialog.getByRole("button", { name: "Create handoff link" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
         "Update the service and try again.",
@@ -1535,13 +1536,16 @@ async function openBrowserHandoff(
     .click();
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
   await expect(
+    dialog.getByRole("radio", { name: "Anyone with the link" }),
+  ).not.toBeChecked();
+  await expect(
     dialog.getByRole("button", { name: "Create handoff link" }),
-  ).toBeEnabled();
+  ).toBeDisabled();
   return dialog;
 }
 
 const restrictHandoff = (dialog: Locator) =>
-  dialog.getByRole("switch", { name: "Restrict to project members" });
+  dialog.getByRole("radio", { name: "Project members" });
 const projectHandoffState: State = {
   kind: "dialog",
   trapFocus: true,
@@ -1553,8 +1557,9 @@ const projectHandoffState: State = {
     await page.keyboard.press("Space");
     await expect(restriction).toBeChecked();
     await expect(
-      dialog.getByText(/This handoff requires project membership/),
-    ).toBeInViewport();
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toBeEnabled();
+    await expect(dialog.getByText("Sign in to Library")).toBeInViewport();
     return dialog;
   },
 };
@@ -1572,6 +1577,10 @@ const consumerHandoffState: State = {
   open: async (page) => {
     const dialog = await openBrowserHandoff(page, true, "consumer");
     await expect(restrictHandoff(dialog)).toBeDisabled();
+    await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toBeEnabled();
     return dialog;
   },
 };
@@ -1601,7 +1610,10 @@ const refusedHandoffState: State = {
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
     await expect(restrictHandoff(dialog)).toBeDisabled();
-    await expect(restrictHandoff(dialog)).not.toBeChecked();
+    await expect(restrictHandoff(dialog)).toBeChecked();
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toBeDisabled();
     return dialog;
   },
 };

@@ -94,8 +94,8 @@ async function handoffFixture(
         {
           id: "mem-root",
           version: "root-version",
-          slug: "claude-md",
-          title: "CLAUDE.md",
+          slug: "project-guide",
+          title: "Project guide",
           scope: "shared" as const,
           preselected: true,
           byteSize: 1840,
@@ -391,6 +391,7 @@ test("a changed Codex conversation can be reviewed and handed off before sync", 
       `Private session conversation ${turn}`,
     );
     const handoff = await openHandoff();
+    await handoff.getByRole("radio", { name: "Anyone with the link" }).check();
     await handoff.getByRole("button", { name: "Create handoff link" }).click();
     await expect(
       page.getByRole("dialog", { name: "Handoff link ready" }),
@@ -455,21 +456,27 @@ test("creates a members-only project handoff only when selected", async ({
   await openSessions(page);
   await openHandoffFromRow(page, "Private session notes");
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
-  const restrict = dialog.getByRole("switch", {
-    name: "Restrict to project members",
+  const restrict = dialog.getByRole("radio", {
+    name: "Project members",
   });
   await expect(restrict).not.toBeChecked();
-  await expect(dialog.getByText(/Anyone with the link/)).toBeVisible();
+  const anyone = dialog.getByRole("radio", { name: "Anyone with the link" });
+  const create = dialog.getByRole("button", { name: "Create handoff link" });
+  await expect(anyone).not.toBeChecked();
+  await expect(create).toBeDisabled();
+  await expect(
+    dialog.getByRole("radiogroup", { name: /Who can view and download/ }),
+  ).toContainText("Expires in 7 days");
   await restrict.focus();
   await page.keyboard.press("Space");
   await expect(restrict).toBeChecked();
-  await expect(
-    dialog.getByText("Recipients must sign in to Library."),
-  ).toBeVisible();
-  await expect(
-    dialog.getByText(/This handoff requires project membership/),
-  ).toBeVisible();
-  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  await expect(dialog.getByText("Sign in to Library")).toBeVisible();
+  await expect(create).toBeEnabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(anyone).toBeChecked();
+  await page.keyboard.press("ArrowLeft");
+  await expect(restrict).toBeChecked();
+  await create.click();
   const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
   await expect(receipt.getByLabel("Handoff link")).toHaveValue(PROJECT_URL);
   await expect(
@@ -478,7 +485,15 @@ test("creates a members-only project handoff only when selected", async ({
   const inputs = await page.evaluate(
     () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
   );
-  expect(inputs).toEqual([expect.objectContaining({ projectId: "project" })]);
+  expect(inputs).toEqual([
+    expect.objectContaining({
+      projectId: "project",
+      memoryIds: [],
+      memoryVersions: {},
+      includeToolCalls: false,
+    }),
+  ]);
+  expect(inputs[0]).not.toHaveProperty("skillVersions");
 });
 
 test("a consumer shares an unlisted handoff link and can’t restrict it to the project", async ({
@@ -492,15 +507,17 @@ test("a consumer shares an unlisted handoff link and can’t restrict it to the 
   await openSessions(page);
   await openHandoffFromRow(page, "Private session notes");
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
-  const restrict = dialog.getByRole("switch", {
-    name: "Restrict to project members",
+  const restrict = dialog.getByRole("radio", {
+    name: "Project members",
   });
   await expect(restrict).toBeDisabled();
   await expect(restrict).not.toBeChecked();
   await expect(restrict).toHaveAccessibleDescription(CONSUMER_HANDOFF);
+  await expect(dialog.getByText("Sign in to Library")).toHaveCount(0);
   await expect(
-    dialog.getByText("Recipients must sign in to Library."),
-  ).toHaveCount(0);
+    dialog.getByRole("button", { name: "Create handoff link" }),
+  ).toBeDisabled();
+  await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
   await expect(receipt.getByLabel("Handoff link")).toHaveValue(VALID_URL);
@@ -511,7 +528,7 @@ test("a consumer shares an unlisted handoff link and can’t restrict it to the 
   expect(inputs[0]).not.toHaveProperty("projectId");
 });
 
-test("a project handoff refused because the role changed says an unlisted link still works", async ({
+test("a refused project handoff stays blocked until the sender explicitly chooses an unlisted link", async ({
   page,
 }) => {
   await handoffFixture(page, {
@@ -521,8 +538,8 @@ test("a project handoff refused because the role changed says an unlisted link s
   await openSessions(page);
   await openHandoffFromRow(page, "Private session notes");
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
-  const restrict = dialog.getByRole("switch", {
-    name: "Restrict to project members",
+  const restrict = dialog.getByRole("radio", {
+    name: "Project members",
   });
   await restrict.click();
   await expect(restrict).toBeChecked();
@@ -532,12 +549,29 @@ test("a project handoff refused because the role changed says an unlisted link s
   });
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(CONSUMER_HANDOFF);
-  await expect(restrict).not.toBeChecked();
+  await expect(dialog.getByRole("alert")).toBeFocused();
+  await expect(restrict).toBeChecked();
   await expect(restrict).toBeDisabled();
   await expect(restrict).toHaveAccessibleDescription(CONSUMER_HANDOFF);
   await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(
     0,
   );
+  await expect(
+    dialog.getByRole("button", { name: "Create handoff link" }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByRole("radio", { name: "Anyone with the link" }),
+  ).not.toBeChecked();
+  expect(
+    await page.evaluate(
+      () => (window as unknown as HandoffWindow).handoffControls.createAttempts,
+    ),
+  ).toBe(1);
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    dialog.getByRole("radio", { name: "Anyone with the link" }),
+  ).toBeFocused();
+  await page.keyboard.press("Space");
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
   await expect(receipt.getByLabel("Handoff link")).toHaveValue(VALID_URL);
@@ -599,10 +633,13 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole("switch", { name: "Restrict to project members" }),
+    dialog.getByRole("radio", { name: "Project members" }),
   ).toHaveCount(0);
-  await expect(dialog.getByText("12 messages · 4 tool calls")).toBeVisible();
-  await expect(dialog.getByLabel(/CLAUDE\.md/)).toBeChecked();
+  await expect(
+    dialog.getByText("Includes 12 messages", { exact: true }),
+  ).toBeVisible();
+  await expect(dialog.getByText(/4 tool calls available/)).toBeVisible();
+  await expect(dialog.getByLabel(/Project guide/)).not.toBeChecked();
   await expect(
     dialog.getByLabel(/Long project memory title/),
   ).not.toBeChecked();
@@ -624,6 +661,9 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
     name: "Select all",
   });
   const clearSkills = projectSkills.getByRole("button", { name: "Clear" });
+  await expect(debuggingSkill).not.toBeChecked();
+  await expect(releaseSkill).not.toBeChecked();
+  await selectAllSkills.press("Space");
   await expect(selectAllSkills).toBeDisabled();
   await expect(debuggingSkill).toBeChecked();
   await expect(releaseSkill).toBeChecked();
@@ -633,12 +673,19 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   await expect(debuggingSkill).not.toBeChecked();
   await selectAllSkills.press("Space");
   await expect(releaseSkill).toBeChecked();
-  await expect(dialog.getByLabel(/CLAUDE\.md/)).toBeChecked();
+  await expect(dialog.getByLabel(/Project guide/)).not.toBeChecked();
   await releaseSkill.uncheck();
   await dialog.getByLabel(/Long project memory title/).check();
   await dialog
     .getByLabel("Handoff note (optional)")
     .fill("Focus on the retry handler.");
+  await expect(
+    dialog.getByText("Includes 12 messages · 1 memory · 1 skill · Note"),
+  ).toBeInViewport();
+  await expect(
+    dialog.getByRole("button", { name: "Create handoff link" }),
+  ).toBeDisabled();
+  await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
 
   const readyDialog = page.getByRole("dialog", { name: "Handoff link ready" });
@@ -650,6 +697,7 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   const [created] = await page.evaluate(
     () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
   );
+  expect(created.memoryIds).toEqual(["mem-notes"]);
   expect(created.skillVersions).toEqual({ "skill-0": "skill-version-0" });
   await expect(readyDialog.getByRole("status")).toHaveText(
     "Copy this link before closing. Thencee cannot show it again.",
@@ -754,7 +802,8 @@ test("preserves requestId on retryable/unconfirmed failures and clears on termin
 
   await openHandoffFromRow(page, "My shared session");
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
-  await expect(dialog.getByLabel(/CLAUDE\.md/)).toBeChecked();
+  await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
+  await expect(dialog.getByLabel(/Project guide/)).not.toBeChecked();
 
   for (const [behavior, expectedAlert] of [
     ["unconfirmed", "didn’t confirm"],
@@ -795,6 +844,8 @@ test("preserves requestId on retryable/unconfirmed failures and clears on termin
     (window as unknown as HandoffWindow).handoffControls.createBehavior =
       "invalid-request";
   });
+  await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
+  await dialog.getByLabel(/Long project memory title/).check();
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Invalid request");
 
@@ -825,11 +876,11 @@ test("preserves requestId on retryable/unconfirmed failures and clears on termin
     "Secret blocked this handoff",
   );
   await expect(dialog.getByRole("alert")).toContainText(
-    "Uncheck a memory or turn off tool calls",
+    "Check your selections",
   );
 
   // Uncheck memory -> fresh requestId & succeeds
-  await dialog.getByLabel(/CLAUDE\.md/).uncheck();
+  await dialog.getByLabel(/Long project memory title/).uncheck();
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   await expect(
     page.getByRole("dialog", { name: "Handoff link ready" }),
@@ -865,8 +916,8 @@ for (const viewport of [
 
     const dialog = page.getByRole("dialog", { name: "Share handoff link" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("1 of 10 selected")).toBeVisible();
-    await expect(dialog.getByText(/8 of 8 selected/)).toBeVisible();
+    await expect(dialog.getByText("0 of 10 selected")).toBeVisible();
+    await expect(dialog.getByText(/0 of 8 selected/)).toBeVisible();
 
     const box = (await dialog.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
@@ -910,7 +961,7 @@ for (const viewport of [
       .locator(".ui-modal-footer")
       .evaluate((el) => el.getBoundingClientRect().bottom);
 
-    // Public-access disclosure is pinned and completely visible within body bounds before Create
+    // Audience and expiry disclosure is pinned and completely visible within body bounds before Create
     const assertPinnedDisclosureVisible = async () => {
       const disclosure = dialog.locator(".browser-handoff-disclosure");
       await expect(disclosure).toBeInViewport();
@@ -936,6 +987,7 @@ for (const viewport of [
       (window as unknown as HandoffWindow).handoffControls.createBehavior =
         "unconfirmed";
     });
+    await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     const generalAlert = dialog.locator(".ui-modal-error[role='alert']");
     await expect(generalAlert).toBeInViewport();
@@ -1024,7 +1076,7 @@ for (const viewport of [
       summary.getByText("Antigravity", { exact: true }),
     ).toBeVisible();
     await expect(
-      summary.getByText("2 messages", { exact: true }),
+      summary.getByText("Includes 2 messages", { exact: true }),
     ).toBeVisible();
     await expect(summary).not.toContainText("tool call");
     await expect(
@@ -1045,6 +1097,7 @@ for (const viewport of [
       (window as unknown as HandoffWindow).handoffControls.createBehavior =
         "outdated-service";
     });
+    await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     const alert = dialog.locator(".ui-modal-error[role='alert']");
     await expect(alert).toHaveText(
@@ -1083,6 +1136,7 @@ test("selects at most 50 memories and sends the reviewed versions", async ({
   await dialog.getByRole("button", { name: "Select up to 50" }).click();
   await expect(dialog.getByText("50 of 51 selected")).toBeVisible();
   await expect(dialog.getByRole("checkbox").last()).toBeDisabled();
+  await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   await expect(
     page.getByRole("dialog", { name: "Handoff link ready" }),

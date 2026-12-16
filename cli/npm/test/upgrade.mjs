@@ -229,6 +229,12 @@ void test(
     const record = () =>
       JSON.parse(readFileSync(join(home, ".thencee", "bin", "version.json")));
 
+    // The standard package can review local history before install or login.
+    const help = await npx("1.0.0", "help", "handoff", "--json");
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(JSON.parse(help.stdout).usage, /handoff preview --session/);
+    assert.equal(existsSync(pinned), false);
+
     const installed = await npx("1.0.0", "install", "--json");
     assert.equal(installed.status, 0, installed.stderr);
     assert.equal(JSON.parse(installed.stdout).change, "installed");

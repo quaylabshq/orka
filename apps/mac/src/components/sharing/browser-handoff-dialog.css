@@ -182,7 +182,7 @@
 }
 
 :is(.browser-handoff-memory-list, .browser-handoff-skill-list) {
-  max-height: 150px;
+  max-height: 112px;
   overflow-y: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
@@ -190,8 +190,17 @@
 }
 
 @media (max-height: 700px) {
+  .browser-handoff-dialog .ui-modal-body,
+  .browser-handoff-form {
+    gap: 12px;
+  }
+
+  .browser-handoff-form-scroll {
+    gap: 8px;
+  }
+
   :is(.browser-handoff-memory-list, .browser-handoff-skill-list) {
-    max-height: 112px;
+    max-height: 76px;
   }
 }
 
@@ -293,7 +302,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-secondary);
@@ -334,6 +343,78 @@
 
 .browser-handoff-disclosure > .ui-icon {
   margin-top: 1px;
+}
+
+.browser-handoff-audience {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.browser-handoff-audience-header,
+.browser-handoff-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.browser-handoff-options > label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  flex: 1 1 200px;
+  min-width: 0;
+  align-content: center;
+  align-items: center;
+  gap: 0 8px;
+  margin: 0;
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.browser-handoff-options > label:has(:disabled) {
+  cursor: not-allowed;
+  color: var(--text-tertiary);
+}
+
+.browser-handoff-options input[type="radio"] {
+  width: 16px;
+  min-height: 0;
+  height: 16px;
+  padding: 0;
+  appearance: none;
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-full);
+  background: transparent;
+  cursor: inherit;
+}
+
+.browser-handoff-options label:hover > input:enabled {
+  border-color: var(--action-solid);
+}
+
+.browser-handoff-options input[type="radio"]:checked {
+  border: 5px solid var(--action-solid);
+}
+
+.browser-handoff-options input[type="radio"]:disabled {
+  border-color: var(--text-disabled);
+}
+
+.browser-handoff-options input:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.browser-handoff-options span + span {
+  @apply truncate;
+  grid-column: 2;
+  font-weight: var(--font-weight-regular);
+  color: var(--text-secondary);
+}
+
+.browser-handoff-audience [role="alert"] {
+  color: var(--amber-text);
 }
 
 .modal.ui-modal.browser-handoff-dialog p.browser-handoff-alert {

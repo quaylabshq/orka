@@ -20,7 +20,7 @@ pub(crate) const TOOL_INPUT_LIMIT: usize = 4 * 1024;
 pub(crate) const TOOL_OUTPUT_LIMIT: usize = 8 * 1024;
 pub(crate) const TOOL_OUTPUT_REDUCED: usize = 2 * 1024;
 pub(crate) const MEMORY_LIMIT: usize = 512 * 1024;
-pub(crate) const PAYLOAD_LIMIT: usize = 3_500_000;
+pub(crate) use orka_sync::session_dialogue::HANDOFF_PAYLOAD_LIMIT as PAYLOAD_LIMIT;
 pub(crate) const TITLE_LIMIT: usize = 240;
 pub(crate) const NOTE_LIMIT: usize = 500;
 pub(crate) const OUTPUT_OMITTED: &str = "[Output omitted to fit the handoff size limit]";

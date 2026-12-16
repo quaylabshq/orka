@@ -129,7 +129,7 @@ fn login_status_and_logout() {
     assert_eq!(home.run(&home.path, &["status"]).code, 3);
     let run = home.run(&home.path, &["status", "--json"]);
     assert_eq!(run.code, 3);
-    run.fails_with("sign_in_required", "Not signed in. Ask your assistant");
+    run.fails_with("sign_in_required", "Not signed in. For browser links");
 }
 
 #[test]

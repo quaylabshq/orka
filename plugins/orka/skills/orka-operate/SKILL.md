@@ -15,7 +15,7 @@ With the local connector, whose tools include `get_connection_status`, start wit
 
 Never switch accounts, supply credentials, or change IDs to bypass a refusal. Orka derives the account and service from the connection. Supply project/repository IDs returned by tools, not account IDs, session tokens or proofs. The connection's approved access and the user's existing project authority both apply. With the local connector, reads need `orka.read`, writes need `orka.write`, and permission changes and reviews need `orka.manage`. Missing access requires a new, explicitly approved connection; do not silently escalate.
 
-thencee commands need thencee signed in to the same account. If it isn't, `create_cli_login`, when Hosted MCP offers it, returns a single-use sign-in command; follow its instructions.
+For local session discovery, Markdown export or a browser link, follow `orka-local-handoff`. Local preview and export work signed out. Commands that use account data need thencee signed in to the same account. If it isn't, `create_cli_login`, when Hosted MCP offers it, returns a single-use sign-in command; follow its instructions.
 
 ## Shared resources and revisions
 

@@ -52,6 +52,13 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             "thencee doesn't share symlinks. Share the file they point to.",
         ));
     }
+    if metadata.is_file()
+        && given
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+    {
+        return Err(Error::usage("To hand off a local transcript, run `thencee sessions list` then `thencee handoff preview --session <id>`. No sign-in is needed to review it."));
+    }
     let target = paths::canonical(&given)
         .map_err(|error| Error::failed(format!("Can't open {named}: {error}")))?;
     let start = if metadata.is_dir() {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "orka",
-  "version": "0.3.6",
-  "description": "Search Orka context, manage project knowledge and reviews, install complete skills, and check synchronization.",
+  "version": "0.3.7",
+  "description": "Review local sessions for handoffs, search Orka context, manage project knowledge and reviews, install complete skills, and check synchronization.",
   "author": {
     "name": "Orka",
     "url": "https://www.thencee.com"
