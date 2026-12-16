@@ -372,7 +372,8 @@ enum SignOut {
     Nothing,
     /// Its own command signed it out.
     Done,
-    /// The person signs it out: its command failed, or it has none.
+    /// The person signs it out: its command failed or couldn't run, or it has
+    /// none.
     Left,
 }
 
@@ -1614,15 +1615,16 @@ fn moving_assistants(next: &Transports) -> Vec<Tool> {
 }
 
 /// Whether Orka set up an assistant on this Mac, which a change of service
-/// can move.
+/// can move. It sets them up for the default profile only.
 pub(crate) fn assistants_set_up() -> bool {
     fn recorded<A: global::Assistant>(folder: Result<PathBuf>) -> bool {
         folder.is_ok_and(|folder| folder.join(A::SIDECAR).exists())
     }
-    marketplace_root().is_ok_and(|root| local_source_version(&root).is_some())
-        || recorded::<opencode::OpenCode>(opencode::config_dir())
-        || recorded::<pi::Pi>(crate::pi_sessions::agent_directory())
-        || recorded::<antigravity::Antigravity>(antigravity::config_dir())
+    profiles::current() == "default"
+        && (marketplace_root().is_ok_and(|root| local_source_version(&root).is_some())
+            || recorded::<opencode::OpenCode>(opencode::config_dir())
+            || recorded::<pi::Pi>(crate::pi_sessions::agent_directory())
+            || recorded::<antigravity::Antigravity>(antigravity::config_dir()))
 }
 
 /// Whether Orka set up the assistant in `folder` with another connector than
@@ -1654,16 +1656,20 @@ fn move_global<A: global::Assistant>(
 
 /// Signs an assistant Orka sets up globally, in `folder`, out of Orka, as
 /// `Assistant::sign_out_of_orka` describes, once its sidecar records a Hosted
-/// MCP URL. Only then does Orka read the setup, which can run the CLI.
+/// MCP URL. Only then does Orka read the setup, which can run the CLI. One
+/// whose setup Orka can't read may still be signed in, so it is left to the
+/// person.
 fn sign_out_global<A: global::Assistant>(
     folder: Result<PathBuf>,
     current: fn(Transport) -> Result<A>,
 ) -> SignOut {
-    folder
+    let Some(url) = folder
         .ok()
         .and_then(|folder| global::hosted_url(&folder.join(A::SIDECAR)))
-        .and_then(|url| current(Transport::Hosted(url)).ok())
-        .map_or(SignOut::Nothing, |assistant| assistant.sign_out_of_orka())
+    else {
+        return SignOut::Nothing;
+    };
+    current(Transport::Hosted(url)).map_or(SignOut::Left, |assistant| assistant.sign_out_of_orka())
 }
 
 /// Where Settings keeps the assistants the person signs out of Orka in.

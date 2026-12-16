@@ -112,7 +112,8 @@ export function SettingsAccount({
                 <p>
                   Thencee updates your assistants for this service and signs out
                   the ones that connect through Hosted MCP. Restart any that are
-                  open.
+                  open. Settings → Connections lists any you need to sign out
+                  yourself.
                 </p>
                 <div className="settings-inline-actions">
                   <Button disabled={busy} onClick={() => setStage("choose")}>

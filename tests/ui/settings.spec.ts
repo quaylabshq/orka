@@ -1566,7 +1566,7 @@ test("service validation, cancellation, and failed switching keep the current ac
   ).toBeVisible();
   await expect(
     settings.getByText(
-      "Thencee updates your assistants for this service and signs out the ones that connect through Hosted MCP. Restart any that are open.",
+      "Thencee updates your assistants for this service and signs out the ones that connect through Hosted MCP. Restart any that are open. Settings → Connections lists any you need to sign out yourself.",
     ),
   ).toBeVisible();
   await button(settings, "Cancel").click();
@@ -1615,7 +1615,7 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
   await guard.getByRole("button", { name: "Discard", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Sign out?", exact: true });
   await expect(confirm).toContainText(
-    "Assistants that connect through Hosted MCP are signed out too, so restart any that are open.",
+    "Assistants that connect through Hosted MCP are signed out too, so restart any that are open. Settings → Connections lists any you need to sign out yourself.",
   );
   await confirm.getByRole("button", { name: "Stay", exact: true }).click();
   await button(settings, "Sign out").click();

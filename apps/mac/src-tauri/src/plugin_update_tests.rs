@@ -1282,6 +1282,32 @@ fn a_list_that_fails_leaves_it_to_the_sign_out_itself() {
     assert_eq!(assistant.sign_out_of_orka(&root), SignOut::Left);
 }
 
+#[test]
+fn an_assistant_whose_setup_orka_cant_read_is_left_to_the_person() {
+    fn unreadable(_: Transport) -> Result<pi::Pi> {
+        Err("Thencee couldn’t find its own app. Reopen Thencee and try again.".into())
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().to_path_buf();
+    let sidecar = folder.join(<pi::Pi as global::Assistant>::SIDECAR);
+    let mut set_up =
+        json!({"command": "/Applications/Thencee.app", "profile": "default", "version": "0.3.3"});
+    // Not set up, or set up with the local connector, it holds no sign-in.
+    assert_eq!(
+        sign_out_global(Ok(folder.clone()), unreadable),
+        SignOut::Nothing
+    );
+    put(&sidecar, set_up.clone());
+    assert_eq!(
+        sign_out_global(Ok(folder.clone()), unreadable),
+        SignOut::Nothing
+    );
+    // Set up with Hosted MCP, it may still be signed in.
+    set_up["url"] = json!(HOSTED);
+    put(&sidecar, set_up);
+    assert_eq!(sign_out_global(Ok(folder), unreadable), SignOut::Left);
+}
+
 /// Puts an executable where Orka looks for the assistant's CLI before
 /// anywhere else, so that no test reaches a real assistant.
 fn found_first(name: &str, script: &str) {
