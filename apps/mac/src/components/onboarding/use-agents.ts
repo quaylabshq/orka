@@ -60,6 +60,10 @@ export const agentStatus = (
   projectId?: string,
 ) => onboardingCommand<AgentStatus>("agents", { kind, projectId }, scope);
 
+function canConnectHostedAgent(status: AgentStatus["hosted"], kind: string) {
+  return Boolean(status?.address && status.offered?.includes(kind));
+}
+
 export const beginAgentSetup = (
   scope: Scope,
   kind: keyof AgentActivity,
@@ -110,8 +114,7 @@ export function useAgents(scope: Scope) {
               row.id,
               status?.hosted?.connected?.includes(remote.kind)
                 ? "connected"
-                : address.current &&
-                    status?.hosted?.offered?.includes(remote.kind)
+                : canConnectHostedAgent(status?.hosted, remote.kind)
                   ? "idle"
                   : "unavailable",
             );
@@ -244,7 +247,8 @@ export function useAgents(scope: Scope) {
   return { states, busy, connect, setUp };
 }
 
-export type PromptState = "waiting" | "worked" | "quiet" | "expired";
+export type PromptState =
+  "waiting" | "worked" | "quiet" | "expired" | "expired-unavailable";
 export const NO_CALL_MS = 60_000;
 
 export function useAgentActivity(
@@ -277,15 +281,18 @@ export function useAgentActivity(
             return setState("worked");
           }
           const remote = status?.hosted;
-          setState(
+          if (
             !local.length &&
-              !remote?.connected?.length &&
-              remote?.expired?.length
-              ? "expired"
-              : Date.now() - started >= NO_CALL_MS
-                ? "quiet"
-                : "waiting",
-          );
+            !remote?.connected?.length &&
+            remote?.expired?.length
+          ) {
+            const canReconnect = remote.expired.some((kind) =>
+              canConnectHostedAgent(remote, kind),
+            );
+            setState(canReconnect ? "expired" : "expired-unavailable");
+            return;
+          }
+          setState(Date.now() - started >= NO_CALL_MS ? "quiet" : "waiting");
         },
         () => {},
       );

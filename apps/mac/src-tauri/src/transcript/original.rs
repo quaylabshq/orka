@@ -4,17 +4,19 @@ use crate::db::Result;
 use crate::local_resources::OversizedTranscriptSource;
 use crate::scan_cache::FileStamp;
 use crate::{history, pi_sessions, session_redaction::SessionRedactor, session_translation};
+use orka_sync::session_lines::{self, Line};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 #[cfg(not(unix))]
 use std::io::{Read, Seek, SeekFrom};
 #[cfg(unix)]
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 
-const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(test)]
+use orka_sync::session_lines::MAX_RECORD_BYTES;
 const MAX_MESSAGE_LOCATIONS: usize = 1_000_000;
 const MAX_PI_BRANCH_ID_BYTES: usize = 16 * 1024 * 1024;
 const OMITTED_RECORD: &str = "\n[One native record exceeds Thencee’s 16 MB preview limit.]\n\n";
@@ -48,6 +50,7 @@ pub(super) struct OriginalTranscript {
     turn: PendingTurn<Location>,
     messages: Vec<(u64, Location)>,
     total: u64,
+    incomplete: bool,
     eof: bool,
 }
 
@@ -74,6 +77,7 @@ impl OriginalTranscript {
             turn: PendingTurn::new(),
             messages: Vec::new(),
             total: 0,
+            incomplete: false,
             eof: false,
         })
     }
@@ -90,6 +94,9 @@ impl OriginalTranscript {
         while !self.eof {
             self.scan(&|| Ok(()))?;
         }
+        if self.incomplete {
+            return Err("The session ends with an incomplete record. Wait for it to finish writing and preview again.".into());
+        }
         if self
             .messages
             .iter()
@@ -102,7 +109,7 @@ impl OriginalTranscript {
         for index in 0..self.messages.len() {
             let (_, location) = self.messages[index];
             let record = self.read_record_at(location.source_offset, location.source_length)?;
-            let Some((role, text)) = session_translation::message(&record)
+            let Some((role, text)) = format_record(record)
                 .and_then(|(message, _)| session_presentation::readable(message))
             else {
                 continue;
@@ -369,32 +376,21 @@ impl OriginalTranscript {
     }
 
     fn next_line(&mut self, check_cancelled: &impl Fn() -> Result<()>) -> Result<Option<bool>> {
-        self.line.clear();
-        let mut omitted = false;
-        while self.source_offset < self.stamp.length {
-            check_cancelled()?;
-            let chunk = self.input.fill_buf().map_err(|error| error.to_string())?;
-            let remaining = self.stamp.length - self.source_offset;
-            let chunk = &chunk[..(chunk.len() as u64).min(remaining) as usize];
-            if chunk.is_empty() {
-                return Err(SNAPSHOT_INVALIDATED.into());
+        match session_lines::next_line(
+            &mut self.input,
+            &mut self.line,
+            &mut self.source_offset,
+            self.stamp.length,
+            check_cancelled,
+        )? {
+            Line::Record => Ok(Some(false)),
+            Line::Oversized => Ok(Some(true)),
+            Line::Incomplete => {
+                self.incomplete = true;
+                Ok(None)
             }
-            let newline = memchr::memchr(b'\n', chunk);
-            let length = newline.map_or(chunk.len(), |index| index + 1);
-            if !omitted && self.line.len() + length <= MAX_RECORD_BYTES {
-                self.line.extend_from_slice(&chunk[..length]);
-            } else {
-                omitted = true;
-                self.line.clear();
-            }
-            self.input.consume(length);
-            self.source_offset += length as u64;
-            if newline.is_some() {
-                return Ok(Some(omitted));
-            }
+            Line::End => Ok(None),
         }
-        // Native writers may have left an incomplete final record.
-        Ok(None)
     }
 
     fn validate_record(&mut self, record: &Value) -> Result<()> {

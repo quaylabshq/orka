@@ -1,6 +1,6 @@
-# Orka plugin 0.3.6
+# Orka plugin 0.3.7
 
-The plugin gives an assistant Orka's tools and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Orka desktop installs it and chooses how the assistant connects:
+The plugin gives an assistant Orka's tools and six workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Orka desktop installs it and chooses how the assistant connects:
 
 - **Hosted MCP.** The assistant connects to the service itself, and you sign in from the assistant. Codex and Claude Code connect this way when the service offers Hosted MCP for them, as Orka Cloud does, and so do OpenCode, Pi and Antigravity when the service offers it for that assistant.
 - **Local connector.** The assistant connects through the running Orka desktop and uses the account signed in there. Any assistant that the service doesn't offer Hosted MCP for connects this way.
@@ -19,7 +19,7 @@ Each assistant keeps its own Hosted MCP sign-in, separate from Orka desktop's, s
 
 When you sign out of Orka desktop, sign in as another account, or switch to another service, Orka signs each assistant that it connected through Hosted MCP out of Orka, so that its next Orka call asks you to sign in and the approval shows the account you use now. It runs the assistant's own command: `codex mcp logout orka`, `claude mcp logout plugin:orka:orka`, `opencode mcp logout orka` or `pi mcp logout orka`. A new service, chosen in Settings or on the sign-in screen, also moves each assistant whose connector it changes, as **Update plugin** does, and that assistant signs out before and after the move, so that neither service keeps its sign-in. If the sign-out before the move fails, the sign-in to the service it left stays until the assistant moves back to that service, which signs it out. Antigravity has no such command, so **Settings → Connections** asks you to sign out of Orka there from **MCP Servers → Sign Out**, and names the command for any other assistant whose sign-out failed. Select **Done** once you have. Orka doesn't sign out an assistant in which you turned Orka off, so sign it out yourself when you turn Orka back on there. An assistant that is running may keep its sign-in until you reopen it. This happens in the default Orka profile only, where Orka sets up the assistants. Signing in again as the same account after your session ends signs nothing out.
 
-The thencee commands that the skills suggest need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
+The thencee commands that read or write account data need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
 
 ### Local connector
 
@@ -243,6 +243,8 @@ For sends and replies, Orka uses the recognized desktop assistant when it can id
 
 ## Selected sharing and handoffs
 
+For local sessions use [the local handoff workflow](skills/orka-local-handoff/SKILL.md). The standard package can find, preview and export a session offline from 0.2.0. Use `thencee handoff status` before asking for a sign-in ticket or creating a browser link.
+
 On a compatible Orka Cloud service, `list_handoffs` lists active browser handoffs you created or that were shared with projects you can access. Pass `nextCursor` as `cursor` to see older handoffs. Links in the list require sign-in as the creator or a current project member. Unlisted bearer links are returned when created.
 
 Open **Advanced permissions** when approving a connection and select the permissions to list or publish browser handoffs. Existing connections can gain either permission by revoking the connection and reconnecting. Publication requires its own approval.
@@ -258,7 +260,7 @@ With the local connector, use `open_session` only when the user explicitly asks 
 ## Package locally
 
 ```sh
-node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.6.zip
+node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.7.zip
 ```
 
 This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, desktop bridge configurations for each host, the `libexec/orka-mcp` resolver, the OpenCode context plugin in `opencode/`, the Pi context extension in `pi/`, skills, and assets. Packaging works offline and contains no account credentials. By default the package does not name an app path. Claude Code runs `${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp` from `.mcp.json`. Codex reads `.codex-plugin/mcp.json`, which runs `./libexec/orka-mcp` with `"cwd": "."`; Codex resolving that `cwd` to the installed plugin root was verified on Codex 0.171.0-alpha. Codex forwards `ORKA_PLUGIN_BIN` and `ORKA_PROFILE` through the config's `env_vars`, so set them in the environment Codex starts from. Other hosts only pass them on if they forward the environment. The resolver lives in `libexec/` because Claude Code adds a plugin's `bin/` to its Bash tool's `PATH`. To bake in one executable instead, for example an isolated development app/profile:
@@ -272,7 +274,7 @@ A profile only selects the desktop instance; it never supplies account authority
 For Claude Code:
 
 ```sh
-unzip artifacts/orka-plugin-0.3.6.zip -d artifacts/orka-plugin
+unzip artifacts/orka-plugin-0.3.7.zip -d artifacts/orka-plugin
 claude plugin validate artifacts/orka-plugin/orka --strict
 claude --plugin-dir artifacts/orka-plugin/orka
 ```

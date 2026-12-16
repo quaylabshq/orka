@@ -140,7 +140,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("loads candidates, preselects recommended memories, toggles bulk actions, and submits trimmed note", async () => {
+function chooseUnlisted() {
+  fireEvent.click(screen.getByRole("radio", { name: "Anyone with the link" }));
+}
+
+test("loads candidates with no attachments, toggles bulk actions, and submits a trimmed note", async () => {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "handoff_candidates") return defaultCandidates;
     if (command === "create_handoff") {
@@ -172,9 +176,14 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
   const webhookBox = screen.getByLabelText(
     /Webhook retry architecture notes/,
   ) as HTMLInputElement;
-  expect(claudeBox.checked).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Create handoff link",
+    }).disabled,
+  ).toBe(true);
+  expect(claudeBox.checked).toBe(false);
   expect(webhookBox.checked).toBe(false);
-  expect(screen.getByText("1 of 2 selected")).toBeTruthy();
+  expect(screen.getByText("0 of 2 selected")).toBeTruthy();
   expect(screen.getByText("2 redacted")).toBeTruthy();
 
   const toolSwitch = screen.getByRole("switch", {
@@ -199,6 +208,10 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
     target: { value: "  Check the backoff loop first.  " },
   });
 
+  expect(
+    screen.getByText("Includes 14 messages · 6 tool calls · 1 memory · Note"),
+  ).toBeTruthy();
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
 
   const urlField = (await screen.findByLabelText(
@@ -278,6 +291,7 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
   await screen.findByLabelText(/CLAUDE\.md/);
 
   // First attempt fails with UNCONFIRMED
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByRole("alert");
   expect(screen.getByRole("alert").textContent).toContain("didn’t confirm");
@@ -295,7 +309,7 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[0]);
 });
 
-test("shares current skill versions by default and creates a new request after clearing skills", async () => {
+test("shares selected skill versions and creates a new request after clearing skills", async () => {
   const createInputs: Record<string, unknown>[] = [];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "handoff_candidates")
@@ -328,11 +342,14 @@ test("shares current skill versions by default and creates a new request after c
     await screen.findByRole("region", { name: "Project skills" }),
   );
   const choices = skills.getAllByRole<HTMLInputElement>("checkbox");
+  expect(choices.every((choice) => !choice.checked)).toBe(true);
+  fireEvent.click(skills.getByRole("button", { name: "Select all" }));
   expect(choices.every((choice) => choice.checked)).toBe(true);
   expect(invoke).toHaveBeenCalledWith(
     "handoff_candidates",
     expect.objectContaining({ includeSkills: true }),
   );
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByText("Your Thencee service didn’t confirm this handoff.");
   expect(createInputs[0].skillVersions).toEqual({
@@ -374,12 +391,12 @@ test("lets the sender distinguish same-named skills by source", async () => {
     name: /Release guide, Desktop/,
   });
   fireEvent.click(source);
-  expect(source.checked).toBe(false);
+  expect(source.checked).toBe(true);
   expect(
     screen.getByRole<HTMLInputElement>("checkbox", {
       name: /Release guide, example\/api/,
     }).checked,
-  ).toBe(true);
+  ).toBe(false);
 });
 
 test("asks for a new review when a selected skill changes", async () => {
@@ -403,6 +420,8 @@ test("asks for a new review when a selected skill changes", async () => {
     />,
   );
   await screen.findByRole("group", { name: "Project skills to attach" });
+  fireEvent.click(screen.getByLabelText(/Webhook debugging/));
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByText(changed);
   expect(
@@ -431,14 +450,13 @@ test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async ()
   );
 
   await screen.findByLabelText(/CLAUDE\.md/);
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
 
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Secret blocked this handoff");
   expect(alert.textContent).toContain("nothing was sent");
-  expect(alert.textContent).toContain(
-    "Uncheck a memory or turn off tool calls",
-  );
+  expect(alert.textContent).toContain("Review the conversation");
   expect(alert.textContent).not.toContain("HANDOFF_SECRET:");
 });
 
@@ -556,7 +574,7 @@ test("hands off an OpenCode session without claiming it has no tool calls", asyn
     name: "Session summary",
   });
   expect(within(summary).getByText("OpenCode")).toBeTruthy();
-  expect(within(summary).getByText("2 messages")).toBeTruthy();
+  expect(within(summary).getByText("Includes 2 messages")).toBeTruthy();
   expect(summary.textContent).not.toContain("tool call");
   expect(
     await screen.findByText(
@@ -571,12 +589,13 @@ test("hands off an OpenCode session without claiming it has no tool calls", asyn
     ).disabled,
   ).toBe(true);
 
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(outdated);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   const secret = await screen.findByText("Secret blocked this handoff");
   expect(secret.parentElement?.textContent).toContain(
-    "Uncheck a memory, then try again.",
+    "Review the conversation",
   );
   expect(secret.parentElement?.textContent).not.toContain("tool calls");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -620,6 +639,7 @@ test("rejects malformed receipt URLs and handles clipboard copy failure graceful
   );
 
   await screen.findByLabelText(/CLAUDE\.md/);
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
@@ -634,6 +654,56 @@ test("rejects malformed receipt URLs and handles clipboard copy failure graceful
     "Couldn’t copy the link",
   );
 });
+
+test.each([
+  { id: "another", name: "Another project" },
+  { id: "project-1", name: "Library", knowledgeRole: "consumer" as const },
+  undefined,
+])(
+  "blocks submission when access to the selected project changes to %j",
+  async (project) => {
+    vi.mocked(invoke).mockResolvedValue(defaultCandidates);
+    const props = {
+      resource: sessionResource,
+      accountId: "alice",
+      serviceOrigin: "https://api.example",
+      linkOrigin: "https://dashboard.example",
+      stale: false,
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(
+      <BrowserHandoffDialog
+        {...props}
+        project={{ id: "project-1", name: "Library" }}
+      />,
+    );
+    const members = await screen.findByRole<HTMLInputElement>("radio", {
+      name: "Project members",
+    });
+    const anyone = screen.getByRole<HTMLInputElement>("radio", {
+      name: "Anyone with the link",
+    });
+    const create = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Create handoff link",
+    });
+    expect(create.disabled).toBe(true);
+    fireEvent.click(members);
+    expect(create.disabled).toBe(false);
+    rerender(<BrowserHandoffDialog {...props} project={project} />);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(members.disabled).toBe(true);
+    expect(members.checked).toBe(true);
+    expect(anyone.checked).toBe(false);
+    expect(create.disabled).toBe(true);
+    fireEvent.click(create);
+    expect(invoke).not.toHaveBeenCalledWith(
+      "create_handoff",
+      expect.anything(),
+    );
+    fireEvent.click(anyone);
+    expect(create.disabled).toBe(false);
+  },
+);
 
 test("shows stale alert when account changes mid-dialog", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
@@ -834,6 +904,7 @@ test("enforces 500-character scalar note limit (including emojis) and disables s
   );
 
   await screen.findByLabelText(/CLAUDE\.md/);
+  chooseUnlisted();
   const noteInput = screen.getByLabelText("Handoff note (optional)");
 
   // 501 emojis (> 500 scalar chars) shows inline error and disables submit
@@ -899,6 +970,8 @@ test("reuses requestId if memory is toggled off and back on, but mints fresh req
   const claudeBox = await screen.findByLabelText(/CLAUDE\.md/);
 
   // Attempt 1 -> UNCONFIRMED
+  fireEvent.click(claudeBox);
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByRole("alert");
 
@@ -1028,6 +1101,7 @@ test("live session hash or revision updates keep an open handoff dialog active, 
   ).toBeNull();
 
   // Start create, then mark session deleted while create_handoff is still in flight
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await waitFor(() =>
     expect(
@@ -1130,6 +1204,7 @@ test("uses explicit bridge retry disposition and preserves requestId for retryab
 
   await screen.findByLabelText(/CLAUDE\.md/);
 
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(
     "hourly limit",
@@ -1201,6 +1276,7 @@ test("classifies legacy stripped 400 strings and plain message objects without r
 
   await screen.findByLabelText(/CLAUDE\.md/);
 
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Invalid request",
@@ -1271,6 +1347,8 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
     "handoff_candidates",
     expect.objectContaining({ sessionSnapshot: selection }),
   );
+  fireEvent.click(screen.getByLabelText(/Webhook retry architecture notes/));
+  chooseUnlisted();
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByText(
     "The content changed. Reopen the session to review it before sharing.",
@@ -1278,7 +1356,7 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
   expect(invoke).toHaveBeenCalledWith("create_handoff", {
     input: expect.objectContaining({
       sessionSnapshot,
-      memoryVersions: { "mem-1": "root-version" },
+      memoryVersions: { "mem-2": "notes-version" },
     }),
   });
   expect(
@@ -1290,7 +1368,7 @@ test.each([
   { kind: "memory", region: "Project memories", field: "memories" },
   { kind: "skill", region: "Project skills", field: "skills" },
 ])(
-  "preselection, individual choices and bulk selection respect the 50-$kind limit",
+  "individual choices and bulk selection respect the 50-$kind limit",
   async ({ kind, region, field }) => {
     const candidates = Array.from({ length: 52 }, (_, index) => ({
       ...defaultCandidates.memories[0],
@@ -1317,10 +1395,7 @@ test.each([
       await screen.findByRole("region", { name: region }),
     );
     const boxes = attachments.getAllByRole<HTMLInputElement>("checkbox");
-    expect(boxes.filter((box) => box.checked)).toHaveLength(50);
-    expect(boxes[50].disabled).toBe(true);
-    fireEvent.click(attachments.getByRole("button", { name: "Clear" }));
-    expect(boxes.every((box) => !box.checked)).toBe(true);
+    expect(boxes.every((box) => !box.checked && !box.disabled)).toBe(true);
     fireEvent.click(boxes[51]);
     fireEvent.click(
       attachments.getByRole("button", { name: "Select up to 50" }),

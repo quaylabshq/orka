@@ -13,11 +13,7 @@ import {
   failHomeSessionTitle,
   metadataLoadingFixture,
 } from "./fixtures/metadata-loading.js";
-import {
-  openLink,
-  signedOut,
-  type SignedOutOptions,
-} from "./fixtures/onboarding-2.js";
+import { later, longLink } from "./fixtures/onboarding-failures.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import { open as reviewsScene } from "./fixtures/reviews-scene.js";
@@ -26,6 +22,12 @@ import {
   duplicateSourceRows,
   settingsFixture,
 } from "./fixtures/settings.js";
+import {
+  history,
+  openLink,
+  signedOut,
+  type SignedOutOptions,
+} from "./fixtures/onboarding-2.js";
 import {
   skillFixture,
   type SkillFixtureOptions,
@@ -290,6 +292,25 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
 });
 
 const states: Record<string, State> = {
+  "onboarding: invite clipboard refused": {
+    kind: "error",
+    open: async (page) => {
+      await later(page, "invite", {
+        team: { link: longLink },
+        clipboard: false,
+      });
+      await page
+        .getByRole("button", { name: "Copy link", exact: true })
+        .click();
+      const alert = page.locator(".ob-toast");
+      const link = alert.getByRole("textbox", { name: "Invite link" });
+      await expect(link).toHaveValue(longLink);
+      await link.click({ trial: true });
+      await link.focus();
+      await expect(link).toBeFocused();
+      return alert;
+    },
+  },
   "automatic sharing: session file paths": {
     kind: "dialog",
     trapFocus: true,
@@ -380,6 +401,7 @@ const states: Record<string, State> = {
         .getByRole("menuitem", { name: "Share handoff link…", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+      await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
       await dialog.getByRole("button", { name: "Create handoff link" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
         "Update the service and try again.",
@@ -1540,13 +1562,16 @@ async function openBrowserHandoff(
     .click();
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
   await expect(
+    dialog.getByRole("radio", { name: "Anyone with the link" }),
+  ).not.toBeChecked();
+  await expect(
     dialog.getByRole("button", { name: "Create handoff link" }),
-  ).toBeEnabled();
+  ).toBeDisabled();
   return dialog;
 }
 
 const restrictHandoff = (dialog: Locator) =>
-  dialog.getByRole("switch", { name: "Restrict to project members" });
+  dialog.getByRole("radio", { name: "Project members" });
 const projectHandoffState: State = {
   kind: "dialog",
   trapFocus: true,
@@ -1558,8 +1583,9 @@ const projectHandoffState: State = {
     await page.keyboard.press("Space");
     await expect(restriction).toBeChecked();
     await expect(
-      dialog.getByText(/This handoff requires project membership/),
-    ).toBeInViewport();
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toBeEnabled();
+    await expect(dialog.getByText("Sign in to Library")).toBeInViewport();
     return dialog;
   },
 };
@@ -1577,6 +1603,10 @@ const consumerHandoffState: State = {
   open: async (page) => {
     const dialog = await openBrowserHandoff(page, true, "consumer");
     await expect(restrictHandoff(dialog)).toBeDisabled();
+    await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toBeEnabled();
     return dialog;
   },
 };
@@ -1606,7 +1636,10 @@ const refusedHandoffState: State = {
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
     await expect(restrictHandoff(dialog)).toBeDisabled();
-    await expect(restrictHandoff(dialog)).not.toBeChecked();
+    await expect(restrictHandoff(dialog)).toBeChecked();
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toBeDisabled();
     return dialog;
   },
 };
@@ -1727,6 +1760,30 @@ async function openOnboardingJoin(
   return dialog;
 }
 
+async function openOnboardingPrompt(page: Page, expired = false) {
+  await signedOut(page, {
+    step: "syncing",
+    draft: {
+      setup: "team",
+      at: "prompt",
+      reviewed: true,
+      projects: history,
+      selected: [history[0].path],
+    },
+    hosted: { expired: expired ? ["claude"] : [] },
+  });
+  await expect(
+    page.getByRole("heading", { name: "Want to see it work?" }),
+  ).toBeFocused();
+  const status = page
+    .getByRole("region", { name: "Run any of these in your agent" })
+    .getByRole("status");
+  await expect(status).toHaveText(
+    expired ? "Agent sign-in expired" : "Waiting for your agent",
+  );
+  return status;
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
   [
     "onboarding: unavailable join invite",
@@ -1749,6 +1806,20 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
           dialog.getByRole("button", { name: "Back to setup" }),
         ).toBeFocused();
         return dialog;
+      },
+    },
+  ],
+  [
+    "onboarding: hosted agent sign-in expired",
+    openOnboardingPrompt,
+    {
+      kind: "error",
+      open: async (page) => {
+        const status = await openOnboardingPrompt(page, true);
+        await page
+          .getByRole("button", { name: "Connect again", exact: true })
+          .click({ trial: true });
+        return status;
       },
     },
   ],

@@ -467,12 +467,7 @@ pub fn codex_thread_name(id: &str) -> Option<String> {
         .cloned()
 }
 
-/// Redacted once the line is plain text, since escaped Markdown can hide a secret
-/// from recognition, and before clipping, which can cut one short of it.
-fn redacted_title(text: &str, line: fn(&str) -> Option<String>) -> Option<String> {
-    let line = crate::session_redaction::SessionRedactor::text(&line(text)?);
-    crate::session_presentation::title_line(&line)
-}
+use orka_sync::session_titles::redacted_title;
 
 /// A native session name prepared like any other uploaded session title.
 fn native_title(name: &str) -> Option<String> {

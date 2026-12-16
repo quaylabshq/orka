@@ -22,14 +22,20 @@ export interface OnboardingToastInput {
   sticky?: boolean;
   tone?: "error" | "success" | "neutral";
   large?: boolean;
+  selectableText?: { label: string; value: string };
 }
 
 interface ToastApi {
   show: (input: OnboardingToastInput) => void;
   clear: (kind?: string) => void;
+  setTextFocused: (focused: boolean) => void;
 }
 
-const ApiContext = createContext<ToastApi>({ show() {}, clear() {} });
+const ApiContext = createContext<ToastApi>({
+  show() {},
+  clear() {},
+  setTextFocused() {},
+});
 const CurrentContext = createContext<OnboardingToastInput | null>(null);
 
 export function OnboardingToastProvider({
@@ -40,11 +46,13 @@ export function OnboardingToastProvider({
   children: React.ReactNode;
 }) {
   const [current, setCurrent] = useState<OnboardingToastInput | null>(null);
+  const [textFocused, setTextFocused] = useState(false);
   const reported = useRef(onShow);
   useEffect(() => {
     reported.current = onShow;
   }, [onShow]);
   const show = useCallback((input: OnboardingToastInput) => {
+    setTextFocused(false);
     setCurrent(input);
     reported.current?.(input.kind);
   }, []);
@@ -52,14 +60,14 @@ export function OnboardingToastProvider({
     setCurrent((value) => (!kind || value?.kind === kind ? null : value));
   }, []);
   useEffect(() => {
-    if (!current || current.sticky) return;
+    if (!current || current.sticky || textFocused) return;
     const timer = window.setTimeout(
       () => setCurrent((value) => (value === current ? null : value)),
       ONBOARDING_TOAST_MS,
     );
     return () => window.clearTimeout(timer);
-  }, [current]);
-  const api = useMemo(() => ({ show, clear }), [show, clear]);
+  }, [current, textFocused]);
+  const api = useMemo(() => ({ show, clear, setTextFocused }), [show, clear]);
   return (
     <ApiContext.Provider value={api}>
       <CurrentContext.Provider value={current}>
@@ -74,7 +82,7 @@ export const useOnboardingToastKind = () => useContext(CurrentContext)?.kind;
 
 export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
   const current = useContext(CurrentContext);
-  const { clear } = useContext(ApiContext);
+  const { clear, setTextFocused } = useContext(ApiContext);
   return (
     <div
       className="ob-toast-region"
@@ -85,7 +93,7 @@ export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
     >
       {current && (
         <div
-          className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}${current.action ? " ob-toast--actionable" : ""}${current.large ? " ob-toast--large" : ""}`}
+          className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}${current.action ? " ob-toast--actionable" : ""}${current.large ? " ob-toast--large" : ""}${current.selectableText ? " ob-toast--selectable" : ""}`}
           data-kind={current.kind}
         >
           {current.tone === "neutral" ? (
@@ -101,6 +109,20 @@ export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
           )}
           <span className="ob-toast__message" title={current.message}>
             {current.message}
+            {current.selectableText && (
+              <span className="ob-toast__selectable-text">
+                <span aria-hidden="true">{current.selectableText.value}</span>
+                <textarea
+                  aria-label={current.selectableText.label}
+                  value={current.selectableText.value}
+                  rows={1}
+                  spellCheck={false}
+                  readOnly
+                  onFocus={() => setTextFocused(true)}
+                  onBlur={() => setTextFocused(false)}
+                />
+              </span>
+            )}
           </span>
           {current.action && (
             <button

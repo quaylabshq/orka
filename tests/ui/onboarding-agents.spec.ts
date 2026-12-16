@@ -307,7 +307,41 @@ test("an expired hosted sign-in with no other agent shows on the pill", async ({
   await open(page, "prompt", { hosted: { expired: ["claude"] } });
   await expect(status(page)).toHaveText("Agent sign-in expired");
   await expect(main(page, "Invite team")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Do this later" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Connect again" }).click();
+  await expect(page.getByRole("heading", { name: agentsTitle })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Connect Claude Code (hosted)" }),
+  ).toBeEnabled();
 });
+
+test("Connect again is offered only when the agent’s sign-in has expired", async ({
+  page,
+}) => {
+  await open(page, "prompt");
+  await expect(status(page)).toHaveText("Waiting for your agent");
+  await expect(page.getByRole("button", { name: "Connect again" })).toHaveCount(
+    0,
+  );
+});
+
+for (const { reason, hosted } of [
+  { reason: "does not offer Claude", hosted: { offered: ["codex"] } },
+  { reason: "has no hosted address", hosted: { address: null } },
+]) {
+  test(`an expired sign-in has no reconnect action when the server ${reason}`, async ({
+    page,
+  }) => {
+    await open(page, "prompt", {
+      hosted: { ...hosted, expired: ["claude"] },
+    });
+    await expect(status(page)).toHaveText("Agent sign-in expired");
+    await expect(main(page, "Connect again")).toHaveCount(0);
+    await expect(main(page, "Invite team")).toBeEnabled();
+  });
+}
 
 test("an expired hosted sign-in does not show while a local agent is connected", async ({
   page,

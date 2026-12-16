@@ -295,6 +295,7 @@ export function InviteStep({
   const copy = () => {
     if (!isCurrentDestination()) return;
     onboardingEvents.control("invite", "invite_copy_link");
+    toast.clear("invite_copy");
     let url = link ?? "";
     void (url ? Promise.resolve(url) : onLink(choice))
       .then((made) => {
@@ -317,9 +318,11 @@ export function InviteStep({
           toast.show({
             kind: "invite_copy",
             message: url
-              ? `Couldn’t copy. Select the link: ${url.replace(/^https?:\/\//, "")}`
+              ? "Couldn’t copy. Select the link:"
               : "Couldn’t make the invite link.",
-            ...(url ? {} : { action: { label: "Try again", onClick: copy } }),
+            ...(url
+              ? { selectableText: { label: "Invite link", value: url } }
+              : { action: { label: "Try again", onClick: copy } }),
           });
         },
       );

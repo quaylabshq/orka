@@ -128,6 +128,7 @@
   outline: none;
 }
 .ob-shell__footer {
+  --ob-footer-top-padding: 20px;
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -135,7 +136,7 @@
   gap: 12px;
   width: 100%;
   min-height: 92px;
-  padding: 20px var(--ob-gutter) 32px;
+  padding: var(--ob-footer-top-padding) var(--ob-gutter) 32px;
 }
 .ob-shell__footer-note {
   flex: 1 0 0;
@@ -400,6 +401,48 @@
 }
 .ob-toast__message {
   color: var(--text-primary);
+}
+.ob-toast--selectable {
+  align-items: flex-start;
+}
+.ob-shell__footer .ob-toast--selectable {
+  margin-block: calc(-1 * var(--ob-footer-top-padding));
+}
+.ob-toast--selectable .ob-toast__icon {
+  margin-top: 2px;
+}
+.ob-toast--selectable .ob-toast__message {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ob-toast__selectable-text {
+  position: relative;
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ob-toast__selectable-text > span {
+  visibility: hidden;
+}
+.ob-toast__selectable-text > textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ob-toast__selectable-text > textarea:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 .ob-toast--actionable .ob-toast__message,
 .ob-toast--neutral .ob-toast__message {

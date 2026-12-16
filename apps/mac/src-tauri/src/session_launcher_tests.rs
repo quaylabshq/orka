@@ -2557,7 +2557,7 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
     assert!(text.contains(&long));
     assert!(text.contains("First request"));
     assert!(!text.contains("omitted 1 item"));
-    assert!(text.contains("Continue the latest task"));
+    assert!(!text.starts_with("Continue"));
     assert!(text.contains(HISTORICAL_CONTEXT_WARNING));
     assert_eq!(text.matches("Repeated request").count(), 2);
     assert!(!text.contains("private setup"));
@@ -2577,6 +2577,11 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
     assert!(exported.contains("omitted 1 item"));
     assert!(exported.contains(&format!("open Thencee session {id} on the source Mac")));
     assert!(exported.contains(HISTORICAL_CONTEXT_WARNING));
+    assert!(!exported.starts_with("Continue"));
+    assert!(host.calls.borrow()[0]["prompt"]
+        .as_str()
+        .unwrap()
+        .starts_with("The exported "));
     assert!(host.calls.borrow()[0]["prompt"]
         .as_str()
         .unwrap()

@@ -58,7 +58,7 @@ const sentences = (text: string) =>
   );
 
 await test("each tool a plugin skill names is served by Hosted MCP or the local connector", () => {
-  assert.equal(skills.length, 5);
+  assert.equal(skills.length, 6);
   assert.ok(hosted.includes("get_profile"));
   assert.ok(declared, "plugin_mcp_tests.rs no longer declares EXPECTED");
   assert.equal(local.length, Number(declared[1]));

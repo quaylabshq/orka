@@ -17,7 +17,7 @@ pub fn status() -> Result<Output> {
     let desktop = desktop::installed();
     let keyring = credentials::system_keyring();
     let mut lines = Vec::new();
-    let mut json = json!({"links":links,"desktop":{
+    let mut json = json!({"localHandoffs":true, "links":links,"desktop":{
         "installed":desktop.is_some(),
         "path":desktop.as_ref().map(|found| display(&found.path)),
         "dataFolderOnly":desktop.as_ref().is_some_and(|found| !found.app),
@@ -28,8 +28,11 @@ pub fn status() -> Result<Output> {
         let problem = if config.session.is_some() {
             format!("The stored thencee credential is missing. {SIGN_IN}")
         } else {
-            format!("Not signed in. {SIGN_IN}")
+            "Not signed in. For browser links, run `thencee handoff status` to check whether this service supports CLI sign-in.".into()
         };
+        lines.push(
+            "Local handoffs are available offline. Run `thencee sessions list` to start.".into(),
+        );
         lines.push(problem.clone());
         json["signedIn"] = json!(false);
         json["state"] = json!("signed_out");

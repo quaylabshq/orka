@@ -2,6 +2,14 @@ use super::*;
 use serde_json::json;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
+pub(super) const SKILLS: &[&str] = &[
+    "orka-claude-handoff",
+    "orka-local-handoff",
+    "orka-operate",
+    "orka-project-context",
+    "orka-share-selected",
+    "orka-team-sessions",
+];
 const LOCAL: Transports = Transports {
     codex: Transport::Local,
     claude: Transport::Local,

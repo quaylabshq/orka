@@ -88,7 +88,7 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
     );
     assert.equal(codex.interface.websiteURL, "https://www.thencee.com");
     const inventory = (await run("unzip", ["-Z1", output])).stdout;
-    assert.equal(inventory.match(/\/SKILL\.md$/gm)?.length, 5);
+    assert.equal(inventory.match(/\/SKILL\.md$/gm)?.length, 6);
     assert.ok(!inventory.split("\n").includes("orka/plugin.json"));
     // Claude Code puts plugin bin/ on the Bash PATH; the resolver stays out.
     assert.ok(!inventory.split("\n").some((p) => p.startsWith("orka/bin/")));
@@ -159,6 +159,16 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
           : historicalContextWarning;
       assert.ok(instructions.includes(expectedWarning), name);
     }
+    const localHandoff = (
+      await run("unzip", [
+        "-p",
+        output,
+        "orka/skills/orka-local-handoff/SKILL.md",
+      ])
+    ).stdout;
+    assert.match(localHandoff, /npx -y thencee@0\.2\.0/);
+    assert.match(localHandoff, /handoff preview --session/);
+    assert.match(localHandoff, /handoff create --review/);
     for (const name of ["orka-operate", "orka-share-selected"]) {
       const instructions = (
         await run("unzip", ["-p", output, `orka/skills/${name}/SKILL.md`])
