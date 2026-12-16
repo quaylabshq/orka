@@ -359,22 +359,27 @@ test("Select what to share: switches and places move nothing, and the warning fo
   );
 });
 
-test("Setup choice: a chosen card grows by the recorded 2px and only the card below moves", async ({
+test("Setup choice: choosing a card moves nothing and resizes nothing", async ({
   page,
 }) => {
   await open(page, setup);
   const footer = await rects(page, ".ob-shell__footer > button");
   const before = await rects(page, ".ob-setup > *");
-  await page.getByRole("radio", { name: /With my team/ }).click();
-  const team = await rects(page, ".ob-setup > *");
-  expect(team[0][1]).toBe(before[0][1]);
-  expect(team[0][3] - before[0][3]).toBe(2);
-  expect(team[1][1] - before[1][1]).toBe(2);
-  await page.getByRole("radio", { name: /Just for me/ }).click();
-  const solo = await rects(page, ".ob-setup > *");
-  expect(solo[0]).toEqual(before[0]);
-  expect(solo[1][1] - before[1][1]).toBe(0);
-  expect(solo[1][3] - before[1][3]).toBe(2);
+  const inside = await rects(
+    page,
+    ".ob-setup .ob-choice, .ob-setup .ob-choice__text *",
+  );
+  for (const name of [/With my team/, /Just for me/]) {
+    await page.getByRole("radio", { name }).click();
+    expect(await rects(page, ".ob-setup > *")).toEqual(before);
+    expect(
+      await rects(page, ".ob-setup .ob-choice, .ob-setup .ob-choice__text *"),
+    ).toEqual(inside);
+  }
+  await expect(page.getByRole("radio", { name: /Just for me/ })).toHaveCSS(
+    "box-shadow",
+    /inset/,
+  );
   expect(await rects(page, ".ob-shell__footer > button")).toEqual(footer);
 });
 
