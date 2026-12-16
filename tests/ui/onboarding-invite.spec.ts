@@ -436,6 +436,23 @@ test("someone setting up just for themselves finishes from Try a prompt and neve
   expect(await actions(page, "invites")).toEqual([]);
 });
 
+test("with one project the selector is that project’s name, with no menu and no “All projects”", async ({
+  page,
+}) => {
+  const [web] = chosen;
+  await open(page, { draft: { projects: [web], selected: [web.path] } });
+  await expect(page.locator(".ob-invite__project")).toHaveText("acme-web");
+  await expect(page.getByText("All projects")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Invite to/ })).toHaveCount(0);
+  expect(await violations(page)).toEqual([]);
+  await emails(page).fill("maya@acme.com,");
+  await send(page).click();
+  await expect(invited(page)).toHaveText(["maya@acme.com"]);
+  expect(await actions(page, "invite-send")).toEqual([
+    { emails: ["maya@acme.com"], projectIds: ["acme-web"] },
+  ]);
+});
+
 test("a server that takes one project at a time offers each project and no “All projects”", async ({
   page,
 }) => {

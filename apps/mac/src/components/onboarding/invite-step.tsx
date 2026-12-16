@@ -307,6 +307,7 @@ export function InviteStep({
     onChoose(id);
   };
   const chosen = projects.find(({ id }) => id === choice);
+  const only = projects.length === 1 ? projects[0] : undefined;
   const count = chips.filter((chip) => !chip.problem).length;
   return (
     <OnboardingShell
@@ -421,19 +422,26 @@ export function InviteStep({
           )}
           <div className="ob-invite__bar">
             <div className="ob-invite__picker" ref={picker}>
-              <button
-                type="button"
-                className="ob-invite__project"
-                aria-haspopup="menu"
-                aria-expanded={open}
-                aria-label={`Invite to ${chosen?.name ?? "all projects"}`}
-                disabled={sending}
-                onClick={() => setOpen((shown) => !shown)}
-              >
-                <FolderIcon {...icon} />
-                <span>{chosen?.name ?? "All projects"}</span>
-                <ChevronDownIcon {...icon} />
-              </button>
+              {only ? (
+                <span className="ob-invite__project">
+                  <FolderIcon {...icon} />
+                  <span>{only.name}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="ob-invite__project"
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  aria-label={`Invite to ${chosen?.name ?? "all projects"}`}
+                  disabled={sending}
+                  onClick={() => setOpen((shown) => !shown)}
+                >
+                  <FolderIcon {...icon} />
+                  <span>{chosen?.name ?? "All projects"}</span>
+                  <ChevronDownIcon {...icon} />
+                </button>
+              )}
               {open && (
                 <ul className="ob-invite__menu" role="menu">
                   {[...(all ? [null] : []), ...projects].map((project) => (
