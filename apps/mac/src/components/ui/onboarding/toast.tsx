@@ -22,6 +22,8 @@ export interface OnboardingToastInput {
   sticky?: boolean;
   tone?: "error" | "success" | "neutral";
   large?: boolean;
+  /** Show the whole message on as many lines as it needs, and let it be selected. */
+  whole?: boolean;
 }
 
 interface ToastApi {
@@ -85,7 +87,7 @@ export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
     >
       {current && (
         <div
-          className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}${current.action ? " ob-toast--actionable" : ""}${current.large ? " ob-toast--large" : ""}`}
+          className={`ob-toast ob-toast--${current.tone ?? "error"}${floating ? " ob-toast--floating" : ""}${current.action ? " ob-toast--actionable" : ""}${current.large ? " ob-toast--large" : ""}${current.whole ? " ob-toast--whole" : ""}`}
           data-kind={current.kind}
         >
           {current.tone === "neutral" ? (

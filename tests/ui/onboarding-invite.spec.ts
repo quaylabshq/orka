@@ -288,13 +288,21 @@ test("when copying is refused the toast shows the link, and when the link cannot
   page,
 }) => {
   await open(page, {
-    team: { link: "https://thencee.example/join/one" },
+    team: { link: "https://thencee.example/join/one-8fK2mQ4v9xB7" },
     clipboard: false,
   });
   await page.getByRole("button", { name: "Copy link" }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "Couldn’t copy. Select the link: thencee.example/join/one",
+    "Couldn’t copy. Select the link: thencee.example/join/one-8fK2mQ4v9xB7",
   );
+  const message = page.locator(".ob-toast__message");
+  expect(
+    await message.evaluate(
+      (node) =>
+        node.scrollWidth <= node.clientWidth &&
+        getComputedStyle(node).userSelect === "text",
+    ),
+  ).toBe(true);
   await expect(page.getByText("Link copied")).toHaveCount(0);
 
   await open(page, { team: { link: null } });

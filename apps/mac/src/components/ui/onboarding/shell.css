@@ -398,6 +398,19 @@
 .ob-toast__message {
   color: var(--text-primary);
 }
+.ob-toast--whole {
+  align-items: flex-start;
+}
+.ob-toast--whole .ob-toast__icon {
+  margin-top: 2px;
+}
+.ob-toast--whole .ob-toast__message {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
 .ob-toast--actionable .ob-toast__message,
 .ob-toast--neutral .ob-toast__message {
   color: var(--text-secondary);

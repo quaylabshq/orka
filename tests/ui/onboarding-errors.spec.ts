@@ -493,19 +493,36 @@ for (const failure of failures.filter(
     }
   });
 
+for (const size of [
+  { width: 1160, height: 800 },
+  { width: 1440, height: 900 },
+])
+  test(`Invite, a link that could not be copied: the whole link is shown on as many lines as it needs and can be selected at ${size.width}×${size.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await later(page, "invite", {
+      team: { link: longLink },
+      clipboard: false,
+      draft: {},
+    });
+    await emails(page, "maya@acme.com, sam@acme.com,");
+    await button(page, "Copy link").click();
+    const message = toast(page).locator(".ob-toast__message");
+    await expect(message).toContainText(longLink.replace("https://", ""));
+    await expect(message).toHaveCSS("user-select", "text");
+    expect(
+      await message.evaluate(
+        (node) =>
+          node.scrollWidth <= node.clientWidth &&
+          node.scrollHeight <= node.clientHeight,
+      ),
+    ).toBe(true);
+    expect((await box(toast(page))).height).toBeGreaterThan(42);
+    expect(await covered(page, "body")).toEqual([]);
+  });
+
 for (const [name, open] of [
-  [
-    "Invite, a link that could not be copied",
-    async (page: Page) => {
-      await later(page, "invite", {
-        team: { link: longLink },
-        clipboard: false,
-        draft: {},
-      });
-      await emails(page, "maya@acme.com, sam@acme.com,");
-      await button(page, "Copy link").click();
-    },
-  ],
   [
     "Setup choice, an invite to a long project name",
     async (page: Page) => {

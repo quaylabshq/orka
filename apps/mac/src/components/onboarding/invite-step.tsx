@@ -296,7 +296,9 @@ export function InviteStep({
             message: url
               ? `Couldn’t copy. Select the link: ${url.replace(/^https?:\/\//, "")}`
               : "Couldn’t make the invite link.",
-            ...(url ? {} : { action: { label: "Try again", onClick: copy } }),
+            ...(url
+              ? { whole: true }
+              : { action: { label: "Try again", onClick: copy } }),
           }),
       );
   };
