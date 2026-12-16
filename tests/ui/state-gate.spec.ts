@@ -1006,7 +1006,9 @@ const states: Record<string, State> = {
       await surface
         .getByRole("button", { name: /^Install Thencee plugin for/ })
         .click();
-      await expect(surface.getByRole("alert")).toHaveText("Couldn’t install");
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Plugin installation failed",
+      );
       await surface
         .getByRole("button", { name: /^Retry install for/ })
         .click({ trial: true });
