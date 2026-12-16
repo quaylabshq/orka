@@ -21,6 +21,7 @@ import {
   duplicateSourceRows,
   settingsFixture,
 } from "./fixtures/settings.js";
+import { history, signedOut } from "./fixtures/onboarding-2.js";
 import {
   skillFixture,
   type SkillFixtureOptions,
@@ -1710,7 +1711,45 @@ async function openSessionLauncher(page: Page, failed = false) {
   return menu;
 }
 
+async function openOnboardingPrompt(page: Page, expired = false) {
+  await signedOut(page, {
+    step: "syncing",
+    draft: {
+      setup: "team",
+      at: "prompt",
+      reviewed: true,
+      projects: history,
+      selected: [history[0].path],
+    },
+    hosted: { expired: expired ? ["claude"] : [] },
+  });
+  await expect(
+    page.getByRole("heading", { name: "Want to see it work?" }),
+  ).toBeFocused();
+  const status = page
+    .getByRole("region", { name: "Run any of these in your agent" })
+    .getByRole("status");
+  await expect(status).toHaveText(
+    expired ? "Agent sign-in expired" : "Waiting for your agent",
+  );
+  return status;
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "onboarding: hosted agent sign-in expired",
+    openOnboardingPrompt,
+    {
+      kind: "error",
+      open: async (page) => {
+        const status = await openOnboardingPrompt(page, true);
+        await page
+          .getByRole("button", { name: "Connect again", exact: true })
+          .click({ trial: true });
+        return status;
+      },
+    },
+  ],
   [
     "instruction update: preparing the review",
     async (page) => {

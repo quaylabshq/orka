@@ -295,6 +295,22 @@ test("Connect again is offered only when the agent’s sign-in has expired", asy
   );
 });
 
+for (const { reason, hosted } of [
+  { reason: "does not offer Claude", hosted: { offered: ["codex"] } },
+  { reason: "has no hosted address", hosted: { address: null } },
+]) {
+  test(`an expired sign-in has no reconnect action when the server ${reason}`, async ({
+    page,
+  }) => {
+    await open(page, "prompt", {
+      hosted: { ...hosted, expired: ["claude"] },
+    });
+    await expect(status(page)).toHaveText("Agent sign-in expired");
+    await expect(main(page, "Connect again")).toHaveCount(0);
+    await expect(main(page, "Invite team")).toBeEnabled();
+  });
+}
+
 test("an expired hosted sign-in does not show while a local agent is connected", async ({
   page,
 }) => {
