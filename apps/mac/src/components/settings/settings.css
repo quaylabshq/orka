@@ -376,14 +376,20 @@
   .settings-update-release {
     @apply flex min-w-0 flex-col gap-3;
   }
-  .settings-update-notes summary {
-    @apply flex cursor-pointer flex-wrap items-center gap-3 p-5 text-label-sm;
+  .settings-update-notes summary,
+  .connector-add-integrations summary {
+    @apply flex cursor-pointer flex-wrap items-center gap-3 text-label-sm;
     list-style: none;
   }
-  .settings-update-notes summary::-webkit-details-marker {
+  .settings-update-notes summary {
+    @apply p-5;
+  }
+  .settings-update-notes summary::-webkit-details-marker,
+  .connector-add-integrations summary::-webkit-details-marker {
     display: none;
   }
-  .settings-update-notes summary::before {
+  .settings-update-notes summary::before,
+  .connector-add-integrations summary::before {
     content: "";
     width: 7px;
     height: 7px;
@@ -392,7 +398,8 @@
     transform: rotate(-45deg);
     margin-right: 2px;
   }
-  .settings-update-notes[open] summary::before {
+  .settings-update-notes[open] summary::before,
+  .connector-add-integrations[open] summary::before {
     transform: rotate(45deg);
   }
   .settings-update-release-version {

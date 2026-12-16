@@ -107,6 +107,8 @@ export async function settingsFixture(
       status: PluginUpdateStatus;
       results?: PluginUpdateStatus[];
       updateDelay?: number;
+      waitForWorkspace?: boolean;
+      updateError?: string;
       checkError?: boolean;
       installDelay?: number;
       installError?: boolean | "unavailable" | { message: string };
@@ -510,6 +512,13 @@ export async function settingsFixture(
       policyFailed = false,
       operationChecked = false;
     let finishPluginInstall = () => {};
+    let finishPluginWorkspace = () => {};
+    const pendingPluginWorkspace = options.pluginUpdates?.waitForWorkspace
+      ? new Promise<void>((resolve) => {
+          finishPluginWorkspace = resolve;
+        })
+      : undefined;
+    let pluginUpdateError = options.pluginUpdates?.updateError;
     const pendingPluginInstall = options.pluginUpdates?.deferInstall
       ? new Promise<void>((resolve) => {
           finishPluginInstall = resolve;
@@ -587,6 +596,7 @@ export async function settingsFixture(
       hostedConnectionsError: options.hostedConnections?.error ?? "",
       finishHostedConnections: () => finishHostedConnections(),
       finishPluginInstall,
+      finishPluginWorkspace,
       deferPluginCheck,
       finishPluginCheck: (check: PluginCheck) => {
         finishPluginChecks.get(check)?.();
@@ -872,7 +882,20 @@ export async function settingsFixture(
             return clone(controls.pluginUpdateStatus);
           }
           if (command === "update_orka_plugins") {
+            if (pendingPluginWorkspace) {
+              callbacks.get(args.onProgress?.id)?.({ index: 0, message: true });
+              await pendingPluginWorkspace;
+              callbacks.get(args.onProgress?.id)?.({
+                index: 1,
+                message: false,
+              });
+            }
             await wait(options.pluginUpdates?.updateDelay ?? 0);
+            if (pluginUpdateError) {
+              const message = pluginUpdateError;
+              pluginUpdateError = undefined;
+              throw message;
+            }
             controls.pluginUpdateStatus =
               controls.pluginUpdateResults.shift() ??
               controls.pluginUpdateStatus;

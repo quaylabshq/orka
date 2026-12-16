@@ -19,6 +19,7 @@ use std::{
     process::Command,
     time::Duration,
 };
+use tauri::ipc::Channel;
 use uuid::Uuid;
 use zip::ZipArchive;
 
@@ -1779,25 +1780,49 @@ pub async fn plugin_update_status() -> Result<PluginUpdates> {
 }
 
 #[tauri::command]
-pub async fn update_orka_plugins() -> Result<PluginUpdates> {
-    let transports = current_transports().await.ok();
+pub async fn update_orka_plugins(on_progress: Channel<bool>) -> Result<PluginUpdates> {
+    let (scope, transports) = current_transports().await?;
+    let workspace = wait_for_plugin_workspace(&scope, |waiting| {
+        let _ = on_progress.send(waiting);
+    })
+    .await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = crate::projects::lock()?;
-        let current = db::CacheScope::current()?;
-        let transports = match &transports {
-            Some((scope, transports)) if *scope == current => Some(transports),
-            Some(_) => {
-                return Err(
-                    "The Thencee account or service changed. Reopen Connections and try again."
-                        .into(),
-                )
-            }
-            None => None,
-        };
-        plugin_updates(true, transports)
+        let _workspace = workspace;
+        plugin_updates(true, Some(&transports))
     })
     .await
     .map_err(|_| "Couldn’t update the Thencee plugins. Try again.")?
+}
+
+async fn wait_for_plugin_workspace(
+    scope: &db::CacheScope,
+    report_waiting: impl Fn(bool),
+) -> Result<File> {
+    use crate::projects::wait_for_shared_lock;
+
+    // Keep the account and service stable while installing. Individual
+    // projects can sync alongside a plugin change, and a workspace sync
+    // holding the exclusive lock can finish before we make any changes.
+    let mut waiting = false;
+    loop {
+        let lock = wait_for_shared_lock(Duration::ZERO)?;
+        if db::CacheScope::current()? != *scope {
+            return Err(
+                "Your account or service changed. Reopen Connections and try again.".into(),
+            );
+        }
+        if let Some(lock) = lock {
+            if waiting {
+                report_waiting(false);
+            }
+            return Ok(lock);
+        }
+        if !waiting {
+            waiting = true;
+            report_waiting(true);
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 #[tauri::command]
@@ -1810,13 +1835,9 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
         Tool::OpenCode | Tool::Pi | Tool::Antigravity => None,
     };
     let (scope, transports) = current_transports().await?;
+    let workspace = wait_for_plugin_workspace(&scope, |_| {}).await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _lock = crate::projects::lock()?;
-        if db::CacheScope::current()? != scope {
-            return Err(
-                "The Thencee account or service changed. Reopen Connections and try again.".into(),
-            );
-        }
+        let _workspace = workspace;
         let Some(binary) = binary else {
             let blocked = packaged_install_blocked();
             let transport = transports.setup(host).clone();

@@ -982,6 +982,108 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
     );
 }
 
+fn wait_for_test_workspace(scope: &db::CacheScope, report_waiting: impl Fn(bool)) -> Result<File> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(wait_for_plugin_workspace(scope, report_waiting))
+}
+
+#[test]
+fn a_workspace_sync_defers_both_plugin_updates_until_it_finishes() {
+    let _fixture = crate::tests::Fixture::new();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    fixture(&root, "0.3.0");
+    let (_, version) = bundle().unwrap();
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    let assistants = [
+        cli(&first, &root, Tool::Codex, true, &version),
+        cli(&second, &root, Tool::Claude, true, &version),
+    ];
+    let scope = db::CacheScope::current().unwrap();
+    std::thread::scope(|threads| {
+        let sync = crate::projects::lock().unwrap();
+        // The shipped updater tried this exclusive lock once before staging.
+        assert_eq!(
+            crate::projects::lock().unwrap_err(),
+            "A sync or project operation is in progress. Wait for it to finish and try again."
+        );
+        let (progress, events) = std::sync::mpsc::channel();
+        let update = threads.spawn(|| {
+            let _workspace = wait_for_test_workspace(&scope, move |waiting| {
+                progress.send(waiting).unwrap();
+            })
+            .unwrap();
+            check_or_update(&root, &assistants, true, None, &LOCAL).unwrap()
+        });
+        assert!(events.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert_eq!(local_source_version(&root), Some(Version::new(0, 3, 0)));
+        assert!(!first.join("calls").exists());
+        assert!(!second.join("calls").exists());
+        drop(sync);
+        assert!(!events.recv_timeout(Duration::from_secs(5)).unwrap());
+        let result = update.join().unwrap();
+        assert_eq!(statuses(&result.hosts), [Status::Updated; 2]);
+        assert_eq!(local_source_version(&root), Some(version));
+        for assistant in [first, second] {
+            assert_eq!(
+                fs::read_to_string(assistant.join("calls"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+        }
+    });
+}
+
+#[test]
+fn plugin_changes_can_run_alongside_a_project_sync() {
+    let fixture = crate::tests::Fixture::new();
+    let scope = db::CacheScope::current().unwrap();
+    std::thread::scope(|threads| {
+        let id = fixture.project["id"].as_str().unwrap();
+        let project_sync = crate::projects::try_lock_scope(Some(id)).unwrap().unwrap();
+        let (acquired, result) = std::sync::mpsc::channel();
+        let worker = threads.spawn(move || {
+            let lock = wait_for_test_workspace(&scope, |_| panic!("workspace should be available"));
+            acquired.send(lock.is_ok()).unwrap();
+        });
+        assert!(result.recv_timeout(Duration::from_secs(5)).unwrap());
+        worker.join().unwrap();
+        drop(project_sync);
+    });
+}
+
+#[test]
+fn a_waiting_plugin_change_cannot_use_the_previous_service() {
+    let _fixture = crate::tests::Fixture::new();
+    let scope = db::CacheScope::current().unwrap();
+    std::thread::scope(|threads| {
+        let service_change = crate::projects::lock().unwrap();
+        let (progress, events) = std::sync::mpsc::channel();
+        let update = threads.spawn(|| {
+            wait_for_test_workspace(&scope, move |waiting| progress.send(waiting).unwrap())
+        });
+        assert!(events.recv_timeout(Duration::from_secs(5)).unwrap());
+        put(
+            &db::root().unwrap().join("config.json"),
+            json!({
+                "apiUrl": "https://next.example.test"
+            }),
+        );
+        drop(service_change);
+        assert!(update
+            .join()
+            .unwrap()
+            .unwrap_err()
+            .contains("account or service changed"));
+    });
+}
+
 #[test]
 fn skips_disabled_codex_and_custom_claude_marketplace() {
     let tmp = tempfile::tempdir().unwrap();

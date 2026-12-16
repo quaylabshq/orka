@@ -5,6 +5,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { Channel } from "@tauri-apps/api/core";
 import { Skeleton } from "skullet/react";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
@@ -164,22 +165,12 @@ function statusLabel({
 
 const sampleReport: PluginUpdateStatus = {
   bundledVersion: "0.0.0",
-  hosts: [
-    { host: "codex", status: "up_to_date", installedVersion: "0.0.0" },
-    { host: "claude", status: "up_to_date", installedVersion: "0.0.0" },
-    { host: "opencode", status: "up_to_date", installedVersion: "0.0.0" },
-    { host: "pi", status: "up_to_date", installedVersion: "0.0.0" },
-    { host: "antigravity", status: "up_to_date", installedVersion: "0.0.0" },
-  ],
+  hosts: [{ host: "codex", status: "not_installed", installedVersion: null }],
 };
 
 const unavailableReport: PluginUpdateStatus = {
   bundledVersion: "",
-  hosts: sampleReport.hosts.map(({ host }) => ({
-    host,
-    status: "unavailable",
-    installedVersion: null,
-  })),
+  hosts: [],
 };
 
 type Action = "check" | "update" | "remove";
@@ -205,6 +196,8 @@ interface PluginState {
   report: PluginUpdateStatus | null;
   reportService?: string;
   pending: Action | PluginHost | null;
+  waiting: boolean;
+  showAvailable: boolean;
   failed: Action | null;
   reason: string | null;
   removal: PluginHost | null;
@@ -217,6 +210,8 @@ interface PluginState {
 let pluginState: PluginState = {
   report: null,
   pending: null,
+  waiting: false,
+  showAvailable: false,
   failed: null,
   reason: null,
   removal: null,
@@ -283,6 +278,16 @@ function switchNotice(hosts: readonly PluginHost[], transport: Transport) {
     : `${connects} through the Thencee app on this Mac. Approve ${one ? "its request" : "each request"} here when ${one ? "it connects" : "they connect"}.`;
 }
 
+function pluginProgress() {
+  return new Channel<boolean>((waiting) => {
+    if (pluginState.pending === "update") setPluginState({ waiting });
+  });
+}
+
+function failureReason(error: unknown) {
+  return typeof error === "string" ? error : null;
+}
+
 async function run(action: "check" | "update", service?: string) {
   if (pluginState.pending) return;
   const record = productAction();
@@ -295,14 +300,19 @@ async function run(action: "check" | "update", service?: string) {
   let settled: PluginHostUpdate[] = [];
   setPluginState({
     pending: action,
+    waiting: false,
     failed: null,
+    reason: null,
     removed: false,
     signOutUnsaved: undefined,
   });
   try {
-    const result = await invoke<PluginUpdateStatus>(
-      action === "check" ? "plugin_update_status" : "update_orka_plugins",
-    );
+    const result =
+      action === "check"
+        ? await invoke<PluginUpdateStatus>("plugin_update_status")
+        : await invoke<PluginUpdateStatus>("update_orka_plugins", {
+            onProgress: pluginProgress(),
+          });
     const previous =
       pluginState.reportService === service ? pluginState.report : null;
     const hosts = result.hosts.map<PluginHostUpdate>((host) => {
@@ -336,9 +346,15 @@ async function run(action: "check" | "update", service?: string) {
       report: { ...result, hosts },
       reportService: service,
       pending: null,
+      waiting: false,
     });
-  } catch {
-    setPluginState({ failed: action, pending: null });
+  } catch (error) {
+    setPluginState({
+      failed: action,
+      pending: null,
+      waiting: false,
+      reason: failureReason(error),
+    });
   }
   for (const { host } of updating)
     record(
@@ -353,20 +369,31 @@ async function install(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
   const record = productAction();
-  setPluginState({ pending: host, removed: false });
+  setPluginState({
+    pending: host,
+    waiting: false,
+    failed: null,
+    reason: null,
+    removed: false,
+  });
   const result = await invoke<PluginHostUpdate>("install_orka_plugin", {
     host,
-  }).catch((): PluginHostUpdate => ({
+  }).catch((error): PluginHostUpdate => ({
     host,
     status: "install_error",
     installedVersion: null,
+    message: failureReason(error) ?? undefined,
   }));
   const outcome: PluginHostUpdate =
     result.status === "unavailable"
       ? { ...result, status: "install_error" }
       : result;
   record("plugin_install_finished", host, "install", finished(outcome.status));
-  setPluginState({ report: withHost(host, outcome), pending: null });
+  setPluginState({
+    report: withHost(host, outcome),
+    pending: null,
+    waiting: false,
+  });
 }
 
 async function remove(host: PluginHost) {
@@ -433,11 +460,29 @@ async function dismissSignOut(host: PluginHost) {
   });
 }
 
+function isExistingIntegration({
+  installedVersion,
+  removable,
+  status,
+}: PluginHostUpdate) {
+  return (
+    installedVersion !== null ||
+    removable ||
+    status === "update_available" ||
+    status === "error" ||
+    currentPluginStatuses.has(status) ||
+    status === "managed_elsewhere" ||
+    status === "disabled"
+  );
+}
+
 export function SettingsPluginUpdates({ service }: { service?: string }) {
   const {
     report,
     reportService,
     pending,
+    waiting,
+    showAvailable,
     failed,
     reason,
     removal,
@@ -448,9 +493,14 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
   const modesKnown = reportService === service;
   const lastSignOut = useRef<HTMLDivElement>(null);
 
+  const checkedService = useRef<{ service?: string } | null>(null);
   useEffect(() => {
-    void run("check", service);
-  }, [service]);
+    if (checkedService.current?.service === service && checkedService.current)
+      return;
+    if (pending && (!report || reportService !== service)) return;
+    checkedService.current = { service };
+    if (!pending) void run("check", service);
+  }, [pending, report, reportService, service]);
 
   useEffect(() => () => setPluginState({ signOutsRequested: false }), []);
 
@@ -499,10 +549,90 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
       message && (status === "install_error" || status === "error"),
   );
   let buttonText = "Update plugin";
-  if (pending === "update") buttonText = "Updating…";
+  if (pending === "update") buttonText = waiting ? "Waiting…" : "Updating…";
   else if (failed === "check") buttonText = "Retry check";
   else if (failed === "update" || hasFailure)
     buttonText = "Retry plugin update";
+
+  const renderHost = ({
+    host,
+    installedVersion,
+    status,
+    ...entry
+  }: PluginHostUpdate) => (
+    <div key={host}>
+      <dt>{hostNames[host]}</dt>
+      <dd>
+        <span
+          role={
+            status === "install_error" && !entry.message ? "alert" : undefined
+          }
+        >
+          {installedVersion && status !== "not_found"
+            ? `${installedVersion} · `
+            : ""}
+          {statusLabel({
+            status,
+            installedVersion,
+            transport: modesKnown ? entry.transport : undefined,
+            switchHeld: entry.switchHeld,
+          })}
+          {status === "not_found" && entry.removable
+            ? " · Thencee plugin files remain"
+            : ""}
+          {modesKnown &&
+            entry.transport &&
+            currentPluginStatuses.has(status) && (
+              <span className="connector-plugin-mode">
+                {entry.transport === "hosted" ? (
+                  <>Hosted MCP · {hostedSignIn[host]}</>
+                ) : (
+                  "Local connector · Approve its request here"
+                )}
+              </span>
+            )}
+        </span>
+        {entry.removable && status !== "default_profile_required" && (
+          <Button
+            className="connector-action-button"
+            size="sm"
+            disabled={pending !== null || failed === "check"}
+            aria-label={
+              pending === "remove" && removal === host
+                ? `Removing Thencee plugin from ${hostNames[host]}`
+                : `Remove Thencee plugin from ${hostNames[host]}`
+            }
+            onClick={() => void remove(host)}
+          >
+            {pending === "remove" && removal === host && <ActivityIndicator />}
+            {pending === "remove" && removal === host ? "Removing…" : "Remove"}
+          </Button>
+        )}
+        {(status === "not_installed" || status === "install_error") && (
+          <Button
+            className="connector-action-button"
+            size="sm"
+            disabled={pending !== null || failed === "check"}
+            aria-label={
+              pending === host
+                ? `Installing Thencee plugin for ${hostNames[host]}`
+                : status === "install_error"
+                  ? `Retry install for ${hostNames[host]}`
+                  : `Install Thencee plugin for ${hostNames[host]}`
+            }
+            onClick={() => void install(host)}
+          >
+            {pending === host && <ActivityIndicator />}
+            {pending === host
+              ? "Installing…"
+              : status === "install_error"
+                ? "Retry install"
+                : "Install"}
+          </Button>
+        )}
+      </dd>
+    </div>
+  );
 
   return (
     <section
@@ -549,91 +679,42 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
         data={report ?? (failed === "check" ? unavailableReport : null)}
         sample={sampleReport}
       >
-        {(shown) => (
-          <dl className="connector-plugin-update-status" aria-live="polite">
-            {shown.hosts.map(({ host, installedVersion, status, ...entry }) => (
-              <div key={host}>
-                <dt>{hostNames[host]}</dt>
-                <dd>
-                  <span
-                    role={
-                      status === "install_error" && !entry.message
-                        ? "alert"
-                        : undefined
-                    }
-                  >
-                    {installedVersion && status !== "not_found"
-                      ? `${installedVersion} · `
-                      : ""}
-                    {statusLabel({
-                      status,
-                      installedVersion,
-                      transport: modesKnown ? entry.transport : undefined,
-                      switchHeld: entry.switchHeld,
-                    })}
-                    {status === "not_found" && entry.removable
-                      ? " · Thencee plugin files remain"
-                      : ""}
-                    {modesKnown &&
-                      entry.transport &&
-                      currentPluginStatuses.has(status) && (
-                        <span className="connector-plugin-mode">
-                          {entry.transport === "hosted" ? (
-                            <>Hosted MCP · {hostedSignIn[host]}</>
-                          ) : (
-                            "Local connector · Approve its request here"
-                          )}
-                        </span>
-                      )}
-                  </span>
-                  {entry.removable && status !== "default_profile_required" && (
-                    <Button
-                      className="connector-action-button"
-                      size="sm"
-                      disabled={pending !== null || failed === "check"}
-                      aria-label={
-                        pending === "remove" && removal === host
-                          ? `Removing Thencee plugin from ${hostNames[host]}`
-                          : `Remove Thencee plugin from ${hostNames[host]}`
-                      }
-                      onClick={() => void remove(host)}
-                    >
-                      {pending === "remove" && removal === host && (
-                        <ActivityIndicator />
-                      )}
-                      {pending === "remove" && removal === host
-                        ? "Removing…"
-                        : "Remove"}
-                    </Button>
-                  )}
-                  {(status === "not_installed" ||
-                    status === "install_error") && (
-                    <Button
-                      className="connector-action-button"
-                      size="sm"
-                      disabled={pending !== null || failed === "check"}
-                      aria-label={
-                        pending === host
-                          ? `Installing Thencee plugin for ${hostNames[host]}`
-                          : status === "install_error"
-                            ? `Retry install for ${hostNames[host]}`
-                            : `Install Thencee plugin for ${hostNames[host]}`
-                      }
-                      onClick={() => void install(host)}
-                    >
-                      {pending === host && <ActivityIndicator />}
-                      {pending === host
-                        ? "Installing…"
-                        : status === "install_error"
-                          ? "Retry install"
-                          : "Install"}
-                    </Button>
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
+        {(shown) => {
+          const added = shown.hosts.filter(isExistingIntegration);
+          const available = shown.hosts.filter(
+            (host) => !isExistingIntegration(host),
+          );
+          return (
+            <>
+              {added.length > 0 ? (
+                <dl
+                  className="connector-plugin-update-status"
+                  aria-live="polite"
+                >
+                  {added.map(renderHost)}
+                </dl>
+              ) : (
+                failed !== "check" && <p>No integrations installed.</p>
+              )}
+              {available.length > 0 && failed !== "check" && (
+                <details
+                  className="connector-add-integrations"
+                  open={showAvailable}
+                  onToggle={(event) => {
+                    const open = event.currentTarget.open;
+                    if (pluginState.showAvailable !== open)
+                      setPluginState({ showAvailable: open });
+                  }}
+                >
+                  <summary>Add an integration</summary>
+                  <dl className="connector-plugin-update-status">
+                    {available.map(renderHost)}
+                  </dl>
+                </details>
+              )}
+            </>
+          );
+        }}
       </Skeleton>
       {report?.signOuts?.map((host, index, hosts) => (
         <Fragment key={host}>
@@ -722,9 +803,19 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
           </p>
         </div>
       )}
+      {waiting && (
+        <div className="connector-card-section">
+          <p role="status">
+            Waiting for sync or other workspace activity to finish. This will
+            continue automatically.
+          </p>
+        </div>
+      )}
       {failed === "update" && (
         <div className="connector-card-section">
-          <p role="alert">Couldn’t finish updating the Thencee plugin.</p>
+          <p role="alert">
+            <PathText text={reason ?? "Couldn’t finish updating the plugin."} />
+          </p>
         </div>
       )}
     </section>

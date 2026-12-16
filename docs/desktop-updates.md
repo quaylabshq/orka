@@ -8,6 +8,8 @@ When a verified release is available, its version appears in the sidebar across 
 
 ## Check for updates
 
+To apply the plugin bundled with this desktop version, go to **Settings → Connections** and choose **Update plugin**. It can run during a project sync. If a workspace-wide sync is running, the update waits and continues automatically while the app is running. Reopen updated integrations when prompted. Expand **Add an integration** to see other available setups.
+
 Choose **Orka → Check for Updates…** in the macOS app menu, or open **Settings → Updates** under **This Mac** and choose **Check for Updates**. The menu opens Updates and starts a check immediately, including before sign-in in a separate Updates dialog. Existing Settings edits still use the Save, Discard, and Stay prompt before navigation. Checking does not install an update or restart Orka.
 
 Updates shows the installed version, the result of the check, and the last successful check time. **Release notes** starts collapsed; expand it to read the verified release summary, or follow the changelog link to the full GitHub release. Notes remain available for the installed version when it is the release offered by the signed update feed. If a newer release is available, **Update and Restart** uses the same installer and progress as the sidebar. Check failures explain the problem and allow another check; a failed check does not report that Orka is up to date. Development builds without the packaged updater explain that updates are unavailable.

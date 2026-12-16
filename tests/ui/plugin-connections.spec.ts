@@ -746,6 +746,108 @@ const outdatedPlugins = pluginReport(
   { host: "claude", status: "update_available", installedVersion: "0.3.2" },
 );
 
+async function showAvailableIntegrations(plugins: Locator) {
+  const summary = plugins.getByText("Add an integration", { exact: true });
+  if ((await summary.locator("..").getAttribute("open")) === null)
+    await summary.click();
+}
+
+test("keeps available integrations out of the main view and resumes a waiting update", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        ...outdatedPlugins.hosts.slice(0, 2),
+        ...(["opencode", "pi", "antigravity"] as const).map((host) => ({
+          host,
+          status: "not_installed" as const,
+          installedVersion: null,
+        })),
+      ),
+      waitForWorkspace: true,
+      results: [
+        pluginReport(
+          { host: "codex", status: "updated", installedVersion: "0.3.3" },
+          { host: "claude", status: "updated", installedVersion: "0.3.3" },
+        ),
+      ],
+    },
+  });
+  const connections = settings.getByRole("button", {
+    name: "Connections",
+    exact: true,
+  });
+  await connections.click();
+  const plugins = page.getByRole("region", { name: "Thencee plugin" });
+  const add = plugins.getByText("Add an integration", { exact: true });
+  const installs = plugins.getByRole("button", {
+    name: /^Install Thencee plugin for/,
+  });
+  await expect(add).toBeVisible();
+  await expect(plugins.getByText("Codex", { exact: true })).toBeVisible();
+  await expect(plugins.getByText("Claude Code", { exact: true })).toBeVisible();
+  await expect(installs).toHaveCount(0);
+  await capture(page, "integrations");
+  await add.press("Enter");
+  await expect(installs).toHaveCount(3);
+  await expect(installs.first()).toBeInViewport();
+  await capture(page, "integrations-expanded");
+  await add.press("Enter");
+  await expect(installs).toHaveCount(0);
+
+  await plugins.getByRole("button", { name: "Update plugin" }).click();
+  await expect(plugins.getByRole("status")).toHaveText(
+    /Waiting for sync or other workspace activity to finish/,
+  );
+  await expect(
+    plugins.getByRole("button", { name: "Waiting…" }),
+  ).toBeDisabled();
+  await capture(page, "waiting-for-workspace");
+  await settings.getByRole("button", { name: "Profile", exact: true }).click();
+  await connections.click();
+  await expect(plugins.getByRole("status")).toBeVisible();
+  await page.evaluate(() =>
+    (window as any).settingsControls.finishPluginWorkspace(),
+  );
+  await expect(
+    plugins.getByText("0.3.3 · Updated", { exact: false }),
+  ).toHaveCount(2);
+  await expect(
+    plugins.getByText("Reopen Codex and Claude Code to use the update."),
+  ).toBeVisible();
+  expect(
+    (await settingsCalls(page)).filter(
+      ({ command }) => command === "update_orka_plugins",
+    ),
+  ).toHaveLength(1);
+});
+
+test("shows the plugin update failure and keeps retry available", async ({
+  page,
+}) => {
+  const updateError =
+    "The local marketplace is read-only. Check its permissions and try again.";
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: { status: outdatedPlugins, updateError },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", { name: "Thencee plugin" });
+  await plugins.getByRole("button", { name: "Update plugin" }).click();
+  await expect(plugins.getByRole("alert")).toHaveText(updateError);
+  const retry = plugins.getByRole("button", { name: "Retry plugin update" });
+  await expect(retry).toBeEnabled();
+  await capture(page, "update-error");
+  await retry.click();
+  await expect(plugins.getByRole("alert")).toHaveCount(0);
+});
+
 test("can install a missing plugin and still update the other host", async ({
   page,
 }) => {
@@ -776,6 +878,7 @@ test("can install a missing plugin and still update the other host", async ({
   });
   const update = plugins.getByRole("button", { name: "Update plugin" });
   await expect(update).toBeEnabled();
+  await showAvailableIntegrations(plugins);
   await plugins
     .getByRole("button", { name: /^Install Thencee plugin for/ })
     .press("Enter");
@@ -802,9 +905,18 @@ test("can install a missing plugin and still update the other host", async ({
       ].includes(command),
     ),
   ).toEqual([
-    { command: "install_orka_plugin", args: { host: first.host } },
-    { command: "install_orka_plugin", args: { host: first.host } },
-    { command: "update_orka_plugins", args: {} },
+    {
+      command: "install_orka_plugin",
+      args: { host: first.host },
+    },
+    {
+      command: "install_orka_plugin",
+      args: { host: first.host },
+    },
+    {
+      command: "update_orka_plugins",
+      args: { onProgress: { id: expect.any(Number) } },
+    },
   ]);
 });
 
@@ -843,6 +955,7 @@ test("retains a pending plugin install when reopening Connections", async ({
   expect(await pluginCalls()).toHaveLength(0);
 
   await connectors.click();
+  await showAvailableIntegrations(plugins);
   await plugins
     .getByRole("button", { name: /^Install Thencee plugin for/ })
     .click();
@@ -861,7 +974,10 @@ test("retains a pending plugin install when reopening Connections", async ({
   await expect(installing).toBeDisabled();
   expect(await pluginCalls()).toEqual([
     { command: "plugin_update_status", args: {} },
-    { command: "install_orka_plugin", args: { host: host.host } },
+    {
+      command: "install_orka_plugin",
+      args: { host: host.host },
+    },
   ]);
 
   await page.evaluate(() =>
@@ -934,6 +1050,7 @@ test("can update the local plugin package before installing", async ({
   await expect(install).toHaveCount(0);
   await update.click();
   await plugins.getByRole("button", { name: "Retry plugin update" }).click();
+  await showAvailableIntegrations(plugins);
   await expect(install).toBeEnabled();
   await expect(update).toBeDisabled();
 });
@@ -985,7 +1102,12 @@ test("updates both installed Thencee plugins with one action", async ({
     (await settingsCalls(page)).filter(({ command }) =>
       ["update_orka_plugins", "plugin_authorization"].includes(command),
     ),
-  ).toEqual([{ command: "update_orka_plugins", args: {} }]);
+  ).toEqual([
+    {
+      command: "update_orka_plugins",
+      args: { onProgress: { id: expect.any(Number) } },
+    },
+  ]);
 });
 
 test("can retry a partial Thencee plugin update in a compact window", async ({
@@ -1184,6 +1306,7 @@ for (const viewport of [
       ).violations,
     ).toEqual([]);
 
+    await showAvailableIntegrations(plugins);
     await plugins
       .getByRole("button", {
         name: "Install Thencee plugin for OpenCode",
@@ -1202,9 +1325,15 @@ for (const viewport of [
         ].includes(command),
       ),
     ).toEqual([
-      { command: "update_orka_plugins", args: {} },
+      {
+        command: "update_orka_plugins",
+        args: { onProgress: { id: expect.any(Number) } },
+      },
       { command: "remove_orka_plugin", args: { host: "opencode" } },
-      { command: "install_orka_plugin", args: { host: "opencode" } },
+      {
+        command: "install_orka_plugin",
+        args: { host: "opencode" },
+      },
     ]);
   });
 }
@@ -1333,6 +1462,7 @@ for (const viewport of [
       ).violations,
     ).toEqual([]);
 
+    await showAvailableIntegrations(plugins);
     await plugins
       .getByRole("button", {
         name: "Install Thencee plugin for Pi",
@@ -1353,9 +1483,15 @@ for (const viewport of [
         ].includes(command),
       ),
     ).toEqual([
-      { command: "update_orka_plugins", args: {} },
+      {
+        command: "update_orka_plugins",
+        args: { onProgress: { id: expect.any(Number) } },
+      },
       { command: "remove_orka_plugin", args: { host: "pi" } },
-      { command: "install_orka_plugin", args: { host: "pi" } },
+      {
+        command: "install_orka_plugin",
+        args: { host: "pi" },
+      },
     ]);
   });
 }
@@ -1593,6 +1729,7 @@ for (const viewport of [
       ).violations,
     ).toEqual([]);
 
+    await showAvailableIntegrations(plugins);
     await plugins
       .getByRole("button", {
         name: "Install Thencee plugin for Antigravity",
@@ -1613,9 +1750,15 @@ for (const viewport of [
         ].includes(command),
       ),
     ).toEqual([
-      { command: "update_orka_plugins", args: {} },
+      {
+        command: "update_orka_plugins",
+        args: { onProgress: { id: expect.any(Number) } },
+      },
       { command: "remove_orka_plugin", args: { host: "antigravity" } },
-      { command: "install_orka_plugin", args: { host: "antigravity" } },
+      {
+        command: "install_orka_plugin",
+        args: { host: "antigravity" },
+      },
     ]);
   });
 }
@@ -1692,6 +1835,7 @@ test("explains why the Antigravity plugin couldn’t install", async ({
     exact: true,
   });
   await page.setViewportSize({ width: 900, height: 640 });
+  await showAvailableIntegrations(plugins);
   await plugins
     .getByRole("button", {
       name: "Install Thencee plugin for Antigravity",
@@ -1800,6 +1944,7 @@ test("explains why the OpenCode setup couldn’t install and what it kept", asyn
     name: "Thencee plugin",
     exact: true,
   });
+  await showAvailableIntegrations(plugins);
   await plugins
     .getByRole("button", {
       name: "Install Thencee plugin for OpenCode",
@@ -2477,7 +2622,7 @@ for (const viewport of [
         await expect(
           panel.getByText("Checking installed plugins…", { exact: true }),
         ).toHaveAttribute("aria-live", "polite");
-        const loading = await connectorAnchors(panel);
+        let anchors = await connectorAnchors(panel);
 
         const expectCheckResult = async (
           check: ConnectorCheck,
@@ -2512,7 +2657,7 @@ for (const viewport of [
                 panel.getByRole("button", {
                   name: /^Install Thencee plugin for/,
                 }),
-              ).toHaveCount(failed ? 0 : 3);
+              ).toHaveCount(0);
           }
         };
         const order: ConnectorCheck[] = [
@@ -2525,7 +2670,13 @@ for (const viewport of [
             check,
             scenario.failed?.includes(check) ?? false,
           );
-          expect(await connectorAnchors(panel)).toEqual(loading);
+          const settled = await connectorAnchors(panel);
+          // The optional setup below the card can move with the number of
+          // installed integrations. Checking the connection never moves it.
+          expect(settled[0]).toEqual(anchors[0]);
+          if (check === "connection") expect(settled[1]).toEqual(anchors[1]);
+          else expect(settled[1].y).toBeLessThanOrEqual(anchors[1].y);
+          anchors = settled;
         }
 
         for (const check of scenario.failed ?? []) {
@@ -2546,10 +2697,15 @@ for (const viewport of [
                 name: /^Install Thencee plugin for/,
               }),
             ).toHaveCount(0);
-          expect(await connectorAnchors(panel)).toEqual(loading);
+          const retrying = await connectorAnchors(panel);
+          expect(retrying[0]).toEqual(anchors[0]);
+          if (check === "connection") expect(retrying[1]).toEqual(anchors[1]);
           await finishConnectorCheck(page, check);
           await expectCheckResult(check, false, true);
-          expect(await connectorAnchors(panel)).toEqual(loading);
+          const settled = await connectorAnchors(panel);
+          expect(settled[0]).toEqual(anchors[0]);
+          if (check === "connection") expect(settled[1]).toEqual(anchors[1]);
+          anchors = settled;
         }
       });
     }
@@ -2572,6 +2728,7 @@ for (const viewport of [
       name: "Install Thencee plugin for Codex",
       exact: true,
     });
+    await showAvailableIntegrations(panel);
     await expect(install).toBeEnabled();
     for (let tabs = 0; tabs < 20; tabs++) {
       await page.keyboard.press("Tab");
@@ -2606,7 +2763,12 @@ for (const viewport of [
       (await settingsCalls(page)).filter(
         ({ command }) => command === "install_orka_plugin",
       ),
-    ).toEqual([{ command: "install_orka_plugin", args: { host: "codex" } }]);
+    ).toEqual([
+      {
+        command: "install_orka_plugin",
+        args: { host: "codex" },
+      },
+    ]);
     await page.evaluate(() =>
       (window as any).settingsControls.finishPluginInstall(),
     );

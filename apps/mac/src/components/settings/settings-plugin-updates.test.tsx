@@ -17,6 +17,7 @@ import {
 } from "./settings-plugin-updates.js";
 
 const native = vi.hoisted(() => ({
+  Channel: class {},
   invoke: vi.fn(),
   isTauri: vi.fn(() => true),
 }));
@@ -53,6 +54,13 @@ async function mount(check: PluginUpdateStatus, update?: PluginUpdateStatus) {
 
 const row = async (assistant: string) =>
   (await screen.findByText(assistant, { selector: "dt" })).parentElement!;
+
+function showAvailableIntegrations() {
+  const summary = screen.getByText("Add an integration", {
+    selector: "summary",
+  });
+  if (!summary.closest("details")?.open) fireEvent.click(summary);
+}
 
 test("each assistant set up for Hosted MCP says how to sign in", async () => {
   await mount(
@@ -486,6 +494,7 @@ test("a notice dismissed while an install runs stays dismissed", async () => {
     if (command === "dismiss_assistant_sign_out") return null;
     throw new Error(`Unexpected command ${command}`);
   });
+  showAvailableIntegrations();
   fireEvent.click(
     screen.getByRole("button", { name: "Install Thencee plugin for OpenCode" }),
   );
@@ -585,6 +594,7 @@ describe("usage events", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Update plugin" }));
     await settle();
+    showAvailableIntegrations();
     fireEvent.click(
       screen.getByRole("button", {
         name: "Install Thencee plugin for Claude Code",
@@ -726,6 +736,7 @@ describe("usage events", () => {
         </DesktopUsageProvider>,
       );
       await settle();
+      if (action === "install") showAvailableIntegrations();
       fireEvent.click(
         screen.getByRole("button", {
           name: {
@@ -783,7 +794,7 @@ describe("usage events", () => {
     );
     await settle();
     fireEvent.click(
-      screen.getByRole("button", { name: "Retry plugin update" }),
+      screen.getByRole("button", { name: "Update plugin", exact: true }),
     );
     await settle();
 

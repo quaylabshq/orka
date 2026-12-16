@@ -130,6 +130,12 @@
     font-size: var(--body-sm-font-size);
     line-height: var(--body-sm-line-height);
   }
+  .connector-add-integrations {
+    margin-top: 12px;
+  }
+  .connector-add-integrations > .connector-plugin-update-status {
+    padding-top: 12px;
+  }
   .connector-plugin-update-status > div {
     display: grid;
     grid-template-columns: 96px minmax(0, 1fr);
