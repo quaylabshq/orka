@@ -123,8 +123,8 @@ export function JoinLink({
     return (
       <OnboardingStepModal
         icon={TimerOffIcon}
-        title="This invite has expired"
-        body={`Ask ${preview.invitedBy || "your teammate"} for a new link.`}
+        title="This invite can’t be used"
+        body={`It has expired, was already used, or the link is wrong. Ask ${preview.invitedBy || "your teammate"} for a new link.`}
         className="ob-join ob-join--expired"
         onClose={cancel}
       >

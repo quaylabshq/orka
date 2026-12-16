@@ -414,7 +414,7 @@ export const states: Record<string, StateOpener> = {
   "Join link · 03 Invite expired": joining(
     { preview: { status: "unavailable", invitedBy: "Maya" } },
     (page) =>
-      page.getByRole("dialog", { name: "This invite has expired" }).waitFor(),
+      page.getByRole("dialog", { name: "This invite can’t be used" }).waitFor(),
   ),
   "02 Profile · 01 Empty": signIn({ step: "profile" }, profile),
   "02 Profile · 02 Name prefilled": signIn(

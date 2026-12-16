@@ -23,7 +23,7 @@ const available = {
 const join = (page: Page) =>
   page.getByRole("dialog", { name: "Join acme-web?" });
 const expired = (page: Page) =>
-  page.getByRole("dialog", { name: "This invite has expired" });
+  page.getByRole("dialog", { name: "This invite can’t be used" });
 const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, level: 1 });
 const usage = async (page: Page) =>
@@ -176,7 +176,7 @@ test("while joining the main button says Joining, and Cancel stops waiting", asy
   ).toBeVisible();
 });
 
-test("an expired invite says so, names who to ask, and goes back to setup", async ({
+test("an invite that cannot be used says why it might be, names who to ask, and goes back to setup", async ({
   page,
 }) => {
   await signedOut(page, {
@@ -185,7 +185,9 @@ test("an expired invite says so, names who to ask, and goes back to setup", asyn
   });
   await openLink(page, link);
   await expect(expired(page)).toBeVisible();
-  await expect(expired(page)).toContainText("Ask Maya for a new link.");
+  await expect(expired(page)).toContainText(
+    "It has expired, was already used, or the link is wrong. Ask Maya for a new link.",
+  );
   const back = expired(page).getByRole("button", { name: "Back to setup" });
   await expect(back).toBeFocused();
   await expect(
