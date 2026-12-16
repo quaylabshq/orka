@@ -15,7 +15,6 @@ import {
 } from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
-import { draft, open as openReviews } from "./fixtures/reviews-scene.js";
 import {
   coveringSource,
   duplicateSourceRows,
@@ -77,19 +76,6 @@ const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 const consumerNotice =
   "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
-
-const reviewSavedLearning = (page: Page) =>
-  page.getByRole("button", { name: "Saved learning", exact: true });
-const reviewLocalUpdate = async (page: Page, canPublish = false) => {
-  await openReviews(page, {
-    role: "member",
-    canPublish,
-    drafts: [draft("d1", "Saved learning", "local")],
-  });
-  await page.getByRole("button", { name: "Reviews", exact: true }).click();
-  await reviewSavedLearning(page).click();
-  return page.getByRole("dialog", { name: "Review changes", exact: true });
-};
 
 const reviewLocalEdits = (page: Page) =>
   page.getByRole("button", { name: "Review local edits", exact: true });
@@ -1632,6 +1618,20 @@ const permissionsPage = async (
   return settings;
 };
 
+const reviewSavedLearning = (page: Page) =>
+  page.getByRole("button", { name: "Saved learning", exact: true });
+async function openSavedLearningReview(page: Page, canPublish = false) {
+  const { draft, open } = await import("./fixtures/reviews-scene.js");
+  await open(page, {
+    role: "member",
+    canPublish,
+    drafts: [draft("d1", "Saved learning", "local")],
+  });
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await reviewSavedLearning(page).click();
+  return page.getByRole("dialog", { name: "Review changes", exact: true });
+}
+
 const recentUploads = async (page: Page, receipts: "recent" | "empty") => {
   await syncAttentionFixture(page, { receipts });
   await page.goto("/");
@@ -1657,16 +1657,6 @@ async function openSessionLauncher(page: Page, failed = false) {
 }
 
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
-  [
-    "reviews: request review of a local update",
-    (page) => reviewLocalUpdate(page, true),
-    {
-      kind: "dialog",
-      trapFocus: true,
-      opener: reviewSavedLearning,
-      open: reviewLocalUpdate,
-    },
-  ],
   [
     "session launcher: app discovery failed",
     (page) => openSessionLauncher(page),
@@ -2003,6 +1993,16 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
       trapFocus: true,
       opener: reviewLocalEdits,
       open: refusedSkillReview,
+    },
+  ],
+  [
+    "reviews: request review of a local update",
+    (page) => openSavedLearningReview(page, true),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: reviewSavedLearning,
+      open: openSavedLearningReview,
     },
   ],
 ];
