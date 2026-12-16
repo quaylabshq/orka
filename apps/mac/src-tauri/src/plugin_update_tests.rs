@@ -1528,8 +1528,7 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
 #[tokio::test]
 async fn a_change_that_leaves_assistants_to_the_person_is_noticed_once() {
     let _fixture = crate::tests::Fixture::new();
-    let attention =
-        || crate::plugin_connection::plugin_connection_attention(false, None).unwrap();
+    let attention = || crate::plugin_connection::plugin_connection_attention(false, None).unwrap();
     let shown = |notice: &Value| {
         let id = notice["signOuts"]["id"].as_str().unwrap().to_owned();
         assert!(
@@ -1551,7 +1550,10 @@ async fn a_change_that_leaves_assistants_to_the_person_is_noticed_once() {
     ])
     .unwrap();
     let notice = attention();
-    assert_eq!(notice["signOuts"]["hosts"], json!(["claude", "antigravity"]));
+    assert_eq!(
+        notice["signOuts"]["hosts"],
+        json!(["claude", "antigravity"])
+    );
     assert_eq!(attention(), notice);
     shown(&notice);
     // It doesn't show again, though Settings lists them until the person is
