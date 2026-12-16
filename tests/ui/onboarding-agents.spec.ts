@@ -145,6 +145,22 @@ test("Set up copies a prompt for that agent with the server address and enables 
   }
 });
 
+test("“Prompt copied” goes back to Set up, the main button stays enabled, and the prompt can be copied again", async ({
+  page,
+}) => {
+  await open(page, "agents");
+  await page.getByRole("button", { name: "Set up Cursor" }).click();
+  await expect(row(page, "Cursor")).toContainText("Prompt copied");
+  await expect(
+    page.getByRole("button", { name: "Set up Cursor" }),
+  ).toBeVisible();
+  await expect(page.getByText("Prompt copied")).toHaveCount(0);
+  await expect(main(page, "Try a prompt")).toBeEnabled();
+  await page.getByRole("button", { name: "Set up Cursor" }).click();
+  await expect(row(page, "Cursor")).toContainText("Prompt copied");
+  expect(await onboardingCopied(page)).toHaveLength(2);
+});
+
 test("a setup prompt that cannot be copied says so and leaves the row as it was", async ({
   page,
 }) => {

@@ -265,7 +265,8 @@ function AgentsScreen({
       onSetUp={agents.setUp}
       onContinue={() => {
         const connected = Object.entries(agents.states).filter(
-          ([, state]) => state === "connected" || state === "copied",
+          ([, state]) =>
+            state === "connected" || state === "copied" || state === "prompted",
         );
         onboardingEvents.choice("agent_count", countBucket(connected.length));
         for (const [id] of connected)

@@ -17,7 +17,13 @@ import "./agents.css";
 
 export type AgentId = Exclude<OnboardingAgentId, "other">;
 export type AgentState =
-  "idle" | "waiting" | "connected" | "failed" | "unavailable" | "copied";
+  | "idle"
+  | "waiting"
+  | "connected"
+  | "failed"
+  | "unavailable"
+  | "copied"
+  | "prompted";
 export interface AgentRow {
   id: AgentId;
   name: string;
@@ -161,7 +167,10 @@ export function AgentsStep({
     heading.current?.focus({ preventScroll: true });
   }, []);
   const ready = agentRows.some(
-    ({ id }) => states[id] === "connected" || states[id] === "copied",
+    ({ id }) =>
+      states[id] === "connected" ||
+      states[id] === "copied" ||
+      states[id] === "prompted",
   );
   return (
     <OnboardingShell

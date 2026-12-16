@@ -52,6 +52,7 @@ const installed = new Set([
 export const AGENT_POLL_MS = 3000;
 export const BROWSER_RETURN_MS = 8000;
 export const BROWSER_LIMIT_MS = 10 * 60_000;
+export const PROMPT_COPIED_MS = 2000;
 
 export const agentStatus = (
   scope: Scope,
@@ -88,12 +89,14 @@ export function useAgents(scope: Scope) {
   const context = useRef(scope);
   const address = useRef<string | null>(null);
   const watches = useRef(new Map<AgentId, () => void>());
+  const copied = useRef(new Map<AgentId, ReturnType<typeof setTimeout>>());
   const set = useCallback((id: AgentId, state: AgentState) => {
     if (live.current) setStates((known) => ({ ...known, [id]: state }));
   }, []);
   useEffect(() => {
     live.current = true;
     const watching = watches.current;
+    const resets = copied.current;
     void localAgents().then((found) => {
       for (const id of found) set(id, "connected");
     });
@@ -124,6 +127,8 @@ export function useAgents(scope: Scope) {
       live.current = false;
       for (const stop of watching.values()) stop();
       watching.clear();
+      for (const timer of resets.values()) clearTimeout(timer);
+      resets.clear();
     };
   }, [set]);
   const failed = (row: AgentRow) => {
@@ -202,7 +207,14 @@ export function useAgents(scope: Scope) {
     const url = address.current;
     if (!url) return;
     void navigator.clipboard.writeText(setupPrompt(row.id, row.name, url)).then(
-      () => set(row.id, "copied"),
+      () => {
+        set(row.id, "copied");
+        clearTimeout(copied.current.get(row.id));
+        copied.current.set(
+          row.id,
+          setTimeout(() => set(row.id, "prompted"), PROMPT_COPIED_MS),
+        );
+      },
       () => {
         if (live.current)
           toast.show({
