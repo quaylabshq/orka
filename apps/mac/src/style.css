@@ -497,14 +497,6 @@
   .sidebar-bottom {
     @apply relative grid gap-2 text-xs text-secondary;
   }
-  .sidebar-bottom::after {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    bottom: calc(var(--sidebar-item-gap) / -2);
-    border-bottom: 1px solid var(--border-default);
-    pointer-events: none;
-  }
   .sidebar .sidebar-update-trigger {
     @apply text-foreground;
   }
