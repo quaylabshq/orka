@@ -489,14 +489,16 @@ for (const size of [
       ).toBe(true);
     // A cut card is faded while more invites are below, and clear at the end.
     const list = page.locator(".ob-setup__section--invites > .ob-setup__cards");
-    const fade = page.locator(".ob-setup__cards[data-more]");
     const hidden = await list.evaluate(
       (node) => node.scrollHeight - node.clientHeight > 1,
     );
-    await expect(fade).toHaveCount(hidden ? 1 : 0);
     if (size.width === 1160) expect(hidden).toBe(true);
+    await expect(list).toHaveCSS(
+      "mask-image",
+      hidden ? /linear-gradient/ : "none",
+    );
     await list.evaluate((node) => node.scrollTo(0, node.scrollHeight));
-    await expect(fade).toHaveCount(0);
+    await expect(list).toHaveCSS("mask-image", "none");
   });
 
 const scrolled = [

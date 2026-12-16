@@ -170,7 +170,7 @@
   min-height: 0;
 }
 .ob-setup__section--invites > .ob-setup__cards[data-more] {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent);
 }
 .ob-setup__section--invites > .ob-setup__cards {
   min-height: 0;
