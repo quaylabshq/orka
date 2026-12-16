@@ -848,12 +848,13 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     } else {
         [false, true]
     };
-    let providers = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
+    let mut providers: Vec<_> = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
         let mut providers = vec![Tool::Codex, Tool::Claude];
         if existing.is_some() {
             providers.insert(0, session.tool);
         } else if session.tool == Tool::OpenCode {
-            providers.push(Tool::OpenCode);
+            // The OpenCode row is disabled here, so it stays below the options that work.
+            providers.extend([Tool::Antigravity, Tool::OpenCode]);
         }
         providers
     } else {
@@ -868,6 +869,12 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
             )
             .collect()
     };
+    if session.tool != Tool::Antigravity
+        && (!session.tool.terminal_only() || compact)
+        && !providers.contains(&Tool::Antigravity)
+    {
+        providers.push(Tool::Antigravity);
+    }
     for (tool, is_desktop) in providers
         .into_iter()
         .flat_map(|tool| surfaces.map(|is_desktop| (tool, is_desktop)))
@@ -1571,16 +1578,22 @@ fn launch_checked(
     if compact && tool == Tool::Pi && session.tool != Tool::Pi {
         return Err("Copy the conversation to start a new Pi session with this context.".into());
     }
+    let cross_tool_antigravity = tool == Tool::Antigravity
+        && tool != session.tool
+        && destination != Destination::Desktop
+        && (!session.tool.terminal_only() || compact);
     let source_only = !compact && session.tool.terminal_only() && session.tool != Tool::Pi;
-    let target_only = tool.terminal_only() && tool != Tool::Pi;
+    let target_only = tool.terminal_only() && tool != Tool::Pi && !cross_tool_antigravity;
     if (tool.terminal_only() && destination == Destination::Desktop)
         || (session.tool != tool && (source_only || target_only))
     {
-        let only = if session.tool.terminal_only() {
-            session.tool
-        } else {
-            tool
-        };
+        if tool.terminal_only() && destination == Destination::Desktop {
+            return Err(format!(
+                "{} can only be opened in a terminal.",
+                tool.label()
+            ));
+        }
+        let only = if source_only { session.tool } else { tool };
         return Err(format!(
             "{} sessions can only be opened in {} in a terminal.",
             only.label(),
