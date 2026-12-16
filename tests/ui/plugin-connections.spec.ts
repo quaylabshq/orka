@@ -362,6 +362,114 @@ test("a failed reconnect shows a quiet bottom-right toast with a Connections act
   ).toHaveCount(0);
 });
 
+const antigravitySignOut =
+  "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.";
+
+test("assistants a change left to sign out are named once, with a Connections action", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await settingsFixture(page, { openSettings: false });
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.focus();
+  await expect(settings).toBeFocused();
+  // Signing in as another account left them, as the native side records it.
+  await page.evaluate(() => {
+    const controls = (window as any).settingsControls;
+    controls.pluginUpdateStatus.signOuts = ["claude", "antigravity"];
+    controls.pluginSignOutNotice = "fixture-sign-outs";
+  });
+  const toast = page.locator("[data-orka-toast]");
+  await expect(toast.getByRole("status")).toHaveText(
+    "Sign out of Thencee in Claude Code and Antigravity",
+  );
+  await expect(toast.getByRole("alert")).toHaveCount(0);
+  await expect(settings).toBeFocused();
+  await expect
+    .poll(async () => {
+      const bounds = await toast.boundingBox();
+      return (
+        bounds && [
+          Math.round(bounds.x + bounds.width),
+          Math.round(bounds.y + bounds.height),
+        ]
+      );
+    })
+    .toEqual([876, 616]);
+  // Once it shows, the app reports it, so later checks find nothing new.
+  await expect
+    .poll(async () =>
+      (await settingsCalls(page)).some(
+        ({ command, args }) =>
+          command === "plugin_connection_attention" &&
+          args.reportedNotice === "fixture-sign-outs",
+      ),
+    )
+    .toBe(true);
+  await toast.getByRole("button", { name: "Connections" }).click();
+  const panel = page.locator('.settings-panel[data-section="connections"]');
+  await expect(
+    panel.getByText("Couldn’t sign Claude Code out of Thencee."),
+  ).toBeVisible();
+  await expect(panel.getByText(antigravitySignOut)).toBeVisible();
+  await page.waitForTimeout(1300);
+  await expect(toast).toHaveCount(0);
+});
+
+for (const change of ["Sign out", "Switch service"] as const) {
+  test(`after ${change}, the sign-in screen names the assistants left to sign out and opens Connections`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const settings = await settingsFixture(page, {
+      pluginSignOutsLeft: ["antigravity"],
+    });
+    const button = (name: string) =>
+      settings.getByRole("button", { name, exact: true });
+    await button("Profile").click();
+    if (change === "Sign out") {
+      await button("Sign out").click();
+      await page
+        .getByRole("dialog", { name: "Sign out?", exact: true })
+        .getByRole("button", { name: "Sign out", exact: true })
+        .click();
+    } else {
+      await button("Move to self-hosted").click();
+      await button("Self-hosted").click();
+      await settings
+        .getByRole("textbox", { name: "Self-hosted service URL", exact: true })
+        .fill("https://other.orka");
+      await button("Review change").click();
+      await button("Switch service and sign in").click();
+    }
+    await expect(
+      page.getByRole("heading", { name: "Sign in to Thencee" }),
+    ).toBeVisible();
+    const toast = page.locator("[data-orka-toast]");
+    await expect(toast.getByRole("status")).toHaveText(
+      "Sign out of Thencee in Antigravity",
+    );
+    const connections = toast.getByRole("button", { name: "Connections" });
+    await expect(connections).not.toBeFocused();
+    await connections.click();
+    const dialog = page.getByRole("dialog", {
+      name: "Connections",
+      exact: true,
+    });
+    await expect(dialog.getByText(antigravitySignOut)).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Done signing Antigravity out of Thencee" })
+      .click();
+    await expect(dialog.getByText(antigravitySignOut)).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.waitForTimeout(1300);
+    await expect(toast).toHaveCount(0);
+  });
+}
+
 test("requests stay in Settings and an expired request closes quietly", async ({
   page,
 }) => {

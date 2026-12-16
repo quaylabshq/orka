@@ -18,7 +18,7 @@ const hostNames = {
   antigravity: "Antigravity",
 } as const;
 
-type PluginHost = keyof typeof hostNames;
+export type PluginHost = keyof typeof hostNames;
 
 type Transport = "hosted" | "local";
 
@@ -234,6 +234,10 @@ function setPluginState(changes: Partial<PluginState>) {
 }
 
 const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** Names the assistants a change of account or service left to the person. */
+export const signOutNotice = (hosts: readonly PluginHost[]) =>
+  `Sign out of Thencee in ${listFormat.format(hosts.map((host) => hostNames[host]))}`;
 
 function keptPaths(paths: readonly string[]) {
   const one = paths.length === 1;

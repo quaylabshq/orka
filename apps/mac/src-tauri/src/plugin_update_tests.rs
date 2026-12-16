@@ -1509,6 +1509,9 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
     let status = serde_json::to_value(plugin_updates(false, None).unwrap()).unwrap();
     assert_eq!(status["signOuts"], json!(["antigravity"]));
+    // The app names it wherever it lands.
+    let attention = crate::plugin_connection::plugin_connection_attention(false, None).unwrap();
+    assert_eq!(attention["signOuts"]["hosts"], json!(["antigravity"]));
 
     // Signed out already, signing out again signs nothing out.
     crate::commands::sign_out(None).await.unwrap();
@@ -1520,6 +1523,56 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
     assert!(!sign_outs_path().unwrap().exists());
     let status = serde_json::to_value(plugin_updates(false, None).unwrap()).unwrap();
     assert!(status.get("signOuts").is_none());
+}
+
+#[tokio::test]
+async fn a_change_that_leaves_assistants_to_the_person_is_noticed_once() {
+    let _fixture = crate::tests::Fixture::new();
+    let attention =
+        || crate::plugin_connection::plugin_connection_attention(false, None).unwrap();
+    let shown = |notice: &Value| {
+        let id = notice["signOuts"]["id"].as_str().unwrap().to_owned();
+        assert!(
+            crate::plugin_connection::plugin_connection_attention(false, Some(id))
+                .unwrap()
+                .is_null()
+        );
+    };
+    // A change that signs out each assistant it reaches leaves nothing to say.
+    record_sign_outs(&[(Tool::Codex, SignOut::Done), (Tool::Pi, SignOut::Nothing)]).unwrap();
+    assert!(attention().is_null());
+
+    // One that leaves assistants to the person names them until a notice
+    // has shown them.
+    record_sign_outs(&[
+        (Tool::Codex, SignOut::Done),
+        (Tool::Antigravity, SignOut::Left),
+        (Tool::Claude, SignOut::Left),
+    ])
+    .unwrap();
+    let notice = attention();
+    assert_eq!(notice["signOuts"]["hosts"], json!(["claude", "antigravity"]));
+    assert_eq!(attention(), notice);
+    shown(&notice);
+    // It doesn't show again, though Settings lists them until the person is
+    // done.
+    assert!(attention().is_null());
+    assert_eq!(pending_sign_outs(), [Tool::Claude, Tool::Antigravity]);
+    dismiss_assistant_sign_out(Tool::Claude).await.unwrap();
+    assert!(attention().is_null());
+
+    // A later change that leaves one again is noticed again, and the report
+    // of the earlier notice doesn't hide it.
+    record_sign_outs(&[(Tool::Antigravity, SignOut::Left)]).unwrap();
+    let later = attention();
+    assert_eq!(later["signOuts"]["hosts"], json!(["antigravity"]));
+    assert_ne!(later["signOuts"]["id"], notice["signOuts"]["id"]);
+    shown(&notice);
+    assert_eq!(attention(), later);
+
+    // Once the person is done with each one, there's nothing to notice.
+    dismiss_assistant_sign_out(Tool::Antigravity).await.unwrap();
+    assert!(attention().is_null());
 }
 
 #[tokio::test]

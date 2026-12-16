@@ -46,6 +46,10 @@ import { listen } from "@tauri-apps/api/event";
 import { Modal } from "./components/ui/modal.js";
 import { SettingsUpdates } from "./components/settings/settings-updates.js";
 import { SettingsPluginConnections } from "./components/settings/settings-plugin-connections.js";
+import {
+  signOutNotice,
+  type PluginHost,
+} from "./components/settings/settings-plugin-updates.js";
 import type { WorkspaceResource as Resource } from "./types.js";
 import type { ProjectPage, ProjectResource, Snapshot } from "./types.js";
 import {
@@ -462,11 +466,29 @@ function WorkspaceApp({
     let stopped = false;
     let timer: number | undefined;
     const dialogOpen = () => !!document.querySelector('[role="dialog"]');
+    // Connections opens in Settings, or in its own dialog while signed out
+    // or setting up.
+    const notifyConnections = (title: string, id: string) =>
+      notify({
+        title,
+        placement: "bottom-right",
+        action: {
+          label: settingsSections.connections.label,
+          onClick: () => openSettings("connections"),
+        },
+        onDisplay: () => {
+          void invoke("plugin_connection_attention", {
+            allowPrompt: false,
+            reportedNotice: id,
+          }).catch(() => {});
+        },
+      });
     const poll = async () => {
       try {
         if (document.hidden || !document.hasFocus() || dialogOpen()) return;
         const attention = await invoke<{
           requestId?: string;
+          signOuts?: { id: string; hosts: PluginHost[] };
           reconnect?: { id: string; name: string };
         } | null>("plugin_connection_attention", {
           allowPrompt: canApproveConnector,
@@ -478,23 +500,13 @@ function WorkspaceApp({
             requestId: attention.requestId,
             scope: workspaceScope,
           });
+        } else if (attention.signOuts && !toastShowing) {
+          const { id, hosts } = attention.signOuts;
+          notifyConnections(signOutNotice(hosts), id);
         } else if (attention.reconnect && !toastShowing) {
           const { id, name } = attention.reconnect;
           productAction()("connector_reconnect_failed");
-          notify({
-            title: `${name} couldn’t reconnect to Thencee`,
-            placement: "bottom-right",
-            action: {
-              label: settingsSections.connections.label,
-              onClick: () => openSettings("connections"),
-            },
-            onDisplay: () => {
-              void invoke("plugin_connection_attention", {
-                allowPrompt: false,
-                reportedNotice: id,
-              }).catch(() => {});
-            },
-          });
+          notifyConnections(`${name} couldn’t reconnect to Thencee`, id);
         }
       } catch {
         // Connector discovery can continue once the native broker is available.
