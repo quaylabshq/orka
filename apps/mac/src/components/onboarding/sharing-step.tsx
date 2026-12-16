@@ -370,7 +370,8 @@ export function SharingStep({
     draft.privateCloud === false ? "team" : solo ? "private" : undefined;
   const paths = projects.map(({ path }) => path);
   const returning = (draft.catalog?.length ?? 0) > 0;
-  const each = Boolean(draft.perProject);
+  const several = projects.length > 1;
+  const each = several && Boolean(draft.perProject);
   const locked = Boolean(draft.at);
   return (
     <OnboardingShell
@@ -468,22 +469,24 @@ export function SharingStep({
             onShare={(kind, change) => onShare(kind, change)}
           />
         )}
-        <button
-          type="button"
-          className="ob-share__mode"
-          disabled={busy}
-          onClick={() => {
-            onboardingEvents.control(
-              "sharing",
-              "per_project",
-              each ? "off" : "on",
-            );
-            onPerProject(!each);
-          }}
-        >
-          <SettingsIcon size={12} strokeWidth={1.75} aria-hidden="true" />
-          {each ? "Same for all projects" : "Set per project"}
-        </button>
+        {several && (
+          <button
+            type="button"
+            className="ob-share__mode"
+            disabled={busy}
+            onClick={() => {
+              onboardingEvents.control(
+                "sharing",
+                "per_project",
+                each ? "off" : "on",
+              );
+              onPerProject(!each);
+            }}
+          >
+            <SettingsIcon size={12} strokeWidth={1.75} aria-hidden="true" />
+            {each ? "Same for all projects" : "Set per project"}
+          </button>
+        )}
       </div>
     </OnboardingShell>
   );

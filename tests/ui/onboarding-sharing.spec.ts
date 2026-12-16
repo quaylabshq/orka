@@ -131,6 +131,17 @@ test("a server without a private cloud only offers the team", async ({
   await expect(page.getByText("Private cloud")).toHaveCount(0);
 });
 
+test("with one project chosen there is no “Set per project”", async ({
+  page,
+}) => {
+  await open(page, { draft: { perProject: true } });
+  await expect(page.getByRole("switch")).toHaveCount(3);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /per project|all projects/i }),
+  ).toHaveCount(0);
+});
+
 test("set per project gives each project its own rows", async ({ page }) => {
   await open(page, { draft: { selected: [web.path, api.path] } });
   await page.getByRole("button", { name: "Set per project" }).click();
