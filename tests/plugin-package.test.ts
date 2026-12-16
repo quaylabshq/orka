@@ -173,20 +173,28 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
         "orka/skills/orka-local-handoff/SKILL.md",
       ])
     ).stdout;
-    // Hosts see the description before loading the rest of a skill.
-    const description = localHandoff.match(/^description: (.+)$/m)?.[1] ?? "";
-    assert.match(description, /named session/i);
-    assert.match(description, /Hosted MCP/i);
-    const commands = [
-      ...localHandoff.matchAll(/`((?:npx |thencee )[^`]+)`/g),
-    ].map((match) => match[1]);
-    assert.match(
-      commands[0],
-      /^npx -y thencee@0\.2\.0 handoff preview --session .+ --json$/,
+    const hostedHandoff = await readFile(
+      "plugins/orka-cloud/skills/orka-cloud-handoff/SKILL.md",
+      "utf8",
     );
-    assert.ok(commands.every((cmd) => cmd.startsWith("npx -y thencee@0.2.0 ")));
-    assert.match(localHandoff, /returned `session`.*title or ID.*row/);
-    assert.match(localHandoff, /handoff create --review/);
+    for (const guide of [localHandoff, hostedHandoff]) {
+      // Hosts see the description before loading the rest of a skill.
+      const description = guide.match(/^description: (.+)$/m)?.[1] ?? "";
+      assert.match(description, /named session/i);
+      assert.match(description, /Hosted MCP/i);
+      const commands = [...guide.matchAll(/`((?:npx |thencee )[^`]+)`/g)].map(
+        (match) => match[1],
+      );
+      assert.match(
+        commands[0],
+        /^npx -y thencee@0\.2\.0 handoff preview --session .+ --json$/,
+      );
+      assert.ok(
+        commands.every((cmd) => cmd.startsWith("npx -y thencee@0.2.0 ")),
+      );
+      assert.match(guide, /returned `session`.*title or ID.*row/);
+      assert.match(guide, /handoff create --review/);
+    }
     for (const name of ["orka-operate", "orka-share-selected"]) {
       const instructions = (
         await run("unzip", ["-p", output, `orka/skills/${name}/SKILL.md`])
