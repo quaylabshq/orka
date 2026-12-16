@@ -940,6 +940,43 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: plugin update failed": {
+    kind: "error",
+    open: async (page) => {
+      const message =
+        "The local marketplace is read-only. Check its permissions and try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.7",
+            hosts: [
+              {
+                host: "codex",
+                status: "update_available",
+                installedVersion: "0.3.6",
+              },
+            ],
+          },
+          updateError: message,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Thencee plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", { name: "Update plugin", exact: true })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText(message);
+      await surface
+        .getByRole("button", { name: "Retry plugin update", exact: true })
+        .click({ trial: true });
+      return surface;
+    },
+  },
   "settings: plugin install failed": {
     kind: "error",
     open: async (page) => {
@@ -965,6 +1002,7 @@ const states: Record<string, State> = {
         name: "Thencee plugin",
         exact: true,
       });
+      await surface.getByText("Add an integration", { exact: true }).click();
       await surface
         .getByRole("button", { name: /^Install Thencee plugin for/ })
         .click();
@@ -1002,6 +1040,7 @@ const states: Record<string, State> = {
         name: "Thencee plugin",
         exact: true,
       });
+      await surface.getByText("Add an integration", { exact: true }).click();
       await surface
         .getByRole("button", {
           name: "Install Thencee plugin for OpenCode",
@@ -1165,6 +1204,7 @@ const states: Record<string, State> = {
         name: "Thencee plugin",
         exact: true,
       });
+      await surface.getByText("Add an integration", { exact: true }).click();
       await surface
         .getByRole("button", {
           name: "Install Thencee plugin for Antigravity",

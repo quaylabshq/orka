@@ -133,6 +133,9 @@
   .connector-add-integrations {
     margin-top: 12px;
   }
+  .connector-add-integrations > summary {
+    min-height: var(--button-sm-height);
+  }
   .connector-add-integrations > .connector-plugin-update-status {
     padding-top: 12px;
   }
