@@ -210,10 +210,13 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
       setBusy(false);
     }
   };
-  const saveFailed = (retry: () => void) =>
+  const saveFailed = (retry: () => void, problem?: SignInProblem) =>
     toast.show({
       kind: "save_connection",
-      message: "Couldn’t save your connection.",
+      message:
+        problem === "unreachable"
+          ? "Couldn’t reach Thencee Cloud."
+          : "Couldn’t save your connection.",
       action: {
         label: "Try again",
         onClick: () => {
@@ -244,7 +247,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
           });
         } else if (problem === "unreachable" && account.mode === "self-hosted")
           setView("unreachable");
-        else saveFailed(() => begin(method));
+        else saveFailed(() => begin(method), problem);
       },
     );
   };
@@ -285,6 +288,11 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         reset();
         if (problem === "unreachable" && account.mode === "self-hosted")
           setView("unreachable");
+        else if (problem === "unreachable")
+          toast.show({
+            kind: "save_connection",
+            message: "Couldn’t reach Thencee Cloud.",
+          });
         else
           toast.show({
             kind: "code_incorrect",
