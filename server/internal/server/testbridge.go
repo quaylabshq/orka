@@ -22,7 +22,7 @@ import (
 // Acceptance tests send the welcome email from placeholders, never from Orka
 // Cloud's staff details.
 func init() {
-	welcomeFrom, welcomeReplyTo, welcomeCallURL = "Orka <welcome@example.com>", "welcome@example.com", "https://example.com/call"
+	welcomeFrom, welcomeReplyTo, welcomeCallURL = "Thencee <welcome@example.com>", "welcome@example.com", "https://example.com/call"
 	welcomeSenderName, welcomeCofounderName = "Sender", "Cofounder"
 }
 

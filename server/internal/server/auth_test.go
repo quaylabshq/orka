@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"html"
+	"html/template"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,7 +66,7 @@ func assertEmailDocument(t *testing.T, content string) {
 	}
 }
 
-const wantSignInEmailSignOff = "If you weren't expecting it, ignore this email."
+const wantSignInEmailSignOff = "If you didn't request this, you can ignore this email."
 
 func TestGoTrueEmailTemplate(t *testing.T) {
 	res := authRequest(&API{}, http.MethodGet, "/email-template", "", nil)
@@ -76,8 +78,20 @@ func TestGoTrueEmailTemplate(t *testing.T) {
 	if !strings.Contains(content, `href="{{ .ConfirmationURL }}"`) || !strings.Contains(content, "{{ .Token }}") {
 		t.Errorf("GoTrue placeholders missing: %s", content)
 	}
-	if !strings.Contains(content, wantSignInEmailSignOff) {
+	if !strings.Contains(html.UnescapeString(content), wantSignInEmailSignOff) {
 		t.Error("GoTrue template is missing the sign-in email sign-off")
+	}
+	rendered := new(strings.Builder)
+	mailerTemplate := template.Must(template.New("gotrue-email").Parse(content))
+	if err := mailerTemplate.Execute(rendered, Object{
+		"ConfirmationURL": "https://example.test/auth/confirm?token=example&type=magiclink",
+		"Token":           "047281",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if html := rendered.String(); !strings.Contains(html, ">047281</p>") ||
+		!strings.Contains(html, "token=example&amp;type=magiclink") {
+		t.Errorf("GoTrue did not substitute the exact code and link: %s", html)
 	}
 }
 
@@ -104,7 +118,7 @@ func TestEmailHookAuthenticatesPayloadAndDelivery(t *testing.T) {
 	defer provider.Close()
 	key := []byte(strings.Repeat("s", 32))
 	api := NewAPI(nil, AuthSettings{PublicURL: "https://orka.example", EmailProvider: "resend"}, "")
-	api.Environment = map[string]string{"SEND_EMAIL_HOOK_SECRET": "v1,whsec_" + base64.StdEncoding.EncodeToString(key), "RESEND_API_KEY": "re_fixture", "RESEND_FROM": "login@example.test", "RESEND_API_URL": provider.URL}
+	api.Environment = map[string]string{"SEND_EMAIL_HOOK_SECRET": "v1,whsec_" + base64.StdEncoding.EncodeToString(key), "RESEND_API_KEY": "re_fixture", "RESEND_FROM": "Legacy Name <login@example.test>", "RESEND_API_URL": provider.URL}
 	payload := func(redirect string) []byte {
 		return jsonBytes(Object{"user": Object{"email": "person@example.test"}, "email_data": Object{"token": "123456", "token_hash": "abc123", "email_action_type": "magiclink", "redirect_to": redirect}})
 	}
@@ -135,7 +149,8 @@ func TestEmailHookAuthenticatesPayloadAndDelivery(t *testing.T) {
 		}
 	}
 	first, second := <-deliveries, <-deliveries
-	if first.key == "" || first.key != second.key || first.body["to"] != "person@example.test" {
+	if first.key == "" || first.key != second.key || first.body["to"] != "person@example.test" ||
+		first.body["from"] != "Thencee <login@example.test>" || first.body["subject"] != desktopSignInSubject {
 		t.Fatal("delivery identity changed")
 	}
 	for _, format := range []string{"text", "html"} {
@@ -143,7 +158,7 @@ func TestEmailHookAuthenticatesPayloadAndDelivery(t *testing.T) {
 		if !strings.Contains(content, "/auth/confirm") || !strings.Contains(content, "orka%3A%2F%2Fauth%2Fcallback") || strings.Contains(content, "attacker") {
 			t.Fatalf("unsafe sign-in content: %s", content)
 		}
-		if !strings.Contains(content, wantSignInEmailSignOff) {
+		if !strings.Contains(html.UnescapeString(content), wantSignInEmailSignOff) {
 			t.Errorf("desktop sign-in %s is missing the sign-off", format)
 		}
 	}
@@ -166,13 +181,13 @@ func TestEmailHookAuthenticatesPayloadAndDelivery(t *testing.T) {
 	}
 	browserMail := (<-deliveries).body
 	for _, format := range []string{"text", "html"} {
-		if !strings.Contains(text(browserMail[format]), wantSignInEmailSignOff) {
+		if !strings.Contains(html.UnescapeString(text(browserMail[format])), wantSignInEmailSignOff) {
 			t.Errorf("browser sign-in %s is missing the sign-off", format)
 		}
 	}
 	browserHTML := text(browserMail["html"])
 	assertEmailDocument(t, browserHTML)
-	if !strings.Contains(browserHTML, "Open this link in the browser") || strings.Contains(browserHTML, "123456") {
+	if browserMail["subject"] != browserSignInSubject || !strings.Contains(browserHTML, browserEmailPrompt) || strings.Contains(browserHTML, "123456") {
 		t.Errorf("expected browser sign-in without an email code: %s", browserHTML)
 	}
 	fail.Store(true)

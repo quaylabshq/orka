@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"html"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -81,7 +82,7 @@ func TestInvitationMailContent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if subject != inviter+` invited you to <Team & "project"><script> on Orka` {
+		if subject != inviter+` invited you to <Team & "project"><script> on Thencee` {
 			t.Errorf("subject: %q", subject)
 		}
 		_, parameters, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
@@ -99,7 +100,7 @@ func TestInvitationMailContent(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := string(raw)
-			if !strings.Contains(body, link) || !strings.Contains(body, "person@example.com") || !strings.Contains(body, inviter) || !strings.Contains(body, "This invite expires on 25 Nov 2026 at 14:00 UTC, 7 days after it was sent, and can be used once.") || !strings.Contains(body, "Sign in to Orka with person@example.com to review and join.") {
+			if !strings.Contains(body, link) || !strings.Contains(body, "person@example.com") || !strings.Contains(body, inviter) || !strings.Contains(body, "This invite expires on 25 Nov 2026 at 14:00 UTC, 7 days after it was sent, and can be used once.") || !strings.Contains(body, "Sign in as person@example.com to review and accept.") {
 				t.Errorf("incomplete invitation: %s", body)
 			}
 			if strings.Contains(body, "You need an account") {
@@ -111,15 +112,12 @@ func TestInvitationMailContent(t *testing.T) {
 			if i == 0 && !strings.Contains(body, "Join the project: "+link) {
 				t.Errorf("missing plain link: %s", body)
 			}
-			if i == 1 && !strings.Contains(body, "Or open this link: <a href=\""+link+"\"") {
-				t.Errorf("missing fallback link: %s", body)
-			}
-			if i == 1 && (!strings.Contains(body, `style="max-width:480px`) || !strings.Contains(body, "text-decoration:none") || strings.Contains(body, "<img") || strings.Contains(body, "<table")) {
+			if i == 1 && (!strings.Contains(body, "Review invitation</span>") || !strings.Contains(body, "max-width:530px")) {
 				t.Errorf("unexpected layout: %s", body)
 			}
 			if i == 1 {
 				assertEmailDocument(t, body)
-				if !strings.Contains(body, "&lt;Team &amp; &quot;project&quot;&gt;&lt;script&gt;") || strings.Contains(body, "<Team") || strings.Contains(body, "<script>") {
+				if !strings.Contains(body, "&lt;Team &amp; &#34;project&#34;&gt;&lt;script&gt;") || strings.Contains(body, "<Team") || strings.Contains(body, "<script>") {
 					t.Errorf("unescaped HTML: %s", body)
 				}
 			}
@@ -154,7 +152,7 @@ func TestInvitationSubjectLineLengths(t *testing.T) {
 				t.Fatal(err)
 			}
 			subject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
-			want := invite.InviterName + " invited you to " + invite.Project + " on Orka"
+			want := invite.InviterName + " invited you to " + invite.Project + " on Thencee"
 			if err != nil || subject != want {
 				t.Errorf("decoded subject = %q, %v; want %q", subject, err, want)
 			}
@@ -173,14 +171,15 @@ func TestInvitationSenderIdentity(t *testing.T) {
 		t.Run(tc.subject+tc.email, func(t *testing.T) {
 			invite := invitationEmail{Project: "Harbor", InviterName: tc.name, InviterEmail: tc.email}
 			subject, plain, html := invite.content(time.Now())
-			if subject != tc.subject+" invited you to Harbor on Orka" {
+			if subject != tc.subject+" invited you to Harbor on Thencee" {
 				t.Errorf("subject: %q", subject)
 			}
-			if !strings.HasPrefix(plain, tc.plain+" invited you to join Harbor on Orka.") {
+			if !strings.HasPrefix(plain, tc.plain+" invited you to join Harbor on Thencee.") {
 				t.Errorf("plain sender identity: %s", plain)
 			}
-			if !strings.Contains(string(html), "<p style=\"margin:0 0 16px\">"+tc.html+" invited you to join <strong>Harbor</strong> on Orka.</p>") {
-				t.Errorf("HTML sender identity: %s", html)
+			body, err := html.document()
+			if err != nil || !strings.Contains(body, tc.html+" invited you to join a project on Thencee.") || !strings.Contains(body, "<li>Harbor</li>") {
+				t.Errorf("HTML sender identity: %s (%v)", body, err)
 			}
 		})
 	}
@@ -212,7 +211,7 @@ func TestInvitationSubjectHeaderInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	subject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
-	if err != nil || subject != "Alex invited you to "+invite.Project+" on Orka" || message.Header.Get("Bcc") != "" {
+	if err != nil || subject != "Alex invited you to "+invite.Project+" on Thencee" || message.Header.Get("Bcc") != "" {
 		t.Fatalf("subject/header injection: %q %v", subject, err)
 	}
 }
@@ -298,7 +297,7 @@ func TestInvitationResendReplyTo(t *testing.T) {
 				}
 			}))
 			defer provider.Close()
-			api := &API{Settings: AuthSettings{EmailProvider: "resend"}, Environment: map[string]string{"RESEND_API_URL": provider.URL}}
+			api := &API{Settings: AuthSettings{EmailProvider: "resend"}, Environment: map[string]string{"RESEND_API_URL": provider.URL, "RESEND_FROM": "invite@example.com"}}
 			invite := invitationEmail{To: "person@example.com", InviterName: "Alex", InviterEmail: tc.email}
 			if err := api.sendInvitation(context.Background(), invite, "hash"); err != nil {
 				t.Fatal(err)
@@ -320,13 +319,20 @@ func TestInvitationResendAndFallback(t *testing.T) {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		value, _ := decode(raw)
-		if text(field(value, "subject")) != inviter+" invited you to <script> on Orka" {
+		if text(field(value, "from")) != "Thencee <invite@example.com>" {
+			t.Errorf("unexpected sender: %v", field(value, "from"))
+		}
+		if text(field(value, "subject")) != inviter+" invited you to <script> on Thencee" {
 			t.Errorf("subject: %v", field(value, "subject"))
 		}
 		for _, kind := range []string{"text", "html"} {
 			body := text(field(value, kind))
-			for _, want := range []string{inviter, "person@example.com", "UTC, 1 day after it was sent, and can be used once.", "https://team.example/join/token", "Sign in to Orka with person@example.com to review and join.", "If you weren't expecting it, ignore this email."} {
-				if !strings.Contains(body, want) {
+			visible := body
+			if kind == "html" {
+				visible = html.UnescapeString(body)
+			}
+			for _, want := range []string{inviter, "person@example.com", "UTC, 1 day after it was sent, and can be used once.", "https://team.example/join/token", "Sign in as person@example.com to review and accept.", "If you weren't expecting it, ignore this email."} {
+				if !strings.Contains(visible, want) {
 					t.Errorf("%s missing %q: %s", kind, want, body)
 				}
 			}

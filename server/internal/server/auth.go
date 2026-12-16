@@ -407,7 +407,7 @@ func (a *API) confirmEmail(w http.ResponseWriter, r *http.Request) error {
 		return &HTTPError{Status: 404, Message: "Not found"}
 	}
 	invalid := func() error {
-		return signInPage(w, 400, "This sign-in link is invalid", "Return to Orka and request a new sign-in email.", "", "")
+		return signInPage(w, 400, "This sign-in link is invalid", "Return to Thencee and request a new sign-in email.", "", "")
 	}
 	params := r.URL.Query()
 	if r.Method == http.MethodPost {
@@ -438,30 +438,30 @@ func (a *API) confirmEmail(w http.ResponseWriter, r *http.Request) error {
 		for _, key := range []string{"token", "type", "redirect_to"} {
 			inputs += `<input type="hidden" name="` + key + `" value="` + html.EscapeString(verified.Get(key)) + `">`
 		}
-		form := `<form method="post" action="/auth/confirm">` + inputs + `<button type="submit">Continue to Orka</button></form>`
-		return signInPage(w, 200, "Confirm your sign-in", "Continue on the device where you started signing in.", form, "If you have a code in your email, you can enter it in Orka instead.")
+		form := `<form method="post" action="/auth/confirm">` + inputs + `<button type="submit">Continue to Thencee</button></form>`
+		return signInPage(w, 200, "Confirm your sign-in", "Continue on the device where you started signing in.", form, "If you have a code in your email, you can enter it in Thencee instead.")
 	}
 
 	response, err := requestHTTP(r.Context(), http.MethodGet, strings.TrimSuffix(a.AuthURL, "/")+"/verify?"+verified.Encode(), nil,
 		http.Header{"X-Orka-Client-IP": {authClientIP(r, a.Settings)}}, 15*time.Second)
 	if err != nil {
-		return signInPage(w, 503, "Sign-in is temporarily unavailable", "Try again shortly from Orka.", "", "")
+		return signInPage(w, 503, "Sign-in is temporarily unavailable", "Try again shortly from Thencee.", "", "")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == 429 || response.StatusCode >= 500 {
 		if retry := response.Header.Get("Retry-After"); retry != "" {
 			w.Header().Set("Retry-After", retry)
 		}
-		return signInPage(w, response.StatusCode, "Sign-in is temporarily unavailable", "Try again shortly from Orka.", "", "")
+		return signInPage(w, response.StatusCode, "Sign-in is temporarily unavailable", "Try again shortly from Thencee.", "", "")
 	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		if callback, ok := desktopSignInCallback(response.Header.Get("Location"), redirect); ok {
-			action := `<a class="button" rel="noreferrer" href="` + html.EscapeString(callback) + `">Open Orka</a>`
-			return signInPage(w, 200, "Return to Orka", "Open Orka to finish signing in on the device where you started.", action,
-				"If Orka doesn’t open, try Open Orka again. You can also return to the app and request a fresh email to use a code.")
+			action := `<a class="button" rel="noreferrer" href="` + html.EscapeString(callback) + `">Open Thencee</a>`
+			return signInPage(w, 200, "Return to Thencee", "Open Thencee to finish signing in on the device where you started.", action,
+				"If Thencee doesn’t open, try Open Thencee again. You can also return to the app and request a fresh email to use a code.")
 		}
 	}
-	return signInPage(w, 410, "This sign-in link has expired or was used", "Return to Orka and request a new sign-in email.", "", "")
+	return signInPage(w, 410, "This sign-in link has expired or was used", "Return to Thencee and request a new sign-in email.", "", "")
 }
 
 func desktopSignInCallback(location, redirect string) (string, bool) {
@@ -484,24 +484,17 @@ func desktopSignInCallback(location, redirect string) (string, bool) {
 	return callback.String(), true
 }
 
-// emailHTML is an email body fragment with any dynamic values already escaped.
-type emailHTML string
-
-func (body emailHTML) document() string {
-	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Orka</title>
-</head>
-<body style="font-family: sans-serif; line-height: 1.5; margin: 24px;">` + string(body) + `</body>
-</html>`
-}
-
-const desktopEmailExpiry = "The link and code expire in 10 minutes. Use either once. If you weren't expecting it, ignore this email."
+const (
+	browserSignInSubject = "Sign in to Thencee"
+	desktopSignInSubject = "Your Thencee sign-in code"
+	desktopEmailPrompt   = "Enter this code in Thencee on the device where you started signing in."
+	desktopEmailExpiry   = "The code and link expire in 10 minutes. Using either one uses up both. If you didn't request this, you can ignore this email."
+	browserEmailPrompt   = "Open this link in the same browser where you requested it."
+	browserEmailExpiry   = "This link expires in 10 minutes and can be used once. If you didn't request this, you can ignore this email."
+)
 
 func desktopEmailHTML(link, code string) emailHTML {
-	return emailHTML(`<p>Open this link on the Mac where you requested it:</p><p><a href="` + link + `">Sign in to Orka</a></p><p>Or enter this code in Orka:</p><h1>` + code + `</h1><p>` + desktopEmailExpiry + `</p>`)
+	return emailHTML{Heading: browserSignInSubject, Description: desktopEmailPrompt, Code: code, URL: link, Details: desktopEmailExpiry}
 }
 
 func (a *API) emailHook(ctx context.Context, payload []byte, headers http.Header) error {
@@ -537,18 +530,27 @@ func (a *API) emailHook(ctx context.Context, payload []byte, headers http.Header
 	}
 	target := a.Settings.signInRedirect(redirect, true)
 	link := a.Settings.browserURL() + "/auth/confirm?" + url.Values{"token": []string{tokenHash}, "type": []string{kind}, "redirect_to": []string{target}}.Encode()
-	escapedLink := html.EscapeString(link)
-	plain := "Open this link on the Mac where you requested it:\n" + link + "\n\nOr enter this code in Orka: " + token + "\n\n" + desktopEmailExpiry
-	content := desktopEmailHTML(escapedLink, token)
+	subject := desktopSignInSubject
+	plain := desktopEmailPrompt + "\n\n" + token + "\n\nOr sign in with a link on the same device:\n" + link + "\n\n" + desktopEmailExpiry
+	content := desktopEmailHTML(link, token)
 	if target != SafeDesktopRedirect(target) {
-		plain = "Open this link in the browser where you requested it:\n" + link + "\n\nThis link expires in 10 minutes and can be used once. If you weren't expecting it, ignore this email."
-		content = emailHTML(`<p>Open this link in the browser where you requested it:</p><p><a href="` + escapedLink + `">Sign in to Orka</a></p><p>This link expires in 10 minutes and can be used once. If you weren't expecting it, ignore this email.</p>`)
+		subject = browserSignInSubject
+		plain = browserEmailPrompt + "\n" + link + "\n\n" + browserEmailExpiry
+		content = emailHTML{Heading: browserSignInSubject, Description: browserEmailPrompt, URL: link, Action: "Continue to Thencee", Details: browserEmailExpiry}
+	}
+	from, err := resendSender(a.Environment["RESEND_FROM"])
+	if err != nil {
+		return &HTTPError{Status: 503, Message: "Sign-in email could not be sent. Try again shortly."}
+	}
+	document, err := content.document()
+	if err != nil {
+		return err
 	}
 	base := a.Environment["RESEND_API_URL"]
 	if base == "" {
 		base = "https://api.resend.com"
 	}
-	response, err := requestHTTP(ctx, http.MethodPost, strings.TrimSuffix(base, "/")+"/emails", jsonBytes(Object{"from": a.Environment["RESEND_FROM"], "to": address, "subject": "Sign in to Orka", "text": plain, "html": content.document()}), http.Header{"Authorization": []string{"Bearer " + a.Environment["RESEND_API_KEY"]}, "Content-Type": []string{"application/json"}, "Idempotency-Key": []string{"orka-auth-" + bytesHash(payload)}}, 4*time.Second)
+	response, err := requestHTTP(ctx, http.MethodPost, strings.TrimSuffix(base, "/")+"/emails", jsonBytes(Object{"from": from, "to": address, "subject": subject, "text": plain, "html": document}), http.Header{"Authorization": []string{"Bearer " + a.Environment["RESEND_API_KEY"]}, "Content-Type": []string{"application/json"}, "Idempotency-Key": []string{"orka-auth-" + bytesHash(payload)}}, 4*time.Second)
 	if err != nil {
 		return &HTTPError{Status: 503, Message: "Sign-in email could not be sent. Try again shortly."}
 	}

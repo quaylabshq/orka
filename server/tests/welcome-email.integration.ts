@@ -94,21 +94,25 @@ await test("the welcome email goes out on the first sign-in only", async () => {
     assert.equal(first.key, `orka-welcome-${named}`);
     assert.equal(first.body.to, "ada@example.test");
     // The test server sends from the placeholders in internal/server/testbridge.go.
-    assert.equal(first.body.from, "Orka <welcome@example.com>");
+    assert.equal(first.body.from, "Thencee <welcome@example.com>");
     assert.equal(first.body.reply_to, "welcome@example.com");
-    assert.equal(first.body.subject, "Welcome to Orka");
+    assert.equal(first.body.subject, "Welcome to Thencee");
     assert.equal(
       first.body.text,
       "Hey Ada,\n\n" +
-        "Sender here, I'm building Orka with Cofounder. Saw you just got in, thanks for giving it a shot.\n\n" +
-        "I'm curious what brought you here. Is your team juggling the same prompts and context across Claude Code or Codex, or was it something else?\n\n" +
-        "If you'd like help getting set up, grab a 30 min call here: https://example.com/call\n\n" +
-        "Or just write back here, it comes straight to me. And if anything feels off while you're setting up, tell me that too.\n\n" +
+        "Sender here. I’m building Thencee with Cofounder. Thanks for giving it a try.\n\n" +
+        "I’d love to hear what brought you here. What does your team keep having to explain to its AI tools?\n\n" +
+        "If you’d like help setting up your first shared project, I’m happy to walk through it with you.\n\n" +
+        "Book a 30-minute setup call: https://example.com/call\n\n" +
+        "You can also reply to this email. It comes straight to me.\n\n" +
         "Cheers,\nSender\n",
     );
-    assert.match(first.body.html, /<p>Hey Ada,<\/p>/);
-    assert.match(first.body.html, /<a href="https:\/\/example\.com\/call">/);
-    assert.doesNotMatch(first.body.html, /<img|<button|<table|<style|<h1/);
+    assert.match(first.body.html, /<p [^>]+>Hey Ada,<\/p>/);
+    assert.match(
+      first.body.html,
+      /<a href="https:\/\/example\.com\/call"[^>]+>Book a 30-minute setup call<\/a>/,
+    );
+    assert.doesNotMatch(first.body.html, /<img|<button|<script/);
 
     assert.equal(await signIn(named), named);
     assert.equal(sent.length, 1, "a second sign-in must not resend");
