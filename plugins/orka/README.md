@@ -1,4 +1,4 @@
-# Orka plugin 0.3.7
+# Orka plugin 0.3.8
 
 The plugin gives an assistant Orka's tools and six workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Orka desktop installs it and chooses how the assistant connects:
 
@@ -243,7 +243,7 @@ For sends and replies, Orka uses the recognized desktop assistant when it can id
 
 ## Selected sharing and handoffs
 
-For local sessions use [the local handoff workflow](skills/orka-local-handoff/SKILL.md). The standard package can find, preview and export a session offline from 0.2.0. Use `thencee handoff status` before asking for a sign-in ticket or creating a browser link.
+Ask “Create a handoff for the session ‘Search indexing’” or paste the session row. The [local handoff workflow](skills/orka-local-handoff/SKILL.md) starts with `npx -y thencee@0.2.0 handoff preview --session 'Search indexing' --json` in your checkout, including when connected through Hosted MCP. npm may need network access to fetch the package. Review and private export work signed out. You choose the audience before publishing a link.
 
 On a compatible Orka Cloud service, `list_handoffs` lists active browser handoffs you created or that were shared with projects you can access. Pass `nextCursor` as `cursor` to see older handoffs. Links in the list require sign-in as the creator or a current project member. Unlisted bearer links are returned when created.
 
@@ -260,7 +260,7 @@ With the local connector, use `open_session` only when the user explicitly asks 
 ## Package locally
 
 ```sh
-node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.7.zip
+node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.8.zip
 ```
 
 This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, desktop bridge configurations for each host, the `libexec/orka-mcp` resolver, the OpenCode context plugin in `opencode/`, the Pi context extension in `pi/`, skills, and assets. Packaging works offline and contains no account credentials. By default the package does not name an app path. Claude Code runs `${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp` from `.mcp.json`. Codex reads `.codex-plugin/mcp.json`, which runs `./libexec/orka-mcp` with `"cwd": "."`; Codex resolving that `cwd` to the installed plugin root was verified on Codex 0.171.0-alpha. Codex forwards `ORKA_PLUGIN_BIN` and `ORKA_PROFILE` through the config's `env_vars`, so set them in the environment Codex starts from. Other hosts only pass them on if they forward the environment. The resolver lives in `libexec/` because Claude Code adds a plugin's `bin/` to its Bash tool's `PATH`. To bake in one executable instead, for example an isolated development app/profile:
@@ -274,7 +274,7 @@ A profile only selects the desktop instance; it never supplies account authority
 For Claude Code:
 
 ```sh
-unzip artifacts/orka-plugin-0.3.7.zip -d artifacts/orka-plugin
+unzip artifacts/orka-plugin-0.3.8.zip -d artifacts/orka-plugin
 claude plugin validate artifacts/orka-plugin/orka --strict
 claude --plugin-dir artifacts/orka-plugin/orka
 ```
