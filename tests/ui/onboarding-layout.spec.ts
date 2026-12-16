@@ -256,6 +256,18 @@ test("the window opens at 1160×800, split 660 for onboarding and 500 for the vi
   }
 });
 
+test("the wordmark starts 20px to the right of the macOS window buttons, which end 77px across in the 0.3.39 window", async ({
+  page,
+}) => {
+  await open(page, screens[0]);
+  expect(await box(page.locator(".ob-shell__wordmark"))).toEqual({
+    x: 97,
+    y: 32,
+    width: 87,
+    height: 20,
+  });
+});
+
 for (const screen of screens)
   test(`${screen.name}: content starts 44px below the header, follows the heading at 16px, and its blocks keep their gaps`, async ({
     page,
