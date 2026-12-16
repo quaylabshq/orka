@@ -13,6 +13,11 @@ import {
   failHomeSessionTitle,
   metadataLoadingFixture,
 } from "./fixtures/metadata-loading.js";
+import {
+  openLink,
+  signedOut,
+  type SignedOutOptions,
+} from "./fixtures/onboarding-2.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import { open as reviewsScene } from "./fixtures/reviews-scene.js";
@@ -1710,7 +1715,43 @@ async function openSessionLauncher(page: Page, failed = false) {
   return menu;
 }
 
+async function openOnboardingJoin(
+  page: Page,
+  preview: SignedOutOptions["preview"],
+  name: string,
+) {
+  await signedOut(page, { step: "profile", preview });
+  await openLink(page, `orka://join/${"ab".repeat(24)}`);
+  const dialog = page.getByRole("dialog", { name, exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "onboarding: unavailable join invite",
+    (page) =>
+      openOnboardingJoin(
+        page,
+        { status: "available", projectName: "acme-web", invitedBy: "Maya" },
+        "Join acme-web?",
+      ),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      open: async (page) => {
+        const dialog = await openOnboardingJoin(
+          page,
+          { status: "unavailable", invitedBy: "Maya" },
+          "This invite can’t be used",
+        );
+        await expect(
+          dialog.getByRole("button", { name: "Back to setup" }),
+        ).toBeFocused();
+        return dialog;
+      },
+    },
+  ],
   [
     "instruction update: preparing the review",
     async (page) => {
