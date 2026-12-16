@@ -3,7 +3,7 @@ from pathlib import Path
 from shutil import copyfile
 from struct import pack
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 
 def inset_icon(source, size, inset):
@@ -19,6 +19,11 @@ def icns_chunk(tag, payload):
 
 
 def write_icns(source, destination):
+    # Fill the rounded macOS tile on the 1024 px grid. macOS can fit this
+    # silhouette to the Dock instead of placing it on a fallback plate.
+    tile_mask = Image.new("L", (824, 824))
+    ImageDraw.Draw(tile_mask).rounded_rectangle((0, 0, 823, 823), radius=185, fill=255)
+
     # Equivalent standard and Retina slots share the same encoded image.
     tags_by_size = {
         16: (b"icp4",),
@@ -30,8 +35,15 @@ def write_icns(source, destination):
     }
     layers = []
     for size, tags in tags_by_size.items():
+        inset = round(size * 100 / 1024)
+        extent = size - 2 * inset
+        artwork = source.resize((extent, extent), Image.Resampling.LANCZOS)
+        mask = tile_mask.resize(artwork.size, Image.Resampling.BOX)
+        artwork.putalpha(ImageChops.multiply(artwork.getchannel("A"), mask))
+        canvas = Image.new("RGBA", (size, size))
+        canvas.paste(artwork, (inset, inset))
         png = BytesIO()
-        inset_icon(source, size, round(size * 0.1)).save(png, format="PNG")
+        canvas.save(png, format="PNG")
         layers.extend(icns_chunk(tag, png.getvalue()) for tag in tags)
     destination.write_bytes(icns_chunk(b"icns", b"".join(layers)))
 
