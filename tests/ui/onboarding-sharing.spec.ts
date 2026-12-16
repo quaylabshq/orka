@@ -131,15 +131,47 @@ test("a server without a private cloud only offers the team", async ({
   await expect(page.getByText("Private cloud")).toHaveCount(0);
 });
 
-test("with one project chosen there is no “Set per project”", async ({
+test("one chosen project keeps its saved choices without a mode switch", async ({
   page,
 }) => {
-  await open(page, { draft: { perProject: true } });
+  const shared = {
+    session: { on: true, to: "private" },
+    skill: { on: true, to: "team" },
+    memory: { on: true, to: "team" },
+  } as const;
+  const webShare = { ...shared, skill: { ...shared.skill, on: false } };
+  const apiShare = { ...shared, memory: { ...shared.memory, on: false } };
+  await open(page, {
+    draft: {
+      perProject: true,
+      share: shared,
+      shareEach: { [web.path]: webShare, [api.path]: apiShare },
+    },
+  });
   await expect(page.getByRole("switch")).toHaveCount(3);
   await expect(page.getByRole("heading", { level: 2 })).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /per project|all projects/i }),
   ).toHaveCount(0);
+  await expect(toggle(page, "Share skills")).not.toBeChecked();
+  await toggle(page, "Share skills").click();
+  await expect(toggle(page, "Share skills")).toBeChecked();
+  await expect
+    .poll(() => saved(page))
+    .toMatchObject({
+      perProject: true,
+      share: shared,
+      shareEach: { [web.path]: shared, [api.path]: apiShare },
+    });
+
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("checkbox", { name: /^acme-api/ }).check();
+  await page.getByRole("button", { name: "Choose what to share" }).click();
+  await expect(
+    page.getByRole("button", { name: "Same for all projects" }),
+  ).toBeVisible();
+  await expect(toggle(page, "Share skills for acme-web")).toBeChecked();
+  await expect(toggle(page, "Share memories for acme-api")).not.toBeChecked();
 });
 
 test("set per project gives each project its own rows", async ({ page }) => {

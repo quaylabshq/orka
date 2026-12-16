@@ -371,7 +371,8 @@ export function SharingStep({
   const paths = projects.map(({ path }) => path);
   const returning = (draft.catalog?.length ?? 0) > 0;
   const several = projects.length > 1;
-  const each = several && Boolean(draft.perProject);
+  const each = Boolean(draft.perProject);
+  const singlePath = several ? undefined : paths[0];
   const locked = Boolean(draft.at);
   return (
     <OnboardingShell
@@ -443,7 +444,7 @@ export function SharingStep({
               onChoose={(id) => onDestination(project.path, id)}
             />
           ))}
-        {each ? (
+        {several && each ? (
           <div className="ob-share__groups">
             {projects.map((project) => (
               <section key={project.path} aria-label={project.name}>
@@ -464,9 +465,9 @@ export function SharingStep({
         ) : (
           <Types
             only={only}
-            choice={shareFor(draft)}
+            choice={shareFor(draft, singlePath)}
             disabled={busy}
-            onShare={(kind, change) => onShare(kind, change)}
+            onShare={(kind, change) => onShare(kind, change, singlePath)}
           />
         )}
         {several && (
