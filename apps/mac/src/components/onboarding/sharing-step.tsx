@@ -392,6 +392,21 @@ export function SharingStep({
             disabled={busy}
             onClick={() => {
               onboardingEvents.control("sharing", "continue");
+              if (!paths.length && !locked) {
+                toast.show({
+                  kind: "other",
+                  message: "Choose a project first.",
+                  sticky: true,
+                  action: {
+                    label: "Choose projects",
+                    onClick: () => {
+                      onboardingEvents.control("sharing", "toast_action");
+                      onBack();
+                    },
+                  },
+                });
+                return;
+              }
               const all = each
                 ? paths.map((path) => shareFor(draft, path))
                 : [shareFor(draft)];

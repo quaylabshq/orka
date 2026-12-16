@@ -362,9 +362,13 @@ test("Pick a project cannot be passed with no project picked or created, and sha
   });
   await expect(heading(page, titles.sharing)).toBeVisible();
   await button(page, "Connect agents").click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Choose a project first.");
+  await expect(alert).not.toContainText("Couldn’t save your choices");
   await expect(heading(page, titles.sharing)).toBeVisible();
   expect(await actions(page, "batch-sync")).toEqual([]);
   expect(await actions(page, "adjust")).toEqual([]);
   expect(await actions(page, "complete")).toEqual([]);
+  await alert.getByRole("button", { name: "Choose projects" }).click();
+  await expect(heading(page, titles.projects)).toBeVisible();
 });
