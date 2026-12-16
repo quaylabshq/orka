@@ -47,6 +47,7 @@ import { Modal } from "./components/ui/modal.js";
 import { SettingsUpdates } from "./components/settings/settings-updates.js";
 import { SettingsPluginConnections } from "./components/settings/settings-plugin-connections.js";
 import {
+  revealSignOuts,
   signOutNotice,
   type PluginHost,
 } from "./components/settings/settings-plugin-updates.js";
@@ -466,15 +467,22 @@ function WorkspaceApp({
     let stopped = false;
     let timer: number | undefined;
     const dialogOpen = () => !!document.querySelector('[role="dialog"]');
-    const notifyConnections = (title: string, id: string) =>
+    const notifyConnections = (
+      title: string,
+      id: string,
+      reveal?: () => void,
+    ) =>
       notify({
         title,
         placement: "bottom-right",
         action: {
           label: settingsSections.connections.label,
-          onClick: () => openSettings("connections"),
+          onClick: () => {
+            reveal?.();
+            openSettings("connections");
+          },
         },
-        onDisplay: () => {
+        onDismiss: () => {
           void invoke("plugin_connection_attention", {
             allowPrompt: false,
             reportedNotice: id,
@@ -500,7 +508,7 @@ function WorkspaceApp({
           });
         } else if (attention.signOuts && !toastShowing) {
           const { id, hosts } = attention.signOuts;
-          notifyConnections(signOutNotice(hosts), id);
+          notifyConnections(signOutNotice(hosts), id, revealSignOuts);
         } else if (attention.reconnect && !toastShowing) {
           const { id, name } = attention.reconnect;
           productAction()("connector_reconnect_failed");

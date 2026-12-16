@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -209,6 +210,7 @@ interface PluginState {
   removal: PluginHost | null;
   removed: boolean;
   signOutUnsaved?: PluginHost;
+  signOutsRequested?: boolean;
 }
 
 // Native plugin operations outlive the Settings card that starts them.
@@ -236,7 +238,9 @@ function setPluginState(changes: Partial<PluginState>) {
 const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
 export const signOutNotice = (hosts: readonly PluginHost[]) =>
-  `Sign out of Thencee in ${listFormat.format(hosts.map((host) => hostNames[host]))}`;
+  `Sign ${listFormat.format(hosts.map((host) => hostNames[host]))} out of Thencee`;
+
+export const revealSignOuts = () => setPluginState({ signOutsRequested: true });
 
 function keptPaths(paths: readonly string[]) {
   const one = paths.length === 1;
@@ -439,12 +443,20 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     removal,
     removed,
     signOutUnsaved,
+    signOutsRequested,
   } = useSyncExternalStore(subscribe, getPluginState);
   const modesKnown = reportService === service;
+  const lastSignOut = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     void run("check", service);
   }, [service]);
+
+  useEffect(() => {
+    if (!signOutsRequested || !report?.signOuts?.length) return;
+    lastSignOut.current?.scrollIntoView({ block: "nearest" });
+    setPluginState({ signOutsRequested: false });
+  }, [signOutsRequested, report]);
 
   const hasUpdate = report?.hosts.some(
     ({ status }) =>
@@ -621,9 +633,12 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
           </dl>
         )}
       </Skeleton>
-      {report?.signOuts?.map((host) => (
+      {report?.signOuts?.map((host, index, hosts) => (
         <Fragment key={host}>
-          <div className="connector-card-section connector-plugin-sign-out">
+          <div
+            ref={index === hosts.length - 1 ? lastSignOut : undefined}
+            className="connector-card-section connector-plugin-sign-out"
+          >
             <p role="status">{signOutNotices[host]}</p>
             <Button
               className="connector-action-button"

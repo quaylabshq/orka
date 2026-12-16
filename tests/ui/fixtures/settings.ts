@@ -1916,7 +1916,7 @@ export async function settingsFixture(
           }
           if (command === "sign_out") {
             state.user = "";
-            leaveSignOuts();
+            if (!args?.signInAgain) leaveSignOuts();
           }
           return {};
         },

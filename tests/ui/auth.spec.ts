@@ -405,7 +405,7 @@ test("every sign-in screen moves focus to its heading", async ({ page }) => {
 async function signOutsNamed(page: Page, names: string, steps: string[]) {
   const notice = page.locator("[data-orka-toast]");
   await expect(notice.getByRole("status")).toHaveText(
-    `Sign out of Thencee in ${names}`,
+    `Sign ${names} out of Thencee`,
   );
   await expect(notice.locator(":focus")).toHaveCount(0);
   await notice.getByRole("button", { name: "Connections" }).click();
@@ -414,7 +414,7 @@ async function signOutsNamed(page: Page, names: string, steps: string[]) {
     exact: true,
   });
   for (const step of steps)
-    await expect(connections.getByText(step)).toBeVisible();
+    await expect(connections.getByText(step)).toBeInViewport();
   await connections.getByRole("button", { name: "Done", exact: true }).click();
   await expect(connections).toHaveCount(0);
   await page.waitForTimeout(1300);
