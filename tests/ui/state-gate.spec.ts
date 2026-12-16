@@ -13,6 +13,7 @@ import {
   failHomeSessionTitle,
   metadataLoadingFixture,
 } from "./fixtures/metadata-loading.js";
+import { later, longLink } from "./fixtures/onboarding-failures.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import { open as reviewsScene } from "./fixtures/reviews-scene.js";
@@ -285,6 +286,23 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
 });
 
 const states: Record<string, State> = {
+  "onboarding: invite clipboard refused": {
+    kind: "error",
+    open: async (page) => {
+      await later(page, "invite", {
+        team: { link: longLink },
+        clipboard: false,
+      });
+      await page
+        .getByRole("button", { name: "Copy link", exact: true })
+        .click();
+      const alert = page.locator(".ob-toast");
+      const link = alert.getByRole("textbox", { name: "Invite link" });
+      await expect(link).toHaveValue(longLink);
+      await link.click({ trial: true });
+      return alert;
+    },
+  },
   "automatic sharing: session file paths": {
     kind: "dialog",
     trapFocus: true,

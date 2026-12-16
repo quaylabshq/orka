@@ -150,7 +150,9 @@ for (const size of [
           ).toBeVisible();
 
         const placed = await box(toast(page));
-        expect(placed.height).toBe(42);
+        if (failure.name === "invite · link not copied")
+          expect(placed.height).toBeGreaterThan(42);
+        else expect(placed.height).toBe(42);
         if (failure.layout === "footer") {
           await expect(
             page.locator(".ob-shell__footer .ob-toast"),
@@ -494,6 +496,7 @@ for (const failure of failures.filter(
   });
 
 for (const size of [
+  { width: 900, height: 640 },
   { width: 1160, height: 800 },
   { width: 1440, height: 900 },
 ])
@@ -501,18 +504,21 @@ for (const size of [
     page,
   }) => {
     await page.setViewportSize(size);
+    await page.clock.install({ time: drawnAt });
     await later(page, "invite", {
       team: { link: longLink },
       clipboard: false,
       draft: {},
     });
     await emails(page, "maya@acme.com, sam@acme.com,");
-    await button(page, "Copy link").click();
-    const message = toast(page).locator(".ob-toast__message");
-    await expect(message).toContainText(longLink.replace("https://", ""));
-    await expect(message).toHaveCSS("user-select", "text");
+    const copy = button(page, "Copy link");
+    await copy.focus();
+    await page.keyboard.press("Enter");
+    const link = toast(page).getByRole("textbox", { name: "Invite link" });
+    await expect(link).toHaveValue(longLink);
+    await expect(copy).toBeFocused();
     expect(
-      await message.evaluate(
+      await link.evaluate(
         (node) =>
           node.scrollWidth <= node.clientWidth &&
           node.scrollHeight <= node.clientHeight,
@@ -520,6 +526,27 @@ for (const size of [
     ).toBe(true);
     expect((await box(toast(page))).height).toBeGreaterThan(42);
     expect(await covered(page, "body")).toEqual([]);
+
+    await page.keyboard.press("Tab");
+    await expect(button(page, "Send 2 invites")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(button(page, "Back")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    await expect(link).toHaveCSS("outline-style", "solid");
+    expect(
+      await link.evaluate((node: HTMLTextAreaElement) =>
+        node.value.slice(node.selectionStart, node.selectionEnd),
+      ),
+    ).toBe(longLink);
+
+    await page.clock.runFor(6_000);
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(button(page, "Finish setup")).toBeFocused();
+    await page.clock.runFor(6_000);
+    await expect(link).toHaveCount(0);
+    await expect(button(page, "Finish setup")).toBeFocused();
   });
 
 for (const [name, open] of [
