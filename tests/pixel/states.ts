@@ -611,7 +611,7 @@ export const states: Record<string, StateOpener> = {
     { hosted: { connected: ["claude"] } },
     async (page) => {
       await page.getByRole("button", { name: "Set up Cursor" }).click();
-      await pill("Prompt copied")(page);
+      await page.getByRole("button", { name: /^Prompt copied for / }).waitFor();
     },
   ),
   "06 Connect agents · 07 Hosted not available": connecting(
