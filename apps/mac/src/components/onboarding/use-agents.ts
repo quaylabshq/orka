@@ -52,12 +52,17 @@ const installed = new Set([
 export const AGENT_POLL_MS = 3000;
 export const BROWSER_RETURN_MS = 8000;
 export const BROWSER_LIMIT_MS = 10 * 60_000;
+export const PROMPT_COPIED_MS = 2000;
 
 export const agentStatus = (
   scope: Scope,
   kind?: keyof AgentActivity,
   projectId?: string,
 ) => onboardingCommand<AgentStatus>("agents", { kind, projectId }, scope);
+
+function canConnectHostedAgent(status: AgentStatus["hosted"], kind: string) {
+  return Boolean(status?.address && status.offered?.includes(kind));
+}
 
 export const beginAgentSetup = (
   scope: Scope,
@@ -88,12 +93,14 @@ export function useAgents(scope: Scope) {
   const context = useRef(scope);
   const address = useRef<string | null>(null);
   const watches = useRef(new Map<AgentId, () => void>());
+  const copied = useRef(new Map<AgentId, ReturnType<typeof setTimeout>>());
   const set = useCallback((id: AgentId, state: AgentState) => {
     if (live.current) setStates((known) => ({ ...known, [id]: state }));
   }, []);
   useEffect(() => {
     live.current = true;
     const watching = watches.current;
+    const resets = copied.current;
     void localAgents().then((found) => {
       for (const id of found) set(id, "connected");
     });
@@ -107,8 +114,7 @@ export function useAgents(scope: Scope) {
               row.id,
               status?.hosted?.connected?.includes(remote.kind)
                 ? "connected"
-                : address.current &&
-                    status?.hosted?.offered?.includes(remote.kind)
+                : canConnectHostedAgent(status?.hosted, remote.kind)
                   ? "idle"
                   : "unavailable",
             );
@@ -124,6 +130,8 @@ export function useAgents(scope: Scope) {
       live.current = false;
       for (const stop of watching.values()) stop();
       watching.clear();
+      for (const timer of resets.values()) clearTimeout(timer);
+      resets.clear();
     };
   }, [set]);
   const failed = (row: AgentRow) => {
@@ -215,7 +223,18 @@ export function useAgents(scope: Scope) {
     const url = address.current;
     if (!url) return;
     void navigator.clipboard.writeText(setupPrompt(row.id, row.name, url)).then(
-      () => set(row.id, "copied"),
+      () => {
+        if (!live.current) return;
+        set(row.id, "copied");
+        clearTimeout(copied.current.get(row.id));
+        copied.current.set(
+          row.id,
+          setTimeout(() => {
+            copied.current.delete(row.id);
+            set(row.id, "prompted");
+          }, PROMPT_COPIED_MS),
+        );
+      },
       () => {
         if (live.current)
           toast.show({
@@ -228,7 +247,8 @@ export function useAgents(scope: Scope) {
   return { states, busy, connect, setUp };
 }
 
-export type PromptState = "waiting" | "worked" | "quiet" | "expired";
+export type PromptState =
+  "waiting" | "worked" | "quiet" | "expired" | "expired-unavailable";
 export const NO_CALL_MS = 60_000;
 
 export function useAgentActivity(
@@ -261,15 +281,18 @@ export function useAgentActivity(
             return setState("worked");
           }
           const remote = status?.hosted;
-          setState(
+          if (
             !local.length &&
-              !remote?.connected?.length &&
-              remote?.expired?.length
-              ? "expired"
-              : Date.now() - started >= NO_CALL_MS
-                ? "quiet"
-                : "waiting",
-          );
+            !remote?.connected?.length &&
+            remote?.expired?.length
+          ) {
+            const canReconnect = remote.expired.some((kind) =>
+              canConnectHostedAgent(remote, kind),
+            );
+            setState(canReconnect ? "expired" : "expired-unavailable");
+            return;
+          }
+          setState(Date.now() - started >= NO_CALL_MS ? "quiet" : "waiting");
         },
         () => {},
       );

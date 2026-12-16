@@ -1,15 +1,8 @@
-use super::super::{SignOut, Status};
+use super::super::{tests::SKILLS, SignOut, Status};
 use super::*;
 use std::{fs, os::unix::fs::symlink};
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
-const SKILLS: [&str; 5] = [
-    "orka-claude-handoff",
-    "orka-operate",
-    "orka-project-context",
-    "orka-share-selected",
-    "orka-team-sessions",
-];
 
 struct Setup {
     _home: tempfile::TempDir,
@@ -184,7 +177,10 @@ fn install_writes_one_plugin_with_its_hooks_connector_skills_and_sidecar() {
     assert_eq!(sidecar["profile"], "default");
     assert_eq!(sidecar["version"], version());
     assert_eq!(sidecar["connected"], true);
-    assert_eq!(sidecar["files"].as_object().unwrap().len(), 9);
+    assert_eq!(
+        sidecar["files"].as_object().unwrap().len(),
+        SKILLS.len() + 4
+    );
     assert_eq!(
         sidecar["files"]["plugins/orka/hooks.json"],
         db::digest(&fs::read(s.plugin("hooks.json")).unwrap())

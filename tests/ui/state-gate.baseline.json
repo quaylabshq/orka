@@ -215,5 +215,12 @@
   ],
   "settings: assistant sign-out failed @ regular": [
     "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "onboarding: invite clipboard refused @ regular": [
+    "color: rgba(0, 0, 0, 0)",
+    "fontFamily: orka display inter",
+    "gradient: linear-gradient(0deg, rgba(18, 18, 18, 0.6) 25.178%, rgba(15, 27, 25, 0.6) 51.724%, rgba(24, 42, 58, 0.6) 79.945%, rgba(",
+    "gradient: linear-gradient(to right, rgba(96, 165, 250, 0.45) 0%, rgb(160, 216, 255) 50%, rgba(96, 165, 250, 0.45) 100%)",
+    "smallTargets: input \"Emails\""
   ]
 }

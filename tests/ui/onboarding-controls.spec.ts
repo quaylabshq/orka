@@ -12,6 +12,7 @@ import {
   emailField,
   failures,
   finishSignIn,
+  shown,
 } from "./fixtures/onboarding-failures.js";
 import { expect, test, type Page } from "./support/test.js";
 
@@ -1346,11 +1347,7 @@ for (const failure of failures)
     page,
   }) => {
     await page.clock.setFixedTime(drawnAt);
-    await failure.open(page);
-    await failure.trigger(page);
-    await expect(page.locator(".ob-toast__message")).toHaveText(
-      failure.message,
-    );
+    await shown(page, failure);
     await failure.signIn?.(page);
     await arrives(page, [`onboarding_toast_shown:${failure.event}`]);
   });

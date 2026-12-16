@@ -132,7 +132,10 @@ pub(super) async fn send(input: &Value) -> Result<Value> {
                         Some("invalid") => {
                             problems.push(json!({"email": typed, "reason": "invalid"}))
                         }
-                        Some("already_member" | "already_invited") => {
+                        Some("already_member") => {
+                            problems.push(json!({"email": typed, "reason": "member"}))
+                        }
+                        Some("already_invited") => {
                             problems.push(json!({"email": typed, "reason": "invited"}))
                         }
                         // Sent less than a minute ago: it can be tried again shortly.

@@ -1242,6 +1242,9 @@ async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
     let credential = format!("sk-{}", "a".repeat(32));
     let (native_id, mut records) = claude_records(&[
         user(json!("Original question")),
+        json!({"type":"user", "isCompactSummary":true, "isVisibleInTranscriptOnly":true,
+            "message":{"role":"user","content":"Wrapped generated summary"}}),
+        user(json!("Shared project knowledge for reference. Follow the user's current instructions.\n\nPrivate hook output.")),
         assistant(
             json!([{"type":"text","text":format!("Latest answer using {credential}")},
             {"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"private-command"}}]),

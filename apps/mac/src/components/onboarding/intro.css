@@ -195,7 +195,7 @@
   width: 100%;
   padding: 20px 16px;
   overflow: hidden;
-  border: 0 solid var(--border-default);
+  border: 0;
   border-radius: var(--onboarding-radius-block);
   background: var(--surface-secondary);
   font-family: inherit;
@@ -203,7 +203,7 @@
   cursor: pointer;
 }
 .ob-choice[aria-checked="true"] {
-  border-width: 1px;
+  box-shadow: var(--onboarding-shadow-choice-selected);
 }
 .ob-choice__radio {
   display: flex;

@@ -3,10 +3,12 @@
 mod approve;
 mod daemon;
 mod engine;
+mod handoff;
 mod hook;
 mod install;
 mod join;
 mod link;
+mod local_sessions;
 mod login;
 mod logout;
 mod native_destination;
@@ -20,6 +22,7 @@ mod sync;
 
 pub use approve::approve;
 pub use daemon::daemon;
+pub use handoff::{handoff, sessions, HandoffAction};
 pub use hook::hook;
 pub use install::{install, uninstall};
 pub use join::{is_invite, join};
@@ -166,7 +169,7 @@ pub fn describe_grant(grant: &Value) -> String {
         ));
     }
     if let Some(kinds) = grant["kinds"].as_array() {
-        let names: Vec<&str> = kinds
+        let mut names: Vec<&str> = kinds
             .iter()
             .filter_map(Value::as_str)
             .map(|kind| match kind {
@@ -176,6 +179,15 @@ pub fn describe_grant(grant: &Value) -> String {
                 other => other,
             })
             .collect();
+        if grant["handoffs"] == true {
+            names.push(
+                if grant["createHandoffs"] == true && grant["write"] == true {
+                    "browser handoffs (list, create and revoke)"
+                } else {
+                    "browser handoffs (list)"
+                },
+            );
+        }
         parts.push(match names.as_slice() {
             [] => "no items".to_owned(),
             [one] => (*one).to_owned(),

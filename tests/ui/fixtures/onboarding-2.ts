@@ -112,7 +112,10 @@ export interface SignedOutOptions {
       | "pending"
       | {
           sent?: string[];
-          problems?: { email: string; reason: "invalid" | "invited" }[];
+          problems?: {
+            email: string;
+            reason: "invalid" | "invited" | "member";
+          }[];
           failed?: string[];
         };
     link?: string | null;

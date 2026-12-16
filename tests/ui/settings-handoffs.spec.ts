@@ -217,6 +217,7 @@ test("Manage links from receipt opens Settings -> Handoff links", async ({
     .click();
 
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
 
   const ready = page.getByRole("dialog", { name: "Handoff link ready" });

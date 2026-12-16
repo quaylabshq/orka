@@ -436,7 +436,7 @@ export const failures: Failure[] = [
   {
     name: "invite · link not copied",
     event: "invite:invite_copy",
-    message: "Couldn’t copy. Select the link: thencee.example/join/one",
+    message: "Couldn’t copy. Select the link:",
     layout: "footer",
     input: false,
     open: (page) =>
@@ -504,5 +504,6 @@ export const shown = async (page: Page, failure: Failure) => {
   await failure.trigger(page);
   await expect(toast(page).locator(".ob-toast__message")).toHaveText(
     failure.message,
+    { useInnerText: true },
   );
 };

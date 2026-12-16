@@ -202,6 +202,26 @@ test("while sending nothing can be pressed twice, and a failed send keeps the pi
   await expect(toast).toHaveCount(0);
 });
 
+test("someone who is already on the team is told so, not that they are already invited", async ({
+  page,
+}) => {
+  await open(page, {
+    team: {
+      send: {
+        sent: [],
+        problems: [{ email: "sam@acme.com", reason: "member" }],
+      },
+    },
+  });
+  await emails(page).fill("sam@acme.com,");
+  await send(page).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "sam@acme.com is already on your team.",
+  );
+  await expect(pills(page)).toHaveAttribute("data-problem", "member");
+  await expect(send(page)).toBeDisabled();
+});
+
 test("what the server refuses stays in the field: a refused email blocks them all, a failed delivery keeps only that pill", async ({
   page,
 }) => {
@@ -287,13 +307,17 @@ test("Copy link copies a link for the current project choice and says so for a m
 test("when copying is refused the toast shows the link, and when the link cannot be made it offers another try", async ({
   page,
 }) => {
+  const link = "http://thencee.example:8080/join/one-8fK2mQ4v9xB7";
   await open(page, {
-    team: { link: "https://thencee.example/join/one" },
+    team: { link },
     clipboard: false,
   });
   await page.getByRole("button", { name: "Copy link" }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "Couldn’t copy. Select the link: thencee.example/join/one",
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t copy. Select the link:",
+  );
+  await expect(page.getByRole("textbox", { name: "Invite link" })).toHaveValue(
+    link,
   );
   await expect(page.getByText("Link copied")).toHaveCount(0);
 

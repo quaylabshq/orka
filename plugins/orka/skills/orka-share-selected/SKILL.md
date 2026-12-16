@@ -7,12 +7,14 @@ description: Share or update one explicitly selected local session, memory, plan
 
 Use this workflow only when the user asks to share or update particular content. Reading project context, finishing a turn, or preparing a handoff is not a sharing request. Creating new shared memories and updating plans have their own tools. Only the local connector can preview and share a snapshot from this Mac. With Hosted MCP, the item is shared with thencee or from the Orka app.
 
+For a local transcript export or browser link, use `orka-local-handoff`. That flow leaves Team sharing unchanged.
+
 ## With Hosted MCP
 
 Hosted MCP can't read files on this Mac. Call `get_profile` to confirm the account, and resolve the project ID with `list_projects`. Then:
 
 - For an instruction file, a Claude memory file, a Codex or Claude plan, or a skill folder, confirm the exact path with the user, then run `thencee share <path> --project <project ID>` in the checkout. It shares at once, without a preview. It needs thencee signed in with write access; see `orka-operate`. Report the answer it prints: published, waiting for an owner's review, a conflict, held aside, rejected, a review that is already closed, or already up to date. Running the same command again after an uncertain result is safe.
-- Anything else, including a session, is shared from the Orka app: the user chooses **Share with team…** on the item there. thencee can't share sessions. If automatic Only me saving includes sessions, Orka may already have saved this one in a connected project as an Only me item, which only the user can read.
+- Anything else, including a session, is shared from the Orka app: the user chooses **Share with team…** on the item there. `thencee share` cannot publish a session to Team. If automatic Only me saving includes sessions, Orka may already have saved this one in a connected project as an Only me item, which only the user can read.
 
 Never claim that a Hosted MCP tool shared a local item.
 

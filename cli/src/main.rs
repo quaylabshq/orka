@@ -103,6 +103,8 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
         Command::Daemon(action) => commands::daemon(action),
         Command::Hook { install, provider } => commands::hook(install, provider),
         Command::Share { path, project } => commands::share(path, project),
+        Command::Sessions => commands::sessions(),
+        Command::Handoff(action) => commands::handoff(action),
         Command::Join { link } => commands::join(link),
         Command::Open {
             target,

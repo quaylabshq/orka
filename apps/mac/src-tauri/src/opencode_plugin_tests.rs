@@ -1,4 +1,4 @@
-use super::super::{global::shown, HostStatus, SignOut, Status};
+use super::super::{global::shown, tests::SKILLS, HostStatus, SignOut, Status};
 use super::*;
 use serde_json::{json, Value};
 use std::{
@@ -9,13 +9,6 @@ use std::{
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
 const ELSEWHERE: &str = "OpenCode already has a remote “orka” server that Thencee has no record of adding, so Thencee changed nothing. Remove “orka” from OpenCode’s configuration, then try again.";
-const SKILLS: [&str; 5] = [
-    "orka-claude-handoff",
-    "orka-operate",
-    "orka-project-context",
-    "orka-share-selected",
-    "orka-team-sessions",
-];
 
 struct Setup {
     _home: tempfile::TempDir,
@@ -165,7 +158,10 @@ fn install_writes_the_plugin_skills_and_sidecar_and_registers_once() {
     assert_eq!(sidecar["profile"], "default");
     assert_eq!(sidecar["version"], version());
     assert_eq!(sidecar["connected"], true);
-    assert_eq!(sidecar["files"].as_object().unwrap().len(), 6);
+    assert_eq!(
+        sidecar["files"].as_object().unwrap().len(),
+        SKILLS.len() + 1
+    );
     assert_eq!(
         sidecar["files"]["plugins/orka/index.ts"],
         db::digest(&bundled("orka/opencode/index.ts"))
@@ -334,7 +330,7 @@ fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     assert!(sidecar["files"]
         .get("skills/orka-operate/SKILL.md")
         .is_none());
-    assert_eq!(sidecar["files"].as_object().unwrap().len(), 5);
+    assert_eq!(sidecar["files"].as_object().unwrap().len(), SKILLS.len());
     assert_eq!(
         opencode.check_or_update(true, None).status,
         Status::UpToDate

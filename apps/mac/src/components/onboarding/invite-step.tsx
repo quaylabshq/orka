@@ -32,7 +32,7 @@ export interface Invited {
   email: string;
   projectIds: string[];
 }
-export type InviteProblem = "invalid" | "invited";
+export type InviteProblem = "invalid" | "invited" | "member";
 export interface InviteResult {
   sent: string[];
   problems: { email: string; reason: InviteProblem }[];
@@ -48,7 +48,9 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const problemText = ({ email, problem }: Chip) =>
   problem === "invalid"
     ? `${email} isn’t a full email address.`
-    : `${email} is already invited.`;
+    : problem === "member"
+      ? `${email} is already on your team.`
+      : `${email} is already invited.`;
 
 export function InviteVisual() {
   return (
@@ -295,6 +297,7 @@ export function InviteStep({
   const copy = () => {
     if (!isCurrentDestination()) return;
     onboardingEvents.control("invite", "invite_copy_link");
+    toast.clear("invite_copy");
     let url = link ?? "";
     void (url ? Promise.resolve(url) : onLink(choice))
       .then((made) => {
@@ -317,9 +320,11 @@ export function InviteStep({
           toast.show({
             kind: "invite_copy",
             message: url
-              ? `Couldn’t copy. Select the link: ${url.replace(/^https?:\/\//, "")}`
+              ? "Couldn’t copy. Select the link:"
               : "Couldn’t make the invite link.",
-            ...(url ? {} : { action: { label: "Try again", onClick: copy } }),
+            ...(url
+              ? { selectableText: { label: "Invite link", value: url } }
+              : { action: { label: "Try again", onClick: copy } }),
           });
         },
       );

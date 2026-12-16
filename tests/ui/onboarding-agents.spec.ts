@@ -147,6 +147,38 @@ test("Set up copies a prompt for that agent with the server address and enables 
   }
 });
 
+test("a keyboard user can copy a setup prompt again without refocusing the row", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page, "agents");
+  const cursor = row(page, "Cursor");
+  const button = cursor.getByRole("button");
+  await button.focus();
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 1000);
+  await page.keyboard.press("Enter");
+  await expect(cursor).toContainText("Prompt copied");
+  await expect(button).toBeFocused({ timeout: 1000 });
+  await expect(button).toBeDisabled();
+  await page.keyboard.press("Enter");
+  expect(await onboardingCopied(page)).toHaveLength(1);
+
+  await page.clock.runFor(1999);
+  await expect(button).toHaveAccessibleName("Prompt copied for Cursor");
+  await page.clock.runFor(1);
+  await expect(button).toHaveAccessibleName("Set up Cursor");
+  await expect(button).toBeEnabled();
+  await expect(button).toBeFocused();
+  await expect(main(page, "Try a prompt")).toBeEnabled();
+
+  await page.keyboard.press("Space");
+  await expect(cursor).toContainText("Prompt copied");
+  const copies = await onboardingCopied(page);
+  expect(copies).toHaveLength(2);
+  expect(copies[1]).toBe(copies[0]);
+});
+
 test("a setup prompt that cannot be copied says so and leaves the row as it was", async ({
   page,
 }) => {
@@ -275,7 +307,41 @@ test("an expired hosted sign-in with no other agent shows on the pill", async ({
   await open(page, "prompt", { hosted: { expired: ["claude"] } });
   await expect(status(page)).toHaveText("Agent sign-in expired");
   await expect(main(page, "Invite team")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Do this later" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Connect again" }).click();
+  await expect(page.getByRole("heading", { name: agentsTitle })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Connect Claude Code (hosted)" }),
+  ).toBeEnabled();
 });
+
+test("Connect again is offered only when the agent’s sign-in has expired", async ({
+  page,
+}) => {
+  await open(page, "prompt");
+  await expect(status(page)).toHaveText("Waiting for your agent");
+  await expect(page.getByRole("button", { name: "Connect again" })).toHaveCount(
+    0,
+  );
+});
+
+for (const { reason, hosted } of [
+  { reason: "does not offer Claude", hosted: { offered: ["codex"] } },
+  { reason: "has no hosted address", hosted: { address: null } },
+]) {
+  test(`an expired sign-in has no reconnect action when the server ${reason}`, async ({
+    page,
+  }) => {
+    await open(page, "prompt", {
+      hosted: { ...hosted, expired: ["claude"] },
+    });
+    await expect(status(page)).toHaveText("Agent sign-in expired");
+    await expect(main(page, "Connect again")).toHaveCount(0);
+    await expect(main(page, "Invite team")).toBeEnabled();
+  });
+}
 
 test("an expired hosted sign-in does not show while a local agent is connected", async ({
   page,
