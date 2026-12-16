@@ -189,7 +189,7 @@ const signInWalks: Walk[] = [
       [
         async (page) => {
           await emailField(page).fill("maya@acme.dev");
-          await button(page, "Continue with email").click();
+          await button(page, "Send sign-in code").click();
           await expect(heading(page, "Check your inbox")).toBeVisible();
         },
         used("sign_in", "email_continue"),
@@ -323,7 +323,7 @@ const signInWalks: Walk[] = [
       [
         async (page) => {
           await emailField(page).fill("maya@acme.dev");
-          await button(page, "Continue with email").click();
+          await button(page, "Send sign-in code").click();
           await expect(heading(page, "Check your inbox")).toBeVisible();
         },
         used("sign_in", "email_continue"),
@@ -1206,7 +1206,7 @@ const unsent: Unsent[] = [
     run: async (page) => {
       await signedOut(page, { configure: "other" });
       await emailField(page).fill("maya@acme.dev");
-      await button(page, "Continue with email").click();
+      await button(page, "Send sign-in code").click();
       await setOnboarding(page, { configure: "" });
       await toastAction(page).click();
     },

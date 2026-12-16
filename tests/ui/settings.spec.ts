@@ -1630,6 +1630,20 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
       name: "Sign in to Thencee",
     }),
   ).toBeVisible();
+  await page.getByRole("textbox", { name: "Email", exact: true }).fill("morgan@example.test");
+  await page.getByRole("button", { name: "Send sign-in code" }).click();
+  await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+  await page.getByRole("group", { name: "Sign-in code" }).getByRole("textbox").first().focus();
+  await page.keyboard.type("012345");
+  await expect(page.getByRole("heading", { name: "Check your inbox" })).toHaveCount(0);
+  expect(
+    (await settingsCalls(page)).filter((call) =>
+      ["begin_sign_in", "complete_sign_in"].includes(call.command),
+    ),
+  ).toEqual([
+    { command: "begin_sign_in", args: { method: "email-code", email: "morgan@example.test" } },
+    { command: "complete_sign_in", args: { callback: null, code: "012345" } },
+  ]);
 });
 
 test("delayed policy responses cannot grant Owner controls in a different project", async ({

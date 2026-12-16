@@ -239,7 +239,7 @@ export async function signIn(page: Page, path: Path, visit?: Visit) {
     await expect(heading(page, titles.signIn)).toBeVisible();
   }
   await page.getByRole("textbox", { name: "Email" }).fill(person.email);
-  await button(page, "Continue with email").click();
+  await button(page, "Send sign-in code").click();
   await expect(heading(page, titles.code)).toBeVisible();
   await visit?.("sign_in");
   await page.keyboard.type(person.code);

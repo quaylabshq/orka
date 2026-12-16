@@ -429,7 +429,7 @@ test("a second error replaces the first toast on Pick a project", async ({
 test("a second error replaces the first toast on Sign in", async ({ page }) => {
   await signIn(page, { configure: "other" });
   await emailField(page).fill("maya@acme");
-  await button(page, "Continue with email").click();
+  await button(page, "Send sign-in code").click();
   await expect(toast(page)).toHaveText("Enter a valid email address");
   await button(page, "Continue with GitHub").click();
   await expect(toast(page)).toHaveCount(1);

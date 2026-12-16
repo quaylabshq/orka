@@ -148,7 +148,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         ? "unreachable"
         : pending === "github"
           ? "github"
-          : pending === "magic-link"
+          : pending === "email-code"
             ? "code"
             : view === "server"
               ? "server"
@@ -221,8 +221,8 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         },
       },
     });
-  const begin = (method: "github" | "magic-link") => {
-    if (method === "magic-link" && !emailShape.test(account.email.trim())) {
+  const begin = (method: "github" | "email-code") => {
+    if (method === "email-code" && !emailShape.test(account.email.trim())) {
       setEmailInvalid(true);
       toast.show({
         kind: "invalid_email",
@@ -562,7 +562,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
               disabled={busy}
               onClick={() => {
                 used("resend_code");
-                begin("magic-link");
+                begin("email-code");
               }}
             >
               <RefreshCwIcon size={12} strokeWidth={1.75} aria-hidden="true" />
@@ -651,7 +651,6 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
       </OnboardingCentred>,
     );
 
-  const typed = account.email.trim().length > 0 && !emailInvalid;
   return shell(
     <OnboardingCentred title="Sign in to Thencee" titleRef={heading}>
       <form
@@ -661,30 +660,10 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
           event.preventDefault();
           used("email_continue");
           if (offersPassword) signInWithPassword();
-          else begin("magic-link");
+          else if (!methods || offersCode) begin("email-code");
         }}
       >
         <div className="signin-methods">
-          {(!methods || offersGitHub) && (
-            <OnboardingButton
-              variant={typed ? "secondary" : "primary"}
-              wide
-              className={methods ? undefined : "ob-button--waiting"}
-              disabled={busy || !methods}
-              onClick={() => {
-                used("github");
-                begin("github");
-              }}
-            >
-              <MarkGithubIcon size={16} aria-hidden="true" />
-              Continue with GitHub
-            </OnboardingButton>
-          )}
-          {(!methods || (offersGitHub && offersCode)) && (
-            <div className="signin-or" role="presentation">
-              or
-            </div>
-          )}
           {(!methods || offersCode || offersPassword) && (
             <>
               <input
@@ -720,9 +699,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
               )}
               <OnboardingButton
                 type="submit"
-                variant={
-                  typed || (methods && !offersGitHub) ? "primary" : "secondary"
-                }
+                variant="primary"
                 wide
                 disabled={busy || (offersPassword && !account.password)}
               >
@@ -731,11 +708,31 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
                 ) : (
                   <>
                     <MailIcon size={16} strokeWidth={1.75} aria-hidden="true" />
-                    Continue with email
+                    Send sign-in code
                   </>
                 )}
               </OnboardingButton>
             </>
+          )}
+          {(!methods || (offersGitHub && offersCode)) && (
+            <div className="signin-or" role="presentation">
+              or
+            </div>
+          )}
+          {(!methods || offersGitHub) && (
+            <OnboardingButton
+              variant={offersGitHub && !offersCode ? "primary" : "secondary"}
+              wide
+              className={methods ? undefined : "ob-button--waiting"}
+              disabled={busy || !methods}
+              onClick={() => {
+                used("github");
+                begin("github");
+              }}
+            >
+              <MarkGithubIcon size={16} aria-hidden="true" />
+              Continue with GitHub
+            </OnboardingButton>
           )}
         </div>
         <p className="signin-switch">

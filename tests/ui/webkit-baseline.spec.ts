@@ -34,7 +34,7 @@ test("startup reaches sign-in on the macOS 12.0 API baseline", async ({
   await startupFixture(page);
   expect(await page.evaluate(() => typeof [].at)).toBe("undefined");
   await expect(
-    page.getByRole("button", { name: "Continue with email" }),
+    page.getByRole("button", { name: "Send sign-in code" }),
   ).toBeEnabled();
   await expect(
     page.getByRole("heading", { name: "Sign in to Thencee" }),

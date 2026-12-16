@@ -298,7 +298,7 @@ fn pending() -> Result<Value> {
         })?;
     let pending: Value = serde_json::from_str(&raw).map_err(|_| "Invalid pending sign-in")?;
     if pending["expiresAt"].as_i64().unwrap_or(0) < chrono::Utc::now().timestamp() {
-        return Err("Sign-in expired. Request a new link".into());
+        return Err("Sign-in expired. Start sign-in again".into());
     }
     if pending["apiUrl"] != db::get(&db::open()?, "config")?["apiUrl"] {
         return Err("Service changed. Start sign-in again".into());
@@ -320,7 +320,14 @@ pub fn pending_email_sign_in() -> Result<Value> {
         Err(_) => return Ok(Value::Null),
     };
     Ok(match pending["email"].as_str() {
-        Some(email) if pending["method"] == "magic-link" => json!({"email":email}),
+        Some(email)
+            if matches!(
+                pending["method"].as_str(),
+                Some("email-code" | "magic-link")
+            ) =>
+        {
+            json!({"email":email})
+        }
         _ => Value::Null,
     })
 }
@@ -351,10 +358,12 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
         .as_str()
         .ok_or("Configure the service first")?;
     db::validate_url(base)?;
-    if !["github", "magic-link"].contains(&method.as_str()) {
+    if !["github", "email-code"].contains(&method.as_str()) {
         return Err("Unknown sign-in method".into());
     }
-    if crate::profiles::current() != "default"
+    let github = method == "github";
+    if github
+        && crate::profiles::current() != "default"
         && capabilities(base.into()).await?["auth"]["profileRedirect"] != true
     {
         return Err(
@@ -363,22 +372,22 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
         );
     }
     let email = email.unwrap_or_default().trim().to_string();
-    if method == "magic-link" && (email.len() > 254 || !email.contains('@')) {
+    if !github && (email.len() > 254 || !email.contains('@')) {
         return Err(EMAIL_INVALID.into());
     }
-    let verifier = random_secret();
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let redirect = if crate::profiles::current() == "default" {
-        REDIRECT.into()
-    } else {
-        format!("{REDIRECT}?profile={}", crate::profiles::current())
-    };
+    let verifier = github.then(random_secret);
     let value = json!({"apiUrl":base,"verifier":verifier,"email":email,"method":method,"expiresAt":chrono::Utc::now().timestamp()+600,"requestId":uuid::Uuid::new_v4().to_string()});
     credential("pending-pkce")?
         .set_password(&value.to_string())
         .map_err(keychain_error)?;
     db::set(&db::open()?, "authRequestId", &value["requestId"])?;
-    if method == "github" {
+    if let Some(verifier) = verifier {
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let redirect = if crate::profiles::current() == "default" {
+            REDIRECT.into()
+        } else {
+            format!("{REDIRECT}?profile={}", crate::profiles::current())
+        };
         let mut url =
             reqwest::Url::parse(&format!("{base}/auth/authorize")).map_err(|e| e.to_string())?;
         url.query_pairs_mut().extend_pairs([
@@ -391,17 +400,16 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
             cancel()?;
             return Err("Could not open the browser".into());
         }
-    } else {
-        let url = reqwest::Url::parse_with_params(
-            &format!("{base}/auth/otp"),
-            [("redirect_to", &redirect)],
-        )
-        .map_err(|e| e.to_string())?;
-        let path = format!("/otp?{}", url.query().unwrap_or(""));
-        if let Err(error) = request(&config, "POST", &path, json!({"email":email,"create_user":true,"code_challenge":challenge,"code_challenge_method":"s256"})).await {
-            cancel()?;
-            return Err(error);
-        }
+    } else if let Err(error) = request(
+        &config,
+        "POST",
+        "/otp",
+        json!({"email":email,"create_user":true}),
+    )
+    .await
+    {
+        cancel()?;
+        return Err(error);
     }
     Ok(json!({"pending":true}))
 }
@@ -458,6 +466,9 @@ pub async fn complete(callback: Option<String>, code: Option<String>) -> Result<
     let pending = pending()?;
     let config = db::get(&db::open()?, "config")?;
     let value = if let Some(callback) = callback {
+        if pending["method"] == "email-code" {
+            return Err("Enter the code from your sign-in email".into());
+        }
         let code = callback_code(&callback)?;
         request(
             &config,
@@ -468,8 +479,10 @@ pub async fn complete(callback: Option<String>, code: Option<String>) -> Result<
         .await?
     } else {
         let code = code.unwrap_or_default();
-        if pending["method"] != "magic-link"
-            || !(6..=10).contains(&code.len())
+        if !matches!(
+            pending["method"].as_str(),
+            Some("email-code" | "magic-link")
+        ) || !(6..=10).contains(&code.len())
             || !code.bytes().all(|c| c.is_ascii_digit())
         {
             return Err("Enter the code from your sign-in email".into());

@@ -15,6 +15,8 @@ export interface AuthCapabilities {
     emailCode?: boolean;
   };
 }
+export type SignInMethod = "github" | "email-code";
+
 const buildCloudUrl =
   import.meta.env.VITE_ORKA_CLOUD_URL?.trim() || "https://api.thencee.com";
 
@@ -28,7 +30,7 @@ export function useAccount(
   const [cloudUrl, setCloudUrl] = useState(buildCloudUrl);
   const [selfHostedUrl, setSelfHostedUrl] = useState("");
   const [minutes, setMinutes] = useState(5);
-  const [pending, setPending] = useState<"github" | "magic-link" | null>(null);
+  const [pending, setPending] = useState<SignInMethod | null>(null);
   const [capabilities, setCapabilities] = useState<AuthCapabilities | null>(
     null,
   );
@@ -65,7 +67,7 @@ export function useAccount(
       .then((request) => {
         if (active && revision === authRevision.current && request?.email) {
           setEmail(request.email);
-          setPending("magic-link");
+          setPending("email-code");
         }
       })
       .catch(() => {
@@ -152,13 +154,13 @@ export function useAccount(
     setPending(null);
     lastAuthAction.current = null;
   };
-  const begin = async (method: "github" | "magic-link") => {
+  const begin = async (method: SignInMethod) => {
     authRevision.current++;
     lastAuthAction.current = () => begin(method);
     await configure();
     await invoke("begin_sign_in", {
       method,
-      email: method === "magic-link" ? email.trim() : null,
+      email: method === "email-code" ? email.trim() : null,
     });
     setPending(method);
   };
