@@ -534,17 +534,20 @@ for (const size of [
     await page.keyboard.press("Tab");
     await expect(link).toBeFocused();
     await expect(link).toHaveCSS("outline-style", "solid");
-    expect(
-      await link.evaluate((node: HTMLTextAreaElement) =>
-        node.value.slice(node.selectionStart, node.selectionEnd),
-      ),
-    ).toBe(longLink);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect
+      .poll(() =>
+        link.evaluate((node: HTMLTextAreaElement) =>
+          node.value.slice(node.selectionStart, node.selectionEnd),
+        ),
+      )
+      .toBe(longLink);
 
-    await page.clock.runFor(6_000);
+    await page.clock.fastForward(6_000);
     await expect(link).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(button(page, "Finish setup")).toBeFocused();
-    await page.clock.runFor(6_000);
+    await page.clock.fastForward(6_000);
     await expect(link).toHaveCount(0);
     await expect(button(page, "Finish setup")).toBeFocused();
   });

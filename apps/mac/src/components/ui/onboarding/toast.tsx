@@ -118,10 +118,7 @@ export function OnboardingToastSlot({ floating }: { floating?: boolean }) {
                   rows={1}
                   spellCheck={false}
                   readOnly
-                  onFocus={(event) => {
-                    event.currentTarget.select();
-                    setTextFocused(true);
-                  }}
+                  onFocus={() => setTextFocused(true)}
                   onBlur={() => setTextFocused(false)}
                 />
               </span>
