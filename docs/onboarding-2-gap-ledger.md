@@ -165,7 +165,7 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 - Nothing now says which resource was kept on this Mac or how to fix it. The old “Some resources were kept local” screen did; that detail also belongs to “Needs attention”.
 - The test build’s own background message (“can’t be enabled in this test build”) now shows as the general “Couldn’t turn on background sync.” toast. Release builds are not affected.
 - Most steps did not send their “completed” or “skipped” event, and Pick a project sent no step events at all. Fixed: each step sends shown, then completed or skipped, in order. Home sends no step event, since it has no end.
-- Reopening on Select what to share with no project chosen showed “Couldn’t save your choices.” when pressing the main button, which named the wrong cause. Fixed: the toast now reads “Choose a project first.”, stays, and its “Choose projects” action returns to Pick a project.
+- Reopening on Select what to share with no project chosen shows “Couldn’t save your choices.” when pressing the main button. The step correctly does not move on, but the toast names the wrong cause.
 - The copy check runs on every designed state. Where a frame breaks a copy rule, the frame is kept: “Orka Public” as a sample project (Pick a project, behind the join dialog, and in the background sync modal’s picture), the two prompts in the person’s own words (“our team’s review skill”, “what we just did”), “Plans” in the Home frames’ app shell, “Privacy Policy” on sign-in, and “Welcome to Thencee” as Welcome’s heading. The sidebar’s “Join Project” became “Join project”, which the frames also draw.
 - `docs/design-system/components.html` is a generated snapshot that still holds the old onboarding styles and image links. It is refreshed with `bun run design:preview`, which CI does not run.
 - Several older UI specs still set a 900×640 window for their own layout checks. They pass, but test a size the app no longer allows.
@@ -214,4 +214,5 @@ Still open from building:
 - Self-hosted servers offer passwords only, so the new app shows “No sign-in methods” on all of them; let them offer email codes before this build ships (api).
 - Rename “Only me” and “Shared with team” to “Private cloud” and “Team shared” across the app and the web dashboard (app, design).
 - Give “Needs attention” a way to fix a changed folder connection and to explain what was kept on this Mac (design, app).
+- Name the real cause when Select what to share is reopened with no project chosen (app).
 - Setup choice with three or more invites scrolls its invite cards, and the last one is cut at the edge with no fade (design).
