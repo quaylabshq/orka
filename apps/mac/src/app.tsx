@@ -466,8 +466,6 @@ function WorkspaceApp({
     let stopped = false;
     let timer: number | undefined;
     const dialogOpen = () => !!document.querySelector('[role="dialog"]');
-    // Connections opens in Settings, or in its own dialog while signed out
-    // or setting up.
     const notifyConnections = (title: string, id: string) =>
       notify({
         title,

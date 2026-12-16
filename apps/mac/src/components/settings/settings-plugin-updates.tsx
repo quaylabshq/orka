@@ -235,7 +235,6 @@ function setPluginState(changes: Partial<PluginState>) {
 
 const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
-/** Names the assistants a change of account or service left to the person. */
 export const signOutNotice = (hosts: readonly PluginHost[]) =>
   `Sign out of Thencee in ${listFormat.format(hosts.map((host) => hostNames[host]))}`;
 

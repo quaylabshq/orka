@@ -1490,6 +1490,11 @@ fn new_account() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// What the app's attention check finds, on whichever screen it lands.
+fn attention() -> Value {
+    crate::plugin_connection::plugin_connection_attention(false, None).unwrap()
+}
+
 #[tokio::test]
 async fn signing_out_of_orka_signs_each_assistant_out() {
     let _fixture = crate::tests::Fixture::new();
@@ -1509,9 +1514,7 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
     let status = serde_json::to_value(plugin_updates(false, None).unwrap()).unwrap();
     assert_eq!(status["signOuts"], json!(["antigravity"]));
-    // The app names it wherever it lands.
-    let attention = crate::plugin_connection::plugin_connection_attention(false, None).unwrap();
-    assert_eq!(attention["signOuts"]["hosts"], json!(["antigravity"]));
+    assert_eq!(attention()["signOuts"]["hosts"], json!(["antigravity"]));
 
     // Signed out already, signing out again signs nothing out.
     crate::commands::sign_out(None).await.unwrap();
@@ -1528,7 +1531,6 @@ async fn signing_out_of_orka_signs_each_assistant_out() {
 #[tokio::test]
 async fn a_change_that_leaves_assistants_to_the_person_is_noticed_once() {
     let _fixture = crate::tests::Fixture::new();
-    let attention = || crate::plugin_connection::plugin_connection_attention(false, None).unwrap();
     let shown = |notice: &Value| {
         let id = notice["signOuts"]["id"].as_str().unwrap().to_owned();
         assert!(
@@ -1642,6 +1644,7 @@ async fn signing_in_as_another_account_signs_each_assistant_out() {
     );
     assert_eq!(signed_out(&home).len(), 3);
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+    assert_eq!(attention()["signOuts"]["hosts"], json!(["antigravity"]));
 
     // After signing out, which signs them out, the next sign-in doesn't.
     crate::commands::sign_out(None).await.unwrap();
@@ -1701,6 +1704,7 @@ async fn switching_service_signs_each_assistant_out() {
     }
     assert_eq!(signed_out(&home).len(), 6);
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+    assert_eq!(attention()["signOuts"]["hosts"], json!(["antigravity"]));
     service.abort();
 }
 
@@ -1748,6 +1752,7 @@ async fn choosing_another_service_while_signed_out_moves_the_assistants() {
     }
     assert_eq!(signed_out(&home).len(), 3 + 6);
     assert_eq!(pending_sign_outs(), [Tool::Antigravity]);
+    assert_eq!(attention()["signOuts"]["hosts"], json!(["antigravity"]));
 
     // Saving the same service again changes nothing.
     configure(&origins[1]).await.unwrap();
