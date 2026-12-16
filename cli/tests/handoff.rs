@@ -430,3 +430,29 @@ fn running_out_of_browser_space_still_allows_a_complete_local_export() {
     assert_eq!(saved.json()["visibleToGit"], true);
     assert!(repo.read("large.md").len() > 3_500_000);
 }
+
+#[test]
+fn decoded_memory_has_an_individual_limit_and_counts_every_redaction() {
+    let (home, repo) = checkout();
+    let args = [
+        "handoff",
+        "preview",
+        "--session",
+        KEY,
+        "--memory",
+        "example.md",
+        "--json",
+    ];
+    repo.write(
+        "example.md",
+        &format!("Literal \\u0000\n{SECRET}\n{SECRET}\n{SECRET}"),
+    );
+    let data = home.run(&repo.root, &args).json();
+    assert_eq!(data["redactions"], 4, "{data}");
+    repo.write("example.md", "Actual \0 byte");
+    assert_eq!(home.run(&repo.root, &args).code, 1);
+    repo.write("example.md", &"TOKEN=a\n".repeat(65536));
+    let run = home.run(&repo.root, &args);
+    assert_eq!(run.code, 1);
+    assert!(run.stdout.contains("512 KiB after redaction"));
+}

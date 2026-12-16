@@ -23,6 +23,7 @@ use std::{
 };
 use uuid::Uuid;
 
+const MULTIPART: &str = "The CLI can’t verify the complete history of this multipart session. Open it in the desktop app or choose a single-file session.";
 const CHANGED: &str = "The session changed. Preview it again before creating a handoff.";
 const INVALID: &str =
     "The session contains inconsistent or unreadable records. Choose another session.";
@@ -40,6 +41,7 @@ pub(super) struct Session {
     pub(super) updated_at: String,
     path: PathBuf,
     stamp: Stamp,
+    rollout_home: Option<PathBuf>,
 }
 
 pub(super) struct Dialogue {
@@ -160,6 +162,7 @@ fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>
     if encoded != legacy && legacy.file_name().is_some_and(|name| name.len() <= 255) {
         discover(root, &legacy, "claude", &[], &mut sessions)?;
     }
+    let start = sessions.len();
     discover(
         root,
         &rollouts.join("sessions"),
@@ -167,6 +170,14 @@ fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>
         &[4, 2, 2],
         &mut sessions,
     )?;
+    // A replacement and its predecessor have the same ID. Keep a single
+    // selector so choosing it reports the history error instead of asking
+    // for the same ID again. The file cannot be read until verified unique.
+    sessions[start..].sort_by(|a, b| a.id.cmp(&b.id).then(a.path.cmp(&b.path)));
+    sessions.dedup_by(|a, b| a.source == "codex" && b.source == "codex" && a.id == b.id);
+    for session in &mut sessions[start..] {
+        session.rollout_home = Some(rollouts.to_owned());
+    }
     indexed_names(&rollouts.join("session_index.jsonl"), &mut sessions);
     sessions.sort_by(|a, b| {
         b.stamp
@@ -214,8 +225,70 @@ fn indexed_names(path: &Path, sessions: &mut [Session]) {
     }
 }
 
-// Only the encoded checkout folder and the usual year/month/day tree are
-// eligible. Never descend into subagents, archives, or arbitrary directories.
+// A replacement keeps the thread ID before an underscore. Its trailing
+// nonce may itself be a UUID. Compressed segments also count as siblings.
+fn rollout_id(name: &str) -> Option<&str> {
+    let stem = name
+        .strip_suffix(".zst")
+        .unwrap_or(name)
+        .strip_suffix(".jsonl")?;
+    for end in stem
+        .match_indices('_')
+        .map(|(end, _)| end)
+        .chain([stem.len()])
+    {
+        for width in [36, 32] {
+            let Some(start) = end.checked_sub(width) else {
+                continue;
+            };
+            if start != 0 && stem.as_bytes()[start - 1] != b'-' {
+                continue;
+            }
+            if let Some(id) = stem
+                .get(start..end)
+                .filter(|id| Uuid::parse_str(id).is_ok())
+            {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+// A session can be replaced after listing or review. Inspect filenames only,
+// including archived and compressed histories. Never follow directory links
+// or assume that the latest timestamp selects the current generation.
+fn verify_single_rollout(session: &Session) -> Result<()> {
+    let Some(home) = &session.rollout_home else {
+        return Ok(());
+    };
+    let thread = Uuid::parse_str(&session.id).map_err(|_| INVALID)?;
+    let mut pending = vec![home.join("sessions"), home.join("archived_sessions")];
+    while let Some(dir) = pending.pop() {
+        match fs::symlink_metadata(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && dir.parent() == Some(home) => continue,
+            Ok(m) if m.is_dir() => (),
+            _ => return Err(MULTIPART.into()),
+        }
+        files::check_existing_directory(dir.ancestors().last().ok_or(INVALID)?, &dir)?;
+        for entry in fs::read_dir(&dir).map_err(|_| MULTIPART)? {
+            let entry = entry.map_err(|_| MULTIPART)?;
+            let kind = entry.file_type().map_err(|_| MULTIPART)?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if entry.path() != session.path
+                && rollout_id(&entry.file_name().to_string_lossy())
+                    .is_some_and(|id| Uuid::parse_str(id) == Ok(thread))
+            {
+                return Err(MULTIPART.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+// Only the encoded checkout folder, active history root, and the usual
+// year/month/day tree are eligible for discovery.
 fn discover(
     root: &Path,
     dir: &Path,
@@ -244,16 +317,15 @@ fn discover(
             {
                 discover(root, &entry.path(), source, rest, out)?;
             }
-            continue;
+            if date.len() != 3 || !kind.is_file() {
+                continue;
+            }
         }
         let Some(stem) = name.strip_suffix(".jsonl").filter(|_| kind.is_file()) else {
             continue;
         };
         let id = if source == "codex" {
-            let Some(prefix) = stem.strip_prefix("rollout-") else {
-                continue;
-            };
-            let Some(id) = prefix.get(prefix.len().saturating_sub(36)..) else {
+            let Some(id) = name.strip_prefix("rollout-").and_then(rollout_id) else {
                 continue;
             };
             id
@@ -273,6 +345,7 @@ fn discover(
 #[derive(Default)]
 struct Header {
     matched: bool,
+    inherited: bool,
     ordinal: Option<u64>,
     branch: Option<String>,
 }
@@ -319,11 +392,18 @@ impl Header {
                 if kind != "session_meta"
                     || payload["id"] != id
                     || !matches_root(&payload["cwd"])
-                    || !payload["history_base"].is_null()
                     || !payload["forked_from_id"].is_null()
                     || !payload["source"]["subagent"].is_null()
                 {
                     return Err(INVALID.into());
+                }
+                if !payload["history_base"].is_null() {
+                    if !payload["history_base"]["thread_id"].is_string() {
+                        return Err(INVALID.into());
+                    }
+                    self.inherited = true;
+                    self.matched = true;
+                    return Ok(());
                 }
                 self.ordinal = match payload["history_mode"].as_str() {
                     Some("paginated") => Some(0),
@@ -415,6 +495,12 @@ fn describe(root: &Path, path: PathBuf, source: &str, id: &str) -> Option<Sessio
         }
         let mut record: Value = serde_json::from_slice(&bytes).ok()?;
         header.validate(&record, root, source, id).ok()?;
+        if header.inherited {
+            // This header identifies the checkout, but its inherited history
+            // needs the native reader. Do not display a partial request.
+            request = Some("Multipart session".into());
+            break;
+        }
         if request.is_some()
             && !matches!(record["type"].as_str(), Some("custom-title" | "ai-title"))
         {
@@ -454,6 +540,7 @@ fn describe(root: &Path, path: PathBuf, source: &str, id: &str) -> Option<Sessio
             .to_rfc3339_opts(SecondsFormat::Millis, true),
         path,
         stamp,
+        rollout_home: None,
     })
 }
 
@@ -503,6 +590,9 @@ pub(super) fn read(root: &Path, session: &Session) -> Result<Dialogue> {
         }
         let mut record: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
         header.validate(&record, root, &session.source, &session.id)?;
+        if header.inherited {
+            return Err(MULTIPART.into());
+        }
         if !eligible(&session.source, &record) {
             continue;
         }
@@ -529,6 +619,7 @@ pub(super) fn read(root: &Path, session: &Session) -> Result<Dialogue> {
         }
         candidates.push(0, &record, message);
     }
+    verify_single_rollout(session)?;
     if !header.matched
         || reader
             .get_ref()
@@ -597,6 +688,28 @@ mod tests {
         fn user(&self, content: &str) -> Value {
             json!({"type":"user","sessionId":self.id,"cwd":self.root,"gitBranch":"main",
                 "message":{"role":"user","content":content}})
+        }
+
+        fn rollout(&self, dir: &str, suffix: &str, start: u64) -> PathBuf {
+            let dir = self.home.join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(format!(
+                "rollout-2026-12-01T10-10-10-{}{suffix}.jsonl",
+                self.id
+            ));
+            let mut header = json!({"type":"session_meta","ordinal":start,"payload":{
+                "id":self.id,"cwd":self.root,"history_mode":"paginated"}});
+            if !suffix.is_empty() {
+                header["payload"]["multi_agent_version"] = json!("v2");
+            }
+            if start > 0 {
+                header["payload"]["history_base"] = json!({"thread_id":self.id,
+                    "end_ordinal_exclusive":start, "end_byte_offset":300});
+            }
+            let request = json!({"type":"event_msg","ordinal":start+1,
+                "payload":{"type":"user_message","message":"Review me"}});
+            fs::write(&path, format!("{header}\n{request}\n")).unwrap();
+            path
         }
 
         fn list(&self) -> Vec<Session> {
@@ -733,6 +846,62 @@ mod tests {
         symlink(&moved, dir).unwrap();
         assert!(read(&f.root, &session).is_err());
         assert!(list_in(&f.root, &f.home, &f.home).is_err());
+    }
+
+    #[test]
+    fn a_replacement_or_continuation_invalidates_the_original_review() {
+        for start in [0, 2] {
+            let f = Fixture::new();
+            let original = f.rollout("sessions/2026/12/01", "", 0);
+            let selected = f.list().pop().unwrap();
+            assert_eq!(read(&f.root, &selected).unwrap().turns.len(), 1);
+            f.rollout("sessions", &format!("_{}", Uuid::new_v4()), start);
+            assert_eq!(read(&f.root, &selected).err().unwrap().message, MULTIPART);
+            assert_eq!(f.list().len(), 1);
+            assert_eq!(f.read().err().unwrap().message, MULTIPART);
+            fs::remove_file(original).unwrap();
+            assert_eq!(f.list()[0].id, f.id);
+            if start == 0 {
+                assert_eq!(f.read().unwrap().turns.len(), 1);
+            } else {
+                assert_eq!(f.read().err().unwrap().message, MULTIPART);
+            }
+        }
+    }
+
+    #[test]
+    fn archived_and_compressed_siblings_block_only_the_matching_thread() {
+        let f = Fixture::new();
+        f.rollout("sessions", "", 0);
+        let selected = f.list().pop().unwrap();
+        let archive = f.home.join("archived_sessions/2026/11/30");
+        fs::create_dir_all(&archive).unwrap();
+        let unrelated = archive.join(format!(
+            "rollout-date-{}_{}.jsonl.zst",
+            Uuid::new_v4(),
+            f.id
+        ));
+        fs::write(unrelated, "unrelated").unwrap();
+        assert!(read(&f.root, &selected).is_ok());
+        let id = Uuid::parse_str(&f.id).unwrap();
+        for name in [
+            format!("rollout-date-{id}.jsonl"),
+            format!("rollout-date-{}_part.jsonl.zst", id.simple()),
+        ] {
+            let sibling = archive.join(name);
+            fs::write(&sibling, "unreadable").unwrap();
+            assert_eq!(f.read().err().unwrap().message, MULTIPART);
+            fs::remove_file(sibling).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archived_links_cannot_redirect_history_checks() {
+        let f = Fixture::new();
+        f.rollout("sessions", "", 0);
+        std::os::unix::fs::symlink(&f.root, f.home.join("archived_sessions")).unwrap();
+        assert_eq!(f.read().err().unwrap().message, MULTIPART);
     }
 
     #[test]

@@ -62,12 +62,28 @@ fn memory(root: &Path, path: &Path) -> Result<(Value, usize, String)> {
         .unwrap_or("Memory");
     let title = SessionRedactor::text(&one_line(original));
     let redacted = SessionRedactor::text(&content);
-    let changed = usize::from(redacted != content || original != title);
+    if redacted.len() as u64 > MEMORY_LIMIT {
+        return Err("The selected memory exceeds 512 KiB after redaction.".into());
+    }
+    let redactions = title.matches("[REDACTED]").count() + redacted.matches("[REDACTED]").count();
     Ok((
         json!({"slug":"memory","title":title,"scope":"local","content":redacted}),
-        changed,
+        redactions,
         files::digest(content.as_bytes()),
     ))
+}
+
+// Validate decoded fields. Source code may legitimately spell out a JSON
+// escape, including the six printable characters in \u0000.
+fn safe_text(value: &Value) -> bool {
+    match value {
+        Value::String(s) => {
+            !s.contains('\0') && SessionRedactor::check_upload(s.as_bytes()).is_ok()
+        }
+        Value::Object(fields) => fields.values().all(safe_text),
+        Value::Array(items) => items.iter().all(safe_text),
+        _ => true,
+    }
 }
 
 impl Snapshot {
@@ -82,13 +98,19 @@ impl Snapshot {
         }
         let title = SessionRedactor::text(&one_line(&s.title));
         let title: String = title.trim().chars().take(240).collect();
-        let body = json!({"title":if title.is_empty() {"Local session"} else {&title},"source":s.source,
-            "includeToolCalls":false,"handoffNote":"","memories":memories,"turns":dialogue.turns});
-        let encoded = body.to_string();
-        if encoded.contains("\\u0000") || SessionRedactor::check_upload(encoded.as_bytes()).is_err()
-        {
+        dialogue.redactions += title.matches("[REDACTED]").count();
+        let body = json!({
+            "title": if title.is_empty() {"Local session"} else {&title},
+            "source": s.source,
+            "includeToolCalls": false,
+            "handoffNote": "",
+            "memories": memories,
+            "turns": dialogue.turns,
+        });
+        if !safe_text(&body) {
             return Err("Review blocked. Check the dialogue and selected memory for sensitive or invalid text.".into());
         }
+        let encoded = body.to_string();
         // The service escapes these two Unicode scalars as six ASCII bytes each.
         let bytes = encoded.len() + 3 * encoded.matches(['\u{2028}', '\u{2029}']).count();
         Ok(Self {
