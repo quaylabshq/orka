@@ -1,9 +1,11 @@
 ---
 name: orka-claude-handoff
-description: Prepare work from a ChatGPT or Codex conversation and selected shared Orka sessions for continuation in a new Claude Code session.
+description: Prepare a continuation from the current conversation and explicitly shared team sessions. For a named session or pasted session row use orka-local-handoff.
 ---
 
 # Prepare a Claude Code handoff
+
+For a handoff by session title or pasted row, use `orka-local-handoff` first unless the user specifies a shared or teammate session. This also applies with Hosted MCP.
 
 With Hosted MCP, call `get_profile` first to confirm the account. The user signs in to Orka from the assistant, for example with `/mcp` in Claude Code. With the local connector, whose tools include `get_connection_status`, call that tool first instead. It uses the account signed in to Orka desktop: if a request is pending, ask the user to approve it in Orka Settings → Connections, and if Orka is signed out, to sign in there. A stale, denied or revoked connection requires reconnecting from the assistant.
 
