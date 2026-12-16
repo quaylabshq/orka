@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="apps/mac/src-tauri/icons/128x128@2x.png" width="88" height="88" alt="Orka app icon">
+  <img src="docs/assets/thencee-icon@2x.png" width="88" height="88" alt="Thencee app icon">
 </p>
 
-<h1 align="center">Orka</h1>
+<h1 align="center">Thencee</h1>
 
-<p align="center"><strong>Shared context for Codex and Claude Code.</strong></p>
+<p align="center"><strong>A multiplayer app for AI coding tools.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/whysosaket/orka/releases"><img src="https://img.shields.io/github/v/release/whysosaket/orka?include_prereleases&amp;filter=v*&amp;sort=semver&amp;label=desktop&amp;color=5266b8" alt="Latest desktop release, including alphas"></a>
-  <a href="https://github.com/whysosaket/orka/actions/workflows/ci.yml"><img src="https://github.com/whysosaket/orka/actions/workflows/ci.yml/badge.svg?branch=main" alt="Checks on main"></a>
-  <a href="https://github.com/whysosaket/orka/releases"><img src="https://img.shields.io/badge/macOS-12%2B-555555" alt="macOS 12 or later"></a>
+  <a href="https://github.com/quaylabshq/thencee/releases"><img src="https://img.shields.io/github/v/release/quaylabshq/thencee?include_prereleases&amp;filter=v*&amp;sort=semver&amp;label=desktop&amp;color=5266b8" alt="Latest desktop release, including alphas"></a>
+  <a href="https://github.com/quaylabshq/thencee/actions/workflows/ci.yml"><img src="https://github.com/quaylabshq/thencee/actions/workflows/ci.yml/badge.svg?branch=main" alt="Checks on main"></a>
+  <a href="https://github.com/quaylabshq/thencee/releases"><img src="https://img.shields.io/badge/macOS-12%2B-555555" alt="macOS 12 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-555555" alt="GPLv3 license"></a>
 </p>
 
@@ -19,60 +19,71 @@
   <a href="https://www.thencee.com/docs">Documentation</a>
 </p>
 
-Orka is an open-source macOS app that keeps project memories, skills, plans, and coding sessions in sync across your Macs and your team. Use Orka Cloud or your own Docker Compose server. Repository code stays in Git.
+Your AI doesn’t know what your teammate’s AI knows. You copy and paste to keep them on the same page.
 
-<p align="center">
-  <a href="https://www.thencee.com/"><img src="docs/assets/orka-overview@2x.webp" width="860" alt="Animated demo of Claude Code creating a skill, Orka syncing it, and Codex using it"></a>
-</p>
+Thencee is an open-source macOS app for developers on fast-moving software teams. It shares a project’s memories, skills, and coding sessions with your teammates and the AI coding tools they use. Use Thencee Cloud or run the server yourself. Your code stays in Git.
 
 ## What you can do
 
-- **Share project knowledge.** Sync instructions, memories, complete skill folders, and plans with permissions and review.
-- **Keep repositories together.** Group repositories into projects and [connect GitHub](docs/github-repositories.md) to clone them onto another Mac.
-- **Continue the work.** Browse shared sessions, open them in their native app, or prepare a [handoff](plugins/orka/README.md#handoffs) between tools.
-- **Stay in sync.** Run background sync, retry offline changes, and resolve conflicts.
-
-<p align="center">
-  <img src="docs/assets/product-tour@2x.webp" width="860" alt="Animated tour of shared memories, reusable team skills, and session handoffs in Orka">
-</p>
+- **Stop explaining the same project.** Memories and instructions written in one tool are available to your teammates and their tools.
+- **Reuse what works.** Share a skill once, with its whole folder, and anyone on the project can run it.
+- **See why a decision was made.** Read a teammate’s session to see what was tried and what changed, or open it in the tool it came from.
+- **Choose what is shared.** Each kind of item stays on this Mac, goes to your private cloud, or is shared with the team. You can set this per project.
+- **Work in parallel.** A frontend developer and a backend developer can work on separate tasks in the same project and build on the same decisions.
 
 ## Get started
 
-1. [Download the universal DMG](https://www.thencee.com/download), open it, and drag Orka into **Applications**. Supports Apple Silicon and Intel Macs.
-2. Open Orka and choose **Orka Cloud** or **Connect to your server**.
-3. Create or join a project, connect a local folder, and choose what to share.
+1. [Download the universal DMG](https://www.thencee.com/download), open it, and drag Thencee into **Applications**. It runs on Apple Silicon and Intel Macs with macOS 12 or later.
+2. Open Thencee and sign in with GitHub or your email. To use your own server, choose **Connect to your server**.
+3. Choose the projects to add. Thencee looks for projects you’ve used with Claude Code and Codex.
+4. Choose what to share: memories, skills, and sessions.
+5. Connect your AI coding tools, then invite your team.
 
-Memories and skills default to **Share automatically** when you create or join a project. Plans and sessions default to **Only when asked**. Settings save each sharing choice as soon as you select it. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md).
+Claude Code and Codex connect from the app. For Cursor, GitHub Copilot, Gemini CLI, Windsurf, Cline, OpenCode, and Zed, Thencee gives you a setup prompt to paste into the tool.
 
-Orka is **alpha software**. Native session synchronization has the limits described in [session compatibility](docs/session-compatibility.md).
+Nothing is shared until you choose it. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md).
+
+Thencee is **alpha software**. Syncing a session between tools has the limits described in [session compatibility](docs/session-compatibility.md).
+
+## Use it from the command line
+
+The `thencee` CLI brings a project’s shared items into a Git checkout and shares one local item back. It works without the desktop app.
+
+```sh
+npx thencee --help
+```
+
+See the [CLI guide](cli/README.md).
 
 ## Self-host
 
-Run the server with Docker Compose, Git, and OpenSSL. No Orka Cloud account is required. To try it on this computer:
+Run the server with Docker Compose, Git, and OpenSSL. You don’t need a Thencee Cloud account. To try it on this computer:
 
 ```sh
-git clone https://github.com/whysosaket/orka.git
-cd orka/server
+git clone https://github.com/quaylabshq/thencee.git
+cd thencee/server
 sh ./orka-server setup --local --email you@example.com
 sh ./orka-server credentials
 ```
 
-Use your email as the login name; no email is sent. In Orka, choose **Connect to your server**, enter `http://127.0.0.1:8080`, and sign in with the displayed credentials. Local mode is accessible only on this computer.
+Use your email as the login name; no email is sent. In Thencee, choose **Connect to your server**, enter `http://127.0.0.1:8080`, and sign in with the credentials shown. Local mode can be reached only from this computer.
 
-Follow the [server guide](server/README.md) for prerequisites, [team hosting over HTTPS](server/README.md#run-a-server-for-your-team), [image-based installation](server/README.md#operator-releases), backups, and upgrades.
+The [server guide](server/README.md) covers prerequisites, [hosting for your team over HTTPS](server/README.md#run-a-server-for-your-team), [installing from an image](server/README.md#operator-releases), backups, and upgrades.
 
 ## Develop
 
-On macOS, install Node.js 24+, jq, Rust, Apple's Command Line Tools, and hk 2.15+ (`brew install hk`). Install the pinned Bun build with `scripts/install-bun.sh ~/.bun/bin`. `bun install` installs the Git hooks:
+On macOS, install Node.js 24+, jq, Rust, Apple’s Command Line Tools, and hk 2.15+ (`brew install hk`). Install the pinned Bun build with `scripts/install-bun.sh ~/.bun/bin`. `bun install` also installs the Git hooks.
 
 ```sh
-git clone https://github.com/whysosaket/orka.git
-cd orka
+git clone https://github.com/quaylabshq/thencee.git
+cd thencee
 bun install
 bun run dev:profile
 ```
 
-`scripts/ci-checks.sh` runs the same repository, engine boundary, lint, format, type, unit test and build checks as CI. The pre-push hook runs those checks without the CI runner time limits. `bun run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `bun run mac`.
+- `bun run dev` serves the interface in a browser. Open `/onboarding-preview.html` there to preview onboarding. The workspace and native features need Tauri.
+- `scripts/ci-checks.sh` runs the same checks as CI. The pre-push hook runs them too, without CI’s time limits.
+- `bun run mac` builds the app and the DMG.
 
 [Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/orka/README.md)
 
