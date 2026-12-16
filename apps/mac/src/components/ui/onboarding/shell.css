@@ -41,6 +41,9 @@
   flex-shrink: 0;
   width: 87px;
   height: 20px;
+  margin: 0 1px 0 57px;
+}
+[data-window-controls] .ob-shell__wordmark {
   margin: 0 1px;
 }
 .ob-shell__status {
