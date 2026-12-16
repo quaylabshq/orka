@@ -103,6 +103,8 @@ export function SetupStep({
   const touched = useRef(Boolean(saved));
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const inviteCards = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
   const active = useRef(true);
   const toast = useOnboardingToast();
   const step = useOnboardingStep("setup");
@@ -115,6 +117,20 @@ export function SetupStep({
       active.current = false;
     };
   }, []);
+  useEffect(() => {
+    const cards = inviteCards.current;
+    if (!cards) return;
+    const measure = () =>
+      setMore(cards.scrollHeight - cards.scrollTop - cards.clientHeight > 1);
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(cards);
+    cards.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      resized.disconnect();
+      cards.removeEventListener("scroll", measure);
+    };
+  }, [found.length]);
   const first = found[0]?.projectId;
   useEffect(() => {
     if (first && !touched.current) setChoice(first);
@@ -259,7 +275,11 @@ export function SetupStep({
             <>
               <div className="ob-setup__section ob-setup__section--invites">
                 <p>You’re invited</p>
-                <div className="ob-setup__cards">
+                <div
+                  className="ob-setup__cards"
+                  data-more={more || undefined}
+                  ref={inviteCards}
+                >
                   {found.map((row) => (
                     <Choice
                       key={row.projectId}
