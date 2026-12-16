@@ -152,6 +152,18 @@ export function PromptStep({
             onBack();
           }}
         >
+          {state === "expired" && (
+            <button
+              type="button"
+              className="ob-skip"
+              onClick={() => {
+                onboardingEvents.control("prompt", "back");
+                onBack();
+              }}
+            >
+              Connect again
+            </button>
+          )}
           {state === "quiet" && (
             <button
               type="button"
