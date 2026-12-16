@@ -13,6 +13,8 @@ import {
   failHomeSessionTitle,
   metadataLoadingFixture,
 } from "./fixtures/metadata-loading.js";
+import { history, signedOut } from "./fixtures/onboarding-2.js";
+import { button, heading, titles } from "./fixtures/onboarding-walk.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import { open as reviewsScene } from "./fixtures/reviews-scene.js";
@@ -283,6 +285,30 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
   await expect(dialog).toHaveCount(0);
   expect(await noticePending()).toBe(false);
 });
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+])
+  test(`onboarding sharing: keyboard recovery with no project selected at ${viewport.width}×${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await signedOut(page, {
+      step: "sharing",
+      draft: { setup: "team", projects: history, selected: [] },
+    });
+    await button(page, "Connect agents").click();
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("Choose a project first.");
+    const recovery = alert.getByRole("button", { name: "Choose projects" });
+    await expect(recovery).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Shift+Tab");
+    await expect(recovery).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(heading(page, titles.projects)).toBeVisible();
+    await expect(recovery).toHaveCount(0);
+  });
 
 const states: Record<string, State> = {
   "automatic sharing: session file paths": {
