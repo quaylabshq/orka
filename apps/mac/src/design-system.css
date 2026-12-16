@@ -205,6 +205,7 @@
     --onboarding-scrim: rgb(0 0 0 / 55%);
     --onboarding-shadow-toast: 0 8px 24px rgb(0 0 0 / 50%);
     --onboarding-shadow-modal: 0 16px 48px rgb(0 0 0 / 60%);
+    --onboarding-shadow-choice-selected: inset 0 0 0 1px var(--border-default);
     --onboarding-panel-wash: linear-gradient(
       180deg,
       rgb(18 18 18 / 60%) 25.178%,
