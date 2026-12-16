@@ -460,6 +460,7 @@ function WorkspaceApp({
     else setSettings(section);
   }, []);
   const canApproveConnector = Boolean(state.user);
+  const countedReconnect = useRef<string | null>(null);
   const activeConnectorRequest =
     connectorRequest?.scope === workspaceScope ? connectorRequest : null;
   useEffect(() => {
@@ -511,7 +512,10 @@ function WorkspaceApp({
           notifyConnections(signOutNotice(hosts), id, revealSignOuts);
         } else if (attention.reconnect && !toastShowing) {
           const { id, name } = attention.reconnect;
-          productAction()("connector_reconnect_failed");
+          if (countedReconnect.current !== id) {
+            countedReconnect.current = id;
+            productAction()("connector_reconnect_failed");
+          }
           notifyConnections(`${name} couldn’t reconnect to Thencee`, id);
         }
       } catch {

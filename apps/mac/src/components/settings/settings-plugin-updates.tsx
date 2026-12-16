@@ -452,6 +452,8 @@ export function SettingsPluginUpdates({ service }: { service?: string }) {
     void run("check", service);
   }, [service]);
 
+  useEffect(() => () => setPluginState({ signOutsRequested: false }), []);
+
   useEffect(() => {
     if (!signOutsRequested || !report?.signOuts?.length) return;
     lastSignOut.current?.scrollIntoView({ block: "nearest" });

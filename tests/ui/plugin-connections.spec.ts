@@ -420,33 +420,109 @@ test("assistants a change left to sign out are named once, with a Connections ac
   await expect(toast).toHaveCount(0);
 });
 
-test("a notice a project switch clears before it closes shows again", async ({
-  page,
-}) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+const reconnectsCounted = async (page: Page) =>
+  (await settingsCalls(page))
+    .filter(({ command }) => command === "record_desktop_usage")
+    .flatMap(({ args }) => args.events)
+    .filter((event) => event === "connector_reconnect_failed").length;
+
+for (const notice of [
+  {
+    kind: "sign-out",
+    named: "Sign Antigravity out of Thencee",
+    id: "fixture-sign-outs",
+    counted: 0,
+    leave: (page: Page) => leaveSignOuts(page, ["antigravity"]),
+  },
+  {
+    kind: "reconnect",
+    named: "Claude Code couldn’t reconnect to Thencee",
+    id: "fixture-connection",
+    counted: 1,
+    leave: (page: Page) =>
+      page.evaluate(() => {
+        (window as any).settingsControls.pluginReconnectNotice = "Claude Code";
+      }),
+  },
+]) {
+  test(`a ${notice.kind} notice a project switch clears before it closes shows again`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await settingsFixture(page, { openSettings: false });
+    await notice.leave(page);
+    const toast = page.locator("[data-orka-toast]");
+    await expect(toast.getByRole("status")).toHaveText(notice.named);
+    const first = await toast.elementHandle();
+    await page
+      .getByRole("combobox", { name: "Select project", exact: true })
+      .click();
+    await page
+      .getByRole("listbox", { name: "Projects", exact: true })
+      .getByRole("option", { name: "Website" })
+      .click();
+    await expect
+      .poll(() => first.evaluate((node) => node.isConnected))
+      .toBe(false);
+    await expect(toast.getByRole("status")).toHaveText(notice.named);
+    expect(await reportedNotices(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(toast).toHaveCount(0);
+    await expect.poll(() => reportedNotices(page)).toEqual([notice.id]);
+    await expect.poll(() => reconnectsCounted(page)).toBe(notice.counted);
+    await page.waitForTimeout(1500);
+    await expect(toast).toHaveCount(0);
+    expect(await reconnectsCounted(page)).toBe(notice.counted);
+  });
+}
+
+test("a notice closed twice while it fades reports once", async ({ page }) => {
   await settingsFixture(page, { openSettings: false });
   await leaveSignOuts(page, ["antigravity"]);
   const toast = page.locator("[data-orka-toast]");
-  const named = "Sign Antigravity out of Thencee";
-  await expect(toast.getByRole("status")).toHaveText(named);
-  const first = await toast.elementHandle();
-  await page
-    .getByRole("combobox", { name: "Select project", exact: true })
-    .click();
-  await page
-    .getByRole("listbox", { name: "Projects", exact: true })
-    .getByRole("option", { name: "Website" })
-    .click();
-  await expect
-    .poll(() => first.evaluate((node) => node.isConnected))
-    .toBe(false);
-  await expect(toast.getByRole("status")).toHaveText(named);
-  expect(await reportedNotices(page)).toEqual([]);
+  await expect(toast.getByRole("status")).toHaveText(
+    "Sign Antigravity out of Thencee",
+  );
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(toast).toHaveCount(0);
-  await expect.poll(() => reportedNotices(page)).toEqual(["fixture-sign-outs"]);
-  await page.waitForTimeout(1300);
-  await expect(toast).toHaveCount(0);
+  expect(await reportedNotices(page)).toEqual(["fixture-sign-outs"]);
+});
+
+test("Connections from a notice with nothing left to sign out doesn't scroll a later visit", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const settings = await settingsFixture(page, { openSettings: false });
+  await leaveSignOuts(page, ["antigravity"]);
+  const toast = page.locator("[data-orka-toast]");
+  await expect(toast.getByRole("status")).toHaveText(
+    "Sign Antigravity out of Thencee",
+  );
+  // Done elsewhere while the notice shows leaves nothing to scroll to.
+  await page.evaluate(() => {
+    (window as any).settingsControls.pluginUpdateStatus.signOuts = [];
+  });
+  await toast.getByRole("button", { name: "Connections" }).click();
+  const panel = page.locator('.settings-panel[data-section="connections"]');
+  await expect(
+    panel.getByRole("heading", { name: "Connections" }),
+  ).toBeVisible();
+  await expect(panel.getByText(antigravitySignOut)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.evaluate(() => {
+    (window as any).settingsControls.pluginUpdateStatus.signOuts = [
+      "antigravity",
+    ];
+  });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  await expect(panel.getByText(antigravitySignOut)).toBeAttached();
+  await page.waitForTimeout(300);
+  await expect(panel.getByText(antigravitySignOut)).not.toBeInViewport();
 });
 
 for (const change of ["Sign out", "Switch service"] as const) {

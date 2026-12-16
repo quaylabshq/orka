@@ -152,7 +152,7 @@ export function ToastProvider({
   const dismiss = useCallback(
     (id: number, restoreFocus = false) => {
       const item = items.find((entry) => entry.id === id);
-      item?.onDismiss?.();
+      if (closingRef.current !== id) item?.onDismiss?.();
       if (
         (restoreFocus ||
           document.activeElement?.closest("[data-orka-toast]")) &&
