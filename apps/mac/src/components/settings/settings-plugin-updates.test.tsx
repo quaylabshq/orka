@@ -17,7 +17,9 @@ import {
 } from "./settings-plugin-updates.js";
 
 const native = vi.hoisted(() => ({
-  Channel: class {},
+  Channel: class {
+    readonly id = 1;
+  },
   invoke: vi.fn(),
   isTauri: vi.fn(() => true),
 }));
@@ -793,9 +795,7 @@ describe("usage events", () => {
       }),
     );
     await settle();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Update plugin", exact: true }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /^Update plugin$/ }));
     await settle();
 
     expect(events()).toEqual([
