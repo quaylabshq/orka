@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.3.41
+
+- Review the message count, choose optional memories and skills, and select
+  who can open a session handoff link before creating it.
+- Reconnect agents directly from setup when their sign-in expires. After you
+  copy a setup prompt, the button returns after two seconds so you can copy it
+  again.
+- When inviting teammates, see the project name and copy the full invite link
+  manually if clipboard access fails. Invitations now give clearer feedback
+  when someone is already on the team or a join link can't be used.
+- Setup explains when it can't reach Thencee Cloud or when sharing needs a
+  project selection. It also makes additional invitations easier to spot.
+
 ## 0.3.40
 
 ### Desktop and connections
