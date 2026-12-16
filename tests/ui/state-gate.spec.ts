@@ -300,6 +300,8 @@ const states: Record<string, State> = {
       const link = alert.getByRole("textbox", { name: "Invite link" });
       await expect(link).toHaveValue(longLink);
       await link.click({ trial: true });
+      await link.focus();
+      await expect(link).toBeFocused();
       return alert;
     },
   },
