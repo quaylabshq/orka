@@ -154,6 +154,31 @@ test("each step is done by real data and sinks to the bottom, and Try a teammate
   ]);
   await step(page, "Try a teammate’s skill").getByRole("button").click();
   await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  expect(
+    (await onboardingCalls(page, "onboarding_command"))
+      .filter((args) => args.action === "adjust")
+      .map((args) => args.input),
+  ).toContainEqual({ skillTried: true });
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(
+    step(page, "Try a teammate’s skill").getByRole("img"),
+  ).toHaveAccessibleName("Done");
+  await expect(checklist(page).locator(".ob-home__progress")).toHaveText(
+    "6 of 6",
+  );
+});
+
+test("a teammate’s skill opened on an earlier visit is still ticked", async ({
+  page,
+}) => {
+  await home(page, {
+    teammates: ["maya"],
+    skillFrom: "maya",
+    draft: { skillTried: true },
+  });
+  await expect(
+    step(page, "Try a teammate’s skill").getByRole("img"),
+  ).toHaveAccessibleName("Done");
 });
 
 test("an invite already sent counts Invite a teammate as done", async ({

@@ -198,6 +198,7 @@ function HomeSetupBody({
   );
   const github = useGitHub(state);
   const [copied, setCopied] = useState<string | null>(null);
+  const [tried, setTried] = useState(Boolean(home.skillTried));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const backgroundOn = state.background === true;
   const [modal, setModal] = useState<BackgroundModalState | null>(() =>
@@ -382,13 +383,24 @@ function HomeSetupBody({
           ),
         ]),
     teammateSkill
-      ? {
-          id: "skill",
-          title: "Try a teammate’s skill",
-          state: "todo",
-          label: "View",
-          onAction: view(() => actions.open(teammateSkill)),
-        }
+      ? step(
+          "skill",
+          "Try a teammate’s skill",
+          tried,
+          {
+            label: "View",
+            onAction: view(() => {
+              setTried(true);
+              void onboardingCommand(
+                "adjust",
+                { skillTried: true },
+                { user: state.user, service: state.config?.apiUrl },
+              ).catch(() => {});
+              actions.open(teammateSkill);
+            }),
+          },
+          () => actions.open(teammateSkill),
+        )
       : {
           id: "skill",
           title: "Try a teammate’s skill",
