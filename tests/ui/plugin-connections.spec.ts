@@ -522,7 +522,7 @@ test("Connections from a notice with nothing left to sign out doesn't scroll a l
     .click();
   await expect(panel.getByText(antigravitySignOut)).toBeAttached();
   await page.waitForTimeout(300);
-  await expect(panel.getByText(antigravitySignOut)).not.toBeInViewport();
+  expect(await panel.evaluate((node) => node.scrollTop)).toBe(0);
 });
 
 for (const change of ["Sign out", "Switch service"] as const) {
