@@ -18,7 +18,8 @@
   opening a session in another assistant.
 - Edits to project memory can queue for sync after an earlier upload settles.
   Disconnecting a folder removes the hooks the app installed for it.
-- You can turn off desktop usage analytics in account settings.
+- You can turn off desktop usage analytics in **Settings → Profile** on
+  services that support it.
 
 ## 0.3.39
 
