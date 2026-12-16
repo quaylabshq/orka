@@ -62,6 +62,63 @@ pub fn matches_checkout(
         })
 }
 
+pub struct SourceMatch<'a> {
+    pub source: Option<&'a Value>,
+    pub remote_mismatch: bool,
+}
+
+/// Like `matching_source`, but when the checkout's Git remote doesn't match
+/// the team's repository it falls back to a uniquely named or single active
+/// source with `remote_mismatch: true` so linking warns instead of blocking.
+pub fn matching_source_or_mismatch<'a>(
+    project: &'a Value,
+    root: &Path,
+    remotes: &Result<Vec<String>>,
+) -> Result<SourceMatch<'a>> {
+    match matching_source(project, root, remotes) {
+        Ok(source) => Ok(SourceMatch {
+            source,
+            remote_mismatch: false,
+        }),
+        Err(error) => {
+            if remotes.is_err() {
+                return Err(error);
+            }
+            let Some(sources) = project["sources"].as_array() else {
+                return Err(error);
+            };
+            let active: Vec<&Value> = sources.iter().filter(|source| is_active(source)).collect();
+            if active.iter().any(|source| same_repository(source, remotes)) {
+                return Err(error);
+            }
+            let name = root
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut named = active
+                .iter()
+                .filter(|source| source["name"] == name.as_str() && source["path"].is_null());
+            if let (Some(source), None) = (named.next(), named.next()) {
+                if has_repository(source) {
+                    return Ok(SourceMatch {
+                        source: Some(source),
+                        remote_mismatch: true,
+                    });
+                }
+            }
+            if let [only] = active.as_slice() {
+                if has_repository(only) {
+                    return Ok(SourceMatch {
+                        source: Some(only),
+                        remote_mismatch: true,
+                    });
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
 /// The project source a checkout belongs to, as `onboarding::matching_source`
 /// picks it. `None` means the project has no repository sources at all.
 pub fn matching_source<'a>(
@@ -198,5 +255,39 @@ mod tests {
         assert!(!matches_checkout(&removed, Some(&primary), &remotes));
         assert!(available(&json!({"id":"p"})));
         assert!(!available(&json!({"archivedAt":"2026-01-01"})));
+    }
+
+    #[test]
+    fn mismatch_fallback_preserves_duplicate_and_unreadable_guards() {
+        let app_key = key("https://github.com/org/app");
+        let fork_key = key("https://github.com/member/fork");
+        let root = Path::new("/code/app");
+
+        // Duplicate active sources matching the checkout's remote must still error.
+        let duplicates = json!({"name":"Team","sources":[
+            {"id":"a","name":"app","remoteKey":app_key},
+            {"id":"b","name":"app-dup","remoteKey":app_key},
+        ]});
+        assert!(
+            matching_source_or_mismatch(&duplicates, root, &Ok(vec![app_key.clone()])).is_err()
+        );
+
+        // Unreadable Git remotes must never fall back to remote_mismatch.
+        let single = json!({"name":"Team","sources":[{"id":"a","name":"app","remoteKey":app_key}]});
+        assert!(
+            matching_source_or_mismatch(&single, root, &Err(Error::failed("unreadable"))).is_err()
+        );
+
+        // Exact match returns remote_mismatch: false.
+        let exact = matching_source_or_mismatch(&single, root, &Ok(vec![app_key.clone()])).unwrap();
+        assert!(!exact.remote_mismatch);
+        assert_eq!(exact.source.unwrap()["id"], "a");
+
+        // Mismatched remote on a single-source project returns remote_mismatch: true.
+        let mismatched =
+            matching_source_or_mismatch(&single, Path::new("/code/other"), &Ok(vec![fork_key]))
+                .unwrap();
+        assert!(mismatched.remote_mismatch);
+        assert_eq!(mismatched.source.unwrap()["id"], "a");
     }
 }

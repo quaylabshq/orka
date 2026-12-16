@@ -64,7 +64,15 @@ pub fn link(project: Option<String>) -> Result<Output> {
             }
         }
     };
-    let source = sources::matching_source(chosen, &root, &remotes.keys)?;
+    let matched = if project.is_some() {
+        sources::matching_source_or_mismatch(chosen, &root, &remotes.keys)?
+    } else {
+        sources::SourceMatch {
+            source: sources::matching_source(chosen, &root, &remotes.keys)?,
+            remote_mismatch: false,
+        }
+    };
+    let source = matched.source;
     let checkout_binding = git::checkout_fingerprint(&root)
         .ok()
         .filter(|_| remotes.keys.is_ok())
@@ -84,6 +92,7 @@ pub fn link(project: Option<String>) -> Result<Output> {
         source_id: source.and_then(|source| source["id"].as_str().map(str::to_owned)),
         source_name: source.and_then(|source| source["name"].as_str().map(str::to_owned)),
         checkout_binding,
+        remote_mismatch: matched.remote_mismatch,
         linked_at: now(),
     };
     let managed = engine::guard_relink(&root, &link, checkout.has_record_lock)?;
@@ -93,6 +102,22 @@ pub fn link(project: Option<String>) -> Result<Output> {
         .as_deref()
         .map(|name| format!(" (repository “{}”)", one_line(name)))
         .unwrap_or_default();
+    let no_remotes = remotes.keys.as_ref().is_ok_and(Vec::is_empty);
+    let mismatch_warning = if link.remote_mismatch {
+        let source_label = one_line(link.source_name.as_deref().unwrap_or("this source"));
+        let project_label = one_line(&link.project_name);
+        if no_remotes {
+            format!(
+                "Warning: this checkout has no Git remote to match the repository saved for {source_label} in {project_label}.\n"
+            )
+        } else {
+            format!(
+                "Warning: this checkout's Git remote doesn't match the repository saved for {source_label} in {project_label}.\n"
+            )
+        }
+    } else {
+        String::new()
+    };
     let background = if link.checkout_binding.is_some() {
         ""
     } else {
@@ -105,11 +130,11 @@ pub fn link(project: Option<String>) -> Result<Output> {
     };
     Ok(Output::new(
         format!(
-            "Linked {} to {}{repository}.\nRun `{command}` to write its shared items here.\n{background}",
+            "{mismatch_warning}Linked {} to {}{repository}.\nRun `{command}` to write its shared items here.\n{background}",
             display(&root),
             one_line(&link.project_name)
         ),
-        json!({"link":link,"project":project_summary(chosen)}),
+        json!({"link":link,"project":project_summary(chosen),"remoteMismatch":link.remote_mismatch}),
     ))
 }
 
