@@ -4476,7 +4476,7 @@ fn invites_go_out_in_one_action_and_fall_back_to_one_at_a_time_on_an_older_servi
         .unwrap(),
         json!({"sent":[],"failed":[],"problems":[
             {"email":"sam@acme","reason":"invalid"},
-            {"email":"Maya@acme.com","reason":"invited"},
+            {"email":"Maya@acme.com","reason":"member"},
         ]})
     );
     assert_eq!(

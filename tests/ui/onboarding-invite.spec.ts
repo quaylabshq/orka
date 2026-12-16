@@ -202,6 +202,26 @@ test("while sending nothing can be pressed twice, and a failed send keeps the pi
   await expect(toast).toHaveCount(0);
 });
 
+test("someone who is already on the team is told so, not that they are already invited", async ({
+  page,
+}) => {
+  await open(page, {
+    team: {
+      send: {
+        sent: [],
+        problems: [{ email: "sam@acme.com", reason: "member" }],
+      },
+    },
+  });
+  await emails(page).fill("sam@acme.com,");
+  await send(page).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "sam@acme.com is already on your team.",
+  );
+  await expect(pills(page)).toHaveAttribute("data-problem", "member");
+  await expect(send(page)).toBeDisabled();
+});
+
 test("what the server refuses stays in the field: a refused email blocks them all, a failed delivery keeps only that pill", async ({
   page,
 }) => {

@@ -32,7 +32,7 @@ export interface Invited {
   email: string;
   projectIds: string[];
 }
-export type InviteProblem = "invalid" | "invited";
+export type InviteProblem = "invalid" | "invited" | "member";
 export interface InviteResult {
   sent: string[];
   problems: { email: string; reason: InviteProblem }[];
@@ -48,7 +48,9 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const problemText = ({ email, problem }: Chip) =>
   problem === "invalid"
     ? `${email} isn’t a full email address.`
-    : `${email} is already invited.`;
+    : problem === "member"
+      ? `${email} is already on your team.`
+      : `${email} is already invited.`;
 
 export function InviteVisual() {
   return (
