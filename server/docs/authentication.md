@@ -19,7 +19,7 @@ DEPLOYMENT_MODE=cloud
 GITHUB_CLIENT_ID=<OAuth App ID>
 GITHUB_CLIENT_SECRET=<OAuth App secret>
 RESEND_API_KEY=<sending key>
-RESEND_FROM=Orka <login@your-verified-domain.example>
+RESEND_FROM=login@your-verified-domain.example
 SEND_EMAIL_HOOK_SECRET=<v1,whsec_ plus 32 random base64 bytes>
 DISABLE_SIGNUP=true
 PASSWORD_ENABLED=true
@@ -134,8 +134,8 @@ stays on the page.
 
 1. Native Orka generates a random verifier, retains it in the initiating profile's Keychain for ten minutes and sends only its S256 challenge with the email to `/auth/otp`.
 2. GoTrue issues a short-lived token and delivers via SMTP or the timestamped, signed email hook. The API verifies the hook before calling Resend with an idempotency key.
-3. Desktop email includes a link to `/auth/confirm` and a numeric code. GET renders the confirmation without consuming the token. **Continue to Orka** submits a same-origin form. The page uses no scripts, analytics or caching. Its origin-only referrer policy preserves the form's Origin without exposing the email URL. Older direct `/auth/verify` links remain supported.
-4. The verified page offers **Open Orka** with an intermediate code on the fixed `orka://auth/callback` route and the validated originating profile, when present. Orka exchanges it with the stored verifier. If the browser blocks the handoff, the same page can open the app again.
+3. Desktop email includes a link to `/auth/confirm` and a numeric code. GET renders the confirmation without consuming the token. **Continue to Thencee** submits a same-origin form. The page uses no scripts, analytics or caching. Its origin-only referrer policy preserves the form's Origin without exposing the email URL. Older direct `/auth/verify` links remain supported.
+4. The verified page offers **Open Thencee** with an intermediate code on the fixed `orka://auth/callback` route and the validated originating profile, when present. Orka exchanges it with the stored verifier. If the browser blocks the handoff, the same page can open the app again.
 5. Users can instead enter the numeric code from the email in the requesting desktop. The client shows this option when the API advertises `auth.emailCode`. GoTrue verifies the email and code independently of the PKCE exchange, and using either method consumes the email credential. For an expired, used or canceled attempt, request a new email. React never receives the verifier or session tokens.
 
 GoTrue rotates refresh tokens. Back/cancel clears native pending authentication. Profiles remain internal and are not shown in product UI. GitHub returns through the same PKCE/session boundary. We retain GoTrue's verified-identity policy; the API never merges users by an email supplied by the client. Manual identity-link endpoints are not exposed. Verify real OAuth consent and same-email provider behavior in staging with the configured GitHub app before public signup.

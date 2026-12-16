@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<meta name="x-apple-disable-message-reformatting">
+<title>[[.Heading]]</title>
+<style>
+  :root { color-scheme: light; supported-color-schemes: light; }
+  body { margin: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+  table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+  @media screen and (max-width: 450px) {
+    .email-padding { padding-left: 17px !important; padding-right: 17px !important; }
+    .email-heading { font-size: 26px !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f6f1;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f5f6f1" style="width:100%;table-layout:fixed;background-color:#f5f6f1;">
+  <tr>
+    <td align="center" style="padding:14px 11px;">
+      [[outlook `<table role="presentation" width="530" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>`]]
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#fffefa" style="width:100%;max-width:530px;table-layout:fixed;border:1px solid #dce3da;border-radius:7px;background-color:#fffefa;">
+        <tr>
+          <td class="email-padding" style="padding:16px 28px 14px;border-bottom:1px solid #dce3da;font:700 16px/21px 'Helvetica Neue',Arial,sans-serif;letter-spacing:-.4px;color:#202923;">Thencee</td>
+        </tr>
+        <tr>
+          <td class="email-padding" style="padding:19px 28px;color:#202923;font:15px/1.6 'Helvetica Neue',Arial,sans-serif;overflow-wrap:anywhere;">
+            <h1 class="email-heading" style="margin:0 0 9px;font:400 29px/1.15 Georgia,'Times New Roman',serif;letter-spacing:-.6px;color:#202923;">[[.Heading]]</h1>
+            [[if .Description]]<p style="margin:0 0 12px;color:#4b5b50;">[[.Description]]</p>[[end]]
+            [[if or .Code .GoTrue]]
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" bgcolor="#edf3ed" style="background-color:#edf3ed;border-radius:5px;">
+              <tr>
+                <td style="padding:8px 14px 9px;">
+                  <p class="sign-in-code" style="margin:0;color:#203d31;font:700 30px/1.2 'SFMono-Regular',Consolas,monospace;letter-spacing:3px;white-space:nowrap;">[[if .GoTrue]]{{ .Token }}[[else]][[.Code]][[end]]</p>
+                </td>
+              </tr>
+            </table>
+            <p style="margin:12px 0 0;color:#4b5b50;">Or <a [[if .GoTrue]]href="{{ .ConfirmationURL }}"[[else]]href="[[.URL]]"[[end]] style="color:#315e4e;font-weight:600;text-decoration:underline;">sign in with a link</a> on the same device.</p>
+            [[end]]
+            [[if .Projects]]
+            <ul style="margin:0 0 10px;padding-left:20px;color:#202923;font-weight:600;">
+              [[range .Projects]]<li>[[.]]</li>[[end]]
+            </ul>
+            [[end]]
+            [[if .Instructions]]<p style="margin:0 0 12px;color:#4b5b50;">[[.Instructions]]</p>[[end]]
+            [[if .Greeting]]<p style="margin:10px 0 12px;">[[.Greeting]]</p>[[end]]
+            [[range .Paragraphs]]<p style="margin:0 0 12px;">[[.]]</p>[[end]]
+            [[if .Action]]
+              [[if .ActionIsLink]]
+              <p style="margin:0 0 12px;"><a href="[[.URL]]" style="color:#315e4e;font-weight:600;text-decoration:underline;">[[.Action]]</a></p>
+              [[else]]
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" bgcolor="#edf3ed" style="background-color:#edf3ed;border-radius:6px;">
+                <tr>
+                  <td style="border:1px solid #dce3da;border-radius:6px;">
+                    <a href="[[.URL]]" style="display:inline-block;padding:10px 13px;color:#315e4e;font:700 14px/22px 'Helvetica Neue',Arial,sans-serif;text-decoration:none;mso-padding-alt:0;">[[outlook `<i style="mso-font-width:110%;mso-text-raise:130%;" hidden>&emsp;</i>`]]<span style="mso-text-raise:65%;">[[.Action]]</span>[[outlook `<i style="mso-font-width:110%;" hidden>&emsp;&#8203;</i>`]]</a>
+                  </td>
+                </tr>
+              </table>
+              [[end]]
+            [[end]]
+            [[if .Details]]<p style="margin:13px 0 0;color:#4b5b50;">[[.Details]]</p>[[end]]
+            [[if .Reply]]<p style="margin:0 0 12px;">[[.Reply]]</p>[[end]]
+            [[if .Signature]]<p style="margin:0;">Cheers,<br>[[.Signature]]</p>[[end]]
+          </td>
+        </tr>
+      </table>
+      [[outlook `</td></tr></table>`]]
+    </td>
+  </tr>
+</table>
+</body>
+</html>

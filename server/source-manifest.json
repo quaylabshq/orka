@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "0aa07abbcfbccfc5c49137b5404e2550433e81d3",
+  "commit": "47b51dc1e1e584d4cbf66a5bb076234698e12762",
   "candidate": false,
-  "sourceTreeSha256": "4bec80148edbdf6b0ea248bab001ef983e2632a115900e5bff8576085db50c74",
+  "sourceTreeSha256": "e0b2741b7670f9a5da580b770c6b4cafe7522add4cc2492a3a3beeee2e145cc2",
   "files": [
     {
       "path": ".dockerignore",
@@ -121,7 +121,7 @@
     },
     {
       "path": "deploy/ec2/compose.yml",
-      "sha256": "2abf6becfbcf2f705e5aeee9b3447771e453e14e9b2b58d4db717a1a230650b9",
+      "sha256": "845adbcd70d853bd0457ffd37986ac62a5d5dc8c1d387eb1e3ef72d622d63a32",
       "mode": 420
     },
     {
@@ -171,7 +171,7 @@
     },
     {
       "path": "docs/authentication.md",
-      "sha256": "35518564e6fff4fcf7ebb93569fea30e4424d7a21bff7bbdac644d08a1bb2259",
+      "sha256": "aef0685a772ff0e712e762bdf1983848d733617fc8778260fea6c5144c822cd7",
       "mode": 420
     },
     {
@@ -191,7 +191,7 @@
     },
     {
       "path": "docs/email-delivery.md",
-      "sha256": "584fbde17c41db902771bd1f34177e450d7fd35526b9afa5dd72f5aa28176750",
+      "sha256": "a2e72a96fdb1ca486b292980a5d2065884a629261a08703c1f9091b9b5048f17",
       "mode": 420
     },
     {
@@ -376,7 +376,7 @@
     },
     {
       "path": "internal/server/api.go",
-      "sha256": "36d4845ca11c9352d2193901ec67fe3b6ccf7f3a47158124a4523c860013fea3",
+      "sha256": "adf8c3cabeaef85a18629e5d84ec0830fab32a53e2cfb638f78d2ffb6223d43a",
       "mode": 420
     },
     {
@@ -411,12 +411,12 @@
     },
     {
       "path": "internal/server/auth_test.go",
-      "sha256": "ed9f1f8d7bbab06c4e1dd2d258b13f7640dddf0687b0a13d879440c0ff8c77b2",
+      "sha256": "873ff8457586b915bca8d152527066f7ad28d5fdd8971352cc262d0d66be3248",
       "mode": 420
     },
     {
       "path": "internal/server/auth.go",
-      "sha256": "ebcb0fd1f7190abab80fd5a39fb2dc7121f05784ded3e1186d9025566f77c833",
+      "sha256": "f15d7e2b091c53b745cdfd24bdbff3c7a4ed99c9a4db4812bc041a23114738d0",
       "mode": 420
     },
     {
@@ -607,6 +607,11 @@
     {
       "path": "internal/server/desktop_usage_test.go",
       "sha256": "041d7e13e10bc9d8493a844351bfdf902f97c9acb5b3207f23d318792017bc2c",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/email.go",
+      "sha256": "543f53d0bfd3420786eaeb7549cb9a31472da7ad2965fcb0187c50bca4e0a0a9",
       "mode": 420
     },
     {
@@ -906,12 +911,12 @@
     },
     {
       "path": "internal/server/invitations_test.go",
-      "sha256": "25bf431fa43b41beafe4ebcf3def0e8198de69a76135ab8b2171ba5498703e9d",
+      "sha256": "d2aa0df330d95a07f15d3d80a774c89ed7e71896826402ad7fbcecf4071455bd",
       "mode": 420
     },
     {
       "path": "internal/server/invitations.go",
-      "sha256": "3be90f3529046ecc254353003df33233d48341870d48768bd341f92c64a5130d",
+      "sha256": "5ea650ffece600c501d3257e072eceb50d91762574a6d14039e61cedddd52815",
       "mode": 420
     },
     {
@@ -1221,7 +1226,7 @@
     },
     {
       "path": "internal/server/security_test.go",
-      "sha256": "15eb6908aa319fa892241562aaaeefea5a3c58595b30ebe45691331b19c18347",
+      "sha256": "e509adccf8b1571008b1ce85c675a1d7fe53070bb7c5cd012b2ad3889e9d69dc",
       "mode": 420
     },
     {
@@ -1351,7 +1356,12 @@
     },
     {
       "path": "internal/server/templates/confirm.html",
-      "sha256": "5bda9b156a67a1e426780ed9f7b4a90e2e9e000efe28064d7d185ae165c85dd3",
+      "sha256": "0fec010cfb11ed55b05637fe767f5f2ad9a89afd304a3782c0ded49ee37b3863",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/templates/email.html",
+      "sha256": "a788629989c4d2a67692706a2639f8228927d6170c59b217279ffde77c0ff621",
       "mode": 420
     },
     {
@@ -1401,7 +1411,7 @@
     },
     {
       "path": "internal/server/testbridge.go",
-      "sha256": "6b51e8e0dca2ee7e28b177cf5a74a2faee6ff708fcc4675acda115cfc3cba4e1",
+      "sha256": "43c9b59ae29247f5a6b7b279d8193e41035d122444ef826592c042648d3eff5d",
       "mode": 420
     },
     {
@@ -1441,7 +1451,7 @@
     },
     {
       "path": "internal/server/welcome.go",
-      "sha256": "6e233955477e829dd2f51590121cdbca4fdba6e320900167c70e7bfdcc835d66",
+      "sha256": "039fcf9ab8e8f5678855638e7d60c47a6d53a17573318700b50481eb265378c9",
       "mode": 420
     },
     {
@@ -2021,7 +2031,7 @@
     },
     {
       "path": "tests/acceptance/image-e2e.ts",
-      "sha256": "62521338818550fb4f72a0ed9567c279b80ec79ea1bc72b8e4667f462f061fc5",
+      "sha256": "5c344b05a46e3e2ebcbf6bf6628f507aeaede74f7952485d0d0738349dee0f2b",
       "mode": 420
     },
     {
@@ -2401,7 +2411,7 @@
     },
     {
       "path": "tests/welcome-email.integration.ts",
-      "sha256": "adfc0af460907c0a3580beaf0fde2a2d9e489c34f8624625561fe3497ed6e6b1",
+      "sha256": "2489d521e4902f18311ee58ad198682e24511dee11855385a44dca682113d61d",
       "mode": 420
     },
     {

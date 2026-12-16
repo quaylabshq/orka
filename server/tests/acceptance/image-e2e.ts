@@ -138,7 +138,7 @@ await writeFile(
           MAGIC_LINK_ENABLED: "true",
           SMTP_HOST: "mail",
           SMTP_PORT: "1025",
-          SMTP_FROM: "login@example.test",
+          SMTP_FROM: "Team Mail <login@example.test>",
           SMTP_USER: "",
           SMTP_PASSWORD: "",
           MCP_ENABLED: "true",
@@ -274,6 +274,7 @@ async function email(recipient: string, subject: RegExp) {
   return (await (await fetch(mailBase + "/api/v1/message/" + id)).json()) as {
     HTML: string;
     Text: string;
+    From?: { Name: string; Address: string };
     ResendFrom?: string;
     ResendReplyTo?: string;
     IdempotencyKey?: string;
@@ -367,17 +368,31 @@ async function emailAccount(
     },
   );
   assert.equal(requested.status, 200);
-  const { HTML: html } = await email(address, /^Sign in to Orka$/);
-  const emailCode = html.match(/<h1>(\d{6,10})<\/h1>/)?.[1];
-  assert.ok(emailCode);
-  const link = html.match(/href="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
+  const message = await email(address, /^Your Thencee sign-in code$/);
+  assert.match(
+    message.ResendFrom ?? "",
+    /^(?:Thencee|"Thencee") <login@example\.test>$/,
+  );
+  const emailCode = message.HTML.match(
+    /class="sign-in-code"[^>]*>(\d{6,10})</,
+  )?.[1];
+  assert.ok(emailCode, "The HTML email must show a contiguous sign-in code");
+  assert.ok(message.Text.split(/\r?\n/).includes(emailCode));
+  assert.match(message.HTML, /10 minutes/);
+  assert.match(message.Text, /10 minutes/);
+  const link = message.HTML.match(
+    /href="([^"]+\/auth\/confirm\?[^"]+)"/,
+  )?.[1]?.replaceAll("&amp;", "&");
   assert.ok(link);
   const url = new URL(link);
+  assert.equal(url.origin, base);
   assert.equal(url.pathname, "/auth/confirm");
+  assert.ok(message.Text.includes(url.href));
   for (let scan = 0; scan < 2; scan++) {
     const preview = await fetch(url);
     assert.equal(preview.status, 200);
     assert.equal(preview.headers.get("referrer-policy"), "strict-origin");
+    assert.match(await preview.text(), /Continue to Thencee/);
   }
   assert.equal(
     (
@@ -398,16 +413,25 @@ async function emailAccount(
     });
   const verifyCode = () =>
     post("/auth/verify", { email: address, token: emailCode, type: "email" });
-  if (useCode) {
-    const login = await verifyCode();
+  const sessionFor = async (login: Response): Promise<Session> => {
     assert.equal(login.status, 200, await login.clone().text());
+    const session = (await login.json()) as Session & {
+      user: { email: string };
+    };
+    assert.equal(session.user.email, address);
+    return session;
+  };
+  if (useCode) {
+    const session = await sessionFor(await verifyCode());
     assert.equal((await confirm()).status, 410);
     assert.equal((await verifyCode()).status, 403);
-    return (await login.json()) as Session;
+    return session;
   }
   const verification = await confirm();
   assert.equal(verification.status, 200, await verification.clone().text());
-  const handoff = (await verification.text()).match(/href="(orka:[^"]+)"/)?.[1];
+  const verificationPage = await verification.text();
+  assert.match(verificationPage, /Open Thencee/);
+  const handoff = verificationPage.match(/href="(orka:[^"]+)"/)?.[1];
   assert.ok(handoff);
   const callback = new URL(handoff.replaceAll("&amp;", "&"));
   assert.equal(callback.searchParams.get("profile"), profile ?? null);
@@ -419,12 +443,11 @@ async function emailAccount(
     (await exchange(randomBytes(32).toString("base64url"))).status,
     400,
   );
-  const login = await exchange(verifier);
-  assert.equal(login.status, 200, await login.clone().text());
+  const session = await sessionFor(await exchange(verifier));
   assert.equal((await confirm()).status, 410);
   assert.equal((await verifyCode()).status, 403);
   assert.equal((await exchange(verifier)).status, 404);
-  return (await login.json()) as Session;
+  return session;
 }
 
 try {
@@ -560,24 +583,37 @@ try {
     session.access_token,
   );
   assert.equal(emailed.status, 200, await emailed.clone().text());
-  const { HTML: invitationHtml } = await email(
+  const invitation = await email(
     "other@example.test",
-    / invited you to Image parity on Orka$/,
+    / invited you to (?:join )?Image parity on Thencee$/,
   );
-  // Only Orka Cloud's own source has the staff details that send the welcome
-  // email; check their shape here, not their values.
+  if (managed) {
+    assert.match(
+      invitation.ResendFrom ?? "",
+      /^(?:Thencee|"Thencee") <login@example\.test>$/,
+    );
+  } else {
+    assert.equal(invitation.From?.Name, "Team Mail");
+    assert.equal(invitation.From?.Address, "login@example.test");
+  }
+  // The managed source sends a welcome email from the founder's mailbox.
   if (managed && existsSync("internal/server/staff_managed.go")) {
-    const welcome = await email("owner@example.test", /^Welcome to Orka$/);
+    const welcome = await email("owner@example.test", /^Welcome to Thencee$/);
     assert.equal(welcome.IdempotencyKey, `orka-welcome-${session.user.id}`);
-    assert.match(welcome.ResendFrom ?? "", /^[^<>@]+ <[^\s<>@]+@[^\s<>@]+>$/);
+    assert.match(
+      welcome.ResendFrom ?? "",
+      /^(?:[^"<>]+ from Thencee|"[^"<>]+ from Thencee") <[^\s<>@]+@[^\s<>@]+>$/,
+    );
     assert.match(welcome.ResendReplyTo ?? "", /^[^\s<>@]+@[^\s<>@]+$/);
     assert.match(welcome.Text, /^Hey Ada,\n\n/);
-    assert.match(welcome.HTML, /<p>Hey Ada,<\/p>/);
+    assert.match(welcome.HTML, /<p(?:\s[^>]*)?>Hey Ada,<\/p>/);
+    assert.match(welcome.HTML, /Welcome to Thencee/);
   }
-  const invitationUrl = invitationHtml.match(
+  const invitationUrl = invitation.HTML.match(
     /href="([^"]+\/join\/[a-f0-9]{48})"/,
   )?.[1];
   assert.ok(invitationUrl);
+  assert.ok(invitation.Text.includes(invitationUrl));
   const invitationToken = new URL(invitationUrl).pathname.split("/").at(-1)!;
   assert.equal((await fetch(invitationUrl)).status, 200);
   assert.equal(
@@ -664,7 +700,7 @@ try {
     assert.equal(sent.status, 200, await sent.clone().text());
     const { HTML: joinerInvitation } = await email(
       "joiner@example.test",
-      / invited you to Image parity on Orka$/,
+      / invited you to (?:join )?Image parity on Thencee$/,
     );
     const joinerUrl = joinerInvitation.match(
       /href="([^"]+\/join\/[a-f0-9]{48})"/,

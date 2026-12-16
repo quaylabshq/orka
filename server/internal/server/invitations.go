@@ -111,21 +111,20 @@ func (invite invitationEmail) content(now time.Time) (string, string, emailHTML)
 	if inviter == "" {
 		inviter = "A teammate"
 	}
-	subject := fmt.Sprintf("%s invited you to %s on Orka", inviter, invite.Project)
+	subject := fmt.Sprintf("%s invited you to %s on Thencee", inviter, invite.Project)
 	if email != "" && inviter != email {
 		inviter += " (" + email + ")"
 	}
-	expiry, action := inviteExpiry(invite.ExpiresAt, now), "Sign in to Orka with "+invite.To+" to review and join."
-	plain := fmt.Sprintf("%s invited you to join %s on Orka.\n\nJoin the project: %s\n\n%s\n\n%s If you weren't expecting it, ignore this email.", inviter, invite.Project, invite.Link, action, expiry)
-	link := escapeHTML(invite.Link)
-	content := `<div style="max-width:480px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#1f2328">` +
-		`<p style="margin:0 0 16px">` + escapeHTML(inviter) + ` invited you to join <strong>` + escapeHTML(invite.Project) + `</strong> on Orka.</p>` +
-		`<p style="margin:0 0 16px"><a href="` + link + `" style="display:inline-block;padding:12px 20px;background:#1f2328;color:#ffffff;border-radius:6px;text-decoration:none">Join project</a></p>` +
-		`<p style="margin:0 0 16px">` + escapeHTML(action) + `</p>` +
-		`<p style="margin:0 0 16px;font-size:13px;color:#57606a;word-break:break-all">Or open this link: <a href="` + link + `" style="color:#0969da">` + link + `</a></p>` +
-		`<p style="margin:0;font-size:13px;color:#57606a">` + escapeHTML(expiry) + ` If you weren't expecting it, ignore this email.</p>` +
-		`</div>`
-	return subject, plain, emailHTML(content)
+	expiry := inviteExpiry(invite.ExpiresAt, now) + " If you weren't expecting it, ignore this email."
+	instructions := "Sign in as " + invite.To + " to review and accept."
+	plain := fmt.Sprintf("%s invited you to join %s on Thencee.\n\nJoin the project: %s\n\n%s\n\n%s", inviter, invite.Project, invite.Link, instructions, expiry)
+	html := emailHTML{
+		Heading:     "You’re invited",
+		Description: inviter + " invited you to join a project on Thencee.",
+		Projects:    []string{invite.Project}, Instructions: instructions, URL: invite.Link,
+		Action: "Review invitation", Details: expiry,
+	}
+	return subject, plain, html
 }
 
 func foldInvitationSubject(subject string) string {
@@ -159,6 +158,9 @@ func invitationMessage(from string, invite invitationEmail, now time.Time) ([]by
 	if err != nil {
 		return nil, "", err
 	}
+	if sender.Name == "" {
+		sender.Name = emailBrand
+	}
 	id, err := randomToken(16)
 	if err != nil {
 		return nil, "", err
@@ -168,9 +170,13 @@ func invitationMessage(from string, invite invitationEmail, now time.Time) ([]by
 		domain = "orka.invalid"
 	}
 	subject, plain, content := invite.content(now)
+	document, err := content.document()
+	if err != nil {
+		return nil, "", err
+	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	for _, part := range []struct{ kind, content string }{{"text/plain", plain}, {"text/html", content.document()}} {
+	for _, part := range []struct{ kind, content string }{{"text/plain", plain}, {"text/html", document}} {
 		headers := textproto.MIMEHeader{"Content-Type": {part.kind + `; charset="utf-8"`}, "Content-Transfer-Encoding": {"quoted-printable"}}
 		output, err := writer.CreatePart(headers)
 		if err != nil {
@@ -207,7 +213,15 @@ func (a *API) sendInvitation(ctx context.Context, invite invitationEmail, hash s
 			base = "https://api.resend.com"
 		}
 		subject, plain, content := invite.content(time.Now())
-		payload := Object{"from": a.Environment["RESEND_FROM"], "to": invite.To, "subject": subject, "text": plain, "html": content.document()}
+		from, err := resendSender(a.Environment["RESEND_FROM"])
+		if err != nil {
+			return &invitationDeliveryRejected{fail}
+		}
+		document, err := content.document()
+		if err != nil {
+			return &invitationDeliveryRejected{fail}
+		}
+		payload := Object{"from": from, "to": invite.To, "subject": subject, "text": plain, "html": document}
 		if reply := invite.replyTo(); reply != "" {
 			payload["reply_to"] = reply
 		}

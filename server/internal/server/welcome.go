@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"html"
 	"io"
 	"log"
 	"net/http"
@@ -10,7 +9,7 @@ import (
 	"time"
 )
 
-const welcomeSubject = "Welcome to Orka"
+const welcomeSubject = "Welcome to Thencee"
 
 // Orka Cloud's managed build sets these in staff_managed.go, which the public
 // export leaves out.
@@ -54,27 +53,23 @@ func welcomeFirstName(metadata Object) string {
 	return ""
 }
 
-func welcomeContent(firstName string) (string, string) {
+func welcomeContent(firstName string) (string, emailHTML) {
 	greeting := "Hey,"
 	if firstName != "" {
 		greeting = "Hey " + firstName + ","
 	}
 	paragraphs := []string{
-		greeting,
-		welcomeSenderName + " here, I'm building Orka with " + welcomeCofounderName + ". Saw you just got in, thanks for giving it a shot.",
-		"I'm curious what brought you here. Is your team juggling the same prompts and context across Claude Code or Codex, or was it something else?",
-		"If you'd like help getting set up, grab a 30 min call here: " + welcomeCallURL,
-		"Or just write back here, it comes straight to me. And if anything feels off while you're setting up, tell me that too.",
-		"Cheers,\n" + welcomeSenderName,
+		welcomeSenderName + " here. I’m building Thencee with " + welcomeCofounderName + ". Thanks for giving it a try.",
+		"I’d love to hear what brought you here. What does your team keep having to explain to its AI tools?",
+		"If you’d like help setting up your first shared project, I’m happy to walk through it with you.",
 	}
-	plain := strings.Join(paragraphs, "\n\n") + "\n"
-	var body strings.Builder
-	for _, paragraph := range paragraphs {
-		escaped := strings.ReplaceAll(html.EscapeString(paragraph), "\n", "<br>")
-		escaped = strings.Replace(escaped, welcomeCallURL, `<a href="`+welcomeCallURL+`">`+welcomeCallURL+`</a>`, 1)
-		body.WriteString("<p>" + escaped + "</p>\n")
+	const action = "Book a 30-minute setup call"
+	const reply = "You can also reply to this email. It comes straight to me."
+	plain := strings.Join([]string{greeting, strings.Join(paragraphs, "\n\n"), action + ": " + welcomeCallURL, reply, "Cheers,\n" + welcomeSenderName}, "\n\n") + "\n"
+	return plain, emailHTML{
+		Heading: welcomeSubject, Greeting: greeting, Paragraphs: paragraphs, Action: action,
+		ActionIsLink: true, URL: welcomeCallURL, Reply: reply, Signature: welcomeSenderName,
 	}
-	return plain, "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"></head>\n<body>\n" + body.String() + "</body>\n</html>"
 }
 
 // sendWelcome runs off the request path: sign-in never waits on Resend.
@@ -87,7 +82,12 @@ func (a *API) sendWelcome(user, address, firstName string) {
 			base = "https://api.resend.com"
 		}
 		plain, content := welcomeContent(firstName)
-		payload := Object{"from": welcomeFrom, "to": address, "reply_to": welcomeReplyTo, "subject": welcomeSubject, "text": plain, "html": content}
+		document, err := content.document()
+		if err != nil {
+			log.Printf("welcome_email_failed user=%s error=%q", user, err.Error())
+			return
+		}
+		payload := Object{"from": welcomeFrom, "to": address, "reply_to": welcomeReplyTo, "subject": welcomeSubject, "text": plain, "html": document}
 		response, err := requestHTTP(context.Background(), http.MethodPost, strings.TrimSuffix(base, "/")+"/emails", jsonBytes(payload), http.Header{"Authorization": {"Bearer " + a.Environment["RESEND_API_KEY"]}, "Content-Type": {"application/json"}, "Idempotency-Key": {"orka-welcome-" + user}}, 10*time.Second)
 		if err != nil {
 			log.Printf("welcome_email_failed user=%s error=%q", user, err.Error())

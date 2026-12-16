@@ -259,8 +259,13 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	if path == "/email-template" && method == http.MethodGet {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		body := desktopEmailHTML("{{ .ConfirmationURL }}", "{{ .Token }}")
-		_, err := io.WriteString(w, body.document())
+		body := desktopEmailHTML("", "")
+		body.GoTrue = true
+		document, err := body.document()
+		if err != nil {
+			return nil, false, err
+		}
+		_, err = io.WriteString(w, document)
 		return nil, true, err
 	}
 	if path == "/health" {

@@ -20,7 +20,7 @@ The API reads these variables from the server environment. Edit the private
 | `SMTP_HOST`                            | Relay hostname. Email invitations require this and `SMTP_FROM`.                                                   |
 | `SMTP_PORT`                            | Default `587`. Port `465` uses implicit TLS; other ports negotiate STARTTLS when the relay offers it.             |
 | `SMTP_USER`, `SMTP_PASSWORD`           | Optional relay login. The API authenticates only when `SMTP_USER` is set.                                         |
-| `SMTP_FROM`                            | From address. A display name is allowed, as in `Orka <invites@example.com>`.                                      |
+| `SMTP_FROM`                            | From address. A display name is allowed, as in `Team Mail <invites@example.com>`. A bare address uses the Thencee display name.                                      |
 | `RESEND_API_KEY`, `RESEND_FROM`        | Resend credentials and from address, used when the provider resolves to `resend`.                                 |
 | `SEND_EMAIL_HOOK_SECRET`, `PUBLIC_URL` | Managed sign-in mail. `PUBLIC_URL` is also required for email invitations.                                        |
 
@@ -28,7 +28,8 @@ Email invitations stay available only while `PUBLIC_URL` and the provider
 settings for the selected path are present. The shared Compose definition also
 passes the `SMTP_*` values to GoTrue as `GOTRUE_SMTP_*`, with `SMTP_FROM` as its
 sender, so sign-in mail and invitations leave through the same relay when sign-in
-mail is enabled.
+mail is enabled. Managed Resend mail uses Thencee as the display name for
+sign-in links and project invitations, with the configured mailbox.
 
 Point `SMTP_FROM` or `RESEND_FROM` at a mailbox on a domain you control, such as
 `invites@example.com`. The domain part of the from address is the one the records

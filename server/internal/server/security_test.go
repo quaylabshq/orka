@@ -200,7 +200,7 @@ func TestDesktopEmailConfirmationKeepsVerificationAndHandoffSeparate(t *testing.
 	}
 	for range 2 {
 		res := form("GET", "")
-		if res.Code != 200 || !strings.Contains(res.Body.String(), "Continue to Orka") || res.Header().Get("Cache-Control") != "no-store" || res.Header().Get("Referrer-Policy") != "strict-origin" {
+		if res.Code != 200 || !strings.Contains(res.Body.String(), "Continue to Thencee") || res.Header().Get("Cache-Control") != "no-store" || res.Header().Get("Referrer-Policy") != "strict-origin" {
 			t.Fatalf("expected scanner-safe confirmation, got %d", res.Code)
 		}
 		if !strings.Contains(res.Body.String(), "Continue on the device where you started signing in.") {
@@ -211,12 +211,12 @@ func TestDesktopEmailConfirmationKeepsVerificationAndHandoffSeparate(t *testing.
 		t.Fatal("verification ran before a same-origin form submission")
 	}
 	res := form("POST", origin)
-	if res.Code != 200 || !strings.Contains(res.Body.String(), "Open Orka") ||
+	if res.Code != 200 || !strings.Contains(res.Body.String(), "Open Thencee") ||
 		!strings.Contains(res.Body.String(), code) || strings.Contains(res.Body.String(), params.Get("token")) ||
 		res.Header().Get("Location") != "" {
 		t.Fatalf("expected a clean app handoff page, got %d", res.Code)
 	}
-	if !strings.Contains(res.Body.String(), "Open Orka to finish signing in on the device where you started.") {
+	if !strings.Contains(res.Body.String(), "Open Thencee to finish signing in on the device where you started.") {
 		t.Error("expected platform-neutral app handoff instructions")
 	}
 	res = form("POST", origin)
