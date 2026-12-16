@@ -48,7 +48,7 @@ const CONFIGS: [&str; 4] = [
 
 /// The Hosted MCP URL Orka registered as OpenCode's connector, once Orka has
 /// moved OpenCode to Hosted MCP, while OpenCode's `orka` server is still that
-/// remote server.
+/// remote server, turned on.
 pub(super) fn hosted_url() -> Option<reqwest::Url> {
     let folder = config_dir().ok()?;
     let url = global::hosted_url(&folder.join(SIDECAR))?;
@@ -64,8 +64,9 @@ fn configs(folder: &Path) -> impl Iterator<Item = Value> + '_ {
 }
 
 /// The `orka` entry in OpenCode's global configuration in `folder`, if any:
-/// a local server's command, or a remote server's URL. The configuration is
-/// only read.
+/// a local server's command, or a remote server's URL. An entry the person
+/// turned off is theirs: `mcp add` would replace it whole and turn it back
+/// on. The configuration is only read.
 fn entry(folder: &Path) -> Option<Option<Connector>> {
     configs(folder).find_map(|config| {
         let mcp = &config["mcp"];
@@ -73,7 +74,9 @@ fn entry(folder: &Path) -> Option<Option<Connector>> {
         let entry = [&mcp["servers"][SERVER], &mcp[SERVER]]
             .into_iter()
             .find(|entry| entry.is_object())?;
-        Some(if entry["type"] == "remote" {
+        Some(if entry["enabled"] == false {
+            None
+        } else if entry["type"] == "remote" {
             entry["url"]
                 .as_str()
                 .and_then(|url| reqwest::Url::parse(url).ok())
@@ -121,9 +124,9 @@ impl OpenCode {
     /// OpenCode's setup with the connector `transport` asks for.
     pub(super) fn current(transport: Transport) -> Result<Self> {
         let executable = crate::updates::executable()
-            .map_err(|_| "Orka couldn’t find its own app. Reopen Orka and try again.")?;
+            .map_err(|_| "Thencee couldn’t find its own app. Reopen Thencee and try again.")?;
         let command = executable.to_str().ok_or(
-            "OpenCode can’t run Orka from its current folder. Move Orka to Applications and reopen it.",
+            "OpenCode can’t run Thencee from its current folder. Move Thencee to Applications and reopen it.",
         )?;
         Self::new(
             opencode_sessions::binary(),
@@ -157,6 +160,21 @@ impl OpenCode {
                 transport,
             },
         })
+    }
+
+    /// OpenCode's CLI with the folders Orka reads, so that it changes the
+    /// configuration Orka checks. OpenCode prefers `OPENCODE_CONFIG_DIR` to
+    /// both.
+    fn opencode(&self, cli: &Path) -> std::result::Result<Command, Problem> {
+        let config_home = self.setup.folder.parent().ok_or(Problem::Register)?;
+        let mut process = Command::new(cli);
+        process
+            .env("XDG_CONFIG_HOME", config_home)
+            .env("XDG_DATA_HOME", opencode_sessions::data_home()?)
+            .env_remove("OPENCODE_CONFIG_DIR")
+            .env("PATH", native::cli_path(cli))
+            .current_dir("/");
+        Ok(process)
     }
 }
 
@@ -205,27 +223,47 @@ impl Assistant for OpenCode {
     /// a self-hosted Orka service's Hosted MCP. OpenCode 1.x, which Orka
     /// doesn't support, has a different `mcp add`.
     fn register(&self, cli: &Path, connector: &Connector) -> std::result::Result<(), Problem> {
-        let config_home = self.setup.folder.parent().ok_or(Problem::Register)?;
-        let mut process = Command::new(cli);
+        let mut process = self.opencode(cli)?;
         process.args(["mcp", "add", "--global", SERVER]);
         match connector {
             Connector::Local(command) => process.arg("--").args(command),
             Connector::Hosted(url) => process.args(["--url", url.as_str()]),
         };
-        process
-            // The same folders Orka reads, so OpenCode writes the file Orka
-            // checks. OpenCode prefers `OPENCODE_CONFIG_DIR` to both.
-            .env("XDG_CONFIG_HOME", config_home)
-            .env("XDG_DATA_HOME", opencode_sessions::data_home()?)
-            .env_remove("OPENCODE_CONFIG_DIR")
-            .env("PATH", native::cli_path(cli))
-            .current_dir("/");
         let output = session_launcher::output(&mut process, Duration::from_secs(12))
             .map_err(|_| Problem::Register)?;
         if !output.status.success() {
             return Err(Problem::Register);
         }
         Ok(())
+    }
+
+    /// `opencode mcp logout orka`, which also succeeds while OpenCode holds no
+    /// sign-in. It asks OpenCode's background service, which then forgets the
+    /// sign-in too. The service answers its first request from a folder
+    /// before it has read that folder's servers, that `orka` isn't there, so
+    /// a failure is tried again. A server for this command only
+    /// (`--standalone`) always answers so. The command starts the service if
+    /// it isn't running, so then it is stopped again.
+    fn sign_out(&self, cli: &Path) -> bool {
+        let run = |args: &[&str]| {
+            self.opencode(cli).ok().and_then(|mut process| {
+                process.args(args);
+                session_launcher::output(&mut process, Duration::from_secs(12)).ok()
+            })
+        };
+        let stopped = run(&["service", "status"]).is_some_and(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "stopped"
+        });
+        let signed_out = (0..3).any(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            run(&["mcp", "logout", SERVER]).is_some_and(|output| output.status.success())
+        });
+        if stopped {
+            run(&["service", "stop"]);
+        }
+        signed_out
     }
 }
 

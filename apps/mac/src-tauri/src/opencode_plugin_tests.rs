@@ -1,4 +1,4 @@
-use super::super::{global::shown, HostStatus, Status};
+use super::super::{global::shown, HostStatus, SignOut, Status};
 use super::*;
 use serde_json::{json, Value};
 use std::{
@@ -8,7 +8,7 @@ use std::{
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const HOSTED: &str = "https://orka.example.test/mcp/hosted";
-const ELSEWHERE: &str = "OpenCode already has a remote “orka” server that Orka has no record of adding, so Orka changed nothing. Remove “orka” from OpenCode’s configuration, then try again.";
+const ELSEWHERE: &str = "OpenCode already has a remote “orka” server that Thencee has no record of adding, so Thencee changed nothing. Remove “orka” from OpenCode’s configuration, then try again.";
 const SKILLS: [&str; 5] = [
     "orka-claude-handoff",
     "orka-operate",
@@ -28,7 +28,9 @@ struct Setup {
 /// call and, like OpenCode's `mcp add --global`, sets `mcp.servers.orka` in
 /// the first configuration file in `OPENCODE_CONFIG_DIR`, or else
 /// `$XDG_CONFIG_HOME/opencode`: a local server with `-- <command>`, or a
-/// remote one with `--url <url>`.
+/// remote one with `--url <url>`. Its background service is stopped until a
+/// `service` file next to `calls` gives the URL it runs at, as `service
+/// status` prints.
 fn setup() -> Setup {
     let home = tempfile::tempdir().unwrap();
     let base = home.path().canonicalize().unwrap();
@@ -44,6 +46,18 @@ import json, os, sys
 arguments = sys.argv[1:]
 with open({calls:?}, "a") as calls:
     calls.write("|".join([os.environ.get("XDG_CONFIG_HOME", ""), os.environ.get("OPENCODE_CONFIG_DIR", ""), " ".join(arguments)]) + "\n")
+if arguments == ["mcp", "logout", "orka"]:
+    failures = os.path.join(os.path.dirname({calls:?}), "sign-out-failures")
+    left = int(open(failures).read()) if os.path.exists(failures) else 0
+    if left:
+        open(failures, "w").write(str(left - 1))
+        sys.exit("MCP server not found: orka")
+    sys.exit(0)
+service = os.path.join(os.path.dirname({calls:?}), "service")
+if arguments == ["service", "status"]:
+    sys.exit(print(open(service).read() if os.path.exists(service) else "stopped"))
+if arguments == ["service", "stop"]:
+    sys.exit(0)
 if arguments[:5] == ["mcp", "add", "--global", "orka", "--"]:
     entry = {{"type": "local", "command": arguments[5:]}}
 elif arguments[:5] == ["mcp", "add", "--global", "orka", "--url"] and len(arguments) == 6:
@@ -379,7 +393,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "OpenCode already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+            "OpenCode already has a plugin at {} that Thencee didn’t install. Move it away, then try again.",
             plugin.display()
         )
     );
@@ -398,7 +412,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     assert_eq!(
         message(&s),
         format!(
-            "Orka won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.config.join("plugins/orka").display()
         )
     );
@@ -465,7 +479,7 @@ fn linked_skills_and_plugins_folders_are_followed_only_to_the_persons_folders() 
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+                "Thencee won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
                 s.config.join("skills").display()
             )
         );
@@ -596,7 +610,7 @@ fn remove_fails_with_its_reason_when_the_plugin_folder_became_a_link() {
     assert_eq!(
         opencode.remove().err().unwrap(),
         format!(
-            "Orka won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            "Thencee won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
             s.config.join("plugins/orka").display()
         )
     );
@@ -629,7 +643,7 @@ fn remove_keeps_its_record_while_a_linked_skills_folder_is_refused() {
     assert_eq!(
         opencode.remove().err().unwrap(),
         format!(
-            "Orka won’t delete files in {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+            "Thencee won’t delete files in {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
             s.config.join("skills").display()
         )
     );
@@ -780,7 +794,7 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                "Thencee won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
                 link.display()
             )
         );
@@ -827,7 +841,7 @@ fn a_linked_skills_folder_never_leads_into_pis_but_may_be_opencodes_own() {
     assert_eq!(
         into_pi.message.unwrap(),
         format!(
-            "Orka won’t write into {}, because it links into ~/.pi/agent/skills, which another assistant also reads. Link it to a different folder, then try again.",
+            "Thencee won’t write into {}, because it links into ~/.pi/agent/skills, which another assistant also reads. Link it to a different folder, then try again.",
             s.config.join("skills").display()
         )
     );
@@ -1170,7 +1184,7 @@ fn install_takes_a_remote_server_at_the_service_url_as_orkas() {
 
 #[test]
 fn another_server_at_the_hosted_url_stops_the_install_with_nothing_written() {
-    let thencee = "OpenCode already connects to this Orka service through “thencee”, so Orka changed nothing. Remove “thencee” from OpenCode’s configuration, then try again.";
+    let thencee = "OpenCode already connects to this Thencee service through “thencee”, so Thencee changed nothing. Remove “thencee” from OpenCode’s configuration, then try again.";
     for (file, config) in [
         (
             "opencode.json",
@@ -1268,7 +1282,7 @@ exit 0
         assert_eq!(result.status, Status::InstallError, "{written:?}");
         assert_eq!(
             result.message.as_deref(),
-            Some("OpenCode didn’t add Orka’s connector to its configuration. Try again.")
+            Some("OpenCode didn’t add Thencee’s connector to its configuration. Try again.")
         );
         // Orka records the files it wrote, but neither this version nor a
         // remote server of its own.
@@ -1290,7 +1304,9 @@ fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
     assert_eq!(result.status, Status::Error);
     assert_eq!(
         result.message.as_deref(),
-        Some("OpenCode couldn’t add Orka’s connector. Check that OpenCode opens, then try again.")
+        Some(
+            "OpenCode couldn’t add Thencee’s connector. Check that OpenCode opens, then try again."
+        )
     );
     assert_eq!(
         s.servers()["orka"],
@@ -1306,6 +1322,37 @@ fn a_remote_server_the_cli_wrote_before_failing_is_still_orkas() {
         Status::Updated
     );
     assert!(s.calls()[2].ends_with(&format!("mcp add --global orka --url {moved}")));
+}
+
+#[test]
+fn an_orka_server_the_person_turned_off_stays_off() {
+    // `mcp add` would replace the entry whole and turn it back on, as
+    // OpenCode 2.5.1 does, so a move leaves it as it is.
+    let hosted = || Transport::Hosted(reqwest::Url::parse(HOSTED).unwrap());
+    for (before, after) in [(Transport::Local, hosted()), (hosted(), Transport::Local)] {
+        let s = setup();
+        s.connecting(ORKA, before).install(None);
+        let path = s.config.join("opencode.json");
+        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        config["mcp"]["servers"]["orka"]["enabled"] = json!(false);
+        fs::write(&path, config.to_string()).unwrap();
+        let off = fs::read(&path).unwrap();
+        let opencode = s.connecting(ORKA, after);
+        assert_eq!(opencode.inspect(None).status, Status::UpToDate);
+        assert_eq!(
+            opencode.check_or_update(true, None).status,
+            Status::UpToDate
+        );
+        assert_eq!(s.calls().len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), off);
+
+        // Turned back on, it is Orka's again, and Update moves it.
+        config["mcp"]["servers"]["orka"]["enabled"] = json!(true);
+        fs::write(&path, config.to_string()).unwrap();
+        assert_eq!(opencode.inspect(None).status, Status::UpdateAvailable);
+        assert_eq!(opencode.check_or_update(true, None).status, Status::Updated);
+        assert_eq!(s.calls().len(), 2);
+    }
 }
 
 #[test]
@@ -1483,4 +1530,82 @@ fn jsonc_reads_comments_and_trailing_commas_outside_strings() {
         json!({"a": "x // y /* z */", "b": [1, 2], "c": "q\"//"})
     );
     assert!(jsonc("{ \"a\": ").is_none());
+}
+
+#[test]
+fn a_change_of_account_signs_opencode_out_with_the_folders_orka_reads() {
+    let s = setup();
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.install(None).status, Status::Installed);
+    let folders = format!("{}|", s.config.parent().unwrap().display());
+    let before = s.calls().len();
+    // The sign-out starts OpenCode's service, which Orka then stops again.
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(
+        s.calls()[before..],
+        [
+            format!("{folders}|service status"),
+            format!("{folders}|mcp logout orka"),
+            format!("{folders}|service stop"),
+        ]
+    );
+    // A service that runs stays.
+    fs::write(s.calls.with_file_name("service"), "http://127.0.0.1:4096").unwrap();
+    let before = s.calls().len();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(
+        s.calls()[before..],
+        [
+            format!("{folders}|service status"),
+            format!("{folders}|mcp logout orka"),
+        ]
+    );
+}
+
+#[test]
+fn opencode_is_asked_again_while_its_service_starts() {
+    let s = setup();
+    let hosted = s.hosted(HOSTED);
+    hosted.install(None);
+    let failures = s.calls.with_file_name("sign-out-failures");
+    let sign_outs = || {
+        s.calls()
+            .iter()
+            .filter(|call| call.ends_with("mcp logout orka"))
+            .count()
+    };
+    // OpenCode's service doesn't know its servers on its first request.
+    fs::write(&failures, "1").unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Done);
+    assert_eq!(sign_outs(), 2);
+    // It never does, so the person signs OpenCode out.
+    fs::write(&failures, "3").unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Left);
+    assert_eq!(sign_outs(), 5);
+    assert!(s.calls().last().unwrap().ends_with("service stop"));
+}
+
+#[test]
+fn only_orkas_hosted_mcp_server_turned_on_holds_a_sign_in_of_orkas() {
+    let s = setup();
+    let local = s.opencode(ORKA);
+    local.install(None);
+    assert_eq!(local.sign_out_of_orka(), SignOut::Nothing);
+
+    let hosted = s.hosted(HOSTED);
+    assert_eq!(hosted.check_or_update(true, None).status, Status::Updated);
+    let path = s.config.join("opencode.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["mcp"]["servers"]["orka"]["enabled"] = json!(false);
+    fs::write(&path, config.to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
+    // The person's own remote server.
+    config["mcp"]["servers"]["orka"] =
+        json!({"type": "remote", "url": "https://elsewhere.example.test/mcp"});
+    fs::write(&path, config.to_string()).unwrap();
+    assert_eq!(hosted.sign_out_of_orka(), SignOut::Nothing);
+    assert!(!s
+        .calls()
+        .iter()
+        .any(|call| call.ends_with("mcp logout orka")));
 }

@@ -71,7 +71,7 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
     assert!(!db::daemon_running().unwrap());
     let error = crate::commands::rescan_project(project.into()).unwrap_err();
     let recovery_hint = if cfg!(target_os = "macos") {
-        "Allow Orka in macOS Login Items"
+        "Allow Thencee in macOS Login Items"
     } else {
         "Turn off background sync in Settings"
     };
@@ -96,8 +96,10 @@ fn a_stopped_registered_worker_leaves_one_scoped_retry_and_tells_the_user_how_to
 fn a_service_change_queues_only_the_workspace_at_user_priority() {
     let f = Fixture::new();
     db::set(&f.db, "user", &Value::Null).unwrap();
-    crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":15}))
-        .unwrap();
+    tauri::async_runtime::block_on(crate::commands::configure(
+        json!({"apiUrl":"https://service.example","syncMinutes":15}),
+    ))
+    .unwrap();
     let jobs = queue(&f);
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     assert_user(&jobs[0], WORKSPACE, "service");
