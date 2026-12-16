@@ -98,7 +98,7 @@ export async function finishSignIn(page: Page) {
     page.getByRole("heading", { name: "Sign in to Thencee" }),
   ).toBeVisible();
   await emailField(page).fill("maya@acme.dev");
-  await button(page, "Continue with email").click();
+  await button(page, "Send sign-in code").click();
   await typeCode(page);
 }
 async function typeCode(page: Page) {
@@ -134,7 +134,7 @@ export const failures: Failure[] = [
     open: (page) => signIn(page),
     trigger: async (page) => {
       await emailField(page).fill("maya@acme");
-      await button(page, "Continue with email").click();
+      await button(page, "Send sign-in code").click();
     },
     signIn: finishSignIn,
   },
@@ -148,7 +148,7 @@ export const failures: Failure[] = [
     open: async (page) => {
       await signIn(page, { code: "123456" });
       await emailField(page).fill("maya@acme.dev");
-      await button(page, "Continue with email").click();
+      await button(page, "Send sign-in code").click();
       await expect(
         page.getByRole("heading", { name: "Check your inbox" }),
       ).toBeVisible();
@@ -189,10 +189,10 @@ export const failures: Failure[] = [
       await signIn(page, { configure: "other" });
       await emailField(page).fill("maya@acme.dev");
     },
-    trigger: (page) => button(page, "Continue with email").click(),
+    trigger: (page) => button(page, "Send sign-in code").click(),
     signIn: async (page) => {
       await setOnboarding(page, { configure: "" });
-      await button(page, "Continue with email").click();
+      await button(page, "Send sign-in code").click();
       await typeCode(page);
     },
   },

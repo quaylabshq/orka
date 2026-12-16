@@ -264,7 +264,7 @@ test("an invite link opened before sign-in is offered once signed in", async ({
 }) => {
   await signedOut(page, { inviteLink: link, preview: available });
   await page.getByRole("textbox", { name: "Email" }).fill("alex@acme.com");
-  await page.getByRole("button", { name: "Continue with email" }).click();
+  await page.getByRole("button", { name: "Send sign-in code" }).click();
   await expect(heading(page, "Check your inbox")).toBeVisible();
   await page.keyboard.type("123456");
   await expect(join(page)).toBeVisible();

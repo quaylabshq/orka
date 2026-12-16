@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.3.40
+
+Thencee Cloud uses an emailed one-time code as the default way to sign in with
+email. This applies whether you are setting up the app, returning after signing
+out, or opening an invite. You can also continue with GitHub.
+
 ## 0.3.39
 
 New Thencee Cloud connections use `api.thencee.com`. Installed profiles keep

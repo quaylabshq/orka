@@ -15,7 +15,7 @@ const heading = (page: Page, name: string) =>
 const github = (page: Page) =>
   page.getByRole("button", { name: "Continue with GitHub" });
 const emailButton = (page: Page) =>
-  page.getByRole("button", { name: "Continue with email" });
+  page.getByRole("button", { name: "Send sign-in code" });
 const email = (page: Page) => page.getByRole("textbox", { name: "Email" });
 const address = (page: Page) =>
   page.getByRole("textbox", { name: "Server address" });
@@ -43,19 +43,19 @@ const isSolid = (page: Page, name: string) =>
     .getByRole("button", { name })
     .evaluate((button) => button.classList.contains("ui-button--primary"));
 
-test("one screen offers GitHub and an email code, and nothing else", async ({
+test("email code is the primary sign-in method and GitHub is available", async ({
   page,
 }) => {
   await open(page);
-  expect(await isSolid(page, "Continue with GitHub")).toBe(true);
-  expect(await isSolid(page, "Continue with email")).toBe(false);
+  expect(await isSolid(page, "Continue with GitHub")).toBe(false);
+  expect(await isSolid(page, "Send sign-in code")).toBe(true);
   await expect(page.getByText(/password|magic link|welcome back/i)).toHaveCount(
     0,
   );
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await email(page).fill("maya@acme.dev");
   expect(await isSolid(page, "Continue with GitHub")).toBe(false);
-  expect(await isSolid(page, "Continue with email")).toBe(true);
+  expect(await isSolid(page, "Send sign-in code")).toBe(true);
   const { violations } = await new AxeBuilder({ page })
     .exclude(".ob-shell__right")
     .analyze();
@@ -85,7 +85,7 @@ test("an email code signs in from the keyboard alone", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByText(/Terms/)).toHaveCount(0);
   expect(await onboardingCalls(page, "begin_sign_in")).toEqual([
-    { method: "magic-link", email: "maya@acme.dev" },
+    { method: "email-code", email: "maya@acme.dev" },
   ]);
   await expect(digits(page).first()).toBeFocused();
   await page.keyboard.type("123456");

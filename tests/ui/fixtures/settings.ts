@@ -1093,7 +1093,7 @@ export async function settingsFixture(
             if (controls.failService)
               throw new Error("This service is unavailable. Try again.");
             return {
-              auth: { password: true, github: true, magicLink: true },
+              auth: { password: true, github: true, emailCode: true },
               ...(options.hostedConnections && {
                 hostedMcp: 1,
                 hostedMcpServer: { url: "https://mcp.test.orka/mcp" },
@@ -1894,6 +1894,12 @@ export async function settingsFixture(
               throw new Error("Service changed during validation. Try again.");
             state.config = args.config;
             state.user = "";
+          }
+          if (command === "pending_email_sign_in") return null;
+          if (command === "begin_sign_in") return { pending: true };
+          if (command === "complete_sign_in") {
+            state.user = user;
+            return { signedIn: true };
           }
           if (command === "sign_out") state.user = "";
           return {};
