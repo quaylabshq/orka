@@ -84,6 +84,10 @@ test("writer attribution and notes stay separate from agent drafts", async ({
   await expect(
     page.getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue("");
+  await page.getByRole("button", { name: "Add to draft" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toHaveValue("Pending team sign-off");
   await expect(page.getByLabel("Message queue")).toHaveCount(0);
 });
 

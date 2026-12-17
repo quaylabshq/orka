@@ -19,7 +19,8 @@ export function Notes({
   snapshot,
   refresh,
   position,
-}: Common & { position: number }) {
+  addToDraft,
+}: Common & { position: number; addToDraft?: (text: string) => void }) {
   const [draft, edit] = useState<{ text: string; id: string }>();
   const [busy, save] = useState(false);
   const [error, warn] = useState("");
@@ -49,6 +50,15 @@ export function Notes({
       {notes.map((note) => (
         <div key={note.id}>
           <strong>{note.authorName} · Note</strong> {note.text}
+          {addToDraft && (
+            <Button
+              size="sm"
+              variant="tertiary"
+              onClick={() => addToDraft(note.text)}
+            >
+              Add to draft
+            </Button>
+          )}
         </div>
       ))}
       {snapshot.canNote &&

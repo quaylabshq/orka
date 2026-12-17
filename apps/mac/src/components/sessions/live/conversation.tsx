@@ -168,6 +168,13 @@ export function Conversation({
   const canSend = direct
     ? host?.state === "idle" || Boolean(host?.turnId)
     : sharing && room?.canPrompt;
+  function addToDraft(value: string) {
+    write((old) => (old ? old + "\n" + value : value));
+    setIntent(undefined);
+    requestAnimationFrame(() =>
+      bottom.current?.parentElement?.querySelector("textarea")?.focus(),
+    );
+  }
   const closePanel = () => {
     if (panel === "move" && roomId && host?.localId)
       void live(scope, "cancel-move", { localId: host.localId, roomId }).catch(
@@ -380,6 +387,26 @@ export function Conversation({
           {error || failure || host?.warning || host?.error}
         </p>
       )}
+      {unread > 0 && lastRead && (
+        <details className="live-notice live-catchup">
+          <summary>{unread} new since your last visit</summary>
+          <Recap snapshot={team.value} from={lastRead.cursor} />
+          <Button
+            size="sm"
+            onClick={(e) => {
+              e.currentTarget.closest("details")?.removeAttribute("open");
+              page(messages.length);
+              requestAnimationFrame(() =>
+                bottom.current
+                  ?.querySelector(`[data-position="${lastRead.cursor}"]`)
+                  ?.scrollIntoView({ block: "center" }),
+              );
+            }}
+          >
+            Go to first new message
+          </Button>
+        </details>
+      )}
       <div
         className="live-transcript"
         ref={bottom}
@@ -402,21 +429,6 @@ export function Conversation({
             }}
           >
             Show earlier messages
-          </Button>
-        )}
-        {unread > 0 && (
-          <Button
-            size="sm"
-            onClick={() => {
-              page(messages.length);
-              requestAnimationFrame(() =>
-                bottom.current
-                  ?.querySelector(`[data-position="${lastRead?.cursor}"]`)
-                  ?.scrollIntoView({ block: "center" }),
-              );
-            }}
-          >
-            {unread} new since your last visit
           </Button>
         )}
         {!messages.length && (
@@ -467,6 +479,7 @@ export function Conversation({
                       scope={scope}
                       snapshot={team.value}
                       position={position}
+                      addToDraft={canSend && !editing ? addToDraft : undefined}
                       refresh={team.refresh}
                     />
                   )}
@@ -607,7 +620,9 @@ export function Conversation({
                 ? "Edit queued message"
                 : direct
                   ? "Message the local agent"
-                  : "Queue a message for the team"
+                  : room?.state === "idle"
+                    ? "Message the shared agent"
+                    : "Queue a message for the team"
             }
             value={text}
             disabled={busy}
@@ -843,11 +858,20 @@ export function Conversation({
               </p>
             )}
             {panel === "end" && (
-              <p>
-                Stop broadcasting and cancel pending messages. Your local
-                session stays open. The team will find the saved copy in
-                Sessions and here for four hours.
-              </p>
+              <>
+                <Recap snapshot={team.value} from={0} />
+                <p>
+                  Stop broadcasting and cancel pending messages. Your local
+                  session stays open. The team will find the saved copy in
+                  Sessions and here for four hours.
+                </p>
+                {controlled && (
+                  <p>
+                    To resume in the original app, close the local session here
+                    after ending Live.
+                  </p>
+                )}
+              </>
             )}
             {panel === "close" && (
               <p>
@@ -958,6 +982,43 @@ export function Conversation({
         </Modal>
       )}
     </section>
+  );
+}
+
+function Recap({ snapshot, from }: { snapshot?: Snapshot; from: number }) {
+  if (!snapshot) return null;
+  const rows = snapshot.messages.slice(from);
+  const prompts = rows.filter((m) => m.role === "user");
+  const last = prompts[prompts.length - 1];
+  const files = [...new Set(rows.flatMap((m) => m.files ?? []))];
+  const remaining = snapshot.commands.filter((c) =>
+    ["unknown", "claimed", "queued", "steering"].includes(c.status),
+  ).length;
+  return (
+    <div className="live-form">
+      {last && (
+        <p>
+          <strong>
+            Latest request · {last.authorName ?? snapshot.room.ownerName}
+          </strong>
+          <br />
+          {last.text.slice(0, 320)}
+          {last.text.length > 320 ? "…" : ""}
+        </p>
+      )}
+      {files.length > 0 && (
+        <p>
+          <strong>Referenced files</strong>
+          <br />
+          {files.slice(0, 6).join(", ")}
+          {files.length > 6 ? ` and ${files.length - 6} more` : ""}
+        </p>
+      )}
+      {remaining > 0 && <p>Pending or unconfirmed messages · {remaining}</p>}
+      {snapshot.room.state === "approval" && (
+        <p>A tool request needs the owner’s attention.</p>
+      )}
+    </div>
   );
 }
 

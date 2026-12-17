@@ -127,6 +127,7 @@ export async function openLive(
                   ...room,
                   ...local,
                   ownerId: "user",
+                  ownerName: "Alex",
                   canPrompt: true,
                   collaborate: true,
                   blocked: [],
@@ -165,6 +166,7 @@ export async function openLive(
           )
             throw new Error("Check collaboration settings");
           local.roomId = "ours";
+          local.state = "working";
           notice = true;
           return {};
         case "end":
