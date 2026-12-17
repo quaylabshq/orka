@@ -1191,6 +1191,13 @@ async fn skill_watcher_reconciles_switch_and_fast_forward_without_a_sync() {
     crate::tests::global_skill_tests::mock_skill_refresh(&f);
     let reader = crate::native::codex_home().unwrap();
     fs::create_dir_all(&reader).unwrap();
+    fs::write(reader.join("refresh-fails"), "").unwrap();
+    crate::codex_skills::retry_project(&f.db, project).unwrap();
+    assert!(!crate::sync::project_failures(&f.db, project)
+        .unwrap()
+        .is_empty());
+    fs::remove_file(reader.join("refresh-fails")).unwrap();
+    fs::remove_file(reader.join("skill-refresh.jsonl")).unwrap();
 
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let mut watches = crate::git_watch::Watches::checkouts();
@@ -1221,6 +1228,9 @@ async fn skill_watcher_reconciles_switch_and_fast_forward_without_a_sync() {
         .unwrap();
     assert!(!lint.exists());
     assert_eq!(fs::read_to_string(&release).unwrap(), "My edits");
+    assert!(crate::sync::project_failures(&f.db, project)
+        .unwrap()
+        .is_empty());
     assert_eq!(fs::read(&index).unwrap(), before);
     assert_eq!(move_checks(&service), 1);
 
@@ -1247,6 +1257,14 @@ async fn skill_watcher_reconciles_switch_and_fast_forward_without_a_sync() {
     assert!(lint.exists() && release.exists());
     assert_eq!(move_checks(&service), 1);
     fs::remove_file(lock).unwrap();
+    let shared = crate::shared_skills::lock().unwrap();
+    crate::skill_watch::check(&mut watches, &mut changed, &stopped)
+        .await
+        .unwrap();
+    assert!(!changed.is_empty());
+    assert!(lint.exists() && release.exists());
+    assert_eq!(move_checks(&service), 1);
+    drop(shared);
     crate::skill_watch::check(&mut watches, &mut changed, &stopped)
         .await
         .unwrap();
@@ -1350,6 +1368,9 @@ async fn skill_watcher_respects_access_cancellation_and_disconnection() {
     service.team.lock().unwrap()[0]["access"]["mode"] = json!("publish");
     let target = project.to_owned();
     service.before("POST /v2/governance/action", move || {
+        let _workspace = crate::projects::try_lock()
+            .unwrap()
+            .expect("authorization must yield to workspace operations");
         let db = db::open().unwrap();
         SyncQueue::request(&db, &target, Priority::Local, "test").unwrap();
         SyncQueue::cancel(&db, &target).unwrap();

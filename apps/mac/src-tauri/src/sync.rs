@@ -3884,20 +3884,13 @@ impl<'a> SyncPass<'a> {
         if self.held.contains(project) || self.blocked.contains(project) {
             return Ok(Continue(()));
         }
+        use crate::resource_commands::move_to_global::{reconcile, Outcome::Moved, Trigger};
         for id in self.tracked_skills.remove(project).into_iter().flatten() {
             if crate::projects::foreground_waiting()? || boundary(self.db, project)?.is_break() {
                 return Ok(Break(()));
             }
             crate::host::get().check_checkout()?;
-            if let Some(name) = crate::resource_commands::move_to_global::reconcile(
-                self.db,
-                self.owner,
-                p,
-                &id,
-                |db| SyncQueue::cancelled(db, project),
-            )
-            .await?
-            {
+            if let Moved(name) = reconcile(self.db, self.owner, p, &id, Trigger::Sync).await? {
                 count(&mut self.moved, project, |moved| {
                     moved.moved_to_global.insert(name);
                 });

@@ -50,7 +50,8 @@ pub(crate) async fn check(
     pending: &mut BTreeSet<PathBuf>,
     stopped: &watch::Receiver<bool>,
 ) -> Result<()> {
-    let mut db = db::open()?;
+    let scope = db::CacheScope::current()?;
+    let mut db = scope.open()?;
     let user = db::get(&db, "user")?;
     let owner = user.as_str().unwrap_or_default();
     if owner.is_empty()
@@ -108,43 +109,41 @@ pub(crate) async fn check(
             pending.insert(dir);
             continue;
         }
-        let Some(_lock) = projects::try_lock_scope(Some(id))? else {
-            pending.insert(dir);
-            continue;
-        };
-        // Leave queued retries and user cancellations on their own schedule.
+        // A running pass may have checked this checkout before the Git
+        // event. A waiting job will see it when its own schedule permits.
         if SyncQueue::queued(&db, id)? {
+            if SyncQueue::running(&db, id)? {
+                pending.insert(dir);
+            }
             continue;
         }
-        reconcile(&mut db, owner, &source, &dir, stopped).await?;
+        if reconcile(&mut db, &scope, owner, &source, &dir, stopped).await? {
+            pending.insert(dir);
+        }
     }
     Ok(())
 }
 
 async fn reconcile(
     db: &mut Connection,
+    scope: &db::CacheScope,
     owner: &str,
     source: &Value,
     dir: &Path,
     stopped: &watch::Receiver<bool>,
-) -> Result<()> {
+) -> Result<bool> {
+    let trigger = move_to_global::Trigger::Checkout(scope, stopped);
     let id = source["id"].as_str().ok_or("Missing project")?;
     let project = crate::governance::project(db, id)?;
     if db::get(db, "user")? != owner {
-        return Ok(());
+        return Ok(false);
     }
     let current = sources::select(&project, source["sourceId"].as_str())?;
     if directory(&current).as_deref() != Some(dir) {
-        return Ok(());
+        return Ok(false);
     }
     let mut moved = false;
-    // A cancellation during the authorization request can remove an unclaimed
-    // job. Its hold remains even when there is no running claim to cancel.
-    let cancelled = |db: &Connection| {
-        Ok(*stopped.borrow()
-            || SyncQueue::cancelled(db, id)?
-            || SyncQueue::held(db, id, SyncQueue::now())?)
-    };
+    let mut retry = false;
     for resource in db::rows(
         db,
         "SELECT value FROM resources WHERE project=?1 AND id IN (
@@ -155,18 +154,25 @@ async fn reconcile(
          ) AND json_extract(value,'$.sourceId') IS ?2",
         &[&id, &source["sourceId"].as_str()],
     )? {
-        if projects::foreground_waiting()? || cancelled(db)? {
+        if *stopped.borrow() || SyncQueue::held(db, id, SyncQueue::now())? {
             break;
         }
         if let Some(skill) = move_to_global::pending(&project, &resource) {
             crate::host::get().check_checkout()?;
-            moved |= move_to_global::reconcile(db, owner, &project, &skill, cancelled)
-                .await?
-                .is_some();
+            match move_to_global::reconcile(db, owner, &project, &skill, trigger).await? {
+                move_to_global::Outcome::Moved(_) => moved = true,
+                move_to_global::Outcome::Busy => {
+                    retry = true;
+                    break;
+                }
+                move_to_global::Outcome::Skipped => {}
+            }
         }
     }
-    if moved && !*stopped.borrow() {
+    if moved && !*stopped.borrow() && &db::CacheScope::current()? == scope {
+        // A slow reader should never hold the workspace. Its durable request
+        // stays queued for normal sync if this immediate refresh fails.
         crate::codex_skills::retry_project(db, id)?;
     }
-    Ok(())
+    Ok(retry)
 }

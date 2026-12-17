@@ -6,6 +6,7 @@ use crate::{
     governance,
     host::Progress,
     indexer, projects, shared_skills, sources, sync,
+    sync_queue::SyncQueue,
 };
 use orka_sync::skill_move;
 use rusqlite::Connection;
@@ -247,22 +248,61 @@ pub(crate) fn pending(project: &Value, resource: &Value) -> Option<String> {
     skill_move::pending(&root, resource["logicalPath"].as_str()?).then(|| id.to_owned())
 }
 
-/// The caller owns the project. An edited, busy or unavailable copy can
-/// wait for the next sync without failing unrelated work.
+#[derive(Clone, Copy)]
+pub(crate) enum Trigger<'a> {
+    Sync,
+    Checkout(&'a db::CacheScope, &'a tokio::sync::watch::Receiver<bool>),
+}
+
+impl Trigger<'_> {
+    // Sync already owns the project. A checkout takes it only for local
+    // checks and edits, yielding to foreground work and scheduled retries.
+    fn claim(self, db: &Connection, project: &str) -> Result<Option<projects::OperationLock>> {
+        if projects::foreground_waiting()? {
+            return Err(shared_skills::BUSY.into());
+        }
+        if SyncQueue::cancelled(db, project)? {
+            return Err(SYNC_FIRST.into());
+        }
+        let Self::Checkout(scope, stopped) = self else {
+            return Ok(None);
+        };
+        let lock = projects::try_lock_scope(Some(project))?.ok_or(shared_skills::BUSY)?;
+        // Cancelling an unclaimed job removes its row but leaves a hold.
+        if *stopped.borrow()
+            || &db::CacheScope::current()? != scope
+            || SyncQueue::held(db, project, SyncQueue::now())?
+            || SyncQueue::queued(db, project)?
+        {
+            return Err(SYNC_FIRST.into());
+        }
+        Ok(Some(lock))
+    }
+}
+
+pub(crate) enum Outcome {
+    Moved(String),
+    Busy,
+    Skipped,
+}
+
+/// Only transient lock contention needs an early retry. Edited or
+/// unavailable copies wait for regular sync or explicit review.
 pub(crate) async fn reconcile(
     db: &mut Connection,
     owner: &str,
     project: &Value,
     id: &str,
-    cancelled: impl Fn(&Connection) -> Result<bool>,
-) -> Result<Option<String>> {
-    match automatic(db, owner, project, id, cancelled).await {
-        Ok(moved) => Ok(moved),
+    trigger: Trigger<'_>,
+) -> Result<Outcome> {
+    match automatic(db, owner, project, id, trigger).await {
+        Ok(Some(name)) => Ok(Outcome::Moved(name)),
+        Err(error) if error == shared_skills::BUSY => Ok(Outcome::Busy),
         Err(error) if error == skill_move::RECOVERY_NEEDED => {
             sync::record_result(db, id, Err(error))?;
-            Ok(None)
+            Ok(Outcome::Skipped)
         }
-        Err(_) => Ok(None),
+        _ => Ok(Outcome::Skipped),
     }
 }
 
@@ -273,7 +313,7 @@ async fn automatic(
     owner: &str,
     project: &Value,
     id: &str,
-    cancelled: impl Fn(&Connection) -> Result<bool>,
+    trigger: Trigger<'_>,
 ) -> Result<Option<String>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let input = json!({
@@ -281,6 +321,7 @@ async fn automatic(
         "projectId": project_id, "resourceId": id
     });
     let (guard, fingerprint, revision) = {
+        let _project = trigger.claim(db, project_id)?;
         let _skills = shared_skills::lock()?;
         let skill = installed(db, project, &input)?;
         let review = skill_move::review(
@@ -296,9 +337,7 @@ async fn automatic(
         )
     };
     let authorization = authorize(&input, &revision).await?;
-    if projects::foreground_waiting()? || cancelled(db)? {
-        return Ok(None);
-    }
+    let _project = trigger.claim(db, project_id)?;
     let skills_lock = shared_skills::lock()?;
     crate::host::get().check_checkout()?;
     let current = context(&db::open()?, &input)?;

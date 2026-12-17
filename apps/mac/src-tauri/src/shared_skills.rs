@@ -148,6 +148,8 @@ pub(crate) fn annotate_moves(projects: &[Value], bindings: &[Value], resources: 
     }
 }
 
+pub(crate) const BUSY: &str = "Global skills are busy. Retry sync.";
+
 /// Sync locks are per project. Different projects and the standalone receiver
 /// can reach the same global folder, so serialize the final check and write.
 pub(crate) fn lock() -> Result<fs::File> {
@@ -165,8 +167,13 @@ pub(crate) fn lock() -> Result<fs::File> {
         .write(true)
         .open(path)
         .map_err(|e| e.to_string())?;
-    fs2::FileExt::try_lock_exclusive(&file)
-        .map_err(|e| format!("Global skills are busy. Retry sync. {e}"))?;
+    fs2::FileExt::try_lock_exclusive(&file).map_err(|error| {
+        if crate::compat::lock_is_contended(&error) {
+            BUSY.to_owned()
+        } else {
+            error.to_string()
+        }
+    })?;
     Ok(file)
 }
 
