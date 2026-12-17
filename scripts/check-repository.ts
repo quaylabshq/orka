@@ -111,6 +111,7 @@ assert.deepEqual(
     "packages/server-core/migrations/051_onboarding_invites_profile.sql",
     "packages/server-core/migrations/052_sync_request_delivery.sql",
     "packages/server-core/migrations/053_hosted_mcp_refresh_retry.sql",
+    "packages/server-core/migrations/061_archive_environment_records.sql",
   ],
 );
 assert.equal(

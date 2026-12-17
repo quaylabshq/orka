@@ -32,7 +32,7 @@ async function fixture(
 ) {
   await page.addInitScript(
     ({ rules, governed, removed, mode, review, defaultRoles }) => {
-      const legacyHistory = mode === "legacy-history";
+      const unsupportedRequestClass = mode === "unsupported-request-class";
       const roleBased = mode === "role-policy-skills";
       const isMember = mode === "member" || mode === "restricted" || roleBased;
       const instructions = mode === "instructions";
@@ -105,14 +105,14 @@ async function fixture(
         canReview: mode !== "request-viewer",
         unread: true,
       };
-      const historicalRequests = legacyHistory
+      const unsupportedRequests = unsupportedRequestClass
         ? [
             {
               ...request,
-              id: "historical-request",
+              id: "unsupported-request",
               type: "access",
-              requestedClass: "env",
-              title: "Historical access request",
+              requestedClass: "unsupported",
+              title: "Unsupported access request",
             },
           ]
         : [];
@@ -171,7 +171,7 @@ async function fixture(
         ],
         resourceCount: 1,
         requests: [
-          ...historicalRequests,
+          ...unsupportedRequests,
           ...(mode === "many"
             ? Array.from({ length: 12 }, (_, index) => ({
                 ...request,
@@ -250,7 +250,7 @@ async function fixture(
                 deviceId: "fixture",
                 background: true,
                 drafts: mode.startsWith("draft-") ? [localDraft] : [],
-                reviewRequests: [...historicalRequests, request],
+                reviewRequests: [...unsupportedRequests, request],
               };
             if (command === "sync_progress")
               return { user: "owner", progress: null };
@@ -293,40 +293,35 @@ async function fixture(
                                 action: "project.future_action",
                                 actorName: "Mira Shah",
                               },
+                              {
+                                id: "unsupported-log",
+                                at: "2026-10-19T00:00:00Z",
+                                action: "unknown.changed",
+                                actorName: "Unknown action actor",
+                              },
+                              {
+                                id: "unsupported-category-log",
+                                at: "2026-10-19T00:00:00Z",
+                                action: "permissions.updated",
+                                category: "unknown",
+                                actorName: "Unknown category actor",
+                              },
                             ]
                           : []),
                       ],
                       next: args.input?.before ? null : "older-logs",
                     };
                   return {
-                    items:
-                      legacyHistory && !args.input?.before
-                        ? [
-                            {
-                              id: "env-log",
-                              at: "2026-10-19T00:00:00Z",
-                              action: "env.replaced",
-                              actorName: "Owner",
-                            },
-                            {
-                              id: "env-policy-log",
-                              at: "2026-10-19T00:00:00Z",
-                              action: "permissions.updated",
-                              category: "env",
-                              actorName: "Owner",
-                            },
-                          ]
-                        : [
-                            {
-                              id: "1",
-                              at: "2026-10-19T00:00:00Z",
-                              action: "request.approved",
-                              actorName: "Saket Rao",
-                              subjectName: "Mira Shah",
-                            },
-                          ],
-                    next:
-                      legacyHistory && !args.input?.before ? "next-page" : null,
+                    items: [
+                      {
+                        id: "1",
+                        at: "2026-10-19T00:00:00Z",
+                        action: "request.approved",
+                        actorName: "Saket Rao",
+                        subjectName: "Mira Shah",
+                      },
+                    ],
+                    next: null,
                   };
                 case "catalog":
                   if (roleBased)
@@ -607,6 +602,8 @@ test("Settings Members opens activity logs, paginates, and returns to Members", 
   await expect
     .soft(logs.getByText("Mira Shah updated the project", { exact: true }))
     .toBeVisible();
+  await expect(logs).not.toContainText("Unknown action actor");
+  await expect(logs).not.toContainText("Unknown category actor");
   await logs
     .getByRole("button", { name: "View more logs", exact: true })
     .click();
@@ -717,27 +714,14 @@ test("a failed catalog read shows where it failed and not again on a revisit", a
   await expect(reviews(page).getByRole("alert")).toHaveCount(0);
 });
 
-test("historical encrypted sharing entries stay hidden in reviews and activity", async ({
+test("requests for unsupported categories stay out of Reviews", async ({
   page,
 }) => {
-  await fixture(page, true, false, "legacy-history");
+  await fixture(page, true, false, "unsupported-request-class");
   const pending = section(page, "To decide");
   await expect(pending).toHaveAccessibleName("To decide 1");
   await expect(rowButton(pending, "Sample skill")).toBeVisible();
-  await expect(rowButton(pending, "Historical access request")).toHaveCount(0);
-
-  await toMembers(page);
-  await page.getByRole("button", { name: "View logs", exact: true }).click();
-  const logs = page.getByRole("region", { name: "Activity logs", exact: true });
-  const more = logs.getByRole("button", {
-    name: "View more logs",
-    exact: true,
-  });
-  await expect(more).toBeVisible();
-  await expect(logs.getByRole("article")).toHaveCount(0);
-  await more.click();
-  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
-  await expect(logs.getByRole("article")).toHaveCount(1);
+  await expect(rowButton(pending, "Unsupported access request")).toHaveCount(0);
 });
 
 test("Reviews stays reachable from Settings and lists every request without paging", async ({
@@ -1649,10 +1633,7 @@ test("legacy activation keeps the consequence visible and migration details avai
     {
       projectId: "project",
       expectedPolicyRevision: 0,
-      rules: {
-        ...defaultProjectRules,
-        env: { mode: "read", create: "suggest", canShare: false },
-      },
+      rules: defaultProjectRules,
     },
   ]);
   await expect(activation).toHaveCount(0);

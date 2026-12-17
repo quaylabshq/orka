@@ -1477,7 +1477,6 @@ export async function settingsFixture(
                         reasons[category] === "publish" ? publishes : reads,
                       ]),
                     ),
-                    env: member.role === "admin" ? publishes : reads,
                   },
                   reasons,
                   classified,
@@ -1495,7 +1494,6 @@ export async function settingsFixture(
                     member.role === "member" && classified === "contributor",
                   narrowedItems: member.id === "member" ? ["source-one"] : [],
                   previousEnv: member.role === "admin" ? publishes : reads,
-                  env: member.role === "admin" ? publishes : reads,
                   envChanged: false,
                   losesEnvRecipients: false,
                 };

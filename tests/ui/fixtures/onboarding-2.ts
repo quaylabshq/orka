@@ -430,7 +430,6 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                   skill: true,
                   memory: true,
                   plan: true,
-                  env: false,
                   ...home.sharing,
                 },
               },

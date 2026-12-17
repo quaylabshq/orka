@@ -3718,32 +3718,37 @@ fn onboarding_refuses_a_folder_bound_to_a_different_project() {
     db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let project = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
-    let saved = json!({
-        "active":true,"owner":db::get(&f.db,"user").unwrap(),"service":service,
-        "draft":{"step":"syncing","selected":[f.root]}
-    });
-    fs::write(
-        db::root().unwrap().join("onboarding.json"),
-        saved.to_string(),
-    )
-    .unwrap();
-
+    let path = f.root.to_str().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    for destination in [Value::Null, json!(uuid::Uuid::new_v4().to_string())] {
-        let failure = runtime
+    for destination in ["new".into(), uuid::Uuid::new_v4().to_string()] {
+        let saved = json!({
+            "active":true,"owner":db::get(&f.db,"user").unwrap(),"service":service,
+            "draft":{
+                "step":"syncing","reviewed":true,"selected":[path],
+                "projects":[{"path":path,"name":"Project"}],
+                "choices":{(path):destination},
+                "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
+            }
+        });
+        fs::write(
+            db::root().unwrap().join("onboarding.json"),
+            saved.to_string(),
+        )
+        .unwrap();
+
+        let draft = runtime
             .block_on(crate::onboarding::onboarding_command(
-                "connect".into(),
-                json!({
-                    "path":f.root,"name":"Project","existingId":destination,
-                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
-                }),
+                "batch-sync".into(),
+                json!({"retry":false}),
                 None,
             ))
-            .unwrap_err();
-        assert!(
-            failure.contains("Review the destination before syncing"),
-            "{failure}"
-        );
+            .unwrap();
+        let project = &draft["projects"][0];
+        assert_eq!(project["status"], "error");
+        assert!(project["error"]
+            .as_str()
+            .unwrap()
+            .contains("Review the destination before syncing"));
     }
     let stored = crate::governance::project(&f.db, project).unwrap();
     assert_eq!(stored["sharing"], f.project["sharing"]);

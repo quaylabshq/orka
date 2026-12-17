@@ -893,8 +893,7 @@ async fn held_count_covers_captured_and_unsent_rows_but_not_failed_ones() {
     db::set(&f.db, publication, &encrypted).unwrap();
     let snapshot = crate::commands::snapshot().unwrap();
     assert_eq!(snapshot["inactive"][0]["heldChanges"], 2);
-    assert_eq!(snapshot["inactive"][0]["pendingChanges"], 4);
-    assert_eq!(snapshot["inactive"][0]["pendingEnvPublications"], 1);
+    assert_eq!(snapshot["inactive"][0]["pendingChanges"], 3);
     f.restore();
     indexer::release_held_capture(&f.db, &first).unwrap();
     assert_eq!(f.held_count(), 2);
@@ -1072,23 +1071,13 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
     );
     assert!(check(true).is_ok());
 
-    db::set(
-        &f.db,
-        "env:test:pending:publication",
-        &json!({"header":{"manifest":{"projectId":f.id}}}),
-    )
-    .unwrap();
-    assert!(check(true)
-        .unwrap_err()
-        .contains("The encrypted data remains on this device."));
-    assert!(check(false)
-        .unwrap_err()
-        .contains("The encrypted data remains on this device."));
-    f.db.execute(
-        "DELETE FROM meta WHERE key='env:test:pending:publication'",
-        [],
-    )
-    .unwrap();
+    let publication = "env:test:pending:publication";
+    let encrypted = json!({
+        "header": {"manifest": {"projectId": f.id}},
+        "ciphertext": "retained encrypted fixture"
+    });
+    db::set(&f.db, publication, &encrypted).unwrap();
+    assert!(check(true).is_ok());
     f.db.execute(
         "INSERT INTO outbox VALUES('older',?,'/v2/sync/push','{}',NULL)",
         [&f.id],
@@ -1102,6 +1091,7 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
         .unwrap();
 
     f.db.purge_local(&f.id).unwrap();
+    assert_eq!(db::get(&f.db, publication).unwrap(), encrypted);
     assert!(f.outbox().is_empty());
     assert!(db::get(&f.db, &indexer::held_capture_key(&held))
         .unwrap()

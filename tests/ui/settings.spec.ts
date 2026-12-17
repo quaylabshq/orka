@@ -1841,20 +1841,9 @@ test("retained restrictions resolve content and source names with readable acces
       { resourceId: "known-memory", userId: "member", rule: { mode: "read" } },
       { resourceId: "source-one", userId: "admin", rule: { mode: "hidden" } },
       {
-        resourceId: "historical-env-set",
-        userId: "member",
-        rule: { mode: "hidden" },
-      },
-      {
         resourceId: "unavailable-resource",
         userId: "missing-member",
         rule: { mode: "suggest" },
-      },
-    ];
-    current.settingsCatalog.envSets = [
-      {
-        resourceId: "historical-env-set",
-        title: "Historical test publication",
       },
     ];
     const resource = {
@@ -1906,8 +1895,33 @@ test("retained restrictions resolve content and source names with readable acces
   await expect(unavailable).toContainText("ID: unavailable-resource");
   await expect(unavailable).toContainText("Suggest changes for approval");
   await expect(list).not.toContainText("Other project content");
-  await expect(list).not.toContainText("Historical test publication");
-  await expect(list).not.toContainText("historical-env-set");
+});
+
+test("restrictions for unknown items stay hidden when the service advertises an unsupported category", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page);
+  await page.evaluate(() => {
+    const current = window as any;
+    current.settingsCatalog.access = { unsupported: { mode: "read" } };
+    current.settingsCatalog.resourceRules = [
+      { resourceId: "source-one", userId: "admin", rule: { mode: "hidden" } },
+      {
+        resourceId: "unknown-item",
+        userId: "member",
+        rule: { mode: "suggest" },
+      },
+    ];
+  });
+  await button(settings, "Permissions").click();
+  const summary = settings.getByText(
+    "Retained file and source restrictions (1)",
+    { exact: true },
+  );
+  await summary.click();
+  const list = settings.locator(".settings-restrictions");
+  await expect(list.getByText("Source folder", { exact: true })).toBeVisible();
+  await expect(list).not.toContainText("unknown-item");
 });
 
 for (const navigateAway of [false, true])

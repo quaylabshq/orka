@@ -56,14 +56,11 @@ fn set_local_name(db: &Connection, id: &str, name: &Value) -> Result<()> {
 }
 
 #[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Sharing {
     memory: bool,
     skill: bool,
     session: bool,
     plan: bool,
-    #[serde(default, rename = "env", skip_serializing)]
-    _retired_env: bool,
 }
 
 impl Sharing {
@@ -123,7 +120,7 @@ pub(crate) trait ProjectLifecycle {
 
 impl ProjectLifecycle for Connection {
     fn require_no_pending_work(&self, project: &str, purging: bool, action: &str) -> Result<()> {
-        let (queued, retained): (bool, bool) = self.query_row(
+        let queued: bool = self.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM outbox WHERE project=?1 AND NOT (
                     ?2 AND path='/v2/sync/push' AND error IS NULL AND EXISTS (
@@ -135,18 +132,11 @@ impl ProjectLifecycle for Connection {
                         AND NOT EXISTS (SELECT 1 FROM meta WHERE key='sessionOutboxRedaction:'||outbox.id)
                     )
                 )
-            ), EXISTS(
-                SELECT 1 FROM meta WHERE key LIKE 'env:%:pending:%'
-                AND json_extract(value,'$.header.manifest.projectId')=?1
-                AND json_extract(value,'$.sourceRemoval') IS NULL
             )",
             rusqlite::params![project, purging],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
-        if retained {
-            return Err("To preserve encrypted publications from an older version, Thencee has blocked this action. The encrypted data remains on this device.".into());
-        }
         if queued {
             return Err(format!("Sync queued changes before {action}."));
         }

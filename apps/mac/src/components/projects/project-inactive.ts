@@ -55,9 +55,5 @@ export function removalWarning(project?: Project): string {
   const included = pending
     ? `${pending} pending ${pending === 1 ? "change" : "changes"}`
     : "pending changes";
-  const encrypted = changeCount(project?.pendingEnvPublications);
-  const env = encrypted
-    ? ` The export excludes ${encrypted} encrypted ENV ${encrypted === 1 ? "publication" : "publications"}.`
-    : "";
-  return `Export first to save captured project content.${env} Removing this project clears cached files and ${included} on this Mac. Saved local drafts and your project folders stay on disk.`;
+  return `Export first to save captured project content. Removing this project clears cached files and ${included} on this Mac. Saved local drafts and your project folders stay on disk.`;
 }

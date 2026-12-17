@@ -133,16 +133,12 @@ test("the removal warning counts all pending changes, not just restorable upload
     ...deleted,
     heldChanges: 1,
     pendingChanges: 2,
-    pendingEnvPublications: 1,
   });
   fireEvent.click(screen.getByRole("button", { name: "Remove from this Mac" }));
   expect(
     screen.getByRole("dialog", { name: "Remove from this Mac?" }),
   ).toBeTruthy();
   expect(screen.getByText(/2 pending changes on this Mac/)).toBeTruthy();
-  expect(
-    screen.getByText(/The export excludes 1 encrypted ENV publication/),
-  ).toBeTruthy();
 });
 
 test("removing from this Mac explains export and retained local drafts", async () => {
@@ -163,8 +159,6 @@ test("removing from this Mac explains export and retained local drafts", async (
   expect(removalWarning({ ...deleted, pendingChanges: 1 })).toContain(
     "1 pending change on this Mac.",
   );
-  expect(removalWarning(deleted)).not.toContain("encrypted ENV");
-  expect(removalWarning(archived)).not.toContain("encrypted ENV");
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(mocks.invoke).toHaveBeenCalledWith("project_command", {

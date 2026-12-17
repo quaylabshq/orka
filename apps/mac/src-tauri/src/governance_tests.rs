@@ -37,6 +37,19 @@ fn command(f: &Fixture, action: &str, input: Value) -> Result<Value, String> {
 }
 
 #[test]
+fn unsupported_permissions_actions_and_categories_are_rejected_locally() {
+    let f = governed_fixture();
+    assert_eq!(
+        command(&f, "unknown-action", json!({})).unwrap_err(),
+        "Unknown permissions action"
+    );
+    assert_eq!(
+        command(&f, "policy", json!({"class":"unknown"})).unwrap_err(),
+        "Unsupported resource category"
+    );
+}
+
+#[test]
 fn governed_personal_memory_stays_private_and_shared_memory_never_writes_native_store() {
     let mut f = governed_fixture();
     let personal = indexer::claude_memory(&f.root).unwrap();

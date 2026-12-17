@@ -456,9 +456,6 @@ func (s *Store) canReview(q *Queries, user, project string, r Object) bool {
 	return text(a["mode"]) == "publish" && (current != nil || text(a["create"]) == "publish") && (text(r["kind"]) != "session" || current == nil || text(current["owner"]) == user)
 }
 func (s *Store) requestReadable(q *Queries, user, project string, request, content Object) bool {
-	if retiredRequest(q, project, request, content) {
-		return false
-	}
 	if cli := q.cliCaller(user); cli != nil && !cli.reads(s.requestClass(q, project, request, content)) {
 		return false
 	}

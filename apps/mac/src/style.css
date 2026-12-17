@@ -131,16 +131,6 @@
 .source-scan-message {
   color: var(--text-secondary);
 }
-.resource-repository {
-  @apply flex w-full min-w-0 items-center gap-1.5 text-body-xs;
-  color: var(--text-tertiary);
-}
-.resource-repository > svg {
-  flex-shrink: 0;
-}
-.resource-repository > span {
-  @apply min-w-0 truncate;
-}
 
 @layer base {
   :root {
@@ -1810,46 +1800,6 @@
   font-size: var(--button-sm-font-size);
   line-height: var(--button-sm-line-height);
   color: var(--text-primary);
-}
-.repository-select-trigger > svg {
-  flex-shrink: 0;
-}
-.repository-select-trigger > span {
-  min-width: 0;
-}
-.repository-select-name {
-  @apply flex min-w-0;
-}
-.repository-select-name > span:first-child {
-  @apply min-w-0 truncate;
-}
-.repository-select-name > span + span {
-  @apply shrink-0 whitespace-pre;
-}
-.repository-menu {
-  @apply z-50 overflow-hidden rounded-lg bg-raised p-1 shadow-2xl;
-  width: max(220px, var(--radix-select-trigger-width));
-  max-width: min(320px, calc(100vw - 24px));
-  max-height: min(320px, var(--radix-select-content-available-height));
-}
-.repository-menu-options {
-  @apply relative;
-}
-.repository-menu-option {
-  @apply relative z-10 flex min-h-8 cursor-pointer items-center gap-3 rounded-md px-2.5 py-1.5 text-body-xs text-secondary;
-  outline-offset: -2px;
-}
-.repository-menu-option > span:first-child {
-  @apply min-w-0 flex-1;
-}
-.repository-menu-check {
-  @apply flex h-4 w-4 shrink-0 items-center justify-center;
-}
-.repository-menu-option[data-state="checked"] {
-  color: var(--text-primary);
-}
-.repository-menu-option:focus-visible {
-  outline: 1px solid var(--border-focus);
 }
 .workspace-header .sync-status:hover {
   box-shadow: inset 0 0 0 100vmax var(--state-hover);

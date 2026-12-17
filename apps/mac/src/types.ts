@@ -88,7 +88,6 @@ export interface Project {
   purgeAfter?: string | null;
   heldChanges?: number;
   pendingChanges?: number;
-  pendingEnvPublications?: number;
   purged?: boolean | null;
   revoked?: boolean | null;
   detachedAt?: string | null;

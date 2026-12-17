@@ -23,11 +23,6 @@ const PENDING_UPLOADS: &str = "(SELECT count(*) FROM outbox WHERE project=projec
 const LAST_PROJECT_ID: &str = "lastProjectId";
 static PROJECT_SELECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static LAST_PROJECT_SELECTION: Mutex<[u64; 2]> = Mutex::new([0, 0]);
-// Kept for inactive-project safeguards while historical encrypted rows are retained.
-const LEGACY_PENDING_PUBLICATIONS: &str =
-    "(SELECT count(*) FROM meta WHERE key LIKE 'env:%:pending:%'
-      AND json_extract(value,'$.sourceRemoval') IS NULL
-      AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 
 #[tauri::command(async)]
 pub fn snapshot() -> Result<Value> {
@@ -70,17 +65,13 @@ pub fn snapshot() -> Result<Value> {
     let mut inactive = db::rows(
         &db,
         &format!(
-            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{LEGACY_PENDING_PUBLICATIONS})
+            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS})
              FROM projects WHERE coalesce(json_extract(value,'$.hidden'),0)=0 AND NOT ({}) ORDER BY json_extract(value,'$.name')",
             projects::ACTIVE
         ),
         &[],
     )?;
     for project in &mut inactive {
-        project["pendingChanges"] = json!(
-            project["pendingChanges"].as_i64().unwrap_or(0)
-                + project["pendingEnvPublications"].as_i64().unwrap_or(0)
-        );
         project["heldChanges"] = json!(crate::indexer::held_count(
             &db,
             project["id"].as_str().unwrap_or_default()

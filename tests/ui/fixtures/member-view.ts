@@ -19,7 +19,6 @@ export async function memberViewFixture(
     holdRemoval?: boolean;
     heldChanges?: number;
     pendingChanges?: number;
-    pendingEnvPublications?: number;
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -39,8 +38,7 @@ export async function memberViewFixture(
         deletedAt: "2026-01-01T00:00:00Z",
         purgeAfter: "2026-01-31T00:00:00Z",
         heldChanges: options.heldChanges ?? 3,
-        pendingChanges: options.pendingChanges ?? 4,
-        pendingEnvPublications: options.pendingEnvPublications ?? 1,
+        pendingChanges: options.pendingChanges ?? 3,
         lifecycleRevision: 7,
       },
       {

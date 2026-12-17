@@ -466,11 +466,11 @@ func TestKnowledgeRolesConversionClassifier(t *testing.T) {
 	// Legacy rules: a project that reads, with member rules on top.
 	legacy := f.legacyProject(owner, "Legacy rules", true, false)
 	readOnly := Object{"mode": "read", "create": "hidden", "canShare": false}
-	policy := Object{"env": Object{"mode": "read", "create": "suggest", "canShare": false}}
+	policy := Object{}
 	for _, category := range categories {
 		policy[category] = readOnly
 	}
-	reader, suggester, adder, envOnly, publisher, narrowed, contractor, removed := newID(), newID(), newID(), newID(), newID(), newID(), newID(), newID()
+	reader, suggester, adder, publisher, narrowed, contractor, removed := newID(), newID(), newID(), newID(), newID(), newID(), newID()
 	item, gone := text(f.plan(legacy, owner, "# Item\n")["resourceId"]), text(f.plan(legacy, owner, "# Gone\n")["resourceId"])
 	f.run(func(q *Queries) {
 		q.Exec("update orka.projects set policy=$2 where id=$1", legacy, policy)
@@ -479,14 +479,13 @@ func TestKnowledgeRolesConversionClassifier(t *testing.T) {
 		}
 		rule(suggester, "memory", "suggest", "suggest")
 		rule(adder, "plan", "read", "publish")
-		rule(envOnly, "env", "publish", "publish")
 		rule(publisher, "skill", "publish", "publish")
 		rule(contractor, "session", "hidden", "hidden")
 		f.store.setRule(q, legacy, item, narrowed, Object{"mode": "publish", "canShare": false})
 		q.Exec(`update orka.resources set payload=payload||'{"deleted":true}' where project_id=$1 and id=$2`, legacy, gone)
 		f.store.setRule(q, legacy, gone, removed, Object{"mode": "publish", "canShare": false})
 	})
-	for _, user := range []string{reader, suggester, adder, envOnly, publisher, narrowed, contractor, removed} {
+	for _, user := range []string{reader, suggester, adder, publisher, narrowed, contractor, removed} {
 		f.seat(legacy, user, "member", nil)
 	}
 	seats := preview(legacy)
@@ -495,10 +494,6 @@ func TestKnowledgeRolesConversionClassifier(t *testing.T) {
 	// Adding plans publishes the seat's own, and a rule that publishes an item
 	// lets the seat delete it. Once converted, only Admins who contribute do.
 	expect(seats[adder], expectation{name: "adds plans", classified: "contributor", reasons: merge(all("read"), Object{"plan": "create"}), gains: categories, deletesToday: true, losesDelete: true})
-	expect(seats[envOnly], expectation{name: "ENV only", classified: "consumer", reasons: all("read"), gains: categories})
-	if field(seats[envOnly]["access"], "env") != nil {
-		t.Fatalf("the preview exposes retired permissions: %v", seats[envOnly])
-	}
 	expect(seats[publisher], expectation{name: "publishes skills", classified: "contributor", reasons: merge(all("read"), Object{"skill": "publish"}),
 		gains: []string{"instructions", "memory", "plan", "session"}, deletesToday: true, losesDelete: true})
 	expect(seats[narrowed], expectation{name: "publishes one item", classified: "consumer", reasons: all("read"), gains: categories, narrowed: []string{item}, deletesToday: true, losesDelete: true})
@@ -722,7 +717,7 @@ func TestKnowledgeRolesPreviewAndConfirm(t *testing.T) {
 	f.seat(project, writer, "member", nil)
 	ruled := newID()
 	f.run(func(q *Queries) {
-		for _, category := range []string{"instructions", "memory", "skill", "session", "env"} {
+		for _, category := range []string{"instructions", "memory", "skill", "session"} {
 			q.Exec("insert into orka.member_policy values($1,$2,$3,$4)", project, suggester, category, Object{"mode": "read", "create": "hidden", "canShare": false})
 		}
 		q.Exec("insert into orka.member_policy values($1,$2,'plan',$3)", project, suggester, Object{"mode": "suggest", "create": "suggest", "canShare": false})
@@ -832,8 +827,8 @@ func TestKnowledgeRolesPreviewAndConfirm(t *testing.T) {
 	f.run(func(q *Queries) {
 		rules = q.Rows("select class from orka.member_policy where project_id=$1 union all select 'item' from orka.resource_access where project_id=$1", project)
 	})
-	if len(rules) != 2 || !slices.ContainsFunc(rules, func(row Object) bool { return row["class"] == "env" }) {
-		t.Fatalf("only ENV rules and rules on items stay: %v", rules)
+	if len(rules) != 1 || rules[0]["class"] != "item" {
+		t.Fatalf("only rules on items stay: %v", rules)
 	}
 	if logs := array(f.governance(owner, "logs", Object{"projectId": project}, 200)["items"]); !slices.ContainsFunc(logs, func(row any) bool {
 		return field(row, "action") == "permissions.knowledge_roles_converted" && field(row, "actor") == owner

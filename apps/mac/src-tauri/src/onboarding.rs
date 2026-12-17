@@ -323,7 +323,7 @@ fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>
             );
         }
     }
-    let mut sharing = json!({"plan":false,"env":false});
+    let mut sharing = json!({"plan":false});
     let mut private = vec![];
     for kind in ["session", "skill", "memory"] {
         let on = choices.iter().all(|choice| choice[kind]["on"] == true);
@@ -1502,8 +1502,6 @@ pub(crate) async fn run_onboarding_command(
                 Ok(json!({"ok":true}))
             }
             "review" => runtime.block_on(review(input)),
-            "connect" => runtime.block_on(connect(input, scope)),
-            "sync" => runtime.block_on(synchronize(input, scope)),
             "batch-sync" => {
                 runtime.block_on(batch_sync(input["retry"] == true, false, scope, completion))
             }
@@ -1860,7 +1858,7 @@ mod tests {
         let (sharing, private) = chosen_sharing(&draft, "/a").unwrap();
         assert_eq!(
             sharing,
-            json!({"session":false,"skill":true,"memory":false,"plan":false,"env":false})
+            json!({"session":false,"skill":true,"memory":false,"plan":false})
         );
         assert_eq!(private, ["session"]);
         assert_eq!(chosen_sharing(&draft, "/b").unwrap().1, ["session"]);

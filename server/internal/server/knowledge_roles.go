@@ -13,10 +13,9 @@ func (s *Store) knowledgeRoleSnapshot(q *Queries, project string) Object {
 
 // retireCategoryRules removes active per-member category rules and moves
 // pending change proposals to the next revision so they can still be approved.
-// Retired rules stay with their stored data.
 func retireCategoryRules(q *Queries, project string, revision int64) {
-	q.Exec("delete from orka.member_policy where project_id=$1 and class <> 'env'", project)
-	q.Exec("update orka.review_requests r set payload=jsonb_set(payload,'{policyRevision}',to_jsonb($2::bigint)) where project_id=$1 and payload->>'status'='pending' and payload->>'type'='change' and payload->>'decisionKind' is distinct from 'memory_conflict' and (payload->>'policyRevision')::bigint=$3 and "+liveReviewRequest, project, revision+1, revision)
+	q.Exec("delete from orka.member_policy where project_id=$1", project)
+	q.Exec("update orka.review_requests r set payload=jsonb_set(payload,'{policyRevision}',to_jsonb($2::bigint)) where project_id=$1 and payload->>'status'='pending' and payload->>'type'='change' and payload->>'decisionKind' is distinct from 'memory_conflict' and (payload->>'policyRevision')::bigint=$3", project, revision+1, revision)
 }
 
 // seatPreview classifies a seat by its current access to each category.
@@ -69,7 +68,7 @@ func (s *Store) seatPreview(q *Queries, project string, seat, p Object) Object {
 		// seat delete. A derived item hides itself from every seat that can't
 		// read its source, so leave those rules out and stop at the first item
 		// the seat deletes.
-		for _, rule := range q.Rows("select resource_id,rule->>'mode' as mode from orka.resource_access where project_id=$1 and user_id=$2 and rule->>'mode' in ('suggest','publish') and "+liveResourceRule+" order by resource_id", project, user) {
+		for _, rule := range q.Rows("select resource_id,rule->>'mode' as mode from orka.resource_access where project_id=$1 and user_id=$2 and rule->>'mode' in ('suggest','publish') order by resource_id", project, user) {
 			id := text(rule["resource_id"])
 			narrowed = append(narrowed, id)
 			if deletesToday || rule["mode"] != "publish" {
@@ -118,13 +117,13 @@ func (s *Store) knowledgeRoleAction(q *Queries, user, project string, p Object, 
 			seats = append(seats, s.seatPreview(q, project, seat, p))
 		}
 		requests := []any{}
-		for _, row := range q.Rows("select payload from orka.review_requests r where project_id=$1 and payload->>'status'='pending' and payload->>'type'='access' and "+liveReviewRequest+" order by payload->>'createdAt',id", project) {
+		for _, row := range q.Rows("select payload from orka.review_requests r where project_id=$1 and payload->>'status'='pending' and payload->>'type'='access' order by payload->>'createdAt',id", project) {
 			requests = append(requests, row["payload"])
 		}
 		return Object{
 			"seats":          seats,
 			"pendingInvites": values(q.Rows(`select email,expires_at as "expiresAt",knowledge_role as "knowledgeRole" from orka.invites where project_id=$1 and expires_at>now() order by expires_at,email`, project)),
-			"resourceRules":  values(q.Rows(`select user_id as "userId",resource_id as "resourceId",rule from orka.resource_access where project_id=$1 and `+liveResourceRule+` order by user_id,resource_id`, project)),
+			"resourceRules":  values(q.Rows(`select user_id as "userId",resource_id as "resourceId",rule from orka.resource_access where project_id=$1 order by user_id,resource_id`, project)),
 			"accessRequests": requests, "conversionHash": Hash(previous), "policyRevision": p["policyRevision"],
 		}
 	case "knowledge-roles-confirm":

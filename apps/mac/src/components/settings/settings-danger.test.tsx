@@ -197,26 +197,6 @@ test("an owner refusal points to transferring ownership from Members", async () 
   ).toBeTruthy();
 });
 
-test("a refused delete explains why older encrypted data must stay on this device", async () => {
-  const { dialog, field, confirm } = await openDelete();
-  vi.mocked(invoke).mockRejectedValueOnce(
-    new Error(
-      "To preserve encrypted publications from an older version, Thencee has blocked this action. The encrypted data remains on this device.",
-    ),
-  );
-  fireEvent.change(field, { target: { value: "Orka" } });
-  await waitFor(() =>
-    expect((confirm as HTMLButtonElement).disabled).toBe(false),
-  );
-  confirm.click();
-  expect(
-    await within(dialog).findByText(
-      /The encrypted data remains on this device/,
-    ),
-  ).toBeTruthy();
-  expect(screen.getByRole("dialog")).toBe(dialog);
-});
-
 test("recently deleted projects restore from the owner list", async () => {
   renderDanger({ deletedProjects: [deleted] });
   const list = screen.getByRole("region", { name: "Recently deleted" });

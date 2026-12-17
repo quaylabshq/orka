@@ -504,7 +504,7 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
     const catalog = {
       access: scene.access
         ? Object.fromEntries(
-            ["instructions", "memory", "skill", "plan", "session", "env"].map(
+            ["instructions", "memory", "skill", "plan", "session"].map(
               (key) => [key, { mode: scene.access }],
             ),
           )

@@ -8,6 +8,8 @@ Switching services is not data migration. Memberships, invitations, remote-only 
 
 The public repository includes the source-built [Docker Compose server](../server/README.md), migrations, account-provisioning and backup/restore tools. No private registry or managed account is required. The default deployment is password-only with signup disabled; operators provision approved accounts privately. GitHub and SMTP/Resend magic links are optional server-side settings. Building the desktop and running fixture-based checks still needs no service account.
 
+Self-hosted installations on API v0.7.33 or earlier need a server upgrade to enable governed sharing with this desktop version. Follow the [self-hosted upgrade instructions](../server/README.md#back-up-and-upgrade).
+
 Optional [GitHub repository connections](github-repositories.md) use the same GitHub App
 as sign-in in each environment. Email/password users can connect GitHub separately;
 repository consent and app installation do not change their Orka account identity.

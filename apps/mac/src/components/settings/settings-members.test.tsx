@@ -101,7 +101,10 @@ test("Members counts only requests that need this user's decision", async () => 
         request("waiting", "pending", false),
         request("review", "pending", true),
         { ...request("foreign", "pending", true), projectId: "other" },
-        { ...request("env", "pending", true), requestedClass: "env" },
+        {
+          ...request("unsupported", "pending", true),
+          requestedClass: "unsupported",
+        },
       ],
     }),
   );

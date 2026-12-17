@@ -54,7 +54,7 @@ const reviewRules: ProjectRules = {
   session: { ...defaultProjectRules.session, mode: "read" },
 };
 
-await test("legacy governed projects retain saved member editing and addition rules while preserving owner boundaries and stored legacy settings", async () => {
+await test("legacy governed projects retain saved member editing and addition rules while preserving owner boundaries", async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const home = await mkdtemp(join(tmpdir(), "orka-default-permissions-"));
   const store = new Store(pool, new Blobs(home), acceptingMemoryResolver());
@@ -86,11 +86,6 @@ await test("legacy governed projects retain saved member editing and addition ru
     };
     assert.equal(created.status, 200);
     const projectId = created.value.id as string;
-    const legacyRule = { mode: "read", create: "suggest", canShare: false };
-    await pool.query(
-      "update orka.projects set policy = coalesce(policy, '{}'::jsonb) || jsonb_build_object('env', $2::jsonb) where id=$1",
-      [projectId, JSON.stringify(legacyRule)],
-    );
     const invite = await api(owner, "/v2/invites", { projectId });
     assert.equal(invite.status, 200);
     assert.equal(
@@ -230,12 +225,6 @@ await test("legacy governed projects retain saved member editing and addition ru
     );
     const saved = await action(owner, "catalog");
     assert.deepEqual(saved.value.policy.memory, reviewRule);
-    assert.equal(saved.value.policy.env, undefined);
-    const stored = await pool.query(
-      "select policy->'env' as legacy_rule from orka.projects where id=$1",
-      [projectId],
-    );
-    assert.deepEqual(stored.rows[0].legacy_rule, legacyRule);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
@@ -372,6 +361,7 @@ await test("governed HTTP exchange protects drafts, exact approvals, blobs, deri
       ).status,
       200,
     );
+    assert.deepEqual((await catalog()).policy, reviewRules);
     const original = await change(owner, "# Instructions\nUse Node 24.\n");
     const pushed = await api(owner, "/v2/sync/push", "POST", original);
     assert.equal(pushed.status, 200, JSON.stringify(pushed.value));

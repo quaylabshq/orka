@@ -5,14 +5,14 @@
     "toolchain": "1.27.4"
   },
   "repository": "https://github.com/quaylabshq/orka-api",
-  "commit": "71f231d60e096e9366465d5920d497a379fd7304",
+  "commit": "e9e172e5b9632704e01ca549b52ea560aa87c4b7",
   "packages": [
     {
       "name": "@portable/protocol",
-      "version": "0.7.19-env-retired.1",
-      "file": "portable-protocol-0.7.19-env-retired.1.tgz",
-      "sha256": "f71c4e13f4cbb5a01ec5a1c6e6d123ad85a940ff46b6d5f3c17773a74be5fb16",
-      "integrity": "sha512-fE1b9Lqt+XkO3rqU+FFD7w6wgvZCSDu6IsL96Iw+R6geQZjG785T37FtStG8y1Vi+n4CvixtwTmoStAyn05MKQ=="
+      "version": "0.7.19-retired-compat-cleanup.1",
+      "file": "portable-protocol-0.7.19-retired-compat-cleanup.1.tgz",
+      "sha256": "f8a7c9751cc811961bebf65ed764cd6cfffdeb01a54ed4ccb7b2308ec6d98dc1",
+      "integrity": "sha512-TmDpkU5kyQON74GuhiQjipwFQYl5QaJe6PMBwM7e1dPwAGY6ry5C1/lQFN/lgddv6rggohprLez3KzaARia3cg=="
     }
   ]
 }

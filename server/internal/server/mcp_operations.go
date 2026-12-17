@@ -171,7 +171,7 @@ func (r Reader) accepted(q *Queries, project, id string) Object {
 func (r Reader) readable(q *Queries, project, id string) Object {
 	resource := r.Store.resource(q, project, id)
 	if resource == nil || flag(resource["deleted"]) || !includes([]string{"memory", "plan", "skill", "session"}, text(resource["kind"])) ||
-		strings.HasPrefix(text(resource["logicalPath"]), "env/") || !r.Store.canRead(q, r.User, project, id) {
+		!r.Store.canRead(q, r.User, project, id) {
 		return nil
 	}
 	return resource

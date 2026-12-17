@@ -65,6 +65,7 @@ const expectedMigrations = [
   "051_onboarding_invites_profile.sql",
   "052_sync_request_delivery.sql",
   "053_hosted_mcp_refresh_retry.sql",
+  "061_archive_environment_records.sql",
 ];
 
 async function database(run: (pool: Pool) => Promise<void>) {
@@ -179,7 +180,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
           "select count(*) from pg_tables where schemaname='orka'",
         )
       ).rows[0].count,
-      "82",
+      "83",
     );
     const project = randomUUID(),
       owner = randomUUID();
@@ -197,6 +198,216 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "Keep this project",
     );
     assert.deepEqual(await ledger(pool), expectedMigrations);
+  });
+});
+
+await test("an ENV retirement upgrade preserves historical records outside live governance", async () => {
+  await database(async (pool) => {
+    await installBefore(pool, "061_archive_environment_records.sql");
+    const project = randomUUID(),
+      member = randomUUID(),
+      set = randomUUID(),
+      synthetic = randomUUID(),
+      normal = randomUUID(),
+      session = randomUUID();
+    const rule = { mode: "read", create: "hidden", canShare: false };
+    const hidden = { ...rule, mode: "hidden" };
+    const header = { manifest: { name: "Archived set" } };
+    await pool.query(
+      "insert into orka.projects(id,name,created_by,policy) values($1,'Upgrade fixture',$2,$3)",
+      [project, member, { env: rule, memory: rule }],
+    );
+    await pool.query(
+      "insert into orka.env_sets(project_id,id,revision,header,ciphertext) values($1,$2,1,$3,'synthetic-ciphertext'),($1,$4,1,$3,'synthetic-overlap')",
+      [project, set, header, normal],
+    );
+    await pool.query(
+      "insert into orka.env_headers(project_id,set_id,revision,header) values($1,$2,1,$3)",
+      [project, set, header],
+    );
+    const nonce = randomUUID();
+    await pool.query("insert into orka.env_nonces values($1,$2,$3)", [
+      project,
+      set,
+      nonce,
+    ]);
+    await pool.query(
+      "insert into orka.member_policy values($1,$2,'env',$3),($1,$2,'memory',$3)",
+      [project, member, rule],
+    );
+    // Ordinary and ENV IDs could overlap before the API reserved set IDs.
+    await pool.query("insert into orka.resources values($1,$2,1,$3)", [
+      project,
+      normal,
+      { kind: "memory", deleted: false },
+    ]);
+    await pool.query(
+      "insert into orka.resource_access values($1,$2,$3,$4),($1,$5,$3,$6)",
+      [project, set, member, rule, normal, hidden],
+    );
+    const requests = [
+      [{ requestedClass: "env", resourceId: project }, {}],
+      [{ type: "access", resourceId: set }, {}],
+      [
+        { type: "change", resourceId: synthetic },
+        {
+          resource: {
+            kind: "memory",
+            source: "shared",
+            logicalPath: `env/${synthetic}`,
+            title: "ENV set",
+            files: [],
+          },
+        },
+      ],
+      [{ type: "change" }, { resource: { kind: "env" } }],
+      [
+        { type: "change", resourceId: "invalid-id", requestedClass: "memory" },
+        {},
+      ],
+      [{ type: "access", resourceId: normal }, {}],
+      [
+        { type: "change", resourceId: session },
+        { resource: { kind: "session", logicalPath: `env/${session}` } },
+      ],
+    ] as const;
+    const ids: string[] = [];
+    for (const [payload, content] of requests) {
+      const id = randomUUID();
+      ids.push(id);
+      await pool.query(
+        "insert into orka.review_requests values($1,$2,$3,'hash',$4,$5)",
+        [project, id, member, payload, content],
+      );
+      await pool.query(
+        "insert into orka.notification_reads values($1,$2,$3,'read')",
+        [project, member, id],
+      );
+      await pool.query(
+        "insert into orka.management_logs(project_id,payload) values($1,$2)",
+        [project, { action: "request.created", requestId: id }],
+      );
+    }
+    await pool.query(
+      "insert into orka.management_logs(project_id,payload) values($1,$2),($1,$3),($1,$4)",
+      [
+        project,
+        { action: "env.replaced" },
+        { action: "permissions.updated", category: "env" },
+        {
+          action: "permissions.updated",
+          category: "memory",
+          requestId: "invalid-id",
+        },
+      ],
+    );
+
+    await migrate(pool, { managed: true });
+    await checkManagedMigrations(pool);
+    await migrate(pool);
+    assert.deepEqual(await ledger(pool), expectedMigrations);
+    const rows = async (sql: string) => (await pool.query(sql, [project])).rows;
+    assert.deepEqual(
+      await rows("select policy from orka.projects where id=$1"),
+      [{ policy: { memory: rule } }],
+    );
+    assert.deepEqual(
+      await rows(
+        "select class,rule from orka.member_policy where project_id=$1",
+      ),
+      [{ class: "memory", rule }],
+    );
+    assert.deepEqual(
+      await rows(
+        "select resource_id,rule from orka.resource_access where project_id=$1",
+      ),
+      [{ resource_id: normal, rule: hidden }],
+    );
+    assert.deepEqual(
+      await rows(
+        "select id from orka.review_requests where project_id=$1 order by id",
+      ),
+      ids
+        .slice(4)
+        .sort()
+        .map((id) => ({ id })),
+    );
+    assert.deepEqual(
+      await rows(
+        "select request_id from orka.notification_reads where project_id=$1 order by request_id",
+      ),
+      ids
+        .slice(4)
+        .sort()
+        .map((id) => ({ request_id: id })),
+    );
+    assert.deepEqual(
+      await rows(
+        "select payload->>'action' as action from orka.management_logs where project_id=$1 order by id",
+      ),
+      [
+        { action: "request.created" },
+        { action: "request.created" },
+        { action: "request.created" },
+        { action: "permissions.updated" },
+      ],
+    );
+    assert.deepEqual(
+      await rows(
+        "select record->'header' as header,record->>'ciphertext' as ciphertext from orka.retired_environment_records where project_id=$1 and source='env_sets' order by record->>'ciphertext'",
+      ),
+      [
+        { header, ciphertext: "synthetic-ciphertext" },
+        { header, ciphertext: "synthetic-overlap" },
+      ],
+    );
+    assert.deepEqual(
+      await rows("select 1 from orka.env_sets where project_id=$1"),
+      [],
+    );
+    assert.deepEqual(
+      await rows(
+        "select record->>'nonce' as nonce from orka.retired_environment_records where project_id=$1 and source='env_nonces'",
+      ),
+      [{ nonce }],
+    );
+    assert.deepEqual(
+      await rows(
+        "select source,count(*)::int from orka.retired_environment_records where project_id=$1 group by source order by source",
+      ),
+      [
+        { source: "env_headers", count: 1 },
+        { source: "env_nonces", count: 1 },
+        { source: "env_sets", count: 2 },
+        { source: "management_logs", count: 6 },
+        { source: "member_policy", count: 1 },
+        { source: "notification_reads", count: 4 },
+        { source: "projects.policy", count: 1 },
+        { source: "resource_access", count: 1 },
+        { source: "review_requests", count: 4 },
+      ],
+    );
+    assert.deepEqual(
+      await rows(
+        "select record->'content' as content from orka.retired_environment_records where project_id=$1 and source='review_requests' and record->'payload'->>'type'='change' and record->'content'->'resource'->>'kind'='memory'",
+      ),
+      [{ content: requests[2][1] }],
+    );
+    await assert.rejects(
+      rows("delete from orka.management_logs where project_id=$1"),
+      /Management logs are append-only/,
+    );
+    await rows("delete from orka.projects where id=$1");
+    assert.deepEqual(
+      await rows(
+        "select 1 from orka.retired_environment_records where project_id=$1",
+      ),
+      [],
+    );
+    assert.deepEqual(
+      await rows("select 1 from orka.env_sets where project_id=$1"),
+      [],
+    );
   });
 });
 
@@ -1372,7 +1583,8 @@ await test("managed startup waits for the migration job, and rollback accepts an
     await checkManagedMigrations(pool);
     assert.deepEqual(await ledger(pool), expectedMigrations);
 
-    const nextNumber = String(expectedMigrations.length + 1).padStart(3, "0");
+    const lastNumber = Number.parseInt(expectedMigrations.at(-1)!, 10);
+    const nextNumber = String(lastNumber + 1).padStart(3, "0");
     const future = `${nextNumber}_additive_fixture.sql`;
     await pool.query("create table orka.future_feature(id uuid primary key)");
     await pool.query("insert into orka.schema_migrations values($1)", [future]);

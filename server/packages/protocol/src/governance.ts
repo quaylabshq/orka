@@ -107,8 +107,7 @@ export type ReviewRequest = MemoryEvidence & {
   policyRevision: number;
   previewHash: string;
   requestedMode?: AccessMode;
-  /** Older servers may return a retired policy category in stored requests. */
-  requestedClass?: PolicyClass | "env";
+  requestedClass?: PolicyClass;
   createdAt: string;
   reviewer?: string;
   canReview?: boolean;
@@ -146,7 +145,6 @@ export type ManagementLog = {
     | "permissions.knowledge_roles_converted"
     | "permissions.knowledge_role_changed"
     | "access.granted"
-    | "env.replaced"
     | "request.created"
     | "request.approved"
     | "request.rejected"
@@ -156,8 +154,7 @@ export type ManagementLog = {
   sourceId?: string;
   requestType?: "change" | "access";
   status?: ReviewRequest["status"];
-  /** Older servers may include a retired policy category in stored logs. */
-  category?: PolicyClass | "env";
+  category?: PolicyClass;
   mode?: AccessMode;
   canAdd?: boolean;
   knowledgeRole?: "contributor" | "consumer";

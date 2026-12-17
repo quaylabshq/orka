@@ -788,10 +788,6 @@ pub(crate) fn preserve_removed_queue(
             .map_err(|e| e.to_string())?;
         sync::clear_session_copy(db, request_id)?;
     }
-    for mut pending in db::rows(db, "SELECT json_object('key',key,'value',json(value)) FROM meta WHERE key LIKE 'env:%:pending:%' AND json_extract(value,'$.header.manifest.projectId')=?1 AND coalesce(json_extract(value,'$.header.manifest.sourceId'),?1)=?2", &[&project,&source_id])? {
-        pending["value"]["sourceRemoval"] = json!({"sourceId":source_id,"removedAt":source["removedAt"]});
-        db::set(db, pending["key"].as_str().ok_or("Missing ENV pending key")?, &pending["value"])?;
-    }
     Ok(())
 }
 

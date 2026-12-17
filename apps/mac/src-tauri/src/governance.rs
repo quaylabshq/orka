@@ -1116,9 +1116,12 @@ async fn submit_memory_suggestion(
     Ok(accepted)
 }
 pub async fn governance_command(action: String, input: Value) -> Result<Value> {
-    // This shared command forwards operations to older servers. Retired
-    // operations must stay unavailable even if such a server still accepts them.
-    if input["class"] == "env" || action == "replace-env" {
+    if !input["class"].is_null()
+        && !matches!(
+            input["class"].as_str(),
+            Some("instructions" | "memory" | "skill" | "plan" | "session")
+        )
+    {
         return Err("Unsupported resource category".into());
     }
     let _lock = if action == "reconcile-history" {
@@ -1368,6 +1371,42 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
         }
         _=>{}
     }
+    let read_only = matches!(
+        action.as_str(),
+        "catalog"
+            | "resource"
+            | "requests"
+            | "request"
+            | "logs"
+            | "role-policy"
+            | "policy-operation"
+            | "migration-preview"
+            | "knowledge-roles-preview"
+    );
+    if !read_only
+        && !matches!(
+            action.as_str(),
+            "access"
+                | "activate"
+                | "decide"
+                | "inherit"
+                | "installation"
+                | "knowledge-role"
+                | "knowledge-roles-confirm"
+                | "leave-project"
+                | "member-role"
+                | "policy"
+                | "private-saving"
+                | "read-notification"
+                | "remove-member"
+                | "request-access"
+                | "save-role-policy"
+                | "submit"
+                | "transfer-ownership"
+        )
+    {
+        return Err("Unknown permissions action".into());
+    }
     let result = remote(&action, &input).await?;
     let current = db::open()?;
     if db::get(&current, "user")? != account || db::get(&current, "config")?["apiUrl"] != service {
@@ -1411,18 +1450,7 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     if action == "private-saving" {
         set_private_saving(&db, project_id, result["privateSaving"] == true)?;
     }
-    if !matches!(
-        action.as_str(),
-        "catalog"
-            | "resource"
-            | "requests"
-            | "request"
-            | "logs"
-            | "role-policy"
-            | "policy-operation"
-            | "migration-preview"
-            | "knowledge-roles-preview"
-    ) {
+    if !read_only {
         SyncQueue::request(&db, project_id, Priority::User, "governance")?;
     }
     Ok(result)

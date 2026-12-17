@@ -412,7 +412,6 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
       "plan",
       "session",
       "skill",
-      "env",
     ];
     const governanceCatalog = {
       owner: scene.role !== "member",

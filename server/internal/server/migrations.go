@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	schema "github.com/whysosaket/orka-api/packages/server-core/migrations"
@@ -74,7 +75,9 @@ func compatibleManagedLedger(required, completed []string) bool {
 			}
 			continue
 		}
-		if !managedMigrationName.MatchString(name) || !strings.HasPrefix(name, fmt.Sprintf("%03d_", index+1)) {
+		previous, _, _ := strings.Cut(completed[index-1], "_")
+		previousNumber, err := strconv.Atoi(previous)
+		if err != nil || !managedMigrationName.MatchString(name) || !strings.HasPrefix(name, fmt.Sprintf("%03d_", previousNumber+1)) {
 			return false
 		}
 	}

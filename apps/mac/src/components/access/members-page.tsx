@@ -6,6 +6,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import React, { useCallback, useState } from "react";
+import { defaultProjectRules } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
 import {
   ItemContextMenu,
@@ -22,7 +23,6 @@ import {
   memberLabel,
   permissionSections,
   useGovernanceCatalog,
-  activationRules,
 } from "./project-permissions.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 import { useToastNotice } from "../ui/toasts.js";
@@ -231,7 +231,7 @@ export function MembersPage({
                     void run(async () => {
                       await call("activate", {
                         expectedPolicyRevision: catalog.policyRevision,
-                        rules: activationRules,
+                        rules: defaultProjectRules,
                       });
                     })
                   }

@@ -1,13 +1,21 @@
 const SCHEME: &str = "orka";
 
+fn supported_link(url: &tauri::Url) -> bool {
+    url.scheme() == SCHEME
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && matches!(
+            url.host_str(),
+            Some("auth" | "join" | "project" | "connectors")
+        )
+}
+
 #[cfg(any(target_os = "macos", test))]
 pub fn route_opened(urls: &[tauri::Url], current: &str) -> (bool, Option<String>) {
     let mut reveal = false;
     let mut routing_error = None;
-    for url in urls
-        .iter()
-        .filter(|url| url.scheme() == SCHEME && url.host_str() != Some("env"))
-    {
+    for url in urls.iter().filter(|url| supported_link(url)) {
         match crate::auth::callback_profile(url.as_str()) {
             Ok(owner) => {
                 if let Err(error) =
@@ -32,18 +40,7 @@ pub(crate) fn startup_link(arguments: &[String]) -> Option<tauri::Url> {
         return None;
     }
     let url = tauri::Url::parse(raw).ok()?;
-    if url.scheme() != SCHEME
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || !matches!(
-            url.host_str(),
-            Some("auth" | "join" | "project" | "connectors")
-        )
-    {
-        return None;
-    }
-    Some(url)
+    supported_link(&url).then_some(url)
 }
 
 #[cfg(test)]
@@ -80,7 +77,10 @@ mod tests {
             "alice"
         ));
         assert!(!reveals(&[], "default"));
-        assert!(!reveals(&["orka://env/project/set"], "default"));
+        assert!(!reveals(
+            &["orka://unknown/token", "orka://user@join/token"],
+            "default"
+        ));
         assert!(!reveals(
             &["https://orka.example/join/token", "http://orka.example/"],
             "default"

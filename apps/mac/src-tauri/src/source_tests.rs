@@ -672,10 +672,7 @@ fn remote_source_removal_preserves_unsent_snapshots_and_releases_only_its_queue(
         .unwrap()["status"],
         "conflict"
     );
-    let preserved = db::get(&f.db, "env:test:pending:removed").unwrap();
-    assert_eq!(preserved["mutation"], pending["mutation"]);
-    assert_eq!(preserved["header"], pending["header"]);
-    assert_eq!(preserved["sourceRemoval"]["sourceId"], removed);
+    assert_eq!(db::get(&f.db, "env:test:pending:removed").unwrap(), pending);
     assert_eq!(
         db::get(&f.db, "env:test:pending:other").unwrap(),
         active_pending
@@ -687,26 +684,6 @@ fn remote_source_removal_preserves_unsent_snapshots_and_releases_only_its_queue(
             .len(),
         3
     );
-}
-
-#[test]
-fn pending_env_publications_block_local_source_removal_without_discarding_ciphertext() {
-    let f = Fixture::new();
-    let mut project = multi_source(&f);
-    project["role"] = json!("owner");
-    let id = project["id"].as_str().unwrap();
-    db::upsert(&f.db, "projects", id, id, &project).unwrap();
-    let pending = json!({"header":{"manifest":{"projectId":id,"sourceId":project["sources"][0]["id"]}},"mutation":{"version":{"ciphertext":"encrypted-pending-value"}}});
-    db::set(&f.db, "env:test:pending:value", &pending).unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let error = runtime
-        .block_on(crate::projects::project_command(
-            "remove-source".into(),
-            json!({"projectId":id,"sourceId":project["sources"][0]["id"]}),
-        ))
-        .unwrap_err();
-    assert!(error.contains("The encrypted data remains on this device."));
-    assert_eq!(db::get(&f.db, "env:test:pending:value").unwrap(), pending);
 }
 
 #[test]

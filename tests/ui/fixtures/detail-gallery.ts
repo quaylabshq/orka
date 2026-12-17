@@ -113,7 +113,6 @@ export async function detailGalleryFixture(
         plan: mode,
         session: mode,
         skill: mode,
-        env: mode,
       };
       const teammate = "mira";
       const session = options.kind === "session";

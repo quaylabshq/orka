@@ -36,10 +36,21 @@ guide for capture settings and PostHog views.
 
 ## Retired environment sharing
 
-The hosted and self-hosted server remove `GET /v2/env/capabilities` and
-`POST /v2/env/action`. Earlier clients lose access to the retired workflow.
-This change preserves stored ciphertext, existing schema and historical migrations.
-Ordinary process configuration and dotenv-file sharing restrictions still apply.
+The hosted and self-hosted server removed `GET /v2/env/capabilities` and
+`POST /v2/env/action`. Migration `061_archive_environment_records.sql` moves
+retired permissions, review requests, notification reads and management logs
+out of live governance into a project-scoped archive. The same archive holds
+the stored ciphertext, set headers and nonces. Project deletion still applies
+to the archive. Ordinary process configuration and dotenv-file sharing
+restrictions still apply.
+
+Run the self-hosted upgrade during a maintenance window. The migration takes
+write-blocking locks while it moves the archived records.
+
+This self-hosted snapshot applies migration 061 after 053. Migrations 054
+through 060 belong to later backend releases and remain available when upgrading
+to those releases. Keep the pre-upgrade database backup for a rollback to an
+older self-hosted server.
 
 ## Dashboard artifact library
 

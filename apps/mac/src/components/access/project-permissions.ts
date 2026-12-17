@@ -1,4 +1,3 @@
-import { defaultProjectRules } from "@portable/protocol";
 import { displayText } from "../library/resource-presentation.js";
 import { invoke } from "../platform/product-command.js";
 import type { FileManifestEntry } from "../reader/diff-model.js";
@@ -36,7 +35,6 @@ export interface GovernanceCatalog {
   resourceRules?: { resourceId: string; userId: string; rule: AccessRule }[];
   resourceCount: number;
   requests: ReviewRequest[];
-  envSets?: { resourceId: string }[];
 }
 export interface InstallPreview {
   token: string;
@@ -80,11 +78,6 @@ export function useGovernanceCatalog(
     enabled,
   );
 }
-export const activationRules = {
-  ...defaultProjectRules,
-  env: { mode: "read", create: "suggest", canShare: false },
-} satisfies ProjectRules & { env: ClassRule };
-
 export const accessModes: AccessMode[] = [
   "hidden",
   "read",

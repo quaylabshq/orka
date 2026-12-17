@@ -300,9 +300,6 @@ func (s *Store) changeAtRevision(q *Queries, user string, input Object, options 
 		if !q.Require(q.One("select 1 from orka.resources where project_id=$1 and payload->>'kind'=$2 and payload->>'logicalPath'=$3 and coalesce(payload->>'sourceId','')=$4", project, incoming["kind"], incoming["logicalPath"], text(incoming["sourceId"])) == nil, 409, "Resource path already exists; edit the accepted resource") {
 			return nil
 		}
-		if !q.Require(!retainedResourceID(q, project, id), 409, "Resource ID is reserved by an existing record") {
-			return nil
-		}
 	}
 	target := existing
 	if target == nil {

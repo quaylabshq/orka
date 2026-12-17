@@ -13,15 +13,12 @@ const knowledgeRolesUpdate = "This project now uses knowledge roles. Update Orka
 
 func (s *Store) legacySnapshot(q *Queries, project string) Object {
 	state := q.One("select governed,policy,policy_revision from orka.projects where id=$1", project)
-	if state["policy"] != nil {
-		state["policy"] = publicPolicy(state["policy"])
-	}
 	return Object{
 		"project":       state,
 		"members":       values(q.Rows("select user_id,role from orka.members where project_id=$1 order by user_id", project)),
-		"memberRules":   values(q.Rows("select user_id,class,rule from orka.member_policy where project_id=$1 and class<>'env' order by user_id,class", project)),
-		"resourceRules": values(q.Rows("select user_id,resource_id,rule from orka.resource_access where project_id=$1 and "+liveResourceRule+" order by user_id,resource_id", project)),
-		"pending":       values(q.Rows("select id,payload from orka.review_requests r where project_id=$1 and payload->>'status'='pending' and "+liveReviewRequest+" order by id", project)),
+		"memberRules":   values(q.Rows("select user_id,class,rule from orka.member_policy where project_id=$1 order by user_id,class", project)),
+		"resourceRules": values(q.Rows("select user_id,resource_id,rule from orka.resource_access where project_id=$1 order by user_id,resource_id", project)),
+		"pending":       values(q.Rows("select id,payload from orka.review_requests r where project_id=$1 and payload->>'status'='pending' order by id", project)),
 	}
 }
 func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) any {

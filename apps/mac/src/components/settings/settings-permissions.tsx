@@ -18,6 +18,7 @@ import {
 import { invoke } from "../platform/product-command.js";
 import {
   defaultProjectRules,
+  policyClassSchema,
   type AccessMode,
   type ClassRule,
   type ProjectRules,
@@ -686,13 +687,9 @@ export const SettingsPermissions = forwardRef<
       },
     });
   }
-  const retiredResources = new Set(
-    catalog?.envSets?.map((set) => set.resourceId),
+  const unknownAccessCategory = Object.keys(catalog?.access ?? {}).some(
+    (category) => !policyClassSchema.safeParse(category).success,
   );
-  const restrictedRules =
-    catalog?.resourceRules?.filter(
-      (rule) => !retiredResources.has(rule.resourceId),
-    ) ?? [];
   function restrictedItem(resourceId: string) {
     const resource = state.resources.find(
       (item) => item.projectId === projectId && item.resourceId === resourceId,
@@ -711,6 +708,11 @@ export const SettingsPermissions = forwardRef<
         : source?.name || "Content unavailable",
     };
   }
+  const restrictedRules = (catalog?.resourceRules ?? []).filter((rule) => {
+    if (!unknownAccessCategory) return true;
+    const { resource, source } = restrictedItem(rule.resourceId);
+    return Boolean(resource || source);
+  });
   const comparison =
     record && conflict
       ? policyComparison(
@@ -972,11 +974,12 @@ export const SettingsPermissions = forwardRef<
           call={call}
           user={user}
           members={catalog?.members}
-          itemName={(resourceId) =>
-            retiredResources.has(resourceId)
-              ? undefined
-              : restrictedItem(resourceId).title
-          }
+          itemName={(resourceId) => {
+            const { resource, source, title } = restrictedItem(resourceId);
+            return !unknownAccessCategory || resource || source
+              ? title
+              : undefined;
+          }}
           online={online}
           onClose={() => setRoleReview(null)}
           onCloseAutoFocus={(event) => {
