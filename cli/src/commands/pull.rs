@@ -205,7 +205,18 @@ pub(super) fn receive(
         .into_iter()
         .partition(|unit| unit.kind == layout::Kind::Skill);
     plan.units = checkout;
-    let global = global_skills::Store::open(&signed.api.server, account, &link.project_id)?;
+    let mut global = global_skills::Store::open(&signed.api.server, account, &link.project_id)?;
+    // Record a conflict the user accepted before a newer revision can
+    // replace the staged hashes that establish where it came from.
+    if snapshot.governed {
+        for (path, id) in
+            super::share::taken(&global.home, &global.previous, &link.project_id, true)
+        {
+            if let Some(users) = global.previous.skill_users.get_mut(&path) {
+                users.insert(id);
+            }
+        }
+    }
     global.check_project(&skills, &deleted)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan

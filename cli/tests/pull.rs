@@ -6040,27 +6040,47 @@ fn a_native_checkout_keeps_using_the_skill_when_the_receiver_drops_its_share() {
     project.delete(SKILL);
     pull(&home, &checkout);
     assert!(package.join("SKILL.md").is_file());
+    assert!(home.skill_state()["items"][".agents/skills/review"].is_null());
+    pull(&home, &checkout);
+    assert!(home.skill_state()["skillUsers"][".agents/skills/review"].is_null());
 }
 
 #[test]
 fn a_governed_share_counts_a_taken_skill_over_another_projects_installation() {
-    let project = Project::start(true);
-    project.with_other(true);
-    project.add_other_review_skill(false);
-    let (home, checkout) = linked(&project);
-    approve_fixture(&home, &project, OTHER, OTHER_SKILL);
-    pull(&home, &checkout);
-    let run = home.run(&checkout.root, &["link", "--project", OTHER]);
-    assert_eq!(run.code, 0, "{}", run.stdout);
-    pull(&home, &checkout);
-    let place = home.path.join(".agents/skills/review");
-    fs::remove_dir_all(&place).unwrap();
-    copy_folder(&home.path.join(".thencee/incoming/skills/review"), &place);
-    project.other_items.lock().unwrap().clear();
-    let run = share_plan(&home, &checkout, Some(OTHER));
-    assert_eq!(run.code, 1, "{}", run.stdout);
-    assert!(project
-        .server
-        .find("POST", "/v2/sharing/selected")
-        .is_empty());
+    for (edited, repull) in [(false, false), (true, false), (false, true)] {
+        let project = Project::start(true);
+        project.with_other(true);
+        project.add_other_review_skill(false);
+        let (home, checkout) = linked(&project);
+        approve_fixture(&home, &project, OTHER, OTHER_SKILL);
+        pull(&home, &checkout);
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        pull(&home, &checkout);
+        let place = home.path.join(".agents/skills/review");
+        if edited {
+            take_staged(&home, &checkout, SKILL);
+            fs::write(place.join("SKILL.md"), "Accepted and edited.").unwrap();
+        } else {
+            fs::remove_dir_all(&place).unwrap();
+            copy_folder(&home.path.join(".thencee/incoming/skills/review"), &place);
+        }
+        if repull {
+            project.other_items.lock().unwrap().clear();
+            project.add_other(SKILL, OTHER_SKILL, &[("SKILL.md", "Second revision.")]);
+            project.other_items.lock().unwrap()[0]["revision"] = json!(2);
+            pull(&home, &checkout);
+            assert_eq!(
+                home.read(".agents/skills/review/SKILL.md"),
+                "Their review.\n"
+            );
+        }
+        project.other_items.lock().unwrap().clear();
+        let run = share_plan(&home, &checkout, Some(OTHER));
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert!(project
+            .server
+            .find("POST", "/v2/sharing/selected")
+            .is_empty());
+    }
 }

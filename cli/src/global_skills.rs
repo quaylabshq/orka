@@ -232,6 +232,11 @@ impl Store {
         )?;
         report.state.root = before.root;
         report.state.pulled_at = crate::commands::now();
+        // A native reference keeps the files after this receiver drops its claim.
+        report
+            .state
+            .items
+            .retain(|path, id| !(native.contains(path) && deleted.contains(id)));
         report
             .state
             .skill_users

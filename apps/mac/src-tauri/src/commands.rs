@@ -939,7 +939,7 @@ pub fn disconnect_project(id: String) -> Result<()> {
     db::upsert(&db, "projects", &id, &id, &p)?;
     db.execute(
         &format!(
-            "DELETE FROM bindings WHERE project=?{}",
+            "DELETE FROM bindings WHERE project=? AND json_type(value,'$.globalSkillPath') IS NULL{}",
             crate::pi_sessions::KEEP_COPY_BINDINGS
         ),
         [id],

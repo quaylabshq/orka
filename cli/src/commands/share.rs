@@ -747,7 +747,7 @@ fn keep_sources(resource: &mut Value, snapshot: &snapshot::Snapshot, governed: b
 /// it was staged. In a `governed` project, also each such place that holds
 /// anything while its staged copy is gone or changed, as you may have taken
 /// it and changed it.
-fn taken(
+pub(super) fn taken(
     root: &Path,
     pulled: &apply::State,
     project: &str,
@@ -771,14 +771,29 @@ fn taken(
             }
         }
     }
-    places.retain(|place, _| {
-        // A package taken from this project's staging area counts even
-        // when it replaces another project's installation.
-        (governed && exact.contains(place) && pulled.skill_users.contains_key(place))
-            || pulled
-                .items
-                .get(place)
-                .is_none_or(|id| pulled.project_of(id) == project)
+    places.retain(|place, id| {
+        if pulled
+            .items
+            .get(place)
+            .is_none_or(|id| pulled.project_of(id) == project)
+        {
+            return true;
+        }
+        // Matching the staged version alone is ambiguous when the other
+        // project installed identical bytes. A missing or changed stage
+        // can also mean the user moved the package and then edited it.
+        governed
+            && pulled.skill_users.contains_key(place)
+            && (!exact.contains(place)
+                || pulled.files.iter().any(|(file, hash)| {
+                    Path::new(file).starts_with(place.as_str()) && !holds(root, file, hash)
+                })
+                || pulled.staged_items.iter().any(|(staged, source)| {
+                    source == id
+                        && layout::taken_places(staged).iter().any(|(folder, file)| {
+                            folder == place && !pulled.files.contains_key(file)
+                        })
+                }))
     });
     places
 }

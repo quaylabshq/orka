@@ -1476,7 +1476,7 @@ pub(crate) fn queued_for_source(
 fn forget_source_bindings(db: &rusqlite::Connection, project: &str, source: &str) -> Result<()> {
     db.execute(
         &format!(
-            "DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}",
+            "DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=? AND json_type(value,'$.globalSkillPath') IS NULL{}",
             crate::pi_sessions::KEEP_COPY_BINDINGS
         ),
         [project, source],

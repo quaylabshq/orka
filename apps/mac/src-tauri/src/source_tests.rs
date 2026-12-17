@@ -1456,6 +1456,14 @@ fn removing_a_source_releases_only_its_reference_to_the_global_skill() {
         .canonicalize()
         .unwrap();
     assert!(crate::shared_skills::used_elsewhere(&f.db, &owners[1], &path).unwrap());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(sources::disconnect_project_source(
+            project_id.to_owned(),
+            project["sources"][0]["id"].as_str().unwrap().to_owned(),
+        ))
+        .unwrap();
+    assert!(crate::shared_skills::used_elsewhere(&f.db, &owners[1], &path).unwrap());
     let mut remote = project.clone();
     remote["sources"][0]["removedAt"] = json!("2026-11-13T00:00:00Z");
     crate::projects::merge_catalog(&f.db, &json!([remote])).unwrap();
