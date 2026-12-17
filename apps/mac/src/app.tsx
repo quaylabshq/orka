@@ -41,6 +41,10 @@ import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
 import { isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
 import { onboardingEvents } from "./components/platform/onboarding-events.js";
+import {
+  useFeatureFlags,
+  useFlagExposure,
+} from "./components/platform/feature-flags.js";
 import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
 import { Modal } from "./components/ui/modal.js";
@@ -325,6 +329,68 @@ function WorkspaceApp({
   const { notify, queue: toasts } = useToasts();
   const toastShowing = toasts.length > 0;
   const workspaceScope = WorkspaceCache.scope(state);
+  const flagScope = {
+    accountId: state.user,
+    serviceOrigin: state.config?.apiUrl,
+  };
+  const accountFlags = useFeatureFlags(flagScope);
+  const menuHint = accountFlags.menu_bar_first_launch;
+  const [menuHintSeen, setMenuHintSeen] = useState("");
+  const menuHintQueued = useRef("");
+  useEffect(() => {
+    menuHintQueued.current = "";
+  }, [workspaceScope]);
+  const menuHintKey =
+    menuHint && `menu-bar-first-launch:${workspaceScope}:${menuHint}`;
+  useEffect(() => {
+    if (!menuHintKey || state.onboarding?.active || state.platform !== "macos")
+      return;
+    const finish = () => {
+      try {
+        localStorage.setItem(menuHintKey, "1");
+      } catch {
+        // Keep this launch usable when storage is unavailable.
+      }
+      setMenuHintSeen(menuHintKey);
+    };
+    const show = () => {
+      if (
+        document.hidden ||
+        menuHintSeen === menuHintKey ||
+        menuHintQueued.current === menuHintKey
+      )
+        return;
+      try {
+        if (localStorage.getItem(menuHintKey)) return;
+      } catch {
+        // Still offer the hint when storage is unavailable.
+      }
+      menuHintQueued.current = menuHintKey;
+      if (menuHint === "treatment") {
+        notify({
+          title: "Thencee is available in the Mac menu bar",
+          kind: "info",
+          onShow: finish,
+        });
+      } else finish();
+    };
+    show();
+    document.addEventListener("visibilitychange", show);
+    return () => document.removeEventListener("visibilitychange", show);
+  }, [
+    menuHint,
+    menuHintKey,
+    menuHintSeen,
+    notify,
+    state.onboarding?.active,
+    state.platform,
+  ]);
+  useFlagExposure(
+    flagScope,
+    "menu_bar_first_launch",
+    menuHint,
+    Boolean(menuHintKey && menuHintSeen === menuHintKey),
+  );
   const [inboxScope, setInboxScope] = useState<string | null>(null);
   const [inboxHeaderActions, setInboxHeaderActions] =
     useState<HTMLDivElement | null>(null);
@@ -1274,6 +1340,15 @@ function WorkspaceApp({
             <ProjectPicker
               projects={state.projects}
               projectId={project}
+              recentProject={
+                workspace.recentProjectId
+                  ? {
+                      id: workspace.recentProjectId,
+                      variant: accountFlags.project_picker_default_selection,
+                      scope: flagScope,
+                    }
+                  : undefined
+              }
               collapsed={sidebarCollapsed}
               triggerRef={projectPickerTrigger}
               onEmptyAutoFocus={focusSettingsTrigger}

@@ -26,6 +26,8 @@ export type NativeCommand =
   | "remember_project"
   | "inbox_command"
   | "record_desktop_usage"
+  | "read_feature_flags"
+  | "record_flag_exposure"
   | "local_resource_catalog"
   | "resource_command"
   | "project_command"

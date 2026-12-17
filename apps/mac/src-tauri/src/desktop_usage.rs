@@ -343,7 +343,7 @@ fn legacy_event(event: UsageEvent) -> Option<UsageEvent> {
 
 /// The account mirror wins; before the first pull, or with no account, the last choice made on this Mac applies.
 /// Storage that cannot be read counts as opted out.
-fn opted_out(account: bool) -> bool {
+pub(crate) fn opted_out(account: bool) -> bool {
     let read = || -> db::Result<bool> {
         if account {
             if let Value::Bool(value) = db::get(&db::open()?, OPT_OUT)? {

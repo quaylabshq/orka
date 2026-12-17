@@ -27,6 +27,7 @@ export function PrivateCloudDialog({
   onRefresh,
   onClose,
   onCloseAutoFocus,
+  onChooseTeam,
 }: {
   resource: ProjectResource;
   accountId: string | null | undefined;
@@ -36,6 +37,7 @@ export function PrivateCloudDialog({
   onRefresh: () => void;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
+  onChooseTeam?: () => void;
 }) {
   const { notify } = useToasts();
   const { projectId, resourceId, kind } = resource;
@@ -161,6 +163,11 @@ export function PrivateCloudDialog({
       fullWidthError
       footer={
         <>
+          {onChooseTeam && (
+            <Button disabled={saving || stale} onClick={onChooseTeam}>
+              Share with team…
+            </Button>
+          )}
           {error && !stale && !savingOff && (
             <Button disabled={saving} onClick={refresh}>
               Refresh preview

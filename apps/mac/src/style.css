@@ -1716,6 +1716,10 @@
   flex: 1;
   min-width: 0;
 }
+.project-menu-recent {
+  flex: none;
+  color: var(--text-secondary);
+}
 .project-menu-item:focus-visible {
   outline-offset: -2px;
 }

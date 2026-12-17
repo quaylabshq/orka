@@ -22,6 +22,7 @@ mod context_sharing;
 mod db;
 #[cfg(feature = "desktop")]
 mod desktop_usage;
+mod feature_flags;
 mod device_metadata;
 #[cfg(feature = "desktop")]
 mod doctor;
@@ -564,6 +565,8 @@ fn desktop(mut args: Vec<String>) {
                 commands::remember_project,
                 inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
+                feature_flags::read_feature_flags,
+                feature_flags::record_flag_exposure,
                 engine_commands::local_resource_catalog,
                 engine_commands::resource_command,
                 engine_commands::project_command,

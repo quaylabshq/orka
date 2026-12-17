@@ -166,6 +166,7 @@ export function AgentsStep({
   busy,
   sync,
   backDisabled,
+  offerMcpSetup,
   onConnect,
   onSetUp,
   onContinue,
@@ -176,6 +177,7 @@ export function AgentsStep({
   busy: Partial<Record<AgentId, boolean>>;
   sync: SyncPillState | null;
   backDisabled?: boolean;
+  offerMcpSetup?: boolean;
   onConnect: (row: AgentRow) => void;
   onSetUp: (row: AgentRow) => void;
   onContinue: () => void;
@@ -235,8 +237,14 @@ export function AgentsStep({
       }
     >
       <section className="ob-agents" aria-labelledby="ob-agents-heading">
-        <header>
+        <header data-mcp-setup={offerMcpSetup || undefined}>
           <h2 id="ob-agents-heading">Agents</h2>
+          {offerMcpSetup && (
+            <p className="ob-agents__setup">
+              Connect an agent over MCP to use your library. You choose what it
+              can access.
+            </p>
+          )}
         </header>
         <ul className="ob-agents__list">
           {agentRows.map((row) => {

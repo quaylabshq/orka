@@ -24,6 +24,11 @@ import {
 import { FluidHoverHighlight } from "../ui/fluid-hover-highlight.js";
 import { ItemContextMenu, type ItemMenuAction } from "../ui/item-menu.js";
 import type { LocalKind } from "../library/use-local-resources.js";
+import {
+  useFlagExposure,
+  type FlagScope,
+  type Variant,
+} from "../platform/feature-flags.js";
 
 const sections = [
   { kind: "home", label: "Home", icon: HouseIcon },
@@ -55,6 +60,7 @@ type RegisterItem = ReturnType<typeof useFluidHover>["registerItem"];
 function ProjectOption({
   project,
   selected,
+  recent,
   index,
   registerItem,
   onChoose,
@@ -62,6 +68,7 @@ function ProjectOption({
 }: {
   project: Project;
   selected: boolean;
+  recent?: boolean;
   index: number;
   registerItem: RegisterItem;
   onChoose: () => void;
@@ -85,6 +92,7 @@ function ProjectOption({
       >
         <FolderIcon size={16} aria-hidden="true" />
         <span>{projectLabel(project)}</span>
+        {recent && <small className="project-menu-recent">Last opened</small>}
         {selected && (
           <CheckIcon
             className="project-menu-selected"
@@ -105,6 +113,7 @@ export function ProjectPicker({
   onEmptyAutoFocus,
   triggerRef,
   projectActions,
+  recentProject,
 }: {
   projects: Project[];
   projectId: string;
@@ -113,12 +122,19 @@ export function ProjectPicker({
   onEmptyAutoFocus: () => void;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   projectActions?: (project: Project) => ItemMenuAction[];
+  recentProject?: { id: string; variant?: Variant; scope: FlagScope };
 }) {
   const selected = projects.find((p) => p.id === projectId);
   const label = selected ? projectLabel(selected) : "Select project";
   const [requestedOpen, setOpen] = React.useState(false);
   const hasProjects = projects.length > 0;
   const open = requestedOpen && hasProjects;
+  useFlagExposure(
+    recentProject?.scope ?? {},
+    "project_picker_default_selection",
+    recentProject?.variant,
+    open && projects.some((project) => project.id === recentProject?.id),
+  );
   const hadProjects = React.useRef(hasProjects);
   const listRef = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
@@ -303,6 +319,10 @@ export function ProjectPicker({
                 key={project.id}
                 project={project}
                 selected={project.id === projectId}
+                recent={
+                  recentProject?.variant === "treatment" &&
+                  project.id === recentProject.id
+                }
                 index={index}
                 registerItem={hover.registerItem}
                 actions={actions(project)}

@@ -27,6 +27,7 @@ import type { ProjectResource, Snapshot, SyncProgress } from "../../types.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { productAction } from "../platform/desktop-usage.js";
+import { useFeatureFlags, useFlagExposure } from "../platform/feature-flags.js";
 import { Icon } from "../ui/icon.js";
 import type { IconGlyph } from "../ui/icons.js";
 import { Modal } from "../ui/modal.js";
@@ -166,6 +167,11 @@ export function ShareDialog({
   const { projectId, resourceId } = resource;
   const compactSession =
     context.teamCompactSessions === true && resource.kind === "session";
+  const flagScope = { accountId, serviceOrigin, projectId };
+  const toolsNudge = useFeatureFlags(
+    flagScope,
+    compactSession,
+  ).compact_session_tools_nudge;
   const [toolChoice, setToolChoice] = useState<boolean | null>(null);
   const policyRevision = project?.policyRevision;
   useEffect(() => {
@@ -438,6 +444,15 @@ export function ShareDialog({
   const detail = `${count} · ${fileSize(bytes)}`;
   const piWarningId = React.useId();
   const compactScopeId = React.useId();
+  const toolDetailsId = React.useId();
+  const showToolsChoice =
+    previewIsCompact && toolChoice !== null && status.action === "share";
+  useFlagExposure(
+    flagScope,
+    "compact_session_tools_nudge",
+    toolsNudge,
+    showToolsChoice && !stale,
+  );
   const projectName = project
     ? `${project.name}${state.config?.mode === "self-hosted" ? " · Self-hosted" : ""}`
     : "";
@@ -518,13 +533,15 @@ export function ShareDialog({
             {detail}
           </p>
         </div>
-        {previewIsCompact &&
-          toolChoice !== null &&
-          status.action === "share" && (
+        {showToolsChoice && toolChoice !== null && (
+          <>
             <label className="share-dialog-pi-consent">
               <Switch
                 checked={toolChoice}
                 disabled={context.busy}
+                aria-describedby={
+                  toolsNudge === "treatment" ? toolDetailsId : undefined
+                }
                 onChange={(event) => {
                   setPreview(null);
                   setToolChoice(event.currentTarget.checked);
@@ -532,7 +549,14 @@ export function ShareDialog({
               />
               Include tool calls and results
             </label>
-          )}
+            {toolsNudge === "treatment" && (
+              <p className="share-dialog-scope-note" id={toolDetailsId}>
+                Turn this on to share tool calls, their inputs, and their
+                results with your team.
+              </p>
+            )}
+          </>
+        )}
         {preview?.compactSession && (
           <p className="share-dialog-scope-note" id={compactScopeId}>
             {preview.note}

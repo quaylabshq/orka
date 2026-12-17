@@ -39,6 +39,10 @@ export function useWorkspace() {
   const queueGeneration = useRef(0);
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [project, setProjectId] = useState("");
+  const [recentSelection, setRecentSelection] = useState<{
+    scope: string;
+    id: string;
+  }>();
   const projectSelectionEpoch = useRef(0);
   const projectSelectionSequence = useRef(0);
   const [error, setError] = useState("");
@@ -83,6 +87,7 @@ export function useWorkspace() {
       if (!active.current || workspaceScope !== snapshotScope.current) return;
       setProjectId(id);
       if (user && apiUrl && id) {
+        setRecentSelection({ scope: workspaceScope, id });
         void invoke("remember_project", {
           projectId: id,
           accountId: user,
@@ -304,6 +309,10 @@ export function useWorkspace() {
     refreshQueue,
     hasSnapshot,
     project,
+    recentProjectId:
+      recentSelection?.scope === workspaceScope
+        ? recentSelection.id
+        : state.lastProjectId,
     setProject,
     error,
     setError: reportError,

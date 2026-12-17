@@ -35,6 +35,7 @@ export type ToastInput = {
   placement?: "bottom-right";
   overPopover?: boolean;
   returnFocusTo?: HTMLElement | null;
+  onShow?: () => void;
   onDismiss?: () => void;
 };
 type Toast = ToastInput & {
@@ -385,6 +386,19 @@ export function ToastViewport({ modal = false }: { modal?: boolean }) {
       ? context.modalHosts[context.modalHosts.length - 1] === id
       : !context.modalHosts.length);
   const active = hostActive ? context?.queue[0] : undefined;
+  const shown = useRef<number | undefined>(undefined);
+  const closing = context?.closing;
+  useEffect(() => {
+    if (!active?.onShow || closing === active.id) return;
+    const announce = () => {
+      if (document.hidden || shown.current === active.id) return;
+      shown.current = active.id;
+      active.onShow?.();
+    };
+    announce();
+    document.addEventListener("visibilitychange", announce);
+    return () => document.removeEventListener("visibilitychange", announce);
+  }, [active, closing]);
   if (!context) return null;
   const corner = active?.placement === "bottom-right";
   const overPopover = !modal && active?.overPopover;

@@ -4,6 +4,7 @@ import { ProjectsStep } from "./projects-step.js";
 import { SetupStep } from "./setup-step.js";
 import { SharingStep } from "./sharing-step.js";
 import { AgentsStep, type AgentId } from "./agents-step.js";
+import { useFeatureFlags, useFlagExposure } from "../platform/feature-flags.js";
 import { InviteStep } from "./invite-step.js";
 import { WelcomeStep } from "./welcome-step.js";
 import { JoinLink } from "./join-dialog.js";
@@ -256,8 +257,12 @@ function AgentsScreen({
     user: state.user,
     service: state.config?.apiUrl,
   });
+  const scope = { accountId: state.user, serviceOrigin: state.config?.apiUrl };
+  const variant = useFeatureFlags(scope).onboarding_mcp_autoconnect;
+  useFlagExposure(scope, "onboarding_mcp_autoconnect", variant, true);
   return (
     <AgentsStep
+      offerMcpSetup={variant === "treatment"}
       states={agents.states}
       busy={agents.busy}
       sync={syncState(flow.draft)}

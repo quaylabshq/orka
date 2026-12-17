@@ -17,6 +17,15 @@
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-default);
 }
+.ob-agents > header[data-mcp-setup] {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+}
+.ob-agents__setup {
+  margin: 0;
+  color: var(--text-secondary);
+}
 .ob-agents h2 {
   margin: 0;
   font-size: var(--onboarding-item-font-size);

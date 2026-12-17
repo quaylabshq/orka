@@ -20,6 +20,7 @@ import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import { InboxAgentMenu } from "./inbox-agent-menu.js";
 import { InboxComposer } from "./inbox-composer.js";
+import { useFeatureFlags, useFlagExposure } from "../platform/feature-flags.js";
 import { InboxEntryContent } from "./inbox-entry-content.js";
 import {
   InboxAvatar,
@@ -227,6 +228,18 @@ function MessageReader({
     rootUnavailable || (threadsSupported && inboxAccessLost(replies.error));
   const pending = messageQuery.isFetching && !messageQuery.isFetchedAfterMount;
   const readable = !pending && !gone ? message : undefined;
+  const handoffScope = {
+    ...account,
+    projectId: readable?.projectId ?? undefined,
+  };
+  const canClaim = Boolean(
+    handoffScope.projectId && readable?.status === "open",
+  );
+  const handoffVariant = useFeatureFlags(
+    handoffScope,
+    canClaim,
+  ).inbox_handoff_cta;
+  useFlagExposure(handoffScope, "inbox_handoff_cta", handoffVariant, canClaim);
   const metadata = readable?.metadata;
   const hasMetadata = metadata && Object.keys(metadata).length > 0;
   const subject = useId();
@@ -320,6 +333,9 @@ function MessageReader({
                 {readable.status === "open" && (
                   <Button
                     size="sm"
+                    variant={
+                      handoffVariant === "treatment" ? "primary" : "secondary"
+                    }
                     disabled={mutation.isPending}
                     onClick={() => change({ action: "claim" })}
                   >
