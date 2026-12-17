@@ -68,6 +68,21 @@ impl Response {
     }
 }
 
+pub fn installation<'a>(input: &Value, mut resources: impl Iterator<Item = &'a Value>) -> Response {
+    let Some(resource) = resources.find(|r| {
+        r["projectId"] == input["projectId"]
+            && r["resourceId"] == input["resourceId"]
+            && r["revision"] == input["expectedRevision"]
+            && r["deleted"] == false
+    }) else {
+        return reply(409, json!({"error":"Skill changed"}));
+    };
+    reply(
+        200,
+        json!({"resource":resource,"access":resource["access"]}),
+    )
+}
+
 pub fn reply(status: u16, body: Value) -> Response {
     Response {
         status,

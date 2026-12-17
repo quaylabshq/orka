@@ -139,6 +139,10 @@ impl Project {
                     _ => unexpected(request),
                 };
             }
+            if path == "/v2/governance/action" && request.json()["action"] == "installation" {
+                let resources = feed.lock().unwrap();
+                return installation(&request.json()["input"], resources.iter());
+            }
             if signed_links && path == "/v2/instance" {
                 return reply(200, json!({"blobLinks":1,"syncHeartbeat":1}));
             }
@@ -6112,4 +6116,148 @@ fn discarding_an_incoming_skill_does_not_grant_a_second_project_ownership() {
     let run = share_plan(&home, &checkout, Some(OTHER));
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(last_sources(&project), json!([]));
+}
+
+fn tracked_review(project: &Project) -> (Home, Checkout) {
+    project.replace(SKILL, &[("SKILL.md", "Review changes.\n")]);
+    let (home, checkout) = linked(project);
+    git(&checkout.root, &["config", "core.autocrlf", "false"]);
+    checkout.write(".agents/skills/review/SKILL.md", &project.text(SKILL));
+    git(&checkout.root, &["add", "-f", ".agents/skills/review"]);
+    git(&checkout.root, &["commit", "-qm", "Track review skill"]);
+    (home, checkout)
+}
+
+#[test]
+fn move_to_global_stages_only_the_reviewed_skill_and_future_pulls_use_the_global_folder() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let file = ".agents/skills/review/SKILL.md";
+    pull(&home, &checkout);
+    checkout.write("other.txt", "unrelated\n");
+    git(&checkout.root, &["add", "other.txt"]);
+    let staged = || git(&checkout.root, &["diff", "--cached", "--name-status"]);
+    let preview = home.run(&checkout.root, &["move-to-global", "review", "--json"]);
+    assert_eq!(preview.code, 0, "{}{}", preview.stdout, preview.stderr);
+    let preview = preview.json();
+    assert_eq!(preview["status"], "preview");
+    assert_eq!(preview["paths"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        Path::new(preview["paths"][0].as_str().unwrap()),
+        checkout.root.join(".agents/skills/review")
+    );
+    assert_eq!(
+        Path::new(preview["globalPath"].as_str().unwrap()),
+        home.path.join(".agents/skills/review")
+    );
+    assert_eq!(staged(), "A\tother.txt\n");
+    assert_eq!(checkout.read(file), home.read(file));
+
+    let token = preview["previewToken"].as_str().unwrap();
+    let args = ["move-to-global", "review", "--confirm", token];
+    let run = home.run(&checkout.root, &args);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("Review and commit"));
+    assert_eq!(staged(), format!("D\t{file}\nA\tother.txt\n"));
+    assert!(!checkout.root.join(file).exists());
+    assert_eq!(home.read(file), "Review changes.\n");
+    project.update(SKILL, &[("SKILL.md", "Another change.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(home.read(file), "Another change.\n");
+    assert!(!checkout.root.join(file).exists());
+    assert_eq!(staged(), format!("D\t{file}\nA\tother.txt\n"));
+}
+
+#[test]
+fn move_to_global_rechecks_the_publication_and_consumes_only_the_latest_preview_once() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    pull(&home, &checkout);
+    let preview = || {
+        let run = home.run(&checkout.root, &["move-to-global", "review", "--json"]);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        run.json()["previewToken"].as_str().unwrap().to_owned()
+    };
+    let confirm = |token: &str| {
+        home.run(
+            &checkout.root,
+            &["move-to-global", "review", "--confirm", token, "--json"],
+        )
+    };
+    let first = preview();
+    let second = preview();
+    assert_eq!(confirm(&first).code, 1);
+    project.update(SKILL, &[("SKILL.md", "Review changes.\n")]);
+    assert_eq!(confirm(&second).code, 1);
+    let current = preview();
+    let file = ".agents/skills/review/SKILL.md";
+    home.write(file, "Private edit.\n");
+    assert_eq!(confirm(&current).code, 1);
+    assert_eq!(home.read(file), "Private edit.\n");
+    home.write(file, &project.text(SKILL));
+    checkout.write(file, "Local edit.\n");
+    assert_eq!(confirm(&current).code, 1);
+    assert_eq!(checkout.read(file), "Local edit.\n");
+    git(&checkout.root, &["checkout", "--", file]);
+    let run = confirm(&current);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json()["status"], "moved");
+    git(&checkout.root, &["checkout", "HEAD", "--", file]);
+    assert_eq!(confirm(&current).code, 1);
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    assert_eq!(
+        git(&checkout.root, &["diff", "--cached", "--name-only"]),
+        ""
+    );
+}
+
+#[test]
+fn move_to_global_requires_an_installed_shared_skill_from_the_linked_source() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let file = ".agents/skills/review/SKILL.md";
+    let preview = || home.run(&checkout.root, &["move-to-global", "review", "--json"]);
+    home.write(file, &project.text(SKILL));
+    pull(&home, &checkout);
+    assert_eq!(
+        preview().code,
+        1,
+        "a matching personal folder isn't a receipt"
+    );
+    fs::remove_dir_all(home.path.join(".agents/skills/review")).unwrap();
+    pull(&home, &checkout);
+    let run = preview();
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let token = run.json()["previewToken"].as_str().unwrap().to_owned();
+    let confirm = || {
+        home.run(
+            &checkout.root,
+            &["move-to-global", "review", "--confirm", &token],
+        )
+    };
+    project.edit(SKILL, |item| item["sourceId"] = Value::Null);
+    assert_eq!(confirm().code, 1);
+    project.edit(SKILL, |item| {
+        item["sourceId"] = json!(SOURCE);
+        item["access"]["mode"] = json!("hidden");
+    });
+    assert_eq!(confirm().code, 1);
+    project.edit(SKILL, |item| item["access"]["mode"] = json!("read"));
+    assert!(confirm().stderr.contains("permission"));
+    project.edit(SKILL, |item| item["access"]["mode"] = json!("publish"));
+    git(
+        &checkout.root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/org/api.git",
+        ],
+    );
+    assert_eq!(confirm().code, 1);
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    assert_eq!(
+        git(&checkout.root, &["diff", "--cached", "--name-only"]),
+        ""
+    );
 }

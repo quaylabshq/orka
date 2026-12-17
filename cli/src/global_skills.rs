@@ -154,6 +154,37 @@ impl Store {
         Ok(())
     }
 
+    /// Only a live installation recorded for this project can replace its
+    /// tracked copy. A matching personal folder or incoming version cannot.
+    pub fn installed_skill(&self, unit: &Unit) -> Result<PathBuf> {
+        let id = unit.resource_id.as_deref().ok_or("Missing skill ID")?;
+        let mut places = SKILL_FOLDERS
+            .iter()
+            .map(|folder| format!("{folder}/{}", unit.title))
+            .filter(|path| {
+                self.previous
+                    .skill_users
+                    .get(path)
+                    .is_some_and(|users| users.contains(id))
+            });
+        let path = places.next().ok_or(
+            "Pull this skill first. A matching personal skill alone cannot replace the tracked copy.",
+        )?;
+        if self.previous.project_of(id) != self.previous.project_id
+            || places.next().is_some()
+            || !self.previous.items.contains_key(&path)
+            || self.previous.staged_items.values().any(|owner| owner == id)
+            || !fs::symlink_metadata(self.home.join(unit.incoming()))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err("Resolve the conflicting skill and pull again before moving it.".into());
+        }
+        let target = self.home.join(&path);
+        files::check_existing_directory(&self.home, &target)?;
+        link(&self.home, &path, Link::Require)?;
+        Ok(target)
+    }
+
     pub fn apply(
         &self,
         units: &mut [Unit],
@@ -434,6 +465,7 @@ fn tracked_packages(
 
 #[derive(PartialEq)]
 enum Link {
+    Require,
     Check,
     Reserve,
     Create,
@@ -467,11 +499,18 @@ fn link(home: &Path, relative: &str, action: Link) -> Result<bool> {
         }
         &config
     };
-    files::safe_directory(base, &parent)?;
+    if action == Link::Require {
+        files::check_existing_directory(base, &parent)?;
+    } else {
+        files::safe_directory(base, &parent)?;
+    }
     let alias = parent.join(target.file_name().ok_or("Missing skill name")?);
     let matches = fs::read_link(&alias).is_ok_and(|to| to == target);
     if matches && action != Link::Remove {
         return Ok(false);
+    }
+    if action == Link::Require {
+        return Err("The global skill link changed. Check the folder and pull again.".into());
     }
     if !tracked_at(base, &alias)?.is_empty() {
         return Err(Error::failed(format!(

@@ -112,6 +112,7 @@ impl Service {
                             Err(refusal) => return reply(400, json!({"error":refusal})),
                         };
                         let mut published = resource.clone();
+                        published["projectId"] = change["projectId"].clone();
                         published["revision"] = json!(change["baseRevision"].as_u64().unwrap() + 1);
                         published["access"] = json!({"mode":"publish"});
                         published["contextSources"] = json!(sources);
@@ -138,6 +139,10 @@ impl Service {
                     let body = request.json();
                     match body["action"].as_str() {
                         Some("catalog") => reply(200, rules.lock().unwrap().clone()),
+                        Some("installation") => {
+                            let events = feed.lock().unwrap();
+                            installation(&body["input"], events.iter().map(|e| &e["resource"]))
+                        }
                         Some("submit") => {
                             let change = body["input"]["change"].clone();
                             *submitted.lock().unwrap() = Some(change.clone());
@@ -967,4 +972,45 @@ fn unrelated_shares_without_global_sources_need_no_skill_locks() {
     checkout.write("AGENTS.md", "Test first.\n");
     let run = home.run(&checkout.root, &["share", "AGENTS.md", "--json"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn move_to_global_checks_the_publishers_live_grant_after_sharing() {
+    let service = Service::start(true, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let folder = ".agents/skills/review";
+    let file = format!("{folder}/SKILL.md");
+    checkout.write(&file, "Review a change.\n");
+    git(&checkout.root, &["add", "-f", folder]);
+    git(&checkout.root, &["commit", "-qm", "Track review skill"]);
+    let run = home.run(&checkout.root, &["share", folder, "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let preview = home.run(&checkout.root, &["move-to-global", "review", "--json"]);
+    assert_eq!(preview.code, 0, "{}", preview.stdout);
+    let token = preview.json()["previewToken"].as_str().unwrap().to_owned();
+    let confirm = || {
+        home.run(
+            &checkout.root,
+            &["move-to-global", "review", "--confirm", &token],
+        )
+    };
+    service.grant.lock().unwrap()["write"] = json!(false);
+    let denied = confirm();
+    assert_eq!(denied.code, 1);
+    assert!(denied.stderr.contains("permission"));
+    assert_eq!(checkout.read(&file), "Review a change.\n");
+    service.grant.lock().unwrap()["write"] = json!(true);
+    let moved = confirm();
+    assert_eq!(moved.code, 0, "{}", moved.stderr);
+    assert!(!checkout.root.join(&file).exists());
+    let global = home.path.join(folder);
+    fs::write(global.join("SKILL.md"), "Updated globally.\n").unwrap();
+    let update = home.run(
+        &checkout.root,
+        &["share", global.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(update.code, 0, "{}", update.stdout);
+    assert_eq!(update.json()["baseRevision"], 1);
+    assert_eq!(update.json()["resourceId"], run.json()["resourceId"]);
+    assert!(!checkout.root.join(&file).exists());
 }

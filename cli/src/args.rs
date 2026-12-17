@@ -49,6 +49,10 @@ pub enum Command {
         skill: String,
         project: Option<String>,
     },
+    MoveToGlobal {
+        skill: String,
+        confirm: Option<String>,
+    },
     Daemon(DaemonAction),
     Hook {
         install: bool,
@@ -94,6 +98,8 @@ Commands:
                     Sync through Orka or refresh a linked checkout
   approve <skill> [--project <id>]
                     Approve the current scripts in a shared skill
+  move-to-global <skill> [--confirm <token>]
+                    Review and stage removal of a shared skill's Git copies
   daemon <enable [--engine [--publish]] | status | uninstall>
                     Manage background sync for this user's linked checkouts
   hook install|remove claude|codex
@@ -130,6 +136,7 @@ pub fn help(command: Option<&str>) -> String {
         Some("pull") => "Usage: thencee pull\n\nWrites shared memory, instructions and plans into this checkout and installs\nshared skills globally. Files you changed are kept.\n",
         Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--engine [--publish]] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nUse --engine to run the optional standalone sync engine. Add --publish for\nautomatic Team sharing of local memories and skills in this checkout.\nThe optional --wait controls how long the full engine waits for another operation.\n",
         Some("approve") => "Usage: thencee approve <skill> [--project <id>]\n\nAsks for terminal confirmation before approving a shared skill's current scripts.\nUses the linked checkout's project unless you specify another granted project.\nUse the name or resource ID listed by thencee pull or sync.\n",
+        Some("move-to-global") => "Usage: thencee move-to-global <skill> [--confirm <token>]\n\nFrom a linked checkout, preview a shared skill by folder name. Review the paths,\nthen repeat with --confirm and the preview token to keep the verified global\ninstallation and stage removal of its tracked copies in Git. Review and commit\nthe change yourself. Needs permission to publish the skill.\n",
         Some("daemon") => "Usage: thencee daemon <enable [--engine [--publish]] | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUse --engine for checkouts set up with thencee sync --engine. Add --publish for\nbackground Team sharing of local memories and skills. Install is an alias for\nenable. Uses the sign-in saved by thencee login. The scheduler runs the copy\nthat enable pins in ~/.thencee/bin.\n",
         Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nThe hook runs the copy that install pins in ~/.thencee/bin. Run thencee pull\nor sync to refresh authorized project memory locally.\n",
         Some("sessions") => "Usage: thencee sessions list\n\nList local sessions for this Git checkout without signing in or syncing. Use the ID\nor a unique title with thencee handoff preview --session <title-or-id>.\n",
@@ -142,7 +149,7 @@ pub fn help(command: Option<&str>) -> String {
     text.into()
 }
 
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 18] = [
     "sessions",
     "handoff",
     "login",
@@ -155,13 +162,15 @@ const COMMANDS: [&str; 17] = [
     "pull",
     "sync",
     "approve",
+    "move-to-global",
     "daemon",
     "hook",
     "share",
     "join",
     "open",
 ];
-const VALUE_OPTIONS: [&str; 11] = [
+const VALUE_OPTIONS: [&str; 12] = [
+    "--confirm",
     "--session",
     "--review",
     "--memory",
@@ -289,6 +298,13 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
                 .ok_or_else(|| missing(&name, "<skill>"))?,
             project: options.value("--project")?,
         },
+        "move-to-global" => Command::MoveToGlobal {
+            skill: rest
+                .first()
+                .cloned()
+                .ok_or_else(|| missing(&name, "<skill>"))?,
+            confirm: options.value("--confirm")?,
+        },
         "daemon" => Command::Daemon(match rest.first().map(String::as_str) {
             Some("enable" | "install") => {
                 let engine = options.flag("--engine")?;
@@ -345,7 +361,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
         "handoff" if rest.first().is_some_and(|s| s == "revoke") => 2,
         "handoff" | "sessions" => 1,
         "hook" => 2,
-        "share" | "join" | "open" | "approve" | "only-me" | "daemon" => 1,
+        "share" | "join" | "open" | "approve" | "move-to-global" | "only-me" | "daemon" => 1,
         _ => 0,
     };
     if rest.len() > expected {

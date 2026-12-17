@@ -101,6 +101,9 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
             json,
         ),
         Command::Approve { skill, project } => commands::approve(&skill, project.as_deref(), json),
+        Command::MoveToGlobal { skill, confirm } => {
+            commands::move_to_global(&skill, confirm.as_deref())
+        }
         Command::Daemon(action) => commands::daemon(action),
         Command::Hook { install, provider } => commands::hook(install, provider),
         Command::Share { path, project } => commands::share(path, project),
