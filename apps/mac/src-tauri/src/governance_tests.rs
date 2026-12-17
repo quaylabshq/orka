@@ -2045,3 +2045,99 @@ fn moving_a_large_tracked_skill_stages_literal_paths_in_both_folders() {
     );
     assert_eq!(json!(packages::directory(&global).unwrap()), files);
 }
+
+#[test]
+fn automatic_move_leaves_the_index_intact_and_respects_a_restored_checkout() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+    let f = Fixture::new();
+    let name = "review";
+    let global = db::home().unwrap().join(".agents/skills/review");
+    let skill = f.root.join(".agents/skills/review");
+    for folder in [&global, &skill] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "Review").unwrap();
+    }
+    let files = json!(packages::directory(&global).unwrap());
+    git(&f.root, &["init", "-q", "--template="]);
+    git(&f.root, &["add", "-f", ".agents/skills/review"]);
+    git(&f.root, &["commit", "-qm", "Add shared skill"]);
+    fs::write(f.root.join("staged"), "other work").unwrap();
+    git(&f.root, &["add", "staged"]);
+    let extra = skill.join("__MACOSX/metadata.txt");
+    fs::create_dir_all(extra.parent().unwrap()).unwrap();
+    fs::write(&extra, "unrelated metadata").unwrap();
+    let preflight = || {
+        skill_move::review(&f.root, &global, name, &files)
+            .unwrap()
+            .fingerprint
+    };
+    let migrate = |key: &str| skill_move::automatic(&f.root, &global, name, &files, key);
+    let old = preflight();
+    git(&f.root, &["checkout", "-qb", "new-branch"]);
+    assert!(migrate(&old).is_err());
+    let current = preflight();
+    let index = f.root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let lock = f.root.join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    assert!(migrate(&current).is_err());
+    fs::remove_file(lock).unwrap();
+    assert!(migrate(&current).unwrap());
+    assert_eq!(fs::read(index).unwrap(), before);
+    assert_eq!(fs::read_to_string(extra).unwrap(), "unrelated metadata");
+    assert_eq!(
+        git(&f.root, &["diff", "--name-status"]),
+        "D\t.agents/skills/review/SKILL.md\n"
+    );
+    assert_eq!(
+        git(&f.root, &["diff", "--cached", "--name-status"]),
+        "A\tstaged\n"
+    );
+    assert_eq!(
+        fs::read_to_string(global.join("SKILL.md")).unwrap(),
+        "Review"
+    );
+    git(&f.root, &["restore", "--", ".agents/skills/review"]);
+    assert!(!skill_move::pending(&f.root, name));
+    assert!(!migrate(&current).unwrap());
+    assert!(skill.join("SKILL.md").is_file());
+    skill_move::apply(&f.root, &global, name, &files, &preflight()).unwrap();
+    assert!(!skill.join("SKILL.md").exists());
+}
+
+#[test]
+fn a_clean_checkout_cannot_hide_a_tracked_link_or_executable_from_migration() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+    let f = Fixture::new();
+    let global = db::home().unwrap().join(".agents/skills/review");
+    let skill = f.root.join(".agents/skills/review");
+    for folder in [&global, &skill] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "Review").unwrap();
+    }
+    let files = json!(packages::directory(&global).unwrap());
+    let path = ".agents/skills/review/SKILL.md";
+    git(&f.root, &["init", "-q", "--template="]);
+    git(&f.root, &["config", "core.symlinks", "false"]);
+    git(&f.root, &["config", "core.filemode", "false"]);
+    let hash = git(&f.root, &["hash-object", "-w", path]);
+    for mode in ["100755", "120000"] {
+        git(
+            &f.root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                mode,
+                hash.trim(),
+                path,
+            ],
+        );
+        git(&f.root, &["commit", "-qm", "Record Git mode"]);
+        assert!(git(&f.root, &["status", "--porcelain"]).is_empty());
+        assert!(skill_move::review(&f.root, &global, "review", &files).is_err());
+        assert!(skill.join("SKILL.md").is_file());
+    }
+}

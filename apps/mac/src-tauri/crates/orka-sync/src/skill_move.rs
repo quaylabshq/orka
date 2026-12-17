@@ -1,4 +1,4 @@
-//! A Git-tracked skill can leave a checkout only after an explicit review.
+//! A clean tracked skill can move once per checkout after publication.
 //! The global installation and the published manifest are read-only here.
 use orka_core::{checkout, digest, paths};
 use serde_json::{json, Value};
@@ -26,6 +26,7 @@ pub struct Review {
     pub paths: Vec<PathBuf>,
     pub fingerprint: String,
     tracked: Vec<String>,
+    git_dir: PathBuf,
 }
 
 fn git(root: &Path, args: &[&str]) -> Command {
@@ -114,6 +115,11 @@ fn verify(path: &Path, files: &BTreeMap<&str, &Value>) -> Result<()> {
                 return Err(UNSAFE.into());
             }
             if meta.is_dir() {
+                if paths::OS_METADATA_FOLDERS
+                    .contains(&entry.file_name().to_string_lossy().as_ref())
+                {
+                    continue;
+                }
                 let prefix = format!("{key}/");
                 if !files.keys().any(|name| name.starts_with(&prefix)) {
                     return Err(DIRTY.into());
@@ -184,7 +190,7 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
 
     let packages = FOLDERS.map(|base| format!("{base}/{name}"));
     let mut paths = Vec::new();
-    let mut tracked = Vec::new();
+    let mut expected = BTreeMap::new();
     'packages: for package in &packages {
         let mut path = root.clone();
         for part in package.split('/') {
@@ -201,21 +207,35 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
             }
         }
         verify(&path, &manifest)?;
-        tracked.extend(manifest.keys().map(|key| format!("{package}/{key}")));
+        for (key, file) in &manifest {
+            let mode = if file["executable"] == true {
+                "100755"
+            } else {
+                "100644"
+            };
+            expected.insert(format!("{package}/{key}"), mode);
+        }
         paths.push(path);
     }
     if paths.is_empty() {
         return Err("There is no project copy to move. Check the global skill instead.".into());
     }
-    // Reject partially tracked packages, merges, skip-worktree and assume-unchanged.
-    let indexed = inspect(&root, &["ls-files", "-v", "-z", "--cached"], &packages)?;
-    let mut entries = indexed
-        .split_terminator('\0')
-        .map(|line| line.strip_prefix("H ").ok_or(DIRTY))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    entries.sort_unstable();
-    tracked.sort();
-    if entries != tracked {
+    // The filesystem alone cannot tell us what Git recorded. A checkout
+    // can materialize a symlink as text or ignore the executable bit.
+    let indexed = inspect(&root, &["ls-files", "-v", "-z", "--stage"], &packages)?;
+    let mut tracked = Vec::new();
+    for entry in indexed.split_terminator('\0') {
+        let (fields, path) = entry.split_once('\t').ok_or(DIRTY)?;
+        let (mode, rest) = fields
+            .strip_prefix("H ")
+            .and_then(|s| s.split_once(' '))
+            .ok_or(DIRTY)?;
+        if !rest.ends_with(" 0") || expected.remove(path) != Some(mode) {
+            return Err(DIRTY.into());
+        }
+        tracked.push(path.to_owned());
+    }
+    if !expected.is_empty() {
         return Err(DIRTY.into());
     }
     for args in [
@@ -229,7 +249,90 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
         paths,
         fingerprint: digest(state.to_string().as_bytes()),
         tracked,
+        git_dir,
     })
+}
+
+// Keep the receipt in this worktree's own Git directory. Restoring a
+// tracked file or switching branches must not repeatedly remove it.
+fn receipt(git_dir: &Path, name: &str) -> PathBuf {
+    git_dir.join(format!("thencee-moved-{}", digest(name.as_bytes())))
+}
+
+pub fn pending(root: &Path, name: &str) -> bool {
+    !name.starts_with('.')
+        && !name.contains('/')
+        && paths::safe_relative(name).is_ok()
+        && FOLDERS
+            .iter()
+            .any(|folder| root.join(folder).join(name).join("SKILL.md").is_file())
+        && checkout::git_dirs(root).is_some_and(|(dir, _)| {
+            fs::symlink_metadata(receipt(&dir, name))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+}
+
+// Git will lock the private index, so reserve the real index during the
+// final local checks and unlink. A branch switch must not race the move.
+struct IndexLock(PathBuf);
+
+impl Drop for IndexLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub fn automatic(
+    root: &Path,
+    global: &Path,
+    name: &str,
+    files: &Value,
+    fingerprint: &str,
+) -> Result<bool> {
+    if !pending(root, name) {
+        return Ok(false);
+    }
+    let (_, git_dir) = checkout::fingerprint(&checkout::canonical(root).map_err(|_| UNSAFE)?)?;
+    let lock = git_dir.join("index.lock");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .map_err(|_| "Git is busy. Finish the current operation before moving this skill.")?;
+    let _lock = IndexLock(lock);
+    let checked = review(root, global, name, files)?;
+    if checked.git_dir != git_dir || checked.fingerprint != fingerprint {
+        return Err("The skill or checkout changed during sync. Try again.".into());
+    }
+    let dir = &checked.git_dir;
+    if [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-apply",
+        "rebase-merge",
+        "sequencer",
+    ]
+    .iter()
+    .any(|entry| dir.join(entry).try_exists().unwrap_or(true))
+        || !fs::symlink_metadata(dir.join("index")).is_ok_and(|m| m.is_file() && regular(&m))
+    {
+        return Err("Git is busy. Finish the current operation before moving this skill.".into());
+    }
+    // Git still checks the tracked files under its lock, but works on a
+    // private index. The user's staged changes remain byte-for-byte intact.
+    let marker = receipt(dir, name);
+    fs::create_dir(&marker).map_err(|e| e.to_string())?;
+    let temporary = marker.join("index");
+    let result = (|| {
+        fs::copy(dir.join("index"), &temporary).map_err(|e| e.to_string())?;
+        remove(root, &checked, Some(&temporary))
+    })();
+    let _ = fs::remove_file(temporary);
+    if result.is_err() && checked.paths.iter().all(|p| p.join("SKILL.md").is_file()) {
+        let _ = fs::remove_dir(&marker);
+    }
+    result.map(|()| true)
 }
 
 pub fn apply(
@@ -243,9 +346,22 @@ pub fn apply(
     if reviewed.fingerprint != fingerprint {
         return Err("The skill or checkout changed. Review the move again.".into());
     }
+    let marker = receipt(&reviewed.git_dir, name);
+    match fs::create_dir(&marker) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    remove(root, &reviewed, None)
+}
+
+fn remove(root: &Path, reviewed: &Review, temporary: Option<&Path>) -> Result<()> {
     // Never force, recurse, or stage unrelated changes. Git checks for edits
-    // again under its own index lock and leaves the staged diff for review.
+    // again under its own index lock.
     let mut command = git(root, &["rm", "--quiet"]);
+    if let Some(index) = temporary {
+        command.env("GIT_INDEX_FILE", index);
+    }
     // Keep short commands compatible with older Git. An entire package with
     // long names can exceed the Windows command-line limit. Pass those paths
     // together on stdin so Git still takes a single index lock.

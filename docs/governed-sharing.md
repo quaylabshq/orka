@@ -98,19 +98,21 @@ Authorized shared skills install globally under either sharing choice. A single
 package is available from every folder. The connected repository still determines
 who can publish edits. Adding a global skill selects its original directory.
 Other installations normally use `~/.agents/skills/<name>`, with links for
-readers that need a separate path. Sync migrates clean managed project copies,
-leaves Git-tracked files alone and keeps script approvals in force. Removing
-a share preserves personal originals and installations another project uses.
+readers that need a separate path. Sync migrates clean managed project copies
+and keeps script approvals in force. Removing a share preserves personal
+originals and installations another project uses.
 
-**Move to global** is a separate, one-time action for owners and publishers
-with a Git-tracked project copy. Sync first, review the paths, then confirm.
-The app verifies current publishing access and checks the shared revision,
-the installed package and each tracked folder again. Resolve any differences,
-pending changes or untracked files in those folders before retrying.
-Git stages the removal of the matching project files. Review and commit the
-diff to finish the migration for the repository. The shared skill keeps its
-history and future edits come from the global folder. Other branches retain
-their files until they incorporate the removal.
+For owners and publishers, sync also retires fully committed project copies
+automatically once per skill in each checkout. It verifies current publishing
+access, the shared revision, the installed package and each tracked folder.
+Pending edits, untracked files, conflicting skills and other repositories
+inside a skill folder prevent the move. Git shows the removals as unstaged
+changes. Review and commit them to finish the migration for the repository.
+The shared skill keeps its history and future edits come from the global
+folder. Other branches retain their files until they incorporate the removal.
+
+If you restore a project copy, sync leaves it in place. **Move to global**
+lets you review the paths and explicitly stage the removals later.
 
 Clean updates and shared removals apply during sync. Local edits, conflicting copies, unsafe
 destinations, and interrupted installations stay protected and appear as sync
