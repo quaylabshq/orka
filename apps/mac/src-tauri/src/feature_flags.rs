@@ -97,7 +97,7 @@ async fn expose_flag(scope: FlagScope, flag: String, variant: String) -> bool {
         .is_ok_and(|response| response.status() == StatusCode::NO_CONTENT)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::test_http::{read_head, respond};
