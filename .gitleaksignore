@@ -26,3 +26,7 @@ fc8417274e382ae92909d78773c17cb6d1684da8:apps/mac/src-tauri/src/session_redactio
 
 # Verified SHA-256 digests of two PR #406 PNG captures whose names contain "access".
 f723d60c0ba2b630e43b596b1bc05347b3b2b00a:pr-406/88d1e01e852b55f9e2ee677b5edefe94a88ee576/e36f28d60146/capture.json:generic-api-key:1
+
+# The exported rejection test contains two empty PEM headers with only
+# test assertions between them. Restrict the exception to that revision.
+92ff1c63278978e8a373e65bc7d2849dea7e7a51:server/internal/server/live_annotations_test.go:private-key:18

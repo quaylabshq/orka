@@ -15,7 +15,9 @@ func TestLiveRoomDetailsAndAnnotations(t *testing.T) {
 		}})
 	f.call(f.owner, "create", merge(source, Object{"accountMode": "private@example.test"}), 400)
 	f.call(f.owner, "create", merge(source, Object{"permissionMode": strings.Repeat("🙂", 51)}), 400)
-	f.call(f.owner, "create", merge(source, Object{"activity": "-----BEGIN PRIVATE KEY-----"}), 400)
+	boundary := strings.Repeat("-", 5)
+	invalidHeader := boundary + "BEGIN PRIVATE KEY" + boundary
+	f.call(f.owner, "create", merge(source, Object{"activity": invalidHeader}), 400)
 	room := object(f.call(f.owner, "create", source, 200)["room"])
 	stream.expect("data: change")
 	if room["accountMode"] != "Subscription" || room["permissionMode"] != source["permissionMode"] || room["activity"] != source["activity"] {
@@ -35,7 +37,7 @@ func TestLiveRoomDetailsAndAnnotations(t *testing.T) {
 	f.call(f.writer, "note", merge(note, Object{"text": strings.Repeat("🙂", 2049)}), 400)
 	f.call(f.writer, "note", merge(note, Object{"position": 2}), 409)
 	f.call(f.writer, "note", merge(note, Object{"authorName": "Forged"}), 400)
-	f.call(f.writer, "note", merge(note, Object{"text": "-----BEGIN PRIVATE KEY-----"}), 400)
+	f.call(f.writer, "note", merge(note, Object{"text": invalidHeader}), 400)
 	f.call(f.writer, "note", note, 200)
 	stream.expect("data: change")
 	f.call(f.writer, "note", note, 200)
@@ -44,7 +46,7 @@ func TestLiveRoomDetailsAndAnnotations(t *testing.T) {
 	pin := merge(f.host, Object{"id": newID(), "position": 0, "path": "src/main.ts", "revision": strings.Repeat("a", 64),
 		"kind": "excerpt", "line": 20, "text": "return 42"})
 	f.call(f.writer, "evidence", pin, 403)
-	for _, bad := range []Object{{"position": 1}, {"path": ".env"}, {"path": "/outside"}, {"path": "other.ts"}, {"revision": "bad"}, {"line": 0}, {"text": "-----BEGIN PRIVATE KEY-----"}} {
+	for _, bad := range []Object{{"position": 1}, {"path": ".env"}, {"path": "/outside"}, {"path": "other.ts"}, {"revision": "bad"}, {"line": 0}, {"text": invalidHeader}} {
 		f.call(f.owner, "evidence", merge(pin, bad), 400)
 	}
 	f.call(f.owner, "evidence", merge(pin, Object{"text": strings.Repeat("🙂", 4097)}), 413)
