@@ -2526,6 +2526,56 @@ fn queued_share(f: &Fixture, request_id: &Value) -> Value {
     .remove(0)
 }
 
+#[test]
+fn team_share_freezes_complete_records_after_discovery() {
+    use std::io::Write;
+
+    for compact in [false, true] {
+        let mut f = Fixture::new();
+        prepare(&mut f);
+        let session = AgentSession::start(&f, "pi");
+        let discovered = session.discovered(&f).unwrap();
+        let id = discovered["resource"]["resourceId"].as_str().unwrap();
+        let mut request = share_request(&f, id, compact);
+        let mut writer = fs::OpenOptions::new()
+            .append(true)
+            .open(discovered["paths"][0].as_str().unwrap())
+            .unwrap();
+
+        let second = json!({"type":"message","id":"user-1","parentId":"assistant-0","message":{"role":"user","content":"Completed before review"}});
+        writer.write_all(&native::encode(&[second])).unwrap();
+        let captured_manifest = session.native_manifest(&f);
+        assert_ne!(
+            captured_manifest,
+            indexer::manifest_hash(&discovered["resource"]["files"])
+        );
+
+        let third = json!({"type":"message","id":"user-2","parentId":"user-1","message":{"role":"user","content":"Completed after review"}});
+        writer.write_all(third.to_string().as_bytes()).unwrap();
+        let preview =
+            selective_sharing::preview_from_local(&f.db, &f.project, &request, &discovered)
+                .unwrap();
+        writer.write_all(b"\n").unwrap();
+
+        request["previewToken"] = preview["previewToken"].clone();
+        request["acknowledgedPiPreviewToken"] = preview["previewToken"].clone();
+        let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+        assert_eq!(receipt["status"], "queued");
+        assert_eq!(receipt["nativeManifest"], captured_manifest);
+        assert_ne!(receipt["nativeManifest"], session.native_manifest(&f));
+        let queued = queued_share(&f, &receipt["requestId"]);
+        let resource = &queued["value"]["resource"];
+        assert_eq!(
+            preview["snapshotHash"],
+            indexer::manifest_hash(&resource["files"])
+        );
+        let records = json!(crate::history::resource_records(resource).unwrap()).to_string();
+        assert!(records.contains("First turn"));
+        assert!(records.contains("Completed before review"));
+        assert!(!records.contains("Completed after review"));
+    }
+}
+
 /// Preview and queue one explicit share from the given base revision. A full
 /// Pi tree is acknowledged for this preview.
 fn queue_share(f: &Fixture, resource_id: &str, compact: bool, base: u64) -> Value {

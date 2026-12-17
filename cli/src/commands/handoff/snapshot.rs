@@ -19,6 +19,7 @@ pub(super) struct Snapshot {
     pub body: Value,
     pub bytes: usize,
     pub revision: String,
+    pub complete_bytes: u64,
     pub redactions: usize,
     pub omitted: usize,
 }
@@ -87,8 +88,13 @@ fn safe_text(value: &Value) -> bool {
 }
 
 impl Snapshot {
-    pub fn read(root: &Path, s: &Session, selected: Option<&Path>) -> Result<Self> {
-        let mut dialogue = local_sessions::read(root, s)?;
+    pub fn read(
+        root: &Path,
+        s: &Session,
+        selected: Option<&Path>,
+        boundary: Option<u64>,
+    ) -> Result<Self> {
+        let mut dialogue = local_sessions::read(root, s, boundary)?;
         let mut memories = vec![];
         if let Some(path) = selected {
             let (item, redactions, digest) = memory(root, path)?;
@@ -96,7 +102,14 @@ impl Snapshot {
             dialogue.redactions += redactions;
             dialogue.revision.push_str(&digest);
         }
-        let title = SessionRedactor::text(&one_line(&s.title));
+        let snapshot_title;
+        let title = if boundary.is_none() && dialogue.complete_bytes != s.size {
+            snapshot_title = local_sessions::snapshot_title(root, s, dialogue.complete_bytes)?;
+            &snapshot_title
+        } else {
+            &s.title
+        };
+        let title = SessionRedactor::text(&one_line(title));
         let title: String = title.trim().chars().take(240).collect();
         dialogue.redactions += title.matches("[REDACTED]").count();
         let body = json!({
@@ -117,6 +130,7 @@ impl Snapshot {
             body,
             bytes,
             revision: dialogue.revision,
+            complete_bytes: dialogue.complete_bytes,
             redactions: dialogue.redactions,
             omitted: dialogue.omitted,
         })

@@ -1130,7 +1130,7 @@ fn instance(browser: &str) -> (String, u16, Value) {
 }
 
 #[tokio::test]
-async fn oversized_native_session_cannot_update_or_create_a_handoff() {
+async fn oversized_native_session_cannot_start_a_new_full_snapshot() {
     let mut f = Fixture::new();
     let service = Service::start(vec![instance("http://localhost:3000")], None).await;
     let mut request = signed_in(&mut f, &service.url);
@@ -1152,6 +1152,12 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
         .unwrap()
         .unwrap()
         .path();
+    let fixture = fs::read_to_string(&original).unwrap();
+    fs::write(
+        &original,
+        fixture.replace(r#"{"text":"#, r#"{"type":"input_text","text":"#),
+    )
+    .unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox().len(), 1);
     let shared = f.accept(&f.resources().remove(0));
@@ -1170,17 +1176,11 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
     let file = fs::OpenOptions::new().write(true).open(&original).unwrap();
     file.set_len(oversized_len).unwrap();
     let size_error = crate::history::SESSION_SIZE_ERROR;
-    // Even before the next discovery, a readable older blob must not be used
-    // to create a handoff after the native file crosses the limit.
-    assert_eq!(
-        handoffs::create(request.clone()).await.unwrap_err(),
-        size_error
-    );
-    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
-    assert_eq!(
-        crate::selective_sharing::queue(&f.db, &f.project, &submission).unwrap_err(),
-        size_error,
-    );
+    // An explicitly reviewed snapshot remains valid even if the source grows.
+    assert_eq!(handoffs::prepare_with(&f.db, &request).unwrap().messages, 2);
+    let receipt = crate::selective_sharing::queue(&f.db, &f.project, &submission).unwrap();
+    assert_eq!(receipt["status"], "queued");
+    assert_eq!(f.outbox().len(), 1);
 
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let local = &catalog["resources"][0];
@@ -1192,10 +1192,7 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
         handoffs::candidates_with(&f.db, id, None, false).unwrap_err(),
         size_error
     );
-    assert_eq!(
-        handoffs::create(request.clone()).await.unwrap_err(),
-        size_error
-    );
+    assert_eq!(handoffs::prepare_with(&f.db, &request).unwrap().messages, 2);
     assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
 
     assert_eq!(
@@ -1210,7 +1207,7 @@ async fn oversized_native_session_cannot_update_or_create_a_handoff() {
     );
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.resources().as_slice(), std::slice::from_ref(&shared));
-    assert!(f.outbox().is_empty());
+    assert_eq!(f.outbox().len(), 1);
 
     file.set_len(original_len).unwrap();
     let recovered = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
@@ -1297,28 +1294,20 @@ async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
         "sessionId":native_id,"cwd":f.root});
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
     file.write_all(&native::encode(&[more])).unwrap();
-    assert_eq!(
-        handoffs::create(input.clone()).await.unwrap_err(),
-        handoffs::REVIEW_CHANGED
-    );
-    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
 
     let before = crate::scan_cache::FileStamp::of(&path).unwrap();
     let current = review().await;
-    // The file stamp and title can still match after a same-size edit on a
-    // filesystem that only exposes modification time. A stale dialogue hash
-    // must never authorize a send even when the revision check succeeds.
-    input["sessionSnapshot"]["localContentRevision"] =
+    let mut changed = input.clone();
+    changed["sessionSnapshot"]["localContentRevision"] =
         current["sessionSnapshot"]["localContentRevision"].clone();
     assert_eq!(
-        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::create(changed).await.unwrap_err(),
         handoffs::REVIEW_CHANGED
     );
     assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
-    select_preview(&mut input, &current);
     let receipt = handoffs::create(input).await.unwrap();
     assert_eq!(receipt["url"], link);
-    assert_eq!(receipt["messageCount"], 3);
+    assert_eq!(receipt["messageCount"], 2);
     assert_eq!(receipt["redactionCount"], 1);
     let upload = service.body("POST /v2/handoffs").unwrap();
     assert_eq!(upload["includeToolCalls"], false);
@@ -1327,7 +1316,6 @@ async fn oversized_claude_handoff_uses_the_reviewed_current_dialogue() {
         json!([
             {"role":"user","text":"Original question"},
             {"role":"assistant","text":"Latest answer using [REDACTED]"},
-            {"role":"user","text":"After the first review"},
         ])
     );
     assert!(f.outbox().is_empty());
@@ -2267,11 +2255,15 @@ fn live_claude_forks_never_read_through_a_replaced_parent_directory() {
     live.push(next_turn);
     fs::write(&path, native::encode(&live)).unwrap();
     assert_eq!(
-        handoffs::prepare_with(&f.db, &reviewed).err().unwrap(),
-        handoffs::REVIEW_CHANGED
+        handoffs::prepare_with(&f.db, &reviewed).unwrap().messages,
+        2
     );
     fs::rename(&native_directory, native_directory.with_extension("parked")).unwrap();
     std::os::unix::fs::symlink(&outside, &native_directory).unwrap();
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &reviewed).err().unwrap(),
+        handoffs::REVIEW_CHANGED
+    );
     // The replaced parent resolves outside the Claude home: use the stored copy.
     assert_eq!(
         prepare(&session, json!({})).body["turns"][0]["text"],
@@ -3889,4 +3881,72 @@ async fn handoffs_without_tool_calls_never_suggest_turning_them_off() {
             assert_eq!(error.message, handoffs::TOO_LARGE_WITHOUT_TOOLS, "{source}");
         }
     }
+}
+
+#[tokio::test]
+async fn handoff_review_captures_current_complete_turns_and_sends_only_those_turns() {
+    use std::io::Write;
+
+    let mut f = Fixture::new();
+    let service = Service::start(
+        vec![
+            instance("http://localhost:3000"),
+            (
+                "POST /v2/handoffs".into(),
+                201,
+                json!({"id":uuid::Uuid::new_v4(),"url":format!("http://localhost:3000/handoff/{}", "b".repeat(64))}),
+            ),
+        ],
+        None,
+    ).await;
+    let mut input = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    let (native_id, mut records) = claude_records(&[
+        user(json!("Before opening the handoff")),
+        assistant(json!([{"type":"text","text":"Complete before review"}])),
+        user(json!("Still being written during review")),
+    ]);
+    for row in &mut records {
+        row["cwd"] = json!(f.root);
+    }
+    let dir = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{native_id}.jsonl"));
+    let mut file = fs::File::create(&path).unwrap();
+    file.write_all(&native::encode(&records[..1])).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    input["sessionId"] = json!(id);
+    let initial = handoffs::candidates_with(&f.db, id, None, false).unwrap();
+    let transcript_selection = serde_json::from_value(initial["sessionSnapshot"].clone()).unwrap();
+    assert_eq!(initial["session"]["messageCount"], 1);
+
+    file.write_all(&native::encode(&records[1..2])).unwrap();
+    let tail = native::encode(&records[2..]);
+    file.write_all(&tail[..tail.len() - 1]).unwrap();
+    let from_reader =
+        handoffs::candidates_with(&f.db, id, Some(&transcript_selection), false).unwrap();
+    assert_eq!(from_reader["session"]["messageCount"], 1);
+    select_preview(&mut input, &from_reader);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).unwrap().body["turns"],
+        json!([{"role":"user", "text":"Before opening the handoff"}])
+    );
+
+    let candidates = handoffs::candidates_with(&f.db, id, None, false).unwrap();
+    assert_eq!(candidates["session"]["messageCount"], 2);
+    select_preview(&mut input, &candidates);
+    assert!(input["sessionSnapshot"]["reviewToken"].is_string());
+
+    file.write_all(b"\n").unwrap();
+    crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let receipt = handoffs::create(input).await.unwrap();
+    assert_eq!(receipt["messageCount"], 2);
+    assert_eq!(
+        service.body("POST /v2/handoffs").unwrap()["turns"],
+        json!([
+            {"role":"user", "text":"Before opening the handoff"},
+            {"role":"assistant", "text":"Complete before review"}
+        ])
+    );
 }

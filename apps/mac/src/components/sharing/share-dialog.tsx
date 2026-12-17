@@ -97,6 +97,7 @@ export interface ShareDialogContext {
   busy: boolean;
   teamCompactSessions?: boolean;
   isCurrent: (resource: ProjectResource) => boolean;
+  hasSession: (resource: ProjectResource) => boolean;
   onRefresh: () => Promise<Snapshot | undefined>;
   onOpen: (resource: ProjectResource, target: { conflictId: string }) => void;
   onOpenRequests: (projectId: string, view: ReviewsView) => void;
@@ -161,7 +162,11 @@ export function ShareDialog({
       open.current = false;
     };
   }, []);
-  const stale = !context.isCurrent(resource) || !project;
+  const current =
+    resource.kind === "session"
+      ? context.hasSession(resource)
+      : context.isCurrent(resource);
+  const stale = !current || !project;
   const accountId = state.user;
   const serviceOrigin = state.config?.apiUrl;
   const { projectId, resourceId } = resource;

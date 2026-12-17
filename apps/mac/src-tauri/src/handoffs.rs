@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+mod reviews;
 mod skills;
 
 pub(crate) const TOOL_INPUT_LIMIT: usize = 4 * 1024;
@@ -758,6 +759,7 @@ struct Session {
     native_id: Option<String>,
     records: Vec<Value>,
     original_turns: Option<Vec<Turn>>,
+    live: bool,
 }
 
 impl Session {
@@ -795,16 +797,10 @@ fn session(
     db: &Connection,
     id: &str,
     selection: Option<&HandoffSessionSelection>,
+    review_current_live: bool,
 ) -> Result<Session> {
-    Uuid::parse_str(id).map_err(|_| "Invalid session")?;
-    let resource = local_resources::resource(db, id)?;
-    if resource["kind"] != "session"
-        || resource["deleted"] == true
-        || resource["access"]["mode"] == "hidden"
-    {
-        return Err(SESSION_UNAVAILABLE.into());
-    }
-    let (resource, records, original_turns) = match selection {
+    let resource = available_session(db, id)?;
+    let (resource, records, original_turns, live) = match selection {
         Some(HandoffSessionSelection::Original {
             local_content_revision,
             ..
@@ -812,12 +808,15 @@ fn session(
             if !resource["oversizedLocalSession"].is_object() {
                 return Err(REVIEW_CHANGED.into());
             }
-            let turns = transcript::original_handoff_turns(db, &resource, local_content_revision)
-                .map_err(|error| match error.as_str() {
-                transcript::SNAPSHOT_INVALIDATED => REVIEW_CHANGED.into(),
-                _ => error,
-            })?;
-            (resource, Vec::new(), Some(turns))
+            let revision = Some(local_content_revision.as_str());
+            let turns =
+                transcript::original_handoff_turns(db, &resource, revision).map_err(|error| {
+                    match error.as_str() {
+                        transcript::SNAPSHOT_INVALIDATED => REVIEW_CHANGED.into(),
+                        _ => error,
+                    }
+                })?;
+            (resource, Vec::new(), Some(turns), true)
         }
         _ => {
             if local_resources::has_oversized_native_session(db, &resource)? {
@@ -825,23 +824,53 @@ fn session(
             }
             let read = match selection {
                 Some(HandoffSessionSelection::Snapshot(snapshot)) => {
-                    transcript::validated_session_snapshot(db, id, snapshot).map_err(|error| {
-                        if error == transcript::SESSION_SNAPSHOT_CHANGED {
-                            REVIEW_CHANGED.to_owned()
-                        } else {
-                            error
-                        }
-                    })?
+                    transcript::read_session_snapshot(db, id, snapshot, review_current_live)
+                        .map_err(|error| {
+                            if error == transcript::SESSION_SNAPSHOT_CHANGED {
+                                REVIEW_CHANGED.to_owned()
+                            } else {
+                                error
+                            }
+                        })?
                 }
-                _ => transcript::inspection_source(db, id, None)?.read(db)?,
+                _ => {
+                    let source = transcript::inspection_source(db, id, None)?;
+                    if review_current_live {
+                        source.read_for_handoff_review(db)?
+                    } else {
+                        source.read(db)?
+                    }
+                }
             };
             if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
                 return Err(SESSION_UNAVAILABLE.into());
             }
-            (read.resource.clone(), read.records()?.into_owned(), None)
+            let live = read.is_live();
+            (
+                read.resource.clone(),
+                read.records()?.into_owned(),
+                None,
+                live,
+            )
         }
     };
-    let source = match resource["source"].as_str() {
+    let source = session_source(&resource)?;
+    let project =
+        governance::project(db, resource["projectId"].as_str().ok_or("Missing project")?)?;
+    let native_id = native_session_id(db, id, &resource)?;
+    Ok(Session {
+        resource,
+        project,
+        source,
+        native_id,
+        records,
+        original_turns,
+        live,
+    })
+}
+
+fn session_source(resource: &Value) -> Result<&'static str> {
+    Ok(match resource["source"].as_str() {
         Some("claude") => "claude",
         Some("codex") => "codex",
         Some("pi") => "pi",
@@ -851,23 +880,28 @@ fn session(
             "Browser handoffs support Claude Code, Codex, Pi, OpenCode and Antigravity sessions."
                 .into(),
         ),
-    };
-    let project =
-        governance::project(db, resource["projectId"].as_str().ok_or("Missing project")?)?;
-    let native_id = match resource["nativeId"].as_str() {
-        Some(native) => Some(native.to_owned()),
-        None => indexer::binding(db, id)?["nativeId"]
-            .as_str()
-            .map(str::to_owned),
-    };
-    Ok(Session {
-        resource,
-        project,
-        source,
-        native_id,
-        records,
-        original_turns,
     })
+}
+
+fn available_session(db: &Connection, id: &str) -> Result<Value> {
+    Uuid::parse_str(id).map_err(|_| "Invalid session")?;
+    let resource = local_resources::resource(db, id)?;
+    if resource["kind"] != "session"
+        || resource["deleted"] == true
+        || resource["access"]["mode"] == "hidden"
+    {
+        return Err(SESSION_UNAVAILABLE.into());
+    }
+    Ok(resource)
+}
+
+fn native_session_id(db: &Connection, id: &str, resource: &Value) -> Result<Option<String>> {
+    match resource["nativeId"].as_str() {
+        Some(native) => Ok(Some(native.to_owned())),
+        None => Ok(indexer::binding(db, id)?["nativeId"]
+            .as_str()
+            .map(str::to_owned)),
+    }
 }
 
 fn session_title(session: &Session) -> String {
@@ -1085,6 +1119,12 @@ struct HandoffSnapshot {
     #[serde(flatten)]
     selection: HandoffSessionSelection,
     title: String,
+    #[serde(
+        default,
+        rename = "reviewToken",
+        skip_serializing_if = "Option::is_none"
+    )]
+    review_token: Option<Uuid>,
 }
 
 pub(crate) fn candidates_with(
@@ -1093,8 +1133,9 @@ pub(crate) fn candidates_with(
     selection: Option<&HandoffSessionSelection>,
     include_skills: bool,
 ) -> Result<Value> {
-    let session = session(db, session_id, selection)?;
-    let title = clamp_title(&SessionRedactor::text(&session_title(&session)));
+    let session = session(db, session_id, selection, true)?;
+    let mut redactor = Redactor::default();
+    let title = clamp_title(&redactor.text(&session_title(&session)));
     let selection = match selection {
         Some(HandoffSessionSelection::Original {
             local_content_revision,
@@ -1103,17 +1144,18 @@ pub(crate) fn candidates_with(
             local_content_revision: local_content_revision.clone(),
             conversation_hash: session.original_conversation_hash()?,
         },
-        _ => HandoffSessionSelection::Snapshot(SessionSnapshotSelection::hashed(
+        _ => HandoffSessionSelection::Snapshot(SessionSnapshotSelection::from_resource(
             selection.and_then(|selection| match selection {
                 HandoffSessionSelection::Snapshot(snapshot) => snapshot.conflict_id.clone(),
                 _ => None,
             }),
-            transcript::session_snapshot_hash(&session.resource),
+            &session.resource,
         )),
     };
-    let snapshot = HandoffSnapshot {
+    let mut snapshot = HandoffSnapshot {
         selection,
         title: title.clone(),
+        review_token: None,
     };
     let project_id = session.project["id"].as_str().ok_or("Missing project")?;
     let delivered = match &session.native_id {
@@ -1155,14 +1197,24 @@ pub(crate) fn candidates_with(
             json!({"id":memory.id(),"version":memory.version(),"slug":memory.slug(),"title":title,"scope":memory.scope,"preselected":rank == 0,"byteSize":memory.size,"redactionCount":redactor.count})
         })
         .collect::<Vec<_>>();
+    let counts = (message_count(&turns), tool_count(&turns));
+    if session.live && session.resource["owner"] == db::get(db, "user")? {
+        snapshot.review_token = Some(reviews::remember(
+            db,
+            &session,
+            &snapshot,
+            turns,
+            redactor.count,
+        )?);
+    }
     let mut result = json!({
         "sessionSnapshot":snapshot,
         "session":{
             "id":session.resource["resourceId"],
             "title":title,
             "source":session.source,
-            "messageCount":message_count(&turns),
-            "toolCallCount":tool_count(&turns),
+            "messageCount":counts.0,
+            "toolCallCount":counts.1,
         },
         "memories":memories,
     });
@@ -1276,49 +1328,8 @@ fn request(input: &Value) -> Result<Request> {
     })
 }
 
-fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
-    let session =
-        session(db, &request.session, Some(&request.snapshot.selection)).map_err(|error| {
-            match error.as_str() {
-                SESSION_UNAVAILABLE | "Resource unavailable" | "Project unavailable" => {
-                    REVIEW_CHANGED.to_owned()
-                }
-                _ => error,
-            }
-        })?;
-    if request.project_id.is_some_and(|id| {
-        session.resource["projectId"]
-            .as_str()
-            .and_then(|value| Uuid::parse_str(value).ok())
-            != Some(id)
-    }) {
-        return Err(REVIEW_CHANGED.into());
-    }
-    let mut redactor = Redactor::default();
-    let title = clamp_title(&redactor.text(&session_title(&session)));
-    if title != request.snapshot.title {
-        return Err(REVIEW_CHANGED.into());
-    }
-    if let HandoffSessionSelection::Original {
-        conversation_hash, ..
-    } = &request.snapshot.selection
-    {
-        // Some filesystems cannot distinguish a same-size edit from the
-        // reviewed file stamp. Require the exact dialogue reviewed in preview.
-        if conversation_hash.is_none()
-            || *conversation_hash != session.original_conversation_hash()?
-        {
-            return Err(REVIEW_CHANGED.into());
-        }
-    }
-    let include_tools = session.original_turns.is_none()
-        && request.include_tools
-        && crate::agent_sessions::reads_tool_calls(session.source);
-    let mut turns = session.turns(include_tools)?;
-    if message_count(&turns) == 0 {
-        return Err("This session has no readable conversation to hand off.".into());
-    }
-    for turn in &mut turns {
+fn redact_turns(turns: &mut [Turn], redactor: &mut Redactor) {
+    for turn in turns {
         turn.text = redactor.text(&turn.text);
         for tool in &mut turn.tools {
             let input = redactor.text(&tool.input);
@@ -1333,10 +1344,78 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
             tool.truncated = input_truncated || output_truncated;
         }
     }
+}
+
+fn prepare_current_session(
+    db: &Connection,
+    request: &Request,
+    redactor: &mut Redactor,
+) -> Result<reviews::PreparedDialogue> {
+    let session = session(
+        db,
+        &request.session,
+        Some(&request.snapshot.selection),
+        false,
+    )
+    .map_err(review_error)?;
+    if clamp_title(&redactor.text(&session_title(&session))) != request.snapshot.title {
+        return Err(REVIEW_CHANGED.into());
+    }
+    if let HandoffSessionSelection::Original {
+        conversation_hash, ..
+    } = &request.snapshot.selection
+    {
+        if conversation_hash.is_none()
+            || *conversation_hash != session.original_conversation_hash()?
+        {
+            return Err(REVIEW_CHANGED.into());
+        }
+    }
+    let include_tools = session.original_turns.is_none()
+        && request.include_tools
+        && crate::agent_sessions::reads_tool_calls(session.source);
+    let mut turns = session.turns(include_tools)?;
+    redact_turns(&mut turns, redactor);
+    Ok((
+        session.resource,
+        session.project,
+        session.source,
+        include_tools,
+        turns,
+    ))
+}
+
+fn review_error(error: String) -> String {
+    match error.as_str() {
+        SESSION_UNAVAILABLE | "Resource unavailable" | "Project unavailable" => {
+            REVIEW_CHANGED.into()
+        }
+        _ => error,
+    }
+}
+
+fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
+    let mut redactor = Redactor::default();
+    let (resource, project, source, include_tools, mut turns) = match request.snapshot.review_token
+    {
+        Some(token) => reviews::resolve(db, request, token, &mut redactor)?,
+        None => prepare_current_session(db, request, &mut redactor)?,
+    };
+    if request.project_id.is_some_and(|id| {
+        resource["projectId"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            != Some(id)
+    }) {
+        return Err(REVIEW_CHANGED.into());
+    }
+    if message_count(&turns) == 0 {
+        return Err("This session has no readable conversation to hand off.".into());
+    }
     let available = if request.memories.is_empty() {
         Vec::new()
     } else {
-        project_memories(db, &session.project)?
+        project_memories(db, &project)?
     };
     let mut memories = Vec::new();
     for id in &request.memories {
@@ -1356,15 +1435,15 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
     }
     let mut body = json!({
         "requestId":request.id,
-        "title":title,
-        "source":session.source,
+        "title":request.snapshot.title,
+        "source":source,
         "includeToolCalls":include_tools,
         "memories":memories,
     });
     if let Some(project_id) = request.project_id {
         body["projectId"] = json!(project_id.to_string());
     }
-    let skills = skills::prepare(db, &session.project, &request.skills, &mut redactor)?;
+    let skills = skills::prepare(db, &project, &request.skills, &mut redactor)?;
     if !skills.is_empty() {
         body["skills"] = json!(skills);
     }
@@ -1386,7 +1465,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         #[cfg(test)]
         body,
         bytes,
-        source: session.source,
+        source,
         redactions: redactor.count,
         messages: message_count(&turns),
         tools: tool_count(&turns),

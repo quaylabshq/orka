@@ -1345,7 +1345,7 @@ pub async fn session_handoff_prompt(
             return crate::session_launcher::handoff_prompt(&id);
         };
         let db = db::open()?;
-        let snapshot = transcript::validated_session_snapshot(&db, &id, &selection)?;
+        let snapshot = transcript::read_session_snapshot(&db, &id, &selection, true)?;
         crate::session_launcher::snapshot_handoff_prompt(
             &db,
             &snapshot,

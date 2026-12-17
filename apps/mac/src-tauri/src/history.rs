@@ -1,6 +1,8 @@
 use crate::{
     db::{self, Result},
-    native, session_translation,
+    native,
+    scan_cache::FileStamp,
+    session_translation,
 };
 use serde_json::{json, Value};
 use std::{
@@ -267,13 +269,30 @@ pub(crate) fn decoded_reader<'a>(path: &Path, file: impl Read + 'a) -> Result<Bo
     }
 }
 
-fn read(path: &Path, prefix: Option<u64>) -> Result<Vec<u8>> {
+fn snapshot_reader(path: &Path, prefix: Option<u64>) -> Result<impl Read> {
     if prefix.is_some_and(|size| size > MAX_FILE) {
         return Err("History exceeds its file or size boundary".into());
     }
+    let file = session_file(path)?;
+    let limit = match prefix {
+        Some(size) => size,
+        None if path.extension().is_some_and(|ext| ext == "jsonl") => {
+            // Read through the end observed on the opened file. The writer
+            // can append more records without extending this capture.
+            let length = file.metadata().map_err(native_read_error)?.len();
+            if length > MAX_FILE {
+                return Err(SESSION_SIZE_ERROR.into());
+            }
+            length
+        }
+        None => MAX_FILE + 1,
+    };
+    Ok(decoded_reader(path, file)?.take(limit))
+}
+
+fn read(path: &Path, prefix: Option<u64>) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader(path)?
-        .take(prefix.unwrap_or(MAX_FILE + 1))
+    snapshot_reader(path, prefix)?
         .read_to_end(&mut bytes)
         .map_err(native_read_error)?;
     if bytes.len() as u64 > MAX_FILE {
@@ -285,11 +304,6 @@ fn read(path: &Path, prefix: Option<u64>) -> Result<Vec<u8>> {
 pub fn read_session(path: &Path) -> Result<Vec<u8>> {
     #[cfg(test)]
     READ_COUNTS.with_borrow_mut(|counts| counts.entry(path.into()).or_default().0 += 1);
-    if path.extension().is_some_and(|ext| ext == "jsonl")
-        && fs::symlink_metadata(path).is_ok_and(|info| info.is_file() && info.len() > MAX_FILE)
-    {
-        return Err(SESSION_SIZE_ERROR.into());
-    }
     read(path, None)
 }
 
@@ -366,9 +380,8 @@ struct Segment {
     cwd: Option<PathBuf>,
 }
 
-fn parse_segment(path: &Path, id: &str) -> Result<Option<Segment>> {
-    let first = first_line(path)?;
-    let record: Value = serde_json::from_str(&first).map_err(|_| INVALID_SEGMENT_METADATA)?;
+fn parse_segment(path: &Path, id: &str, header: &str) -> Result<Option<Segment>> {
+    let record: Value = serde_json::from_str(header).map_err(|_| INVALID_SEGMENT_METADATA)?;
     if record["type"] == "session_meta" && record["payload"]["id"] == id {
         Ok(Some(Segment {
             ordinal: record["ordinal"].as_u64().unwrap_or(0),
@@ -379,6 +392,29 @@ fn parse_segment(path: &Path, id: &str) -> Result<Option<Segment>> {
     } else {
         Ok(None)
     }
+}
+
+fn segment_stamp_matches(path: &Path, before: &FileStamp, header_hash: &str) -> Result<bool> {
+    let changed = "Codex history changed during scan; retry sync";
+    let after = FileStamp::of(path).ok_or(changed)?;
+    if &after == before {
+        return Ok(true);
+    }
+    let same_file = |stamp: &FileStamp| {
+        before.inode != 0 && before.inode == stamp.inode && before.device == stamp.device
+    };
+    if path.extension().is_some_and(|ext| ext == "jsonl")
+        && same_file(&after)
+        && after.length > before.length
+        && first_line(path).is_ok_and(|header| db::digest(header.as_bytes()) == header_hash)
+        && FileStamp::of(path)
+            .is_some_and(|stamp| stamp == after || same_file(&stamp) && stamp.length > after.length)
+    {
+        // The header still identifies the same segment. Recheck on the next
+        // read instead of caching metadata for a file that was changing.
+        return Ok(false);
+    }
+    Err(changed.into())
 }
 
 const INDEXED_UUID_LENGTHS: [usize; 2] = [36, 32];
@@ -420,7 +456,7 @@ pub(crate) struct CodexSegmentIndex {
 
 struct IndexedSegments {
     candidates: Vec<Segment>,
-    stamps: Vec<crate::scan_cache::FileStamp>,
+    stamps: Vec<FileStamp>,
 }
 
 impl CodexSegmentIndex {
@@ -480,8 +516,6 @@ impl CodexSegmentIndex {
     }
 
     fn segments(&self, id: &str) -> Result<Vec<Segment>> {
-        use crate::scan_cache::FileStamp;
-
         Uuid::parse_str(id).map_err(|_| "Invalid history identity")?;
         if !INDEXED_UUID_LENGTHS.contains(&id.len()) {
             return segments(&self.home, id);
@@ -504,27 +538,29 @@ impl CodexSegmentIndex {
             }
         }
         let mut candidates = Vec::new();
+        let mut headers = Vec::new();
         for path in paths {
-            if let Some(segment) = parse_segment(path, id)? {
+            let header = first_line(path)?;
+            if let Some(segment) = parse_segment(path, id, &header)? {
                 candidates.push(segment);
             }
+            headers.push(db::digest(header.as_bytes()));
         }
         candidates.sort_by_key(|segment| segment.ordinal);
         if let Some(stamps) = stamps {
-            if !paths
-                .iter()
-                .zip(&stamps)
-                .all(|(path, stamp)| FileStamp::of(path).as_ref() == Some(stamp))
-            {
-                return Err("Codex history changed during scan; retry sync".into());
+            let mut cacheable = true;
+            for ((path, stamp), header) in paths.iter().zip(&stamps).zip(headers) {
+                cacheable &= segment_stamp_matches(path, stamp, &header)?;
             }
-            self.parsed.borrow_mut().insert(
-                id.to_owned(),
-                IndexedSegments {
-                    candidates: candidates.clone(),
-                    stamps,
-                },
-            );
+            if cacheable {
+                self.parsed.borrow_mut().insert(
+                    id.to_owned(),
+                    IndexedSegments {
+                        candidates: candidates.clone(),
+                        stamps,
+                    },
+                );
+            }
         }
         Ok(candidates)
     }
@@ -586,7 +622,7 @@ fn segments(home: &Path, id: &str) -> Result<Vec<Segment>> {
             {
                 continue;
             }
-            if let Some(segment) = parse_segment(entry.path(), id)? {
+            if let Some(segment) = parse_segment(entry.path(), id, &first_line(entry.path())?)? {
                 candidates.push(segment);
             }
         }
@@ -1455,6 +1491,22 @@ impl SessionRead {
         self.content.is_some()
     }
 
+    pub(crate) fn prefix(self, sizes: &[usize]) -> Option<Self> {
+        let content = self.content?;
+        if content.files.len() != sizes.len() {
+            return None;
+        }
+        let mut prefix = SessionContent::default();
+        for ((entry, mut bytes), &size) in content.files.into_iter().zip(sizes) {
+            if bytes.get(..size)?.last() != Some(&b'\n') {
+                return None;
+            }
+            bytes.truncate(size);
+            prefix.push(entry["path"].as_str()?.to_owned(), bytes);
+        }
+        Some(Self::live(self.resource, prefix))
+    }
+
     pub(crate) fn read_blob(&self, hash: &str) -> Result<Vec<u8>> {
         match &self.content {
             Some(content) => content.read(hash),
@@ -1698,4 +1750,92 @@ pub(crate) fn resource_records_with(
         native::validate_session_import(source, &records)?;
     }
     Ok(records)
+}
+
+#[cfg(test)]
+#[test]
+fn live_session_prefix_rebuilds_the_manifest_and_records() {
+    let first = json!({"type":"user","message":{"role":"user","content":"Before review"}});
+    let records = vec![
+        first.clone(),
+        json!({"type":"assistant","message":{"role":"assistant","content":"After review"}}),
+    ];
+    let expected = native::encode(std::slice::from_ref(&first));
+    let live = || {
+        SessionRead::from_snapshot(
+            json!({"source":"claude","title":"Session"}),
+            SessionSnapshot {
+                content: SessionContent::single(native::encode(&records)),
+                redacted_records: records.clone(),
+                deps: Vec::new(),
+                ancestor_candidates: Vec::new(),
+                ancestor_cwds: Vec::new(),
+            },
+        )
+    };
+    assert!(live().prefix(&[]).is_none());
+    assert!(live().prefix(&[expected.len() - 1]).is_none());
+    assert!(live().prefix(&[usize::MAX]).is_none());
+    let prefix = live().prefix(&[expected.len()]).unwrap();
+    assert_eq!(prefix.resource["title"], "Session");
+    assert_eq!(prefix.resource["files"][0]["size"], expected.len());
+    assert_eq!(prefix.resource["files"][0]["hash"], db::digest(&expected));
+    assert_eq!(prefix.records().unwrap().as_ref(), [first]);
+}
+
+#[cfg(test)]
+#[test]
+fn plain_session_capture_stops_at_opened_length() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let original = b"{\"ordinal\":0}\n{\"ordinal\":1}";
+    fs::write(&path, original).unwrap();
+    let mut capture = snapshot_reader(&path, None).unwrap();
+    let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writer.write_all(b"\n{\"ordinal\":2}\n").unwrap();
+    writer.set_len(MAX_FILE + 1).unwrap();
+
+    let mut bytes = Vec::new();
+    capture.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, original);
+    assert_eq!(
+        native::complete_records(&bytes).unwrap(),
+        [json!({"ordinal": 0})]
+    );
+    assert_eq!(read_session(&path).unwrap_err(), SESSION_SIZE_ERROR);
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_growing_segment_is_usable_without_caching_a_changed_stamp() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.jsonl");
+    let header = "{\"type\":\"session_meta\",\"ordinal\":0}\n";
+    let header_hash = db::digest(header.as_bytes());
+    fs::write(&path, header).unwrap();
+    let before = FileStamp::of(&path).unwrap();
+    assert!(segment_stamp_matches(&path, &before, &header_hash).unwrap());
+
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"ordinal\":1}\n")
+        .unwrap();
+    assert!(!segment_stamp_matches(&path, &before, &header_hash).unwrap());
+
+    fs::write(
+        &path,
+        "{\"type\":\"session_meta\",\"ordinal\":2}\n{\"ordinal\":3}\n",
+    )
+    .unwrap();
+    assert!(segment_stamp_matches(&path, &before, &header_hash).is_err());
+
+    fs::rename(&path, dir.path().join("previous.jsonl")).unwrap();
+    fs::write(&path, format!("{header}{{\"ordinal\":1}}\n")).unwrap();
+    assert!(segment_stamp_matches(&path, &before, &header_hash).is_err());
 }

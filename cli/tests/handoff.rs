@@ -5,6 +5,7 @@ use common::*;
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::Write,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -212,6 +213,61 @@ fn success(suffix: &str) -> Response {
 }
 
 #[test]
+fn export_and_create_use_the_same_review_while_the_transcript_grows() {
+    let (home, repo) = checkout();
+    let server = service(true, |_| success(KEY));
+    home.sign_in(&server.origin, json!({}));
+    let file = history(&home, &repo, KEY);
+    let mut writer = fs::OpenOptions::new().append(true).open(file).unwrap();
+    let answer = json!({"type":"assistant","message":{"role":"assistant","content":"Later reply"}})
+        .to_string();
+    writer.write_all(&answer.as_bytes()[..12]).unwrap();
+    writer.flush().unwrap();
+
+    let key = review(&home, &repo);
+
+    writeln!(writer, "{}", &answer[12..]).unwrap();
+    let renamed = json!({"type":"custom-title","sessionId":KEY,"customTitle":"Later title"});
+    writeln!(writer, "{renamed}").unwrap();
+    writer.flush().unwrap();
+    let export = home.run(
+        &repo.root,
+        &[
+            "handoff",
+            "export",
+            "--review",
+            &key,
+            "--out",
+            "review.md",
+            "--json",
+        ],
+    );
+    assert_eq!(export.json()["messageCount"], 2);
+    assert!(repo.read("review.md").contains("Original request"));
+    assert!(!repo.read("review.md").contains("Later reply"));
+
+    let created = home.run(
+        &repo.root,
+        &[
+            "handoff",
+            "create",
+            "--review",
+            &key,
+            "--project",
+            PROJECT,
+            "--json",
+        ],
+    );
+    assert_eq!(created.json()["state"], "created");
+    let sent = server.find("POST", ROUTE);
+    assert_eq!(sent.len(), 1);
+    let body = sent[0].json();
+    assert_eq!(body["title"], TITLE);
+    assert_eq!(body["turns"].as_array().unwrap().len(), 2);
+    assert!(!body.to_string().contains("Later reply"));
+}
+
+#[test]
 fn a_project_review_yields_one_member_link_and_an_explicit_revoke() {
     let (home, repo) = checkout();
     let server = service(true, |_| success(KEY));
@@ -258,6 +314,7 @@ fn a_project_review_yields_one_member_link_and_an_explicit_revoke() {
 #[test]
 fn a_missing_receipt_needs_explicit_retry_and_same_audience() {
     let (home, repo) = checkout();
+    let transcript = history(&home, &repo, KEY);
     let attempts = AtomicUsize::new(0);
     let server = service(true, move |_| {
         if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -297,6 +354,16 @@ fn a_missing_receipt_needs_explicit_retry_and_same_audience() {
         .code,
         1
     );
+    let later =
+        json!({"type":"assistant","message":{"role":"assistant","content":"A reply during retry"}});
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(transcript)
+            .unwrap(),
+        "{later}"
+    )
+    .unwrap();
     args.push("--retry");
     assert_eq!(home.run(&repo.root, &args).json()["state"], "created");
     let sent = server.find("POST", ROUTE);

@@ -38,7 +38,7 @@ thencee handoff preview --session <id> --memory notes.md
 thencee handoff export --review <review-id> --out ../review.md
 ```
 
-Preview returns metadata and a 30-minute review ID. It stores the selection and fingerprints under `~/.thencee/handoff-reviews/`. The export writes a new file. Keep that file outside version control. Inspect it for personal details and secrets the redactor missed. Editing the export leaves the reviewed original unchanged. Changing the source or selected memory requires a fresh preview.
+Preview returns metadata and a 30-minute review ID. It stores the selection and fingerprints under `~/.thencee/handoff-reviews/`. The export writes a new file. Keep that file outside version control. Inspect it for personal details and secrets the redactor missed. The review includes the complete transcript records available at preview time. Later messages stay outside the review. If a reviewed record or the selected memory changes, preview again.
 
 For a browser link, check `thencee handoff status --json`. The service must offer CLI browser handoffs. Sign in to the intended account with Read browser handoff links, Create browser handoffs and Save changes from the thencee CLI, then preview again. Choose an approved project where you can contribute, or enable Only me access for an unlisted link. Choose exactly one audience.
 

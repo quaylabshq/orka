@@ -28,6 +28,7 @@ export function PrivateCloudDialog({
   onClose,
   onCloseAutoFocus,
   onChooseTeam,
+  canChooseTeam = !stale,
 }: {
   resource: ProjectResource;
   accountId: string | null | undefined;
@@ -38,6 +39,7 @@ export function PrivateCloudDialog({
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
   onChooseTeam?: () => void;
+  canChooseTeam?: boolean;
 }) {
   const { notify } = useToasts();
   const { projectId, resourceId, kind } = resource;
@@ -164,7 +166,7 @@ export function PrivateCloudDialog({
       footer={
         <>
           {onChooseTeam && (
-            <Button disabled={saving || stale} onClick={onChooseTeam}>
+            <Button disabled={saving || !canChooseTeam} onClick={onChooseTeam}>
               Share with team…
             </Button>
           )}

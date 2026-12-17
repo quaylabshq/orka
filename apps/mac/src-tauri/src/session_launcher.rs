@@ -489,7 +489,12 @@ fn launch_folder(db: &Connection, resource: &Value, root: &Path) -> PathBuf {
         .map_or_else(|| root.to_path_buf(), |folder| folder.path)
 }
 
-fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> {
+fn revalidate(
+    db: &Connection,
+    scope: &Value,
+    original: &Session,
+    using_snapshot: bool,
+) -> Result<Value> {
     let current = db::open()?;
     if current.path() != db.path()
         || *scope != json!([db::get(&current, "user")?, db::get(&current, "config")?])
@@ -502,11 +507,12 @@ fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> 
             .as_str()
             .ok_or("Missing session")?,
     )?;
-    if session.resource["projectId"] != original.resource["projectId"]
-        || session.resource["sourceId"] != original.resource["sourceId"]
-        || session.resource["revision"] != original.resource["revision"]
-        || session.resource["files"] != original.resource["files"]
-    {
+    if !session_forks::same_launch_source(
+        &original.resource,
+        &session.resource,
+        &scope[0],
+        using_snapshot,
+    ) {
         return Err("The session changed. Open it again before continuing.".into());
     }
     if (session.project["governed"] == true) != (original.project["governed"] == true) {
@@ -515,7 +521,7 @@ fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> 
     if root(&session)? != root(original)? {
         return Err("The repository connection changed. Open the session again.".into());
     }
-    Ok(())
+    Ok(session.resource)
 }
 
 pub(crate) fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
@@ -806,7 +812,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
         session_forks::resumable(&db, &session.resource)?
     };
     let folder = root(&session);
-    let records = session_forks::reading_resource(&db, &session.resource)
+    let records = session_forks::reading_snapshot(&db, &session.resource)
         .and_then(|snapshot| snapshot.records().map(|records| records.into_owned()));
     let fork = session_forks::info(&db, id)?;
     let desktop = fork["destination"]
@@ -1056,7 +1062,7 @@ fn continuation_prompt(source: &str, history: &str, decisions: Option<&str>) -> 
 pub fn handoff_prompt(id: &str) -> Result<Value> {
     let db = db::open()?;
     let resource = session_resource(&db, id)?;
-    let snapshot = session_forks::reading_resource(&db, &resource)?;
+    let snapshot = session_forks::reading_snapshot(&db, &resource)?;
     snapshot_handoff_prompt(&db, &snapshot, &resource["revision"])
 }
 
@@ -1563,9 +1569,9 @@ fn launch_checked(
     let scope = json!([db::get(&db, "user")?, db::get(&db, "config")?]);
     let session = session(&db, id)?;
     authorize(&session.resource)?;
-    let revalidate_launch = || {
-        revalidate(&db, &scope, &session)?;
-        authorize(&session.resource)
+    let revalidate_launch = |using_snapshot| {
+        let current = revalidate(&db, &scope, &session, using_snapshot)?;
+        authorize(&current)
     };
     let compact = crate::team_compact_session::compact(&session.resource);
     if compact && tool == Tool::Pi && session.tool != Tool::Pi {
@@ -1599,7 +1605,7 @@ fn launch_checked(
     } else {
         None
     };
-    revalidate_launch()?;
+    revalidate_launch(force_fork || tool != session.tool || tool.handoff_only())?;
     let root = root(&session)?;
     let source_project = crate::sources::for_resource(&session.project, &session.resource)
         .ok_or("Connect this session's repository on this Mac")?;
@@ -1613,7 +1619,7 @@ fn launch_checked(
     }
     if tool != session.tool || continue_from_context || tool.handoff_only() {
         let directory = root.join(".orka/handoffs");
-        let snapshot = session_forks::reading_resource(&db, &session.resource)?;
+        let snapshot = session_forks::reading_snapshot(&db, &session.resource)?;
         let records = snapshot.records()?;
         // Permission refresh can remove handoffs derived from revoked memories.
         // Keep decision selection and provenance registration under that same project gate.
@@ -1623,7 +1629,7 @@ fn launch_checked(
             .ok_or("Missing project")?;
         let decision_lock = projects::try_lock_scope(Some(project_id))?;
         let current_source = if decision_lock.is_some() {
-            revalidate_launch()?;
+            revalidate_launch(true)?;
             let project = governance::project(&db, project_id)?;
             crate::sources::for_resource(&project, &session.resource)
         } else {
@@ -1659,7 +1665,7 @@ fn launch_checked(
                 "cli"
             }
         ));
-        revalidate_launch()?;
+        revalidate_launch(true)?;
         packages::safe_directory(&root, &directory)?;
         ensure_handoffs_gitignore(&directory)?;
         crate::compat::set_permissions_owner_rwx(&directory)?;
@@ -1675,7 +1681,7 @@ fn launch_checked(
         } else {
             private_file(&path, context.as_bytes(), 0o600)?;
         }
-        revalidate_launch()?;
+        revalidate_launch(true)?;
         let context_sources = native::record_handoff(
             &db,
             current_source.as_ref().unwrap_or(&source_project),
@@ -1760,7 +1766,7 @@ fn launch_checked(
         let snapshot = session_forks::current_resource(&db, &session.resource)?;
         host.fork(&db, &source_project, &snapshot)?
     };
-    revalidate_launch()?;
+    revalidate_launch(forked)?;
     let native_id = binding["nativeId"]
         .as_str()
         .ok_or("The local session fork did not return an ID")?
@@ -1842,13 +1848,13 @@ fn launch_checked(
     } else {
         launch_folder(&db, &target, &root)
     };
-    revalidate_launch()?;
+    revalidate_launch(forked)?;
     let target_session = Session {
         resource: target.clone(),
         project: session.project.clone(),
         tool,
     };
-    revalidate(&db, &scope, &target_session)?;
+    revalidate(&db, &scope, &target_session, false)?;
     if session_forks::binding(&db, &target)?["nativeId"] != native_id {
         return Err("The fork's native identity changed. Open the session again.".into());
     }

@@ -176,6 +176,8 @@ Use **Share handoff link** from a session’s menu to give someone a browser lin
 
 Review the included message count at the top. Only the conversation is selected initially. You can add a note, include supported tool calls, or attach up to 50 memories and 50 skills. The summary updates as you choose. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`.
 
+A session can keep running while you create a handoff, fork it, or share it with the team. The action captures complete records at one point in time. Handoff links and Team shares use the reviewed snapshot, so later turns stay private.
+
 Choose who can view and download the copy before selecting **Create handoff link**.
 
 - On eligible projects, choose **Project members** to require sign-in and current membership in the named project. If your access changes, the dialog blocks creation until you review the audience.

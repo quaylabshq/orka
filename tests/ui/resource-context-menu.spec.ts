@@ -814,6 +814,131 @@ const shareDialog = (page: Page, name = "Share with team") =>
 const statusPill = (dialog: ReturnType<typeof shareDialog>) =>
   dialog.locator(".share-dialog-pill");
 
+async function runningSessionFixture(page: Page) {
+  await menuFixture(page, { emptyLocal: true });
+  await page.evaluate(() => {
+    const host = window as unknown as MenuWindow;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      if (command === "session_launch_options") {
+        const options: SessionLaunchOption[] = [
+          {
+            tool: "codex",
+            destination: "desktop",
+            label: "Codex",
+            isDefault: true,
+            available: true,
+            reason: null,
+            mode: "resume",
+          },
+        ];
+        return options;
+      }
+      if (command === "resume_session") {
+        host.library.calls.push({ command, args });
+        return { opened: true, forked: true };
+      }
+      const result = await original(command, args);
+      if (command === "snapshot") {
+        const snapshot = result as Snapshot;
+        const session = snapshot.resources.find(
+          (item) => item.resourceId === "session-own",
+        );
+        if (session) {
+          session.localChanges = true;
+          if (host.resourceMenu.resourceVersion > 0) {
+            session.title = "Session with new turns";
+            session.files = session.files.map((file) => ({
+              ...file,
+              size: file.size + 70,
+            }));
+          }
+        }
+      }
+      return result;
+    };
+  });
+  await collection(page, "Sessions");
+  await expect(resourceRow(page, "My shared session")).toBeVisible();
+}
+
+async function appendRunningSession(page: Page) {
+  await page.evaluate(() => {
+    (window as unknown as MenuWindow).resourceMenu.resourceVersion += 1;
+  });
+  await expect(
+    page.locator("tbody").getByText("Session with new turns", { exact: true }),
+  ).toBeVisible();
+}
+
+test("Team share keeps the reviewed snapshot after a running session refreshes", async ({
+  page,
+}) => {
+  await runningSessionFixture(page);
+  await resourceMenu(page, "My shared session", "Share with team…");
+  const dialog = shareDialog(page);
+  const share = dialog.getByRole("button", {
+    name: "Share update",
+    exact: true,
+  });
+  await expect(share).toBeEnabled();
+  await appendRunningSession(page);
+
+  await expect(share).toBeEnabled();
+  await share.click();
+  await expect(shareDialog(page, "Queued to share")).toBeVisible();
+  const calls = await resourceCalls(page, "share");
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.args.input).toEqual(
+    expect.objectContaining({
+      resourceId: "session-own",
+      previewToken: "frozen-preview-share-session-own",
+    }),
+  );
+});
+
+test("an explicit fork stays available after a running session refreshes", async ({
+  page,
+}) => {
+  await runningSessionFixture(page);
+  await resourceMenu(page, "My shared session", "Continue or fork in…");
+  const dialog = page.getByRole("dialog", {
+    name: "Continue or fork session",
+    exact: true,
+  });
+  const resume = dialog.getByRole("button", {
+    name: "Open in Codex",
+    exact: true,
+  });
+  const choose = dialog.getByRole("button", {
+    name: "Choose how to open session",
+  });
+  await expect(resume).toBeEnabled();
+  await choose.click();
+  const fork = page.getByRole("menuitem", {
+    name: "Fork and open in Codex",
+    exact: true,
+  });
+  await expect(fork).toBeEnabled();
+  await appendRunningSession(page);
+
+  await expect(resume).toBeDisabled();
+  await expect(fork).toBeEnabled();
+  await fork.click();
+  const calls = await page.evaluate(() =>
+    (window as unknown as MenuWindow).library.calls.filter(
+      (call) => call.command === "resume_session",
+    ),
+  );
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.args).toEqual({
+    id: "session-own",
+    tool: "codex",
+    destination: "desktop",
+    fork: true,
+  });
+});
+
 for (const [mode, create, pill, action] of [
   ["hidden", "publish", "On your Mac", "Share with team"],
   ["suggest", "publish", "On your Mac", "Share with team"],

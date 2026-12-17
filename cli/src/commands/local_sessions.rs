@@ -1,5 +1,5 @@
 //! Checkout-scoped, read-only native discovery. A listing is a hint. Reopen
-//! and validate the whole selected file before returning any dialogue.
+//! and validate the selected transcript prefix before returning any dialogue.
 use crate::{
     error::{Error, Result},
     files, layout, paths,
@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{self, File, Metadata},
-    io::{self, BufRead, BufReader, Seek, SeekFrom},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     time::SystemTime,
 };
@@ -27,8 +27,6 @@ const MULTIPART: &str = "The CLI can’t verify the complete history of this mul
 const CHANGED: &str = "The session changed. Preview it again before creating a handoff.";
 const INVALID: &str =
     "The session contains inconsistent or unreadable records. Choose another session.";
-const INCOMPLETE: &str =
-    "The last session record is incomplete. Wait for it to finish writing and preview again.";
 const TOO_LARGE: &str = "The conversation is too large for a handoff.";
 const LIST_WINDOW: u64 = 256 * 1024;
 
@@ -39,6 +37,7 @@ pub(super) struct Session {
     pub(super) branch: Option<String>,
     pub(super) size: u64,
     pub(super) updated_at: String,
+    pub(super) title_index_bytes: u64,
     path: PathBuf,
     stamp: Stamp,
     rollout_home: Option<PathBuf>,
@@ -49,6 +48,7 @@ pub(super) struct Dialogue {
     pub(super) redactions: usize,
     pub(super) omitted: usize,
     pub(super) revision: String,
+    pub(super) complete_bytes: u64,
 }
 
 #[derive(PartialEq, Eq)]
@@ -57,6 +57,16 @@ struct Stamp {
     modified: SystemTime,
     #[cfg(unix)]
     identity: (u64, u64),
+}
+
+impl Stamp {
+    fn same_or_appended(&self, later: &Self) -> bool {
+        #[cfg(unix)]
+        if self.identity != later.identity {
+            return false;
+        }
+        self == later || later.length > self.length
+    }
 }
 
 fn stamp(metadata: Metadata) -> io::Result<Stamp> {
@@ -127,21 +137,51 @@ fn open(path: &Path) -> Result<(BufReader<File>, Stamp)> {
         );
         options.open(path).map_err(|_| CHANGED)?
     };
-    if file.metadata().and_then(stamp).map_err(|_| CHANGED)? != before {
+    let opened = file.metadata().and_then(stamp).map_err(|_| CHANGED)?;
+    if !before.same_or_appended(&opened) {
         return Err(CHANGED.into());
     }
-    Ok((BufReader::with_capacity(64 * 1024, file), before))
+    Ok((BufReader::with_capacity(64 * 1024, file), opened))
 }
 
 pub(super) fn list(root: &Path) -> Result<Vec<Session>> {
+    list_with_boundary(root, None, None)
+}
+
+pub(super) fn list_reviewed(
+    root: &Path,
+    id: &str,
+    bytes: u64,
+    title_index_bytes: u64,
+) -> Result<Vec<Session>> {
+    list_with_boundary(root, Some((id, bytes)), Some(title_index_bytes))
+}
+
+fn list_with_boundary(
+    root: &Path,
+    reviewed: Option<(&str, u64)>,
+    title_index_bytes: Option<u64>,
+) -> Result<Vec<Session>> {
     let home = paths::home()?;
     let rollouts = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"));
-    list_in(root, &layout::claude_home()?, &rollouts)
+    list_in(
+        root,
+        &layout::claude_home()?,
+        &rollouts,
+        reviewed,
+        title_index_bytes,
+    )
 }
 
-fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>> {
+fn list_in(
+    root: &Path,
+    projects: &Path,
+    rollouts: &Path,
+    reviewed: Option<(&str, u64)>,
+    title_index_bytes: Option<u64>,
+) -> Result<Vec<Session>> {
     for home in [projects, rollouts] {
         if !home.is_absolute()
             || home.parent().is_none()
@@ -158,9 +198,9 @@ fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>
         .join("projects")
         .join(super::share::claude_project_name(root, true));
     let legacy = native_session::claude_directory(projects, root);
-    discover(root, &encoded, "claude", &[], &mut sessions)?;
+    discover(root, &encoded, "claude", &[], reviewed, &mut sessions)?;
     if encoded != legacy && legacy.file_name().is_some_and(|name| name.len() <= 255) {
-        discover(root, &legacy, "claude", &[], &mut sessions)?;
+        discover(root, &legacy, "claude", &[], reviewed, &mut sessions)?;
     }
     let start = sessions.len();
     discover(
@@ -168,6 +208,7 @@ fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>
         &rollouts.join("sessions"),
         "codex",
         &[4, 2, 2],
+        reviewed,
         &mut sessions,
     )?;
     // A replacement and its predecessor have the same ID. Keep a single
@@ -178,7 +219,11 @@ fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>
     for session in &mut sessions[start..] {
         session.rollout_home = Some(rollouts.to_owned());
     }
-    indexed_names(&rollouts.join("session_index.jsonl"), &mut sessions);
+    indexed_names(
+        &rollouts.join("session_index.jsonl"),
+        &mut sessions,
+        title_index_bytes,
+    );
     sessions.sort_by(|a, b| {
         b.stamp
             .modified
@@ -190,7 +235,7 @@ fn list_in(root: &Path, projects: &Path, rollouts: &Path) -> Result<Vec<Session>
 
 // The optional index records renames separately from the rollout. Apply only
 // entries for IDs already matched to this checkout, in append order.
-fn indexed_names(path: &Path, sessions: &mut [Session]) {
+fn indexed_names(path: &Path, sessions: &mut [Session], boundary: Option<u64>) {
     let mut matched: HashMap<_, _> = sessions
         .iter_mut()
         .filter(|s| s.source == "codex")
@@ -202,13 +247,13 @@ fn indexed_names(path: &Path, sessions: &mut [Session]) {
     let Ok((mut reader, stamp)) = open(path) else {
         return;
     };
+    let length = boundary.unwrap_or(stamp.length).min(stamp.length);
     let mut bytes = Vec::new();
     let mut offset = 0;
-    while let Ok(Line::Record) =
-        next_line(&mut reader, &mut bytes, &mut offset, stamp.length, &|| {
-            Ok(())
-        })
+    let mut complete_bytes = 0;
+    while let Ok(Line::Record) = next_line(&mut reader, &mut bytes, &mut offset, length, &|| Ok(()))
     {
+        complete_bytes = offset;
         let Ok(mut entry) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
@@ -222,6 +267,9 @@ fn indexed_names(path: &Path, sessions: &mut [Session]) {
         {
             **title = name.chars().filter(|c| !c.is_control()).collect();
         }
+    }
+    for session in sessions.iter_mut().filter(|s| s.source == "codex") {
+        session.title_index_bytes = complete_bytes;
     }
 }
 
@@ -294,6 +342,7 @@ fn discover(
     dir: &Path,
     source: &str,
     date: &[usize],
+    reviewed: Option<(&str, u64)>,
     out: &mut Vec<Session>,
 ) -> Result<()> {
     if !dir
@@ -315,7 +364,7 @@ fn discover(
                 && name.len() == *width
                 && name.as_bytes().iter().all(u8::is_ascii_digit)
             {
-                discover(root, &entry.path(), source, rest, out)?;
+                discover(root, &entry.path(), source, rest, reviewed, out)?;
             }
             if date.len() != 3 || !kind.is_file() {
                 continue;
@@ -335,7 +384,12 @@ fn discover(
         if id.len() != 36 || !Uuid::parse_str(id).is_ok_and(|id| !id.is_nil()) {
             continue;
         }
-        if let Some(item) = describe(root, entry.path(), source, id) {
+        let boundary = match reviewed {
+            Some((expected, bytes)) if id == expected => Some(bytes),
+            Some(_) => continue,
+            None => None,
+        };
+        if let Some(item) = describe(root, entry.path(), source, id, boundary) {
             out.push(item);
         }
     }
@@ -459,14 +513,24 @@ fn label(value: &Value) -> Option<String> {
 
 // Bound listing work even for multi-gigabyte transcripts. Renames normally
 // appear near the end, while native metadata precedes the first request.
-fn describe(root: &Path, path: PathBuf, source: &str, id: &str) -> Option<Session> {
+fn describe(
+    root: &Path,
+    path: PathBuf,
+    source: &str,
+    id: &str,
+    boundary: Option<u64>,
+) -> Option<Session> {
     let (mut reader, stamp) = open(&path).ok()?;
+    let length = boundary.unwrap_or(stamp.length);
+    if length > stamp.length {
+        return None;
+    }
     let mut header = Header::default();
     let mut offset = 0;
     let mut bytes = Vec::new();
     let (mut custom, mut generated, mut request) = (None, None, None);
     let mut tail = false;
-    while offset < stamp.length {
+    while offset < length {
         if !tail && offset >= LIST_WINDOW {
             if !header.matched {
                 return None;
@@ -475,17 +539,13 @@ fn describe(root: &Path, path: PathBuf, source: &str, id: &str) -> Option<Sessio
                 break;
             }
             tail = true;
-            let start = stamp.length.saturating_sub(LIST_WINDOW);
+            let start = length.saturating_sub(LIST_WINDOW);
             if start > offset {
                 reader.seek(SeekFrom::Start(start)).ok()?;
-                offset = start + reader.skip_until(b'\n').ok()? as u64;
+                offset = start + (&mut reader).take(length - start).skip_until(b'\n').ok()? as u64;
             }
         }
-        match next_line(&mut reader, &mut bytes, &mut offset, stamp.length, &|| {
-            Ok(())
-        })
-        .ok()?
-        {
+        match next_line(&mut reader, &mut bytes, &mut offset, length, &|| Ok(())).ok()? {
             Line::Record => (),
             Line::Oversized if header.matched => continue,
             _ => break,
@@ -538,10 +598,30 @@ fn describe(root: &Path, path: PathBuf, source: &str, id: &str) -> Option<Sessio
         size: stamp.length,
         updated_at: DateTime::<Utc>::from(stamp.modified)
             .to_rfc3339_opts(SecondsFormat::Millis, true),
+        title_index_bytes: 0,
         path,
         stamp,
         rollout_home: None,
     })
+}
+
+pub(super) fn snapshot_title(root: &Path, session: &Session, bytes: u64) -> Result<String> {
+    let mut snapshot = describe(
+        root,
+        session.path.clone(),
+        &session.source,
+        &session.id,
+        Some(bytes),
+    )
+    .ok_or(CHANGED)?;
+    if let Some(home) = &session.rollout_home {
+        indexed_names(
+            &home.join("session_index.jsonl"),
+            std::slice::from_mut(&mut snapshot),
+            Some(session.title_index_bytes),
+        );
+    }
+    Ok(snapshot.title)
 }
 
 fn eligible(source: &str, record: &Value) -> bool {
@@ -552,31 +632,30 @@ fn eligible(source: &str, record: &Value) -> bool {
     }
 }
 
-pub(super) fn read(root: &Path, session: &Session) -> Result<Dialogue> {
+pub(super) fn read(root: &Path, session: &Session, boundary: Option<u64>) -> Result<Dialogue> {
     let (mut reader, initial) = open(&session.path)?;
-    if initial != session.stamp {
+    // The discovered size supplies the preview boundary. A later command
+    // rebuilds the exact complete prefix and compares its reviewed digest.
+    let length = boundary.unwrap_or(session.stamp.length);
+    if !session.stamp.same_or_appended(&initial) || length > initial.length {
         return Err(CHANGED.into());
     }
     let mut header = Header::default();
     let mut hash = Sha256::new();
     let mut bytes = Vec::new();
     let mut offset = 0;
+    let mut complete_bytes = 0;
     let mut candidates = Candidates::default();
     let mut retained = 0;
     let mut omitted = 0;
     loop {
-        match next_line(
-            &mut reader,
-            &mut bytes,
-            &mut offset,
-            initial.length,
-            &|| Ok(()),
-        )
-        .map_err(|_| CHANGED)?
+        match next_line(&mut reader, &mut bytes, &mut offset, length, &|| Ok(()))
+            .map_err(|_| CHANGED)?
         {
             Line::End => break,
-            Line::Record => (),
-            Line::Incomplete => return Err(INCOMPLETE.into()),
+            Line::Record => complete_bytes = offset,
+            Line::Incomplete if boundary.is_none() => break,
+            Line::Incomplete => return Err(CHANGED.into()),
             Line::Oversized => {
                 return Err(
                     "A session record exceeds the 16 MiB limit. No partial handoff was created."
@@ -620,14 +699,14 @@ pub(super) fn read(root: &Path, session: &Session) -> Result<Dialogue> {
         candidates.push(0, &record, message);
     }
     verify_single_rollout(session)?;
+    let current = reader
+        .get_ref()
+        .metadata()
+        .and_then(stamp)
+        .map_err(|_| CHANGED)?;
     if !header.matched
-        || reader
-            .get_ref()
-            .metadata()
-            .and_then(stamp)
-            .map_err(|_| CHANGED)?
-            != initial
-        || open(&session.path)?.1 != initial
+        || !initial.same_or_appended(&current)
+        || !current.same_or_appended(&open(&session.path)?.1)
     {
         return Err(CHANGED.into());
     }
@@ -650,6 +729,7 @@ pub(super) fn read(root: &Path, session: &Session) -> Result<Dialogue> {
         redactions,
         omitted,
         revision: orka_core::hex(&hash.finalize()),
+        complete_bytes,
     })
 }
 
@@ -713,11 +793,11 @@ mod tests {
         }
 
         fn list(&self) -> Vec<Session> {
-            list_in(&self.root, &self.home, &self.home).unwrap()
+            list_in(&self.root, &self.home, &self.home, None, None).unwrap()
         }
 
         fn read(&self) -> Result<Dialogue> {
-            read(&self.root, &self.list().pop().unwrap())
+            read(&self.root, &self.list().pop().unwrap(), None)
         }
     }
 
@@ -748,7 +828,7 @@ mod tests {
         assert_eq!(session.title, "A revised title");
         assert_eq!(session.branch.as_deref(), Some("main"));
         assert!(session.size > 128 * 1024 * 1024);
-        let dialogue = read(&f.root, &session).unwrap();
+        let dialogue = read(&f.root, &session, None).unwrap();
         assert_eq!(
             dialogue.turns,
             vec![
@@ -770,15 +850,17 @@ mod tests {
         );
         fs::write(&f.path, &original).unwrap();
         let session = f.list().pop().unwrap();
-        let first = read(&f.root, &session).unwrap();
-        assert!(read(&f.root.join("other"), &session).is_err());
+        let first = read(&f.root, &session, None).unwrap();
+        assert!(read(&f.root.join("other"), &session, None).is_err());
         fs::write(&f.path, original.replace("one", "two")).unwrap();
         let second = f.read().unwrap();
         assert_eq!(first.turns, second.turns);
         assert_ne!(first.revision, second.revision);
+        assert!(read(&f.root, &session, None).is_err());
         fs::write(&f.path, format!("{original}{{")).unwrap();
-        assert!(read(&f.root, &session).is_err());
-        assert_eq!(f.read().err().unwrap().message, INCOMPLETE);
+        let partial = f.read().unwrap();
+        assert_eq!(partial.revision, first.revision);
+        assert_eq!(partial.complete_bytes, original.len() as u64);
     }
 
     #[test]
@@ -837,15 +919,15 @@ mod tests {
         let moved = f.home.join("other");
         fs::rename(&f.path, &moved).unwrap();
         symlink(&moved, &f.path).unwrap();
-        assert!(read(&f.root, &session).is_err());
+        assert!(read(&f.root, &session, None).is_err());
         assert!(f.list().is_empty());
         fs::remove_file(&f.path).unwrap();
         fs::rename(&moved, &f.path).unwrap();
         let dir = f.path.parent().unwrap();
         fs::rename(dir, &moved).unwrap();
         symlink(&moved, dir).unwrap();
-        assert!(read(&f.root, &session).is_err());
-        assert!(list_in(&f.root, &f.home, &f.home).is_err());
+        assert!(read(&f.root, &session, None).is_err());
+        assert!(list_in(&f.root, &f.home, &f.home, None, None).is_err());
     }
 
     #[test]
@@ -854,9 +936,12 @@ mod tests {
             let f = Fixture::new();
             let original = f.rollout("sessions/2026/12/01", "", 0);
             let selected = f.list().pop().unwrap();
-            assert_eq!(read(&f.root, &selected).unwrap().turns.len(), 1);
+            assert_eq!(read(&f.root, &selected, None).unwrap().turns.len(), 1);
             f.rollout("sessions", &format!("_{}", Uuid::new_v4()), start);
-            assert_eq!(read(&f.root, &selected).err().unwrap().message, MULTIPART);
+            assert_eq!(
+                read(&f.root, &selected, None).err().unwrap().message,
+                MULTIPART
+            );
             assert_eq!(f.list().len(), 1);
             assert_eq!(f.read().err().unwrap().message, MULTIPART);
             fs::remove_file(original).unwrap();
@@ -882,7 +967,7 @@ mod tests {
             f.id
         ));
         fs::write(unrelated, "unrelated").unwrap();
-        assert!(read(&f.root, &selected).is_ok());
+        assert!(read(&f.root, &selected, None).is_ok());
         let id = Uuid::parse_str(&f.id).unwrap();
         for name in [
             format!("rollout-date-{id}.jsonl"),
@@ -926,17 +1011,43 @@ mod tests {
         let session = f.list().pop().unwrap();
         assert_eq!(session.title, "Find the regression");
         assert_eq!(session.branch.as_deref(), Some("main"));
-        let dialogue = read(&f.root, &session).unwrap();
+        let dialogue = read(&f.root, &session, None).unwrap();
         assert_eq!(dialogue.turns.len(), 3);
         assert_eq!(dialogue.turns[1]["text"], "Found it.");
         assert_eq!(dialogue.turns[0], dialogue.turns[2]);
         let index = f.home.join("session_index.jsonl");
         let mut names = File::create(&index).unwrap();
-        for name in ["Earlier", "Revised"] {
-            writeln!(names, "{}", json!({"id":f.id,"thread_name":name})).unwrap();
-        }
-        drop(names);
+        writeln!(names, "{}", json!({"id":f.id,"thread_name":"Earlier"})).unwrap();
+        let earlier = f.list().pop().unwrap();
+        writeln!(names, "{}", json!({"id":f.id,"thread_name":"Revised"})).unwrap();
         assert_eq!(f.list().pop().unwrap().title, "Revised");
+
+        let later =
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Later turn"}});
+        writeln!(
+            fs::OpenOptions::new().append(true).open(&path).unwrap(),
+            "{later}"
+        )
+        .unwrap();
+        let captured = read(&f.root, &earlier, None).unwrap();
+        let reviewed = list_in(
+            &f.root,
+            &f.home,
+            &f.home,
+            Some((&f.id, captured.complete_bytes)),
+            Some(earlier.title_index_bytes),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(reviewed.title, "Earlier");
+        assert_eq!(captured.turns, dialogue.turns);
+        assert_eq!(
+            read(&f.root, &reviewed, Some(captured.complete_bytes))
+                .unwrap()
+                .revision,
+            captured.revision,
+        );
         metadata["payload"]["history_base"] = json!({"id":"ancestor"});
         fs::write(&path, format!("{metadata}\n")).unwrap();
         assert!(f.list().is_empty());

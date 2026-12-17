@@ -106,6 +106,7 @@ interface ResourceMenuContextValue {
   onError: (message: string) => void;
   onRefresh: () => Promise<Snapshot | undefined>;
   isCurrent: (resource: ProjectResource) => boolean;
+  hasSession: (resource: ProjectResource) => boolean;
   request: (
     kind: ResourceRequest,
     resource: ProjectResource,
@@ -210,6 +211,7 @@ export function ResourceMenuProvider({
 }: Omit<
   ResourceMenuContextValue,
   | "isCurrent"
+  | "hasSession"
   | "request"
   | "reviewUpload"
   | "sharedArtifact"
@@ -370,16 +372,21 @@ export function ResourceMenuProvider({
     currentResources.current.some(
       (item) => !item.deleted && identity(item) === identity(resource),
     );
-  const hasHandoffSession = (resource: ProjectResource) =>
+  const hasSession = (resource: ProjectResource) =>
+    resource.kind === "session" &&
     active.current &&
     scope.current === props.scope &&
     currentResources.current.some(
       (item) =>
         !item.deleted &&
-        Boolean(item.oversizedLocalSession) ===
-          Boolean(resource.oversizedLocalSession) &&
+        item.kind === "session" &&
         item.projectId === resource.projectId &&
-        item.resourceId === resource.resourceId,
+        item.resourceId === resource.resourceId &&
+        item.sourceId === resource.sourceId &&
+        item.source === resource.source &&
+        item.owner === resource.owner &&
+        item.access?.mode === resource.access?.mode &&
+        item.access?.create === resource.access?.create,
     );
   const context: ResourceMenuContextValue = {
     ...props,
@@ -389,15 +396,19 @@ export function ResourceMenuProvider({
     privateDefaultProject:
       sharingPolicy === "treatment" ? projectId : undefined,
     isCurrent,
+    hasSession,
     sharedArtifact,
     request: (kind, resource, options) => {
+      const sessionAction =
+        kind === "browser-handoff" ||
+        (resource.kind === "session" &&
+          (kind === "share" || kind === "launch"));
       if (
+        (sessionAction ? !hasSession(resource) : !isCurrent(resource)) ||
         (kind === "share" && resource.oversizedLocalSession) ||
-        (kind === "browser-handoff"
-          ? !hasHandoffSession(resource) ||
-            (resource.oversizedLocalSession &&
-              !options?.handoffSelection?.localContentRevision)
-          : !isCurrent(resource))
+        (kind === "browser-handoff" &&
+          resource.oversizedLocalSession &&
+          !options?.handoffSelection?.localContentRevision)
       )
         return;
       const upload = props.state.outbox.find(
@@ -498,7 +509,7 @@ export function ResourceMenuProvider({
             linkOrigin={browserHandoffOrigin}
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
             project={handoffProject}
-            stale={!hasHandoffSession(request.resource)}
+            stale={!hasSession(request.resource)}
             onConversationStale={markConversationStale}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
@@ -1193,7 +1204,7 @@ function SessionLaunchDialog({
   const project = context.state.projects.find(
     (item) => item.id === resource.projectId,
   );
-  const stale = !context.isCurrent(resource) || !project;
+  const stale = !context.hasSession(resource) || !project;
   const actions = useResourceActions({
     act: context.act,
     resource,
@@ -1222,6 +1233,7 @@ function SessionLaunchDialog({
             project={project}
             scope={context.scope}
             busy={context.busy || stale}
+            resumeStale={!context.isCurrent(resource)}
             actions={actions}
             sessionSelection={sessionSelection}
             onError={context.onError}

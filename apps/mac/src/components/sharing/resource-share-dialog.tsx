@@ -70,6 +70,11 @@ export function ResourceShareDialog({
         stale={!context.isCurrent(resource)}
         savingOff={!canSavePrivately}
         onRefresh={() => void context.onRefresh()}
+        canChooseTeam={
+          resource.kind === "session"
+            ? context.hasSession(resource)
+            : context.isCurrent(resource)
+        }
         onChooseTeam={() => setTeamSelected(true)}
         onClose={onClose}
         onCloseAutoFocus={onCloseAutoFocus}

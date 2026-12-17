@@ -131,6 +131,10 @@ struct Review {
     session: String,
     memory: Option<PathBuf>,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    complete_bytes: Option<u64>,
+    #[serde(default)]
+    title_index_bytes: u64,
     identity: Option<String>,
     expires: i64,
     destination: Option<String>,
@@ -220,7 +224,7 @@ fn preview(query: &str, memory: Option<String>) -> Result<Output> {
     let memory = memory
         .map(|p| snapshot::memory_path(&root, Path::new(&p)))
         .transpose()?;
-    let snapshot = Snapshot::read(&root, s, memory.as_deref())?;
+    let snapshot = Snapshot::read(&root, s, memory.as_deref(), None)?;
     let key = Uuid::new_v4().to_string();
     let expires = Utc::now().timestamp() + 1800;
     let identity = config::load()
@@ -231,6 +235,8 @@ fn preview(query: &str, memory: Option<String>) -> Result<Output> {
         session: s.id.clone(),
         memory,
         fingerprint: fingerprint(&root, &snapshot),
+        complete_bytes: Some(snapshot.complete_bytes),
+        title_index_bytes: s.title_index_bytes,
         identity,
         expires,
         destination: None,
@@ -274,14 +280,23 @@ fn reviewed(key: &str) -> Result<(Review, Snapshot)> {
         return Err(STALE.into());
     }
     let root = current_checkout()?;
-    let sessions = resolve(&root, &review.session)?;
+    let sessions = if let Some(boundary) = review.complete_bytes {
+        local_sessions::list_reviewed(&root, &review.session, boundary, review.title_index_bytes)?
+    } else {
+        resolve(&root, &review.session)?
+    };
     let [session] = sessions.as_slice() else {
         return Err(STALE.into());
     };
     if session.id != review.session || session.source != review.source {
         return Err(STALE.into());
     }
-    let snapshot = Snapshot::read(&root, session, review.memory.as_deref())?;
+    let snapshot = Snapshot::read(
+        &root,
+        session,
+        review.memory.as_deref(),
+        review.complete_bytes,
+    )?;
     if review.fingerprint != fingerprint(&root, &snapshot) {
         return Err(STALE.into());
     }

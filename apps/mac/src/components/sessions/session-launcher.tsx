@@ -73,6 +73,7 @@ export function SessionLauncher({
   project,
   scope,
   busy,
+  resumeStale = false,
   actions,
   sessionSelection,
   onShareHandoff,
@@ -82,6 +83,7 @@ export function SessionLauncher({
   project: Project;
   scope: string;
   busy: boolean;
+  resumeStale?: boolean;
   actions: ResourceActionHandlers;
   sessionSelection?: SessionSnapshotSelection | null;
   onShareHandoff?: (returnFocus?: () => HTMLElement | null) => void;
@@ -227,12 +229,16 @@ export function SessionLauncher({
       ? "Review the start command in iTerm2"
       : "Requests a new Antigravity conversation with this session’s context";
   const hintId = (name: string) => `${hints}-${name}`;
+  const staleResume = (option: SessionLaunchOption) =>
+    resumeStale && option.mode !== "fork" && option.mode !== "handoff";
+  const resumeChanged = "Reopen the launcher to resume this session.";
   const renderOption = (option: SessionLaunchOption) => {
     // Antigravity continues its own conversations as new ones too.
     const handoff = option.mode === "handoff";
     const name = `${option.tool}:${option.destination}`;
     const hint =
       option.reason ??
+      (staleResume(option) ? resumeChanged : undefined) ??
       (option.tool === "antigravity"
         ? antigravityHint(option.destination)
         : handoff
@@ -248,7 +254,7 @@ export function SessionLauncher({
           variant="tertiary"
           size="sm"
           role="menuitem"
-          disabled={busy || !option.available}
+          disabled={busy || !option.available || staleResume(option)}
           title={hint}
           aria-describedby={hint ? hintId(name) : undefined}
           onClick={() => void actions.resume(option)}
@@ -310,6 +316,7 @@ export function SessionLauncher({
           aria-label={actionLabel}
           title={
             primary?.reason ??
+            (primary && staleResume(primary) ? resumeChanged : undefined) ??
             (current?.error
               ? "Open the menu to retry checking apps"
               : primary
@@ -323,7 +330,9 @@ export function SessionLauncher({
                   ? "No compatible app available"
                   : "Checking apps…")
           }
-          disabled={busy || !tool || !primary?.available}
+          disabled={
+            busy || !tool || !primary?.available || staleResume(primary)
+          }
           onClick={() => primary && void actions.resume(primary)}
         >
           {tool && <AppIcon option={primary} tool={primary?.tool ?? tool} />}{" "}
@@ -478,7 +487,7 @@ export function SessionLauncher({
                 icon={CopyIcon}
                 variant="tertiary"
                 role="menuitem"
-                disabled={busy}
+                disabled={busy || resumeStale}
                 onError={(message) =>
                   setCopyFailure(message ? { key, message } : null)
                 }
@@ -489,7 +498,7 @@ export function SessionLauncher({
                 variant="tertiary"
                 size="sm"
                 role="menuitem"
-                disabled={busy}
+                disabled={busy || resumeStale}
                 onClick={() => void actions.exportZip(sessionSelection)}
               >
                 <Icon icon={DownloadIcon} /> Download session (.zip)…

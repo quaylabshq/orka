@@ -168,13 +168,11 @@ pub(crate) fn preview_from_local_with_progress(
     let compact = resource["kind"] == "session" && input["compactSession"] == true;
     let include_tools = compact && input["includeToolCalls"] == true;
     let file_source = (compact && input["sessionFiles"] == true).then_some((db, &scoped));
-    let pi_scope = if resource["nativeSession"] == true {
+    let (pi_scope, native_manifest) = if resource["nativeSession"] == true {
         let snapshot = crate::local_resources::live_session(db, project, local)?;
-        if resource["files"] != json!(snapshot.content.manifest()) {
-            return Err(
-                "This session changed while preparing the preview. Open the preview again.".into(),
-            );
-        }
+        // Discovery identifies the session. The preview and its receipt describe
+        // the same capture, even if the transcript grew after discovery.
+        let native_manifest = indexer::manifest_hash(&json!(snapshot.content.manifest()));
         if compact {
             crate::team_compact_session::prepare(
                 &mut resource,
@@ -197,9 +195,10 @@ pub(crate) fn preview_from_local_with_progress(
                 &snapshot.redacted_records,
             )?;
         }
-        (is_pi && !compact)
+        let pi_scope = (is_pi && !compact)
             .then(|| pi_preview_scope(&snapshot.redacted_records))
-            .transpose()?
+            .transpose()?;
+        (pi_scope, Some(native_manifest))
     } else if compact || is_pi || governed_session {
         let records = crate::history::resource_records(&resource)?;
         if governed_session {
@@ -212,12 +211,12 @@ pub(crate) fn preview_from_local_with_progress(
                 include_tools,
                 file_source,
             )?;
-            None
+            (None, None)
         } else {
-            is_pi.then(|| pi_preview_scope(&records)).transpose()?
+            (is_pi.then(|| pi_preview_scope(&records)).transpose()?, None)
         }
     } else {
-        None
+        (None, None)
     };
     prepared();
     resource = crate::context_sharing::publication_resource(
@@ -252,10 +251,6 @@ pub(crate) fn preview_from_local_with_progress(
     let change = json!({"version":2,"id":change_id,"projectId":project["id"],"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
     let edited_at =
         crate::memory_upload_review::edit_time_from_paths(&local["resource"], &local["paths"]);
-    // The shared files of a compact or redacted snapshot differ from the
-    // agent's own session, so the preview keeps the manifest it was made from.
-    let native_manifest = (local["resource"]["nativeSession"] == true)
-        .then(|| indexer::manifest_hash(&local["resource"]["files"]));
     let expires = chrono::Utc::now().timestamp() + 600;
     db::set(
         db,
@@ -324,16 +319,6 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     let id = change["id"].as_str().ok_or("Missing share request")?;
     let key = format!("selected-share:{id}");
     let prior = db::get(&tx, &key)?;
-    if prior.is_null() && change["resource"]["kind"] == "session" {
-        let current = preview["localResourceId"]
-            .as_str()
-            .and_then(|id| crate::local_resources::resource(&tx, id).ok());
-        if let Some(resource) = current {
-            if crate::local_resources::has_oversized_native_session(&tx, &resource)? {
-                return Err(crate::history::SESSION_SIZE_ERROR.into());
-            }
-        }
-    }
     let was_approval_only = prior["requireApproval"] == true;
     let legacy_review = matches!(prior["status"].as_str(), Some("queued" | "superseded"))
         && prior.get("requireApproval").is_none()

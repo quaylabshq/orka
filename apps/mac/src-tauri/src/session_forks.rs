@@ -327,6 +327,35 @@ fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn same_launch_source(
+    original: &Value,
+    current: &Value,
+    account: &Value,
+    using_snapshot: bool,
+) -> bool {
+    let live_source =
+        using_snapshot && original["nativeId"].is_string() && original["owner"] == *account;
+    current["deleted"] != true
+        && [
+            "projectId",
+            "sourceId",
+            "source",
+            "owner",
+            "nativeId",
+            "access",
+            "contextSources",
+        ]
+        .into_iter()
+        .all(|key| current[key] == original[key])
+        // An explicit copy uses captured history. A refresh can discover
+        // more records without changing the owned native session's identity.
+        && (if live_source {
+            current["revision"].as_u64() >= original["revision"].as_u64()
+        } else {
+            current["revision"] == original["revision"] && current["files"] == original["files"]
+        })
+}
+
 pub fn record(
     db: &Connection,
     source: &Value,
@@ -369,11 +398,7 @@ pub fn record(
     if source["source"] == "pi" {
         let parent_id = source["resourceId"].as_str().ok_or("Missing parent")?;
         let current = crate::local_resources::resource(&tx, parent_id)?;
-        if current["deleted"] == true
-            || current["revision"] != source["revision"]
-            || current["files"] != source["files"]
-            || current["projectId"] != source["projectId"]
-        {
+        if !same_launch_source(source, &current, &resource["owner"], true) {
             return Err("The Pi session changed or is no longer accessible.".into());
         }
         let parent = indexer::binding(&tx, parent_id)?;
@@ -509,7 +534,41 @@ pub fn binding(db: &Connection, resource: &Value) -> Result<Value> {
 }
 
 pub fn current_resource(db: &Connection, resource: &Value) -> Result<Value> {
-    reading_resource(db, resource)?.persist()
+    reading_snapshot(db, resource)?.persist()
+}
+
+pub(crate) fn reading_snapshot(
+    db: &Connection,
+    resource: &Value,
+) -> Result<crate::history::SessionRead> {
+    // The catalog may still match a published revision while the private file
+    // has newer turns. Open that file when capturing a new snapshot.
+    if resource["nativeSession"] != true
+        && resource["nativeId"].is_string()
+        && resource["paths"].is_array()
+        && resource["owner"] == db::get(db, "user")?
+    {
+        let has_conflict: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM conflicts WHERE project=? AND json_extract(value,'$.resourceId')=?)",
+                [resource["projectId"].as_str(), resource["resourceId"].as_str()],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !has_conflict {
+            match crate::local_resources::reading_session(db, resource) {
+                Ok(snapshot) => {
+                    return Ok(crate::history::SessionRead::from_snapshot(
+                        resource.clone(),
+                        snapshot,
+                    ));
+                }
+                Err(crate::history::SessionReadError::Rejected(error)) => return Err(error),
+                Err(crate::history::SessionReadError::Unavailable(_)) => {}
+            }
+        }
+    }
+    reading_resource(db, resource)
 }
 
 pub(crate) fn reading_resource(
