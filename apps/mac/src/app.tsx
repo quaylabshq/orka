@@ -346,12 +346,12 @@ function WorkspaceApp({
     if (!menuHintKey || state.onboarding?.active || state.platform !== "macos")
       return;
     const finish = () => {
-      setMenuHintSeen(menuHintKey);
       try {
         localStorage.setItem(menuHintKey, "1");
       } catch {
-        return;
+        return setMenuHintSeen(menuHintKey);
       }
+      setMenuHintSeen(menuHintKey);
     };
     const show = () => {
       if (

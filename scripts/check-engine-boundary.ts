@@ -92,6 +92,7 @@ const desktop = [
   "desktop_usage",
   "doctor",
   "engine_commands",
+  "feature_flags",
   "headless_sync",
   "inbox",
   "main_window",

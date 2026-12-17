@@ -223,10 +223,14 @@ test("the recent project suggestion follows a selection before the next snapshot
   const picker = page.getByRole("combobox", { name: "Select project" });
   const options = page.getByRole("listbox", { name: "Projects" });
   await picker.click();
-  await expect(options.getByRole("option", { name: "Studio Last opened" })).toBeVisible();
+  await expect(
+    options.getByRole("option", { name: "Studio Last opened" }),
+  ).toBeVisible();
   await options.getByRole("option", { name: "Research", exact: true }).click();
   await picker.click();
-  await expect(options.getByRole("option", { name: "Research Last opened" })).toBeVisible();
+  await expect(
+    options.getByRole("option", { name: "Research Last opened" }),
+  ).toBeVisible();
 });
 
 test("onboarding explains MCP setup while leaving connection actions explicit", async ({
