@@ -525,7 +525,11 @@ pub(crate) fn matches_cloud_account(account: &str, origin: &str) -> Result<bool>
 pub fn get(db: &Connection, key: &str) -> Result<Value> {
     if matches!(
         key,
-        "config" | "background" | "memoryNewestEditWins" | "preAuthAnalyticsOptOut"
+        "config"
+            | "background"
+            | "memoryNewestEditWins"
+            | "preAuthAnalyticsOptOut"
+            | "installEvents"
     ) {
         return global_setting(key);
     }
@@ -541,7 +545,11 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
 pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
     if matches!(
         key,
-        "config" | "background" | "memoryNewestEditWins" | "preAuthAnalyticsOptOut"
+        "config"
+            | "background"
+            | "memoryNewestEditWins"
+            | "preAuthAnalyticsOptOut"
+            | "installEvents"
     ) {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;

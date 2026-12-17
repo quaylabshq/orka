@@ -117,6 +117,7 @@ enum UsageSupport {
     Catalogue,
     Onboarding,
     Surfaces,
+    Installs,
 }
 
 // Older catalogues list these signals without dimensions.
@@ -146,6 +147,12 @@ impl UsageSupport {
             || value["desktopUsageAnalytics"] != 1
         {
             return Self::Disabled;
+        }
+        if value["desktopUsageEventSet"]
+            .as_u64()
+            .is_some_and(|set| set >= 6)
+        {
+            return Self::Installs;
         }
         if value["desktopUsageEventSet"]
             .as_u64()
@@ -198,7 +205,7 @@ impl UsageSupport {
                 UsageEvent::Catalogue(signal)
                     if ONBOARDING_EVENTS.contains(&signal.0.split(':').next().unwrap_or_default())
             ),
-            Self::Onboarding | Self::Surfaces => true,
+            Self::Onboarding | Self::Surfaces | Self::Installs => true,
         }
     }
 
@@ -443,6 +450,95 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         }
     });
 }
+/// The events a Mac reports once, before any account exists: its first open
+/// and a first choice of Thencee Cloud. Event set 6 added them.
+const INSTALL_EVENTS: &str = "installEvents";
+const CLOUD_ORIGIN: &str = "https://api.thencee.com";
+static INSTALL: Mutex<()> = Mutex::const_new(());
+
+#[derive(Debug, PartialEq)]
+enum InstallStep {
+    Skip,
+    Mark,
+    Send(String),
+}
+
+/// Decides what this Mac may report. A Mac that already has an account, or a
+/// saved service at its first open, is not new, so the event is marked done
+/// and never sent. A Mac set to a self-hosted server, or to any service other
+/// than Thencee Cloud, reports nothing.
+fn install_step(event: &str, config: &Value, signed_in: bool, recorded: &Value) -> InstallStep {
+    let name = event.split(':').next().unwrap_or_default();
+    if recorded[name] == true {
+        return InstallStep::Skip;
+    }
+    if signed_in || (name == "app_first_open" && !config.is_null()) {
+        return InstallStep::Mark;
+    }
+    let origin = config["apiUrl"].as_str().unwrap_or(CLOUD_ORIGIN);
+    if config["mode"] == "self-hosted" || !db::is_managed_origin(origin) {
+        return InstallStep::Skip;
+    }
+    InstallStep::Send(origin.to_owned())
+}
+
+/// Sends one anonymous install event. An older service rejects it, so the
+/// event waits for one that advertises event set 6.
+async fn send_install(origin: &str, event: &str) -> bool {
+    if TRANSPORT.lock().await.support(origin).await < UsageSupport::Installs {
+        return false;
+    }
+    let Some(client) = CLIENT.as_ref() else {
+        return false;
+    };
+    client
+        .post(format!(
+            "{}/v2/analytics/lifecycle",
+            origin.trim_end_matches('/')
+        ))
+        .header(sync::DESKTOP_VERSION_HEADER, env!("CARGO_PKG_VERSION"))
+        .json(&json!({"events":[event]}))
+        .send()
+        .await
+        .is_ok_and(|response| response.status() == reqwest::StatusCode::NO_CONTENT)
+}
+
+async fn record_install(event: &str) -> db::Result<()> {
+    let _one_at_a_time = INSTALL.lock().await;
+    if crate::profiles::current() != "default" || opted_out(false) {
+        return Ok(());
+    }
+    let mut recorded = db::global_setting(INSTALL_EVENTS)?;
+    let signed_in = std::fs::read_to_string(db::root()?.join("account"))
+        .is_ok_and(|account| !account.is_empty());
+    let done = match install_step(event, &db::service_config()?, signed_in, &recorded) {
+        InstallStep::Skip => return Ok(()),
+        InstallStep::Mark => true,
+        InstallStep::Send(origin) => send_install(&origin, event).await,
+    };
+    // An event that did not arrive stays unrecorded, so a later launch retries it.
+    if done {
+        if !recorded.is_object() {
+            recorded = json!({});
+        }
+        recorded[event.split(':').next().unwrap_or_default()] = json!(true);
+        db::set(&db::open()?, INSTALL_EVENTS, &recorded)?;
+    }
+    Ok(())
+}
+
+/// Reports `app_first_open` or `hosting_selected:cloud` at most once per Mac,
+/// with no account and a new random ID on the service. Development builds
+/// stay out of the counts.
+pub(crate) fn install_event(event: &'static str) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let _ = record_install(event).await;
+    });
+}
+
 static CONTEXT_CALL: AtomicBool = AtomicBool::new(false);
 static CLI_OUTCOME: std::sync::OnceLock<(String, String, &'static str)> =
     std::sync::OnceLock::new();
@@ -1046,6 +1142,83 @@ mod tests {
         db::set(&db, DEVICE_OPT_OUT, &json!(false)).unwrap();
         lifecycle(&config, "auth_signout_completed");
         assert!(connected(&listener, REQUEST_TIMEOUT).await);
+    }
+
+    #[test]
+    fn install_events_report_only_a_new_mac_choosing_thencee_cloud() {
+        let none = Value::Null;
+        let cloud = json!({"apiUrl": CLOUD_ORIGIN, "mode": "cloud"});
+        let send = InstallStep::Send(CLOUD_ORIGIN.to_owned());
+        // A new Mac has no saved service yet. Starting a cloud sign-in saves one.
+        assert_eq!(install_step("app_first_open", &none, false, &none), send);
+        assert_eq!(
+            install_step("hosting_selected:cloud", &cloud, false, &none),
+            send
+        );
+        // Each event is reported once.
+        let recorded = json!({"app_first_open": true, "hosting_selected": true});
+        for event in ["app_first_open", "hosting_selected:cloud"] {
+            assert_eq!(
+                install_step(event, &cloud, false, &recorded),
+                InstallStep::Skip
+            );
+            // An account from an earlier version is not a new install.
+            assert_eq!(install_step(event, &cloud, true, &none), InstallStep::Mark);
+        }
+        // A Mac that already saved a service has opened before.
+        assert_eq!(
+            install_step("app_first_open", &cloud, false, &none),
+            InstallStep::Mark
+        );
+        // Self-hosting and other services are never reported.
+        for config in [
+            json!({"apiUrl": "https://thencee.team.example", "mode": "self-hosted"}),
+            json!({"apiUrl": CLOUD_ORIGIN, "mode": "self-hosted"}),
+            json!({"apiUrl": "https://thencee.team.example"}),
+        ] {
+            assert_eq!(
+                install_step("hosting_selected:cloud", &config, false, &none),
+                InstallStep::Skip
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn install_events_wait_for_a_service_that_accepts_them() {
+        for (set, expected) in [(5, None), (6, Some("POST /v2/analytics/lifecycle"))] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let service = tokio::spawn(async move {
+                let mut received = None;
+                for _ in 0..2 {
+                    let Ok(Ok((socket, _))) =
+                        tokio::time::timeout(Duration::from_millis(500), listener.accept()).await
+                    else {
+                        break;
+                    };
+                    let mut socket = BufReader::new(socket);
+                    let (route, body) = crate::test_http::read_request(&mut socket).await;
+                    if route == "GET /v2/instance" {
+                        let capability = json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":set});
+                        crate::test_http::respond(socket, 200, &capability).await;
+                    } else {
+                        received = Some((route, body));
+                        crate::test_http::respond(socket, 204, &Value::Null).await;
+                    }
+                }
+                received
+            });
+            let sent = send_install(&origin, "hosting_selected:cloud").await;
+            let received = service.await.unwrap();
+            assert_eq!(sent, expected.is_some());
+            assert_eq!(
+                received,
+                expected.map(|route| (
+                    route.to_owned(),
+                    json!({"events":["hosting_selected:cloud"]})
+                ))
+            );
+        }
     }
 
     #[test]

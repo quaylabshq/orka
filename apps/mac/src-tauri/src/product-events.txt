@@ -5,6 +5,8 @@ api auth_signin_failed method=password,github,magic_link,pkce
 desktop,dashboard auth_signin_cancelled
 desktop auth_recovery_completed
 desktop,dashboard auth_signout_completed
+desktop app_first_open
+desktop hosting_selected hosting=cloud
 desktop onboarding_step_shown step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join
 desktop onboarding_step_completed step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m
 desktop onboarding_step_skipped step=startup,location,sign_in,profile,setup,projects,sharing,agents,prompt,invite,welcome,home,background_sync,join time=under_10s,under_30s,under_1m,under_3m,under_10m,over_10m

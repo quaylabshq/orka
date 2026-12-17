@@ -482,7 +482,9 @@ pub async fn auth_capabilities(api_url: String) -> Result<Value> {
 }
 #[tauri::command]
 pub async fn begin_sign_in(method: String, email: Option<String>) -> Result<Value> {
-    auth::begin(method, email).await
+    let value = auth::begin(method, email).await?;
+    crate::desktop_usage::install_event("hosting_selected:cloud");
+    Ok(value)
 }
 #[tauri::command]
 pub async fn pending_email_sign_in() -> Result<Value> {
