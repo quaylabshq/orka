@@ -36,7 +36,7 @@ func (r *liveRoom) create(input Object, revision int64) {
 
 	// An owner may have only one live generation of a local session, even
 	// across projects. The unique index also fences simultaneous starts.
-	q.Exec(`update orka.live_rooms set ended_at=updated_at+interval '60 seconds',partial=null
+	q.Exec(`update orka.live_rooms set ended_at=updated_at+interval '60 seconds',partial=null,activity=''
 		where owner_id=$1 and source_resource_id=$2 and ended_at is null and updated_at<=clock_timestamp()-interval '60 seconds'`, r.user, sourceID)
 	if !q.Require(q.One("select 1 from orka.live_rooms where owner_id=$1 and source_resource_id=$2 and ended_at is null", r.user, sourceID) == nil, 409, "Session is already live") {
 		return
@@ -46,9 +46,10 @@ func (r *liveRoom) create(input Object, revision int64) {
 	if !r.archive(target, nil, messages, revision) {
 		return
 	}
-	n := q.Exec(`insert into orka.live_rooms(project_id,room_id,source_resource_id,owner_id,device_id,creation_hash,state,control,turn_id,collaborate,blocked,cursor)
-		values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing`, r.project, r.id, sourceID, r.user, input["deviceId"], Hash(input),
-		input["state"], input["control"], input["turnId"], input["collaborate"], stringsOf(input["blocked"]), len(messages))
+	n := q.Exec(`insert into orka.live_rooms(project_id,room_id,source_resource_id,owner_id,device_id,creation_hash,state,control,turn_id,collaborate,blocked,cursor,permission_mode,account_mode,activity)
+		values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) on conflict do nothing`, r.project, r.id, sourceID, r.user, input["deviceId"], Hash(input),
+		input["state"], input["control"], input["turnId"], input["collaborate"], stringsOf(input["blocked"]), len(messages),
+		text(input["permissionMode"]), text(input["accountMode"]), text(input["activity"]))
 	if q.Require(n == 1, 409, "Session is already live") {
 		r.appendMessages(0, messages)
 	}
@@ -96,8 +97,10 @@ func (r *liveRoom) publish(input Object, revision int64) Object {
 		cursor += int64(len(messages))
 	}
 	q.Exec(`update orka.live_rooms set state=$3,control=$4,turn_id=$5,cursor=$6,partial=$7,updated_at=clock_timestamp(),
+        permission_mode=coalesce($8,permission_mode),account_mode=coalesce($9,account_mode),activity=$10,
 		collaborate=collaborate and $4<>'watch' where project_id=$1 and room_id=$2`,
-		r.project, r.id, input["state"], input["control"], input["turnId"], cursor, input["partial"])
+		r.project, r.id, input["state"], input["control"], input["turnId"], cursor, input["partial"],
+		input["permissionMode"], input["accountMode"], text(input["activity"]))
 	r.reload()
 	r.expireCommands()
 	return r.snapshot(false)

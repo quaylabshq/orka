@@ -135,7 +135,7 @@ func TestLiveSessionVeto(t *testing.T) {
 	// No owner approval or UI acknowledgement. Only the host heartbeat runs.
 	for range 4 {
 		time.Sleep(2 * time.Second)
-		f.call(f.owner, "publish", f.publish, 200)
+		f.call(f.owner, "lease", f.host, 200)
 	}
 	result := f.call(f.owner, "claim", claim, 200)
 	if time.Since(start) < 8*time.Second || field(result["command"], "authorName") != "Sam" || field(result["command"], "status") != "claimed" {
@@ -165,7 +165,7 @@ func TestLiveDashboardHostRoutes(t *testing.T) {
 		}
 		req.Header.Set("X-Orka-Dashboard-Key", "test")
 		accepted := settings.dashboardRequest(req, req.URL.Path) != nil
-		if accepted != includes([]string{"list", "read", "queue", "edit", "cancel", "steer"}, action) {
+		if accepted != includes([]string{"events", "note", "list", "read", "queue", "edit", "cancel", "steer"}, action) {
 			t.Fatal(action, accepted)
 		}
 	}

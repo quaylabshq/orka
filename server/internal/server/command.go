@@ -257,6 +257,7 @@ func run(parent context.Context, env map[string]string) error {
 		return err
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	server.RegisterOnShutdown(api.liveEvents.shutdown)
 	publicationStopped := make(chan struct{})
 	go func() {
 		defer close(publicationStopped)

@@ -33,6 +33,7 @@ type API struct {
 	selfHostedSignIn     func(context.Context, string, string) (string, string, error)
 	welcomes             sync.WaitGroup
 	metrics              metricsCache
+	liveEvents           liveBroker
 
 	// Blob link request limits, in separate windows so one can't fill another.
 	blobLinkLimits     requestLimiter // link requests, per account and per address
@@ -359,8 +360,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if cli != nil || !a.Settings.liveSessions || method != http.MethodPost {
 			return nil, false, &HTTPError{Status: 404, Message: "Not found"}
 		}
-		result, err := a.liveRequest(w, r, user, strings.TrimPrefix(path, livePrefix))
-		return result, false, err
+		action := strings.TrimPrefix(path, livePrefix)
+		result, err := a.liveRequest(w, r, user, action)
+		return result, action == "events", err
 	}
 	if path == cliCredentialPath {
 		result, err := a.cliCredentialRoute(r, cli)

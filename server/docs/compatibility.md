@@ -2310,22 +2310,35 @@ sender, so it is listed without a sender name.
 
 ## Live sessions
 
-Migration `062_live_sessions.sql` adds the room, finalized messages and prompt queue. Run the migration before enabling Live. Both server editions default to disabled. Setting `ORKA_LIVE_SESSIONS=1` with compact team sessions enabled advertises `liveSessions: 1` in the instance and project capabilities. Older clients still read saved conversations as ordinary compact team sessions. Disabling the setting hides the routes and leaves those saved records readable.
+Migration `062_live_sessions.sql` adds the room, finalized messages and prompt queue. Migration `063_live_events.sql` adds room details, pinned notes and reviewed source, and transactional database notifications. Apply both migrations before enabling Live. Both server editions default to disabled. Setting `ORKA_LIVE_SESSIONS=1` with compact team sessions enabled advertises `liveSessions: 1` in the instance and project capabilities. Older clients still read saved conversations as ordinary compact team sessions. Disabling the setting hides the routes and leaves those saved records readable.
 
 The [shared protocol](../packages/protocol/src/live.ts) defines authenticated JSON requests under `POST /v2/live/`. Every operation checks current project access. Registered devices use the owner's account and the same device ID throughout the room. The dashboard bridge permits only the participant routes. A device ID identifies a registration and is not a second authentication factor.
 
 | Action | Behavior |
 | --- | --- |
 | `create` | Start a new generation with a fresh room UUID and at least one reviewed redacted message. A published source must belong to the owner. Its access restrictions and the declared context apply to the new saved record. |
-| `list`, `read` | List accessible rooms or fetch finalized messages from a zero-based cursor. The response includes pending commands, the last 32 outcomes and server time. The optional assistant preview replaces the previous one. |
+| `events` | Subscribe with `{projectId}` and the normal account authorization header. Each response is a stream of content-free server-sent events. |
+| `list`, `read` | List accessible rooms or fetch finalized messages from a zero-based cursor. A read includes pending commands, the last 32 outcomes, server time, notes, reviewed source and eligible participants. The optional assistant preview replaces the previous one. |
+| `note` | A member with publish access can pin a team comment to a finalized message until Live ends. Check `canNote` independently of `canPrompt`. |
+| `evidence` | The original host can attach a reviewed excerpt or diff to a finalized message referencing that relative file path. The host supplies the source revision as a lowercase SHA-256 digest, a one-based line and the reviewed text. |
 | `queue`, `edit`, `cancel`, `steer` | Writers can submit when the host has enabled collaboration and verified control. The author can edit a pending item. The author or owner can cancel or promote one. Edits keep queue position and withdraw steering. |
-| `publish` | The host sends an empty batch for a heartbeat or appends finalized messages. On a lost response, retry the same cursor and exact batch. A gap, divergent tail or new context requires review. |
+| `publish` | The host appends finalized messages or updates the working turn, preview, activity and permission or account mode. On a lost response, retry the same cursor and exact batch. A gap, divergent tail or new context requires review. |
+| `lease` | The registered host renews a running session with `{projectId,roomId,deviceId}`. A successful response contains only `{ok:true}`. Healthy renewals leave subscribers idle. |
 | `configure` | Change collaboration and the list of watch-only members. Dropping to watch mode turns collaboration off. |
+| `hide` | Where `members[].canHide` permits, the host can hide this room and its saved record from a member. Use `hidden: false` to restore inherited access. The host cannot replace an existing project rule or undo a later governance decision. |
 | `claim`, `receipt` | The host claims one eligible item, then reports sent, failed or unknown. An ambiguous delivery pauses dispatch until the owner verifies the outcome and submits a final receipt. |
 | `end` | Fence the generation. Ending Live never deletes the saved team session. |
+
+The API opens one dedicated PostgreSQL session while it has subscribers. The database connection must support session-bound `LISTEN`. Use a direct connection or session pooling. A committed change wakes each connected API replica. Clients receive `data: ready` after the subscription is established and `data: change` on invalidation. Refresh the directory and any open snapshot on both frames. Always use the normal authenticated routes to read data or modify a room. An access change can make a room or project unavailable.
+
+Stream comments every 12 seconds keep idle connections open. Disable proxy buffering and use a read timeout longer than 35 seconds. Reconnect with current credentials and bounded backoff after a disconnect or 35 seconds of silence. A stream closes at account token expiry or after an hour, whichever comes first. On listener loss the server closes its streams so reconnecting clients can recover from their cursors.
 
 The server orders claims against edits, cancellation and revocation. A normal prompt waits for idle and the head of the queue. Steering requires the same working turn. A teammate's promotion starts an eight-second veto at server acceptance, independent of owner presence. The owner may promote immediately. The host must verify the target again before delivery. A claim is never automatically retried.
 
 After ten seconds without a heartbeat the service disables input, expires pending steering and marks unacknowledged claims unknown. After sixty seconds it closes the generation. An ended session leaves the directory four hours later. Applying the existing session history cleanup removes expired room rows. Deleting the saved record removes the live rows immediately.
+
+The account mode is a fixed label. Never send account details or provider credentials. Permission mode and transient activity describe what the local agent is doing. The participant roster lists people with room access and carries no presence or role information. Only the host receives prompt overrides.
+
+Each room supports 128 notes of up to 4,096 UTF-16 code units and 64 reviewed excerpts or diffs of up to 16 KiB each. Both use a zero-based message position and a client UUID. Retry only with the same ID and body. The service never opens a local path or requests file contents on behalf of a viewer. Neither comments nor reviewed source go into the prompt queue or saved conversation. They expire with the live room.
 
 Only finalized readable turns with relative file paths enter the archive. The host must sanitize text before uploading it, including partials. The service also applies its credential checks. The room has a limit of 50,000 messages and 32 MB for the transcript and message data. A queue holds up to 64 pending items of at most 16,384 UTF-16 code units each. The service never needs local tools, agent credentials, or a connection into the host network.

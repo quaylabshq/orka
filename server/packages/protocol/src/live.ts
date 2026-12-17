@@ -10,7 +10,15 @@ const cursor = z.int().min(0).max(50_000);
 const turn = z.string().min(1).max(256);
 const blocked = z.array(z.uuid()).max(1000);
 const contextSources = z.array(z.uuid()).max(100);
+const details = {
+  permissionMode: z.string().max(100).optional(),
+  accountMode: z
+    .enum(["Subscription", "API key", "Managed", "Local", "Unknown", ""])
+    .optional(),
+  activity: z.string().max(256).optional(),
+};
 const stream = {
+  ...details,
   state: z.enum(["working", "idle", "approval"]),
   control: z.enum(["watch", "steer", "redirect"]),
   turnId: turn.nullish(),
@@ -29,6 +37,20 @@ const prompt = z.string().min(1).max(16_384);
 const outcome = z.enum(["sent", "failed", "unknown"]);
 
 export const liveList = z.strictObject(project);
+export const liveEvents = liveList;
+export const liveLease = z.strictObject(host);
+const pin = { id: z.uuid(), position: z.int().min(0).max(49_999) };
+const note = { ...pin, text: z.string().min(1).max(4096) };
+const evidence = {
+  ...pin,
+  path: z.string().min(1).max(1024),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  kind: z.enum(["excerpt", "diff"]),
+  line: z.int().min(1).max(2_147_483_647),
+  text: z.string().min(1).max(16_384),
+};
+export const liveNote = z.strictObject({ ...room, ...note });
+export const liveEvidence = z.strictObject({ ...host, ...evidence });
 export const liveRead = z.strictObject({ ...room, cursor: cursor.optional() });
 export const liveQueue = z.strictObject({ ...command, text: prompt });
 export const liveEdit = z.strictObject({ ...pending, text: prompt });
@@ -54,6 +76,11 @@ export const livePublish = z.strictObject({
   cursor,
   partial: z.string().max(65_536).nullish(),
 });
+export const liveHide = z.strictObject({
+  ...host,
+  userId: z.uuid(),
+  hidden: z.boolean(),
+});
 export const liveConfigure = z.strictObject({
   ...host,
   collaborate: z.boolean(),
@@ -76,6 +103,7 @@ const author = { authorId: z.uuid(), authorName: z.string() };
 const time = z.iso.datetime();
 const liveRoom = z.strictObject({
   ...room,
+  ...details,
   resourceId: z.uuid(),
   title: liveCreate.shape.title,
   source: liveCreate.shape.source,
@@ -97,6 +125,8 @@ const liveRoom = z.strictObject({
         userId: z.uuid(),
         name: z.string(),
         canPrompt: z.boolean(),
+        hidden: z.boolean().optional(),
+        canHide: z.boolean().optional(),
       }),
     )
     .optional(),
@@ -132,6 +162,14 @@ export const liveSnapshot = liveHeartbeat.extend({
     }),
   ),
   partial: livePublish.shape.partial,
+  canNote: z.boolean().optional(),
+  notes: z
+    .array(z.strictObject({ ...note, ...author, createdAt: time }))
+    .optional(),
+  evidence: z.array(z.strictObject(evidence)).optional(),
+  participants: z
+    .array(z.strictObject({ userId: z.uuid(), name: z.string() }))
+    .optional(),
 });
 export const liveClaimResult = z.strictObject({ command: liveCommand });
 export type LiveRoom = z.infer<typeof liveRoom>;

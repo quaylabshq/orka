@@ -13,13 +13,14 @@ const (
 )
 
 var liveContracts = map[string]string{
+	"hide": "liveHide", "events": "liveEvents", "lease": "liveLease", "note": "liveNote", "evidence": "liveEvidence",
 	"list": "liveList", "read": "liveRead", "queue": "liveQueue", "edit": "liveEdit", "cancel": "liveCancel", "steer": "liveSteer",
 	"create": "liveCreate", "publish": "livePublish", "configure": "liveConfigure", "claim": "liveClaim", "receipt": "liveReceipt", "end": "liveEnd",
 }
 
 func liveDashboardRoute(method, path string) bool {
 	action, ok := strings.CutPrefix(path, livePrefix)
-	return ok && method == http.MethodPost && includes([]string{"list", "read", "queue", "edit", "cancel", "steer"}, action)
+	return ok && method == http.MethodPost && includes([]string{"events", "note", "list", "read", "queue", "edit", "cancel", "steer"}, action)
 }
 
 // A live frame can stop before a private key or a repeated hook has its
@@ -53,9 +54,17 @@ func (a *API) liveRequest(w http.ResponseWriter, req *http.Request, user, action
 		return nil, err
 	}
 	input := object(value)
-	for key, limit := range map[string]int{"title": 256, "turnId": 256, "partial": 65536, "text": 16384} {
+	if action == "events" {
+		return nil, a.streamLive(w, req, user, strings.ToLower(text(input["projectId"])))
+	}
+	textLimit := 16384
+	if action == "note" {
+		textLimit = 4096
+	}
+	for key, limit := range map[string]int{"title": 256, "turnId": 256, "partial": 65536, "text": textLimit,
+		"permissionMode": 100, "activity": 256, "path": 1024} {
 		field := text(input[key])
-		if privateLiveBlock(field) || jsLength(field) > limit || strings.ContainsRune(field, 0) || (input[key] != nil && key != "partial" && trim(field) == "") {
+		if privateLiveBlock(field) || jsLength(field) > limit || strings.ContainsRune(field, 0) || (input[key] != nil && !includes([]string{"partial", "activity", "permissionMode"}, key) && trim(field) == "") {
 			return nil, bad("Invalid live text")
 		}
 		if kind := handoffSecretKind(field); kind != "" {
@@ -73,6 +82,7 @@ type liveRoom struct {
 	project, id, user string
 	row, resource     Object
 	modes             map[string]string
+	people, controls  []Object
 }
 
 // Every action takes the project lock before the room lock. This serializes
@@ -81,7 +91,7 @@ type liveRoom struct {
 func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 	project, id := text(input["projectId"]), text(input["roomId"])
 	lock := " for share"
-	if action == "create" || (action == "publish" && len(array(input["messages"])) > 0) {
+	if action == "create" || action == "hide" || (action == "publish" && len(array(input["messages"])) > 0) {
 		lock = " for update"
 	}
 	rev := number(q.One("select revision from orka.projects where id=$1"+lock, project)["revision"])
@@ -117,6 +127,16 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 		}
 		return Object{"room": r.view(true)}
 	}
+	if action == "lease" {
+		if !q.Require(!r.ended(), 409, "Live session ended") || !q.Require(r.hostReady(), 403, "Live publishing access changed") {
+			return nil
+		}
+		if !r.online() {
+			r.expireCommands()
+		}
+		q.Exec("update orka.live_rooms set updated_at=clock_timestamp() where project_id=$1 and room_id=$2", project, id)
+		return Object{"ok": true}
+	}
 	r.expireCommands()
 	switch action {
 	case "read":
@@ -126,12 +146,16 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 		}
 		result := r.snapshot(true)
 		result["messages"] = r.messages(cursor)
+		result["canNote"] = r.canNote()
+		r.loadPeople()
+		result["participants"] = r.people
+		result["notes"], result["evidence"] = r.annotations()
 		if r.online() {
 			result["partial"] = r.row["partial"]
 		}
 		return result
 	case "end":
-		q.Exec(`update orka.live_rooms set ended_at=coalesce(ended_at,least(clock_timestamp(),updated_at+interval '60 seconds')),partial=null
+		q.Exec(`update orka.live_rooms set ended_at=coalesce(ended_at,least(clock_timestamp(),updated_at+interval '60 seconds')),partial=null,activity=''
 			where project_id=$1 and room_id=$2`, project, id)
 		r.reload()
 		r.expireCommands()
@@ -140,14 +164,18 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 	if !q.Require(!r.ended(), 409, "Live session ended") {
 		return nil
 	}
-	if action == "publish" {
-		if !q.Require(r.hostReady(), 403, "Live publishing access changed") {
-			return nil
-		}
-		return r.publish(input, rev+1)
+	if input["deviceId"] != nil && !q.Require(r.hostReady(), 403, "Live publishing access changed") {
+		return nil
 	}
-	if action == "configure" {
-		if !q.Require(r.hostReady(), 403, "Live publishing access changed") || !r.validConfiguration(input, r.row["control"]) {
+	switch action {
+	case "note", "evidence":
+		return r.annotate(action, input)
+	case "publish":
+		return r.publish(input, rev+1)
+	case "hide":
+		return r.hide(input)
+	case "configure":
+		if !r.validConfiguration(input, r.row["control"]) {
 			return nil
 		}
 		q.Exec("update orka.live_rooms set collaborate=$3,blocked=$4 where project_id=$1 and room_id=$2", project, id, input["collaborate"], stringsOf(input["blocked"]))
@@ -176,6 +204,7 @@ func (r *liveRoom) reload() {
 	r.row = r.q.One(liveRows+" and l.room_id=$2", r.project, r.id)
 	r.resource = object(r.row["payload"])
 	r.modes = map[string]string{}
+	r.people, r.controls = nil, nil
 }
 
 func (s *Store) liveDirectory(q *Queries, user, project string) Object {
@@ -247,17 +276,16 @@ func (r *liveRoom) view(members bool) Object {
 		"createdAt": row["created_at"], "updatedAt": row["updated_at"], "endedAt": row["ended"],
 		"state": state, "control": row["control"], "turnId": row["turn_id"], "collaborate": row["collaborate"], "canPrompt": r.canPrompt(r.user),
 	}
+	result["accountMode"], result["permissionMode"] = row["account_mode"], row["permission_mode"]
+	result["activity"] = ""
+	if state == "working" || state == "approval" {
+		result["activity"] = row["activity"]
+	}
 	if row["owner_id"] == r.user {
 		result["blocked"] = stringsOf(row["blocked"])
 		if members {
-			people := r.q.Rows(`select m.user_id as "userId",coalesce(p.display_name,'Member '||left(m.user_id::text,8)) as name
-				from orka.members m left join orka.profiles p on p.user_id=m.user_id
-				where m.project_id=$1 and not exists(select 1 from orka.agent_seats a where a.id=m.user_id and a.project_id=m.project_id)
-				order by name,m.user_id`, r.project)
-			for _, member := range people {
-				member["canPrompt"] = r.canPrompt(text(member["userId"]))
-			}
-			result["members"] = people
+			r.loadPeople()
+			result["members"] = r.controls
 		}
 	}
 	return result
