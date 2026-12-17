@@ -771,7 +771,7 @@ pub(super) fn taken(
             }
         }
     }
-    places.retain(|place, id| {
+    places.retain(|place, _| {
         if pulled
             .items
             .get(place)
@@ -779,21 +779,12 @@ pub(super) fn taken(
         {
             return true;
         }
-        // Matching the staged version alone is ambiguous when the other
-        // project installed identical bytes. A missing or changed stage
-        // can also mean the user moved the package and then edited it.
+        // An absent or changed stage requires caution until the next pull.
+        // Identical bytes installed by another project do not establish a
+        // takeover without a change to the original package.
         governed
             && pulled.skill_users.contains_key(place)
-            && (!exact.contains(place)
-                || pulled.files.iter().any(|(file, hash)| {
-                    Path::new(file).starts_with(place.as_str()) && !holds(root, file, hash)
-                })
-                || pulled.staged_items.iter().any(|(staged, source)| {
-                    source == id
-                        && layout::taken_places(staged).iter().any(|(folder, file)| {
-                            folder == place && !pulled.files.contains_key(file)
-                        })
-                }))
+            && (!exact.contains(place) || apply::replaced_skill(root, pulled, place))
     });
     places
 }

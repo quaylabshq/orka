@@ -1152,6 +1152,14 @@ fn tracked_at(tracked: &BTreeSet<String>, path: &str, folder: bool) -> bool {
         .any(|file| file == path || (folder && file.starts_with(&prefix)))
 }
 
+/// A discarded stage does not identify the installed skill. Require a
+/// recorded package and a material change before attributing a replacement.
+pub fn replaced_skill(root: &Path, state: &State, path: &str) -> bool {
+    let previous = recorded(&state.files, path);
+    !previous.is_empty()
+        && matches!(local(root, path, true), Ok(Local::Files(files)) if files != previous)
+}
+
 /// The recorded files at `path`: the file itself, or the files in the folder.
 /// An earlier thencee wrote and recorded the operating-system metadata that
 /// an older app shared with a skill. It is no part of the skill, so it is no

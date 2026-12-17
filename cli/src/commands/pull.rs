@@ -212,8 +212,10 @@ pub(super) fn receive(
         for (path, id) in
             super::share::taken(&global.home, &global.previous, &link.project_id, true)
         {
-            if let Some(users) = global.previous.skill_users.get_mut(&path) {
-                users.insert(id);
+            if apply::replaced_skill(&global.home, &global.previous, &path) {
+                if let Some(users) = global.previous.skill_users.get_mut(&path) {
+                    users.insert(id);
+                }
             }
         }
     }

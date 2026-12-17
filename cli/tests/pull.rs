@@ -2382,6 +2382,13 @@ fn a_staged_skill_keeps_its_project_after_relinking() {
         for place in places(SKILL) {
             assert_eq!(home.skill_state()["items"][place], OTHER_SKILL);
         }
+        if identical {
+            let root = home.path.canonicalize().unwrap();
+            let package = root.join(".agents/skills/review");
+            let record = orka_sync::skill_installation::native_record(&root, &package);
+            fs::write(record, br#"{"sources":["other"],"managed":false}"#).unwrap();
+            pull(&home, &checkout);
+        }
         let run = share_plan(&home, &checkout, Some(PROJECT));
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         assert!(!last_sources(&project)
@@ -6083,4 +6090,26 @@ fn a_governed_share_counts_a_taken_skill_over_another_projects_installation() {
             .find("POST", "/v2/sharing/selected")
             .is_empty());
     }
+}
+
+#[test]
+fn discarding_an_incoming_skill_does_not_grant_a_second_project_ownership() {
+    let project = Project::start(true);
+    project.with_other(true);
+    project.add_other_review_skill(false);
+    let (home, checkout) = linked(&project);
+    approve_fixture(&home, &project, OTHER, OTHER_SKILL);
+    pull(&home, &checkout);
+    let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    pull(&home, &checkout);
+    fs::remove_dir_all(home.path.join(".thencee/incoming/skills/review")).unwrap();
+    pull(&home, &checkout);
+    assert_eq!(
+        home.skill_state()["skillUsers"][".agents/skills/review"],
+        json!([SKILL])
+    );
+    let run = share_plan(&home, &checkout, Some(OTHER));
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(last_sources(&project), json!([]));
 }
