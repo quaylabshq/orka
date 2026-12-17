@@ -161,19 +161,22 @@ pub async fn settings_command(
         action.as_str(),
         "analytics-preference" | "set-analytics-preference"
     ) {
-        let result = preference(
-            &action,
-            owner.as_str().ok_or("Sign in first")?,
-            service.as_str().ok_or("Choose a service")?,
-            input.as_ref(),
-        )
-        .await?;
+        let account = owner.as_str().ok_or("Sign in first")?;
+        let origin = service.as_str().ok_or("Choose a service")?;
+        let result = preference(&action, account, origin, input.as_ref()).await?;
         let current = db::open()?;
         if db::get(&current, "user")? != owner || db::get(&current, "config")?["apiUrl"] != service
         {
             return Err("Account or service changed. Reopen Settings.".into());
         }
-        remember_opt_out(&current, result["analyticsOptOut"] == true)?;
+        let opted_out = result[OPT_OUT] == true;
+        remember_opt_out(&current, opted_out)?;
+        if action == "set-analytics-preference"
+            && !opted_out
+            && input.as_ref().is_some_and(|value| value[OPT_OUT] == false)
+        {
+            crate::desktop_usage::report_cloud_setup(account.to_owned(), origin.to_owned());
+        }
         return Ok(result);
     }
     if matches!(

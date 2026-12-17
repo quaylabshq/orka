@@ -509,6 +509,9 @@ fn desktop(mut args: Vec<String>) {
             menu_bar::install(_app.handle())?;
             let db = db::open().map_err(std::io::Error::other)?;
             prepare_profile(&db);
+            if desktop_usage::cloud_setup_supported() {
+                let _ = desktop_usage::remember_new_cloud_setup(&db);
+            }
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,
@@ -520,7 +523,6 @@ fn desktop(mut args: Vec<String>) {
             #[cfg(unix)]
             _app.manage(plugin_broker::start().map_err(std::io::Error::other)?);
             tauri::async_runtime::spawn(settings::pull_opt_out());
-            desktop_usage::install_event("app_first_open");
             onboarding::resume_sync();
             sync::start_foreground();
             profiles::watch_focus_requests(_app.handle().clone());

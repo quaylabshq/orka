@@ -529,7 +529,7 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
             | "background"
             | "memoryNewestEditWins"
             | "preAuthAnalyticsOptOut"
-            | "installEvents"
+            | "cloudSetupPending"
     ) {
         return global_setting(key);
     }
@@ -549,7 +549,7 @@ pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
             | "background"
             | "memoryNewestEditWins"
             | "preAuthAnalyticsOptOut"
-            | "installEvents"
+            | "cloudSetupPending"
     ) {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;

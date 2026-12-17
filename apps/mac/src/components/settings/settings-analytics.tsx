@@ -57,7 +57,9 @@ export function SettingsAnalytics({
         <h3>Share usage analytics</h3>
         <p id="usage-analytics-description">
           Sends events about which Thencee features you use, linked to your
-          account. Operational counts stay in Thencee’s own database either way.
+          account. On a new Mac, turning this on can also send an anonymous
+          Cloud setup event. Operational counts stay in Thencee’s own database
+          either way.
         </p>
         {(saveError || preference.error) && (
           <p role="alert">

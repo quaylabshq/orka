@@ -2,8 +2,6 @@ export type ProductEvent =
   | "auth_signin_cancelled"
   | "auth_recovery_completed"
   | "auth_signout_completed"
-  | "app_first_open"
-  | "hosting_selected"
   | "onboarding_step_shown"
   | "onboarding_step_completed"
   | "onboarding_step_skipped"
