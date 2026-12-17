@@ -5105,6 +5105,7 @@ pub(crate) async fn run_mode(foreground: bool) {
     let _workers = workers::Workers::start();
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
+    let _local_edits = crate::local_edit_watch::Watcher::start();
     let _private_capture = crate::private_cloud::capture::Worker::start();
     let mut network = String::new();
     loop {
