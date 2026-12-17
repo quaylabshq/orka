@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.3.42
+
+- Integration updates queued during a workspace-wide sync resume automatically
+  when the sync finishes. Project sync no longer blocks integration updates.
+- The app icon fills its tile in the macOS Dock.
+- The sidebar no longer shows a divider above the project selector.
+
 ## 0.3.41
 
 - Review the message count, choose optional memories and skills, and select
