@@ -10,6 +10,7 @@ pub(super) struct Transcript {
     pub(super) context: Vec<Value>,
     pub(super) stamps: Vec<(PathBuf, FileStamp)>,
     pub(super) observed: bool,
+    pub(super) last_probe: Option<std::time::Instant>,
 }
 
 pub(super) fn provider(input: &Value) -> Result<&str> {
@@ -43,16 +44,28 @@ pub(super) async fn discover(scope: Scope, refresh: bool) -> Result<Value> {
         let local = hosts()?.values().filter(|h| h.scope == scope)
             .cloned().collect::<Vec<_>>();
         let mut sessions = Vec::new();
-        let rows = db::rows(&db,"SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')='session'", &[&scope.project])?;
-        let ids: HashMap<_,_> = rows.iter().filter_map(|e| Some((
-            e["resource"]["resourceId"].as_str()?,e["nativeId"].as_str()?,
-        ))).collect();
+        let rows = db::rows(&db,
+            "SELECT json_object('id',id,'native',json_extract(value,'$.nativeId'))
+             FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')='session'",
+            &[&scope.project])?;
+        let ids: HashMap<_,_> = rows.iter()
+            .filter_map(|e| Some((e["id"].as_str()?,e["native"].as_str()?))).collect();
+        let active = db::rows(&db,
+            "SELECT json_object('id',native_id) FROM active WHERE json_extract(value,'$.project')=?",
+            &[&scope.project])?;
+        let mut registry=None;
         for r in catalog["resources"].as_array().into_iter().flatten().filter(|r| usable(r, &scope.account)) {
             let id = field(r, "resourceId")?;
-            let Some(native) = ids.get(id) else {continue};
-            if local.iter().any(|h| h.native == *native && h.tool == r["source"]) {continue;}
+            let Some(&native) = ids.get(id) else {continue};
+            if local.iter().any(|h| h.native == native && h.tool == r["source"]) {continue;}
+            let observed=active.iter().any(|row|row["id"]==native) && native::active_record(&db,native)
+                || if r["source"]=="claude" {
+                    registry.get_or_insert_with(||live_runtime::registered_sessions().unwrap_or_default()).contains(native)
+                }else{
+                    live_runtime::active(provider(r)?,native).unwrap_or(false)
+                };
             sessions.push(json!({"resourceId":id,"source":r["source"],"title":r["title"],
-                "updatedAt":r["updatedAt"],"observed":native::active_record(&db,native)}));
+                "updatedAt":r["updatedAt"],"observed":observed}));
         }
         let open = local.iter().map(|h| h.summary()).collect::<Result<Vec<_>>>()?;
         Ok(json!({"sessions":sessions,"open":open,"errors":catalog["errors"],"refreshPending":catalog["refreshPending"]}))
@@ -103,7 +116,24 @@ impl Host {
                 }
             }
             if state.runtime.is_none() {
-                state.history.observed = native::active_record(&db, &self.native);
+                if force
+                    || state
+                        .history
+                        .last_probe
+                        .is_none_or(|t| t.elapsed().as_secs() >= 5)
+                {
+                    let observed = if native::active_record(&db, &self.native) {
+                        true
+                    } else {
+                        live_runtime::active(&self.tool, &self.native)
+                            .unwrap_or(state.history.observed)
+                    };
+                    if state.history.observed && !observed && state.room.is_some() {
+                        state.released = true;
+                    }
+                    state.history.observed = observed;
+                    state.history.last_probe = Some(std::time::Instant::now());
+                }
                 let stamps = &state.history.stamps;
                 if force
                     || stamps.is_empty()
@@ -201,6 +231,7 @@ impl Host {
         {
             return Err("The conversation changed during handover. Review it again.".into());
         }
+        state.released = false;
         state.runtime = Some(Arc::new(runtime));
         Ok(())
     }

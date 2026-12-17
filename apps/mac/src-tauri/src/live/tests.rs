@@ -48,7 +48,12 @@ fn withhold_private_and_incomplete_streams() {
 
 // Called by the isolated installed-provider test. Exercise the real project
 // catalog and handover instead of reopening by trusting a supplied native ID.
-pub(crate) fn reopen(tool: &str, session: &str, cwd: &std::path::Path) -> Arc<Runtime> {
+pub(crate) fn reopen(
+    tool: &str,
+    session: &str,
+    cwd: &std::path::Path,
+    original: Runtime,
+) -> Arc<Runtime> {
     let user = Uuid::new_v4().to_string();
     let project = Uuid::new_v4().to_string();
     let origin = "http://127.0.0.1:1";
@@ -70,11 +75,15 @@ pub(crate) fn reopen(tool: &str, session: &str, cwd: &std::path::Path) -> Arc<Ru
         .iter()
         .find(|row| row["source"] == tool)
         .expect("local session");
+    assert_eq!(item["observed"], true);
     let host = transcript::external(scope, item["resourceId"].as_str().unwrap()).expect("watch");
     assert_eq!(host.native, session);
     let preview = host.view().unwrap();
     assert_eq!(preview["control"], "watch");
     assert!(preview["messages"].to_string().contains("probe-one"));
+    assert!(host.takeover(preview["review"].as_str().unwrap()).is_err());
+    drop(original);
+    assert!(!live_runtime::active(tool, session).unwrap());
     assert!(host.takeover("stale-review").is_err());
     host.takeover(preview["review"].as_str().unwrap())
         .expect("move");

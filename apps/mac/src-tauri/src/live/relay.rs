@@ -126,6 +126,7 @@ impl Room {
         state.notices.clear();
         state.veto = None;
         state.ending = false;
+        state.released = false;
         Ok(())
     }
 
@@ -140,7 +141,7 @@ impl Room {
             return Err("The conversation changed. Review it again before sharing.".into());
         }
         if view["state"] == "offline" {
-            return Err("The local agent disconnected.".into());
+            return Err("410: The local agent disconnected.".into());
         }
         let control = if view["shareable"] == true {
             field(&view, "control")?
@@ -315,6 +316,16 @@ impl Room {
                 Ok(snapshot) => {
                     last_ack = Instant::now();
                     pending = None;
+                    // The verified external writer exited. Its last observed
+                    // transcript has been acknowledged, so seal this generation.
+                    if self.active().is_ok_and(|s| {
+                        s.released && !s.ending && cursor == s.history.messages.len()
+                    }) {
+                        if self.stop().is_ok() {
+                            let _ = self.post("end", json!({})).await;
+                        }
+                        return;
+                    }
                     if let Err(error) = self.dispatch(&snapshot).await {
                         if let Ok(mut state) = self.active() {
                             state.warning = Some(error)

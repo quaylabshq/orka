@@ -64,7 +64,7 @@ export function LiveAlerts({ account }: { account: Account }) {
           </strong>
           <p>{a.text}</p>
           <Button variant="primary" onClick={() => void veto(a)}>
-            Cancel in {a.seconds}s
+            Cancel steer · {a.seconds}s
           </Button>
         </section>
       ))}
@@ -186,10 +186,13 @@ export function LivePage({
     project.path || project.sources?.some((s) => s.path && !s.removedAt),
   );
   const local = usePoll(
-    (prev?: Directory) =>
-      live<Directory>(scope, "discover", {
-        refresh: !prev || prev.refreshPending,
-      }),
+    async (prev?: Directory & { lastScan: number }) => {
+      const now = Date.now();
+      const refresh =
+        !prev || prev.refreshPending || now - prev.lastScan >= 30_000;
+      const directory = await live<Directory>(scope, "discover", { refresh });
+      return { ...directory, lastScan: refresh ? now : prev.lastScan };
+    },
     5000,
     connected ? scope.projectId : undefined,
   );

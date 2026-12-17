@@ -101,6 +101,7 @@ struct State {
     notices: Vec<Value>,
     closed: bool,
     ending: bool,
+    released: bool,
     veto: Option<(String, u64, std::time::Instant)>,
 }
 
@@ -163,12 +164,14 @@ impl Host {
                     context: Vec::new(),
                     stamps: Vec::new(),
                     observed: false,
+                    last_probe: None,
                 },
                 room: None,
                 warning: None,
                 notices: Vec::new(),
                 closed: false,
                 ending: false,
+                released: false,
                 veto: None,
             }),
         }

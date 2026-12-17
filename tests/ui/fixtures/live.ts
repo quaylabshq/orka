@@ -121,7 +121,12 @@ export async function openLive(
           local.shareable = true;
           return local;
         case "share":
-          if (!input.collaborate || input.review !== "baseline")
+          if (
+            !input.collaborate ||
+            input.review !== "baseline" ||
+            !Array.isArray(input.blocked) ||
+            !input.blocked.includes("mira")
+          )
             throw new Error("Check collaboration settings");
           local.roomId = "ours";
           notice = true;

@@ -234,9 +234,7 @@ fn exercise_local_adapters() {
     );
     assert!(last["messages"].to_string().contains("fixture.txt"));
     assert!(!last["messages"].to_string().contains("fixture-body"));
-    drop(r);
-    assert!(!active(&tool, &session).unwrap());
-    let r = crate::live::tests::reopen(&tool, &session, &cwd);
+    let r = crate::live::tests::reopen(&tool, &session, &cwd, r);
     assert_eq!(r.native_id(), session);
     r.send("probe-after", &id(), None).expect("resumed input");
     let last = wait(&r, |v| v["state"] == "idle");

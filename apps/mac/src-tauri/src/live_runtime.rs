@@ -56,6 +56,14 @@ pub(crate) fn active(tool: &str, native_id: &str) -> Result<bool> {
     }
 }
 
+/// Read the running process list once per discovery pass, not per saved chat.
+pub(crate) fn registered_sessions() -> Result<std::collections::HashSet<String>> {
+    Ok(stream::registry()?
+        .iter()
+        .filter_map(|r| r["sessionId"].as_str().map(str::to_owned))
+        .collect())
+}
+
 pub(crate) struct Runtime {
     native_id: String,
     connection: Mutex<Connection>,

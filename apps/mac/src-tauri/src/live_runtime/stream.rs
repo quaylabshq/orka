@@ -13,7 +13,7 @@ use std::{
 
 const RESTRICTED: &[&str] = &["--safe-mode", "--restricted", "--strict-mcp-config"];
 
-fn agents(id: &str) -> Result<Vec<Value>> {
+pub(super) fn registry() -> Result<Vec<Value>> {
     let error = "Could not verify the original agent's status.";
     let mut cmd = pipe::command("claude", &crate::db::home()?)?;
     let mut child = cmd
@@ -48,7 +48,11 @@ fn agents(id: &str) -> Result<Vec<Value>> {
     if rows.iter().any(|row| row["sessionId"].as_str().is_none()) {
         return Err(error.into());
     }
-    Ok(rows
+    Ok(rows)
+}
+
+fn agents(id: &str) -> Result<Vec<Value>> {
+    Ok(registry()?
         .into_iter()
         .filter(|row| row["sessionId"] == id)
         .collect())

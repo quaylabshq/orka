@@ -27,7 +27,6 @@
 .live-toolbar,
 .live-heading,
 .live-item,
-.live-form label:has(.ui-switch),
 .live-composer > div:last-child,
 .live-option > span,
 .live-folders {
@@ -223,13 +222,15 @@
   gap: 16px;
   overflow-wrap: anywhere;
 }
-.live-form label {
+.live-form > label {
+  flex-direction: row;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 .live-form p {
+  margin: 0;
   color: var(--text-secondary);
 }
 .live-form pre,
@@ -292,5 +293,46 @@
   }
   .live-item > span {
     flex-basis: 100%;
+  }
+}
+
+.ui-modal-body > .live-form {
+  flex: none;
+  gap: 12px;
+}
+.live-form > label {
+  margin: 0;
+  width: 100%;
+}
+.live-source {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--surface-tertiary);
+}
+.live-message:focus,
+.live-source:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 3px;
+  border-radius: var(--radius-control);
+}
+.live-source:hover {
+  background: var(--state-pressed);
+}
+@supports not (container-type: inline-size) {
+  @media (max-width: 960px) {
+    .live-directory {
+      width: 100%;
+      border: 0;
+    }
+    .live-page[data-selected="true"] .live-directory,
+    .live-page > .live-empty {
+      display: none;
+    }
+    .live-back.ui-button {
+      display: inline-flex;
+    }
   }
 }

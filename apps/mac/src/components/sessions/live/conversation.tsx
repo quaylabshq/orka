@@ -81,7 +81,7 @@ export function Conversation({
   const [updating, changed] = useState<string>();
   const accessVersion = JSON.stringify([
     room?.collaborate,
-    room?.blocked ?? [],
+    [...(room?.blocked ?? [])].sort(),
   ]);
   useEffect(() => {
     if (updating === accessVersion) changed(undefined);
@@ -91,6 +91,21 @@ export function Conversation({
   const [intent, setIntent] = useState<string>();
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const target = useRef<number | undefined>(undefined);
+  function showSource(file: string) {
+    target.current = messages.findIndex((m) => m.files?.includes(file));
+    closePanel();
+  }
+  function focusSource(event: Event) {
+    if (target.current === undefined) return;
+    const turn = bottom.current?.querySelectorAll("article")[target.current];
+    target.current = undefined;
+    if (turn) {
+      event.preventDefault();
+      turn.focus({ preventScroll: true });
+      turn.scrollIntoView({ block: "center" });
+    }
+  }
   const messages = team.value?.messages ?? host?.messages ?? [];
   const partial = host?.partial ?? team.value?.partial;
   const queue =
@@ -127,7 +142,7 @@ export function Conversation({
     try {
       await live(scope, action, { ...selected, roomId, ...extra });
       if (action === "configure")
-        changed(JSON.stringify([collaborate, blocked]));
+        changed(JSON.stringify([collaborate, [...blocked].sort()]));
       closePanel();
       if (action === "close") {
         back();
@@ -170,7 +185,9 @@ export function Conversation({
   const steering = current.control === "redirect" ? "Redirect" : "Steer";
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
-  const permissions = Boolean(room && host && host.shareable);
+  const permissions = Boolean(
+    room && room.control !== "watch" && host?.shareable,
+  );
   const canReview = Boolean(
     sharing && host?.messages.length && host.state !== "offline",
   );
@@ -464,14 +481,32 @@ export function Conversation({
         </p>
       )}
       {panel === "files" && (
-        <Drawer title="Conversation sources" onClose={closePanel}>
+        <Drawer
+          title="Conversation sources"
+          onClose={closePanel}
+          onCloseAutoFocus={focusSource}
+        >
           <div className="live-form">
             <h2>Sources</h2>
             <p>
               {sourceName(current.source)} · {current.title}
             </p>
             {files.length ? (
-              files.map((file) => <code key={file}>{file}</code>)
+              <>
+                <p>
+                  Choose a file to jump to its reference in the conversation.
+                </p>
+                {files.map((file) => (
+                  <button
+                    type="button"
+                    className="live-source"
+                    key={file}
+                    onClick={() => showSource(file)}
+                  >
+                    <code>{file}</code>
+                  </button>
+                ))}
+              </>
             ) : (
               <p>No project files referenced yet.</p>
             )}
@@ -481,6 +516,7 @@ export function Conversation({
       )}
       {preview && panel && panel !== "files" && (
         <Modal
+          size={panel === "share" || panel === "approve" ? "wide" : "default"}
           title={
             {
               share: "Share this session?",
@@ -554,7 +590,10 @@ export function Conversation({
                 <div className="live-review">
                   {turns(preview.messages).map(({ message: m, position }) => (
                     <p key={position}>
-                      <strong>{m.role}</strong> {m.text}
+                      <strong>
+                        {m.role === "user" ? "You" : sourceName(current.source)}
+                      </strong>{" "}
+                      {m.text}
                       {m.files?.map((file) => (
                         <code key={file}>{file}</code>
                       ))}
@@ -608,7 +647,7 @@ export function Conversation({
                 </p>
                 {collaborate && (
                   <>
-                    <strong>Watch only</strong>
+                    <strong>Watch-only exceptions</strong>
                     <p>
                       Exclude individual people from prompting. Project
                       permissions still apply.
@@ -654,7 +693,7 @@ function turns(messages: Message[]) {
 
 function Bubble({ message, name }: { message: Message; name: string }) {
   return (
-    <article className="live-message" data-role={message.role}>
+    <article tabIndex={-1} className="live-message" data-role={message.role}>
       <strong>{name}</strong>
       <p>{message.text}</p>
     </article>

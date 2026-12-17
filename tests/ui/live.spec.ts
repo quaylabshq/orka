@@ -9,7 +9,10 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   await expect(page.getByText(/The release job/)).toBeVisible();
   await page.getByRole("button", { name: "Sources 2" }).click();
   await expect(page.getByText("scripts/release.ts")).toBeVisible();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "scripts/release.ts" }).click();
+  await expect(
+    page.getByRole("article").filter({ hasText: "The release job" }),
+  ).toBeFocused();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await message.fill("Check the fallback.");
   await page.getByRole("button", { name: "Queue", exact: true }).click();
@@ -38,13 +41,14 @@ test("an owner reviews history, hands over control, and can veto outside Live", 
   await page.getByRole("button", { name: "Share live" }).click();
   await expect(dialog.getByText(/release notes are missing/)).toBeVisible();
   await dialog.getByText("Allow project writers to prompt").click();
+  await dialog.getByText("Mira", { exact: true }).click();
   await dialog.getByRole("button", { name: "Share live" }).click();
   await expect(page.getByRole("button", { name: "End Live" })).toBeVisible();
   await page
     .locator(".project-section")
     .filter({ hasText: "Sessions" })
     .click();
-  await page.getByRole("button", { name: /Cancel in/ }).click();
+  await page.getByRole("button", { name: /Cancel steer/ }).click();
   await expect(page.getByText(/Morgan wants to steer/)).toHaveCount(0);
 });
 
