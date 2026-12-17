@@ -286,15 +286,39 @@ pub(super) fn moved_names(report: &Value) -> Vec<&str> {
         .collect()
 }
 
+pub(super) fn recovery_needed(report: &Value) -> bool {
+    ["errors", "warnings"].iter().any(|&key| {
+        report[key].as_array().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry == skill_move::RECOVERY_NEEDED)
+        })
+    })
+}
+
 pub(super) fn summary(report: &Value) -> String {
-    let names = moved_names(report);
-    if names.is_empty() {
-        return String::new();
+    let recovery = recovery_needed(report);
+    let mut text = String::new();
+    if recovery {
+        text.push_str(skill_move::RECOVERY_NEEDED);
+        text.push('\n');
     }
-    format!(
-        "Moved to global: {}. Review the unstaged removals with git diff and commit them for your team.\n",
-        names.into_iter().map(one_line).collect::<Vec<_>>().join(", ")
-    )
+    let names = moved_names(report);
+    if !names.is_empty() {
+        let list = names
+            .into_iter()
+            .map(one_line)
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!("Moved to global: {list}."));
+        if !recovery {
+            text.push_str(
+                " Review the unstaged removals with git diff and commit them for your team.",
+            );
+        }
+        text.push('\n');
+    }
+    text
 }
 
 impl Moves {
@@ -309,15 +333,17 @@ impl Moves {
     pub fn append_to(self, output: &mut Output) {
         if !self.names.is_empty() {
             output.json["movedToGlobal"] = json!(self.names);
-            output.text.push_str(&summary(&output.json));
         }
         if let Some(warning) = self.warning {
-            output.text.push_str(&format!("Note: {warning}\n"));
+            if warning != skill_move::RECOVERY_NEEDED {
+                output.text.push_str(&format!("Note: {warning}\n"));
+            }
             match output.json["warnings"].as_array_mut() {
                 Some(list) => list.push(json!(warning)),
                 None => output.json["warnings"] = json!([warning]),
             }
         }
+        output.text.push_str(&summary(&output.json));
     }
 }
 

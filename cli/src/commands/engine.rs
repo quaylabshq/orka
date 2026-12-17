@@ -504,10 +504,13 @@ mod tests {
 
     #[test]
     fn a_partial_failure_still_reports_completed_moves_in_this_project() {
-        let body = json!({"ok":false, "projects":[{"id":"work", "movedToGlobal":["lint"]}]});
+        let warning = orka_sync::skill_move::RECOVERY_NEEDED;
+        let body = json!({"ok":false, "projects":[{"id":"work", "movedToGlobal":["lint"], "errors":[warning]}]});
         let output = failed_report(body.clone(), "work");
         assert!(output.error.is_some());
         assert!(output.text.contains("Moved to global: lint."));
+        assert!(output.text.contains(warning));
+        assert!(!output.text.contains("commit them"));
         assert!(!failed_report(body, "other").text.contains("lint"));
     }
 
