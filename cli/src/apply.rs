@@ -76,6 +76,12 @@ pub struct State {
     /// it showed an assistant for each project.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, String>,
+    /// In the private global record, all resources using one installed skill.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_users: BTreeMap<String, BTreeSet<String>>,
+    /// Projects whose pull also recorded global sources outside this checkout.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub skill_projects: BTreeSet<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -118,10 +124,14 @@ impl State {
         self.project_of(id) != self.project_id
     }
 
-    fn other_project_at(&self, path: &str) -> bool {
+    fn in_use_elsewhere(&self, unit: &Unit) -> bool {
         self.items
-            .get(path)
+            .get(&unit.path)
             .is_some_and(|id| self.belongs_to_other_project(id))
+            || self
+                .skill_users
+                .get(&unit.path)
+                .is_some_and(|users| users.iter().any(|id| Some(id) != unit.resource_id.as_ref()))
     }
 
     fn other_project_staged_at(&self, path: &str) -> bool {
@@ -136,7 +146,12 @@ impl State {
     pub fn for_project(mut self, project: &str) -> State {
         if self.project_id != project {
             let before = std::mem::replace(&mut self.project_id, project.to_owned());
-            for id in self.items.values().chain(self.staged_items.values()) {
+            for id in self
+                .items
+                .values()
+                .chain(self.staged_items.values())
+                .chain(self.skill_users.values().flatten())
+            {
                 self.projects
                     .entry(id.clone())
                     .or_insert_with(|| before.clone());
@@ -615,7 +630,7 @@ pub fn decide(
             (&step, &unit.resource_id)
         {
             if staging.beside
-                && !previous.other_project_at(&unit.path)
+                && !previous.in_use_elsewhere(unit)
                 && holds_staged(root, unit, previous)
             {
                 pending.taken.insert(unit.path.clone(), id.clone());
@@ -689,7 +704,7 @@ pub fn apply(
     let Decisions { steps, pending } = decisions;
     for (unit, (step, recorded)) in units.iter().zip(steps) {
         let incoming = unit.incoming();
-        let other_project = previous.other_project_at(&unit.path);
+        let other_project = previous.in_use_elsewhere(unit);
         // Whether the pull set out to write the unit's files, or its staged
         // copy: a write that fails part way leaves some of them written.
         let (mut wrote_files, mut wrote_staged) = (false, false);
@@ -1012,6 +1027,7 @@ pub fn apply(
             items
                 .values()
                 .chain(staged_items.values())
+                .chain(previous.skill_users.values().flatten())
                 .any(|kept| kept == *id)
                 && !planned.contains_key(id.as_str())
         })
@@ -1032,6 +1048,8 @@ pub fn apply(
             pending: None,
             unmarked: previous.unmarked,
             projects,
+            skill_users: previous.skill_users.clone(),
+            skill_projects: previous.skill_projects.clone(),
         },
         outcomes,
         removed,
@@ -1199,6 +1217,14 @@ fn decide_unit(
         if unit.review {
             return staged(Reason::Review, false);
         }
+        if previous
+            .skill_users
+            .get(&unit.path)
+            .is_some_and(|users| users.len() > 1)
+            && previous.in_use_elsewhere(unit)
+        {
+            return staged(Reason::OtherProject, false);
+        }
         // Git still has a file you deleted without `git rm`, though nothing
         // is left here to stage it beside.
         if tracks(tracked, unit) {
@@ -1210,7 +1236,7 @@ fn decide_unit(
     if current == targets(&unit.files) {
         return Ok(Step::Leave(Outcome::Unchanged));
     }
-    let reason = if previous.other_project_at(&unit.path) {
+    let reason = if previous.in_use_elsewhere(unit) {
         Some(Reason::OtherProject)
     } else if unit.review {
         Some(Reason::Review)

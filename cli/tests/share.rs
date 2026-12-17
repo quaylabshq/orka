@@ -901,3 +901,70 @@ fn sharing_an_existing_global_skill_reuses_its_original_directory() {
     );
     assert!(target.symlink_metadata().unwrap().is_dir());
 }
+
+#[test]
+fn sharing_a_global_skill_captures_it_only_after_both_locks() {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let root = home.path.join(".agents");
+    let package = root.join("skills/review");
+    fs::create_dir_all(&package).unwrap();
+    git(&root, &["init", "--quiet"]);
+    fs::write(package.join("SKILL.md"), "Old.\n").unwrap();
+    let lock = fs::File::create(home.state("skills.lock")).unwrap();
+    lock.lock().unwrap();
+    let child = home
+        .command(
+            &checkout.root,
+            &["share", package.to_str().unwrap(), "--json"],
+            &[],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let project = service.fixture["projectId"].as_str().unwrap();
+    let feed = home.state(&format!("feed-{}.lock", digest(project.as_bytes())));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !feed.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "share never reached the feed lock"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    fs::write(package.join("SKILL.md"), "New.\n").unwrap();
+    drop(lock);
+    let result = child.wait_with_output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let sent = service.server.find("POST", "/v2/sharing/selected");
+    assert_eq!(
+        sent[0].json()["resource"]["files"][0]["hash"],
+        digest(b"New.\n")
+    );
+}
+
+#[test]
+fn unrelated_shares_without_global_sources_need_no_skill_locks() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let project = service.fixture["projectId"].as_str().unwrap();
+    for name in [
+        "skills.lock".to_string(),
+        format!("feed-{}.lock", digest(project.as_bytes())),
+    ] {
+        fs::create_dir(home.state(&name)).unwrap();
+    }
+    checkout.write("AGENTS.md", "Test first.\n");
+    let run = home.run(&checkout.root, &["share", "AGENTS.md", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}

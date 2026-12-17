@@ -76,10 +76,19 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     } else {
         target.parent().map(Path::to_path_buf).unwrap_or_default()
     };
-    // Claude's memory lives outside the checkout, so it belongs to the current one.
-    let root = match git::checkout_root(&start, git::canonical_home().as_deref())? {
-        Some(_) => checkout_of(&start)?,
-        None => current_checkout()?,
+    // A global package belongs to the current checkout even if the user
+    // keeps the global folder itself in a dotfiles repository.
+    let home = git::canonical_home();
+    let global = metadata.is_dir()
+        && home.as_ref().is_some_and(|home| {
+            SKILL_FOLDERS
+                .iter()
+                .any(|folder| target.parent() == Some(home.join(folder).as_path()))
+        });
+    let root = if global || git::checkout_root(&start, home.as_deref())?.is_none() {
+        current_checkout()?
+    } else {
+        checkout_of(&start)?
     };
     let _checkout = crate::apply::hold(&root)?;
     let link = config::link_for(&root)?;
@@ -105,7 +114,17 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             "This checkout was linked on another server. Run `thencee link` again, or pass --project <id>.",
         ));
     }
-    let local = classify(&root, &target, metadata.is_dir())?;
+    let _feed = metadata
+        .is_dir()
+        .then(|| global_skills::hold_feed(&project_id))
+        .transpose()?;
+    let local = {
+        let _skills = metadata
+            .is_dir()
+            .then(global_skills::hold_skills)
+            .transpose()?;
+        classify(&root, &target, metadata.is_dir())?
+    };
 
     let available = projects(&signed.api)?;
     let row = available
@@ -122,9 +141,6 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         None => sources::matching_source(row, &root, &git::remotes(&root).keys)?
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
-    let _feed = (local.kind == "skill")
-        .then(|| global_skills::hold_feed(&project_id))
-        .transpose()?;
     let snapshot = snapshot::fetch(&signed.api, &project_id, signed.saved_session())?;
     let governed = snapshot.governed || row["governed"] == true;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
@@ -138,7 +154,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         (&project_id, governed),
         link.as_ref().map(|link| link.project_id.as_str()),
         &snapshot,
-        &global_skills::Store::open(server, &account, &project_id)?,
+        global_skills::Store::for_share(server, &account, &project_id)?.as_ref(),
     )?;
     let mut resource = resource(
         &project_id,
@@ -545,15 +561,23 @@ fn context_sources(
     (project, governed): (&str, bool),
     linked: Option<&str>,
     snapshot: &snapshot::Snapshot,
-    global: &global_skills::Store,
+    global: Option<&global_skills::Store>,
 ) -> Result<Sources> {
     let record = apply::load(root)?;
     // Every pull writes the memory index and gives the checkout an ID.
-    let unrecorded = record.is_none()
-        && linked.is_none_or(|linked| linked == project)
-        && [memory::INDEX_PATH, apply::CHECKOUT_ID]
-            .iter()
-            .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
+    let missing_global = record
+        .as_ref()
+        .is_some_and(|state| state.skill_projects.contains(project))
+        && global.is_none_or(|store| !store.previous.skill_projects.contains(project));
+    if governed && missing_global {
+        return Err(Error::failed("The global skill record is missing, so thencee cannot verify this project's sources. Restore the record or move the affected global skills aside and pull again before sharing."));
+    }
+    let unrecorded = missing_global
+        || record.is_none()
+            && linked.is_none_or(|linked| linked == project)
+            && [memory::INDEX_PATH, apply::CHECKOUT_ID]
+                .iter()
+                .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
     let pulled = record.unwrap_or_default();
     let mut places: BTreeMap<String, String> = pulled
         .items
@@ -565,14 +589,20 @@ fn context_sources(
     // as the next pull records it, and in a governed project, so is what is
     // where a staged copy is gone or changed.
     places.extend(taken(root, &pulled, project, governed));
-    let skills = &global.previous;
-    let installed = skills
-        .items
-        .iter()
-        .filter(|(_, id)| skills.project_of(id) == project)
-        .map(|(path, id)| (path.clone(), id.clone()))
-        .chain(taken(&global.home, skills, project, governed));
-    places.extend(installed.map(|(path, id)| (format!("~/{path}"), id)));
+    let mut places: Vec<_> = places.into_iter().collect();
+    if let Some(global) = global {
+        let skills = &global.previous;
+        let installed = skills
+            .skill_users
+            .iter()
+            .flat_map(|(path, ids)| ids.iter().map(move |id| (path, id)))
+            .filter(|(_, id)| skills.project_of(id) == project)
+            .map(|(path, id)| (path.clone(), id.clone()))
+            .chain(taken(&global.home, skills, project, governed));
+        places.extend(installed.map(|(path, id)| (format!("~/{path}"), id)));
+        places.sort_unstable();
+        places.dedup();
+    }
     let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
     for (path, id) in &places {
         if !could_count(root, cwd, path.strip_prefix("~/").unwrap_or(path)) {
@@ -587,7 +617,7 @@ fn context_sources(
             None => unreadable.push(path.clone()),
         }
     }
-    let candidates: BTreeSet<&str> = places.values().map(String::as_str).collect();
+    let candidates: BTreeSet<&str> = places.iter().map(|(_, id)| id.as_str()).collect();
     let superseded: BTreeSet<&str> = snapshot
         .resources
         .iter()

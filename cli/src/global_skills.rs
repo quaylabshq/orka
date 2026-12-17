@@ -32,6 +32,15 @@ pub fn hold_feed(project: &str) -> Result<Lock> {
     lock(&format!("feed-{key}.lock"))
 }
 
+pub fn hold_skills() -> Result<Lock> {
+    lock("skills.lock")
+}
+
+fn record(server: &str, account: &str) -> Result<PathBuf> {
+    let key = files::digest(json!([server, account]).to_string().as_bytes());
+    Ok(paths::state_root()?.join(format!("skills-{key}.json")))
+}
+
 fn lock(name: &str) -> Result<Lock> {
     let root = paths::state_root()?;
     files::safe_directory(&paths::home()?, &root)?;
@@ -73,6 +82,7 @@ fn validate(state: &State) -> Result<()> {
         .keys()
         .chain(state.staged.keys())
         .chain(state.items.keys())
+        .chain(state.skill_users.keys())
         .try_for_each(check)?;
     if let Some(pending) = &state.pending {
         pending
@@ -87,11 +97,19 @@ fn validate(state: &State) -> Result<()> {
 }
 
 impl Store {
+    pub fn for_share(server: &str, account: &str, project: &str) -> Result<Option<Self>> {
+        if let Err(error) = fs::symlink_metadata(record(server, account)?) {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+        }
+        Self::open(server, account, project).map(Some)
+    }
+
     pub fn open(server: &str, account: &str, project: &str) -> Result<Self> {
         let home = paths::home()?;
-        let key = files::digest(json!([server, account]).to_string().as_bytes());
-        let path = paths::state_root()?.join(format!("skills-{key}.json"));
-        let lock = lock("skills.lock")?;
+        let path = record(server, account)?;
+        let lock = hold_skills()?;
         if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
             return Err("Global skill records must be regular files.".into());
         }
@@ -99,11 +117,19 @@ impl Store {
             .filter(|state| state.root == home.to_string_lossy())
             .unwrap_or_default();
         validate(&previous)?;
-        let previous = previous
+        let mut previous = previous
             .settled(|path, hash| {
                 apply::compare(&home, path, hash).unwrap_or(apply::Found::Different)
             })
             .for_project(project);
+        // Older records and interrupted installations have one primary owner.
+        for (path, id) in &previous.items {
+            previous
+                .skill_users
+                .entry(path.clone())
+                .or_default()
+                .insert(id.clone());
+        }
         Ok(Self {
             home,
             previous,
@@ -135,63 +161,71 @@ impl Store {
         warnings: &mut Vec<String>,
     ) -> Result<Report> {
         let home = &self.home;
-        let previous = &self.previous;
-        let tracked = if home.join(".git").exists() {
-            git::tracked(
-                home,
-                &BTreeSet::from([
-                    SKILL_FOLDERS[0].into(),
-                    SKILL_FOLDERS[1].into(),
-                    layout::INCOMING_SKILLS.into(),
-                ]),
-            )?
-        } else {
-            BTreeSet::new()
-        };
+        let mut previous = self.previous.clone();
         for unit in units.iter_mut() {
             select(home, unit)?;
+            if let Err(error) = link(home, &unit.path, Link::Check) {
+                unit.review = true;
+                warnings.push(error.message);
+            }
         }
-        // A new item may take over a deleted or renamed item's place,
-        // never another live source's place, even within the same project.
-        for unit in units.iter() {
-            if let Some(id) = previous.items.get(&unit.path) {
-                if unit.resource_id.as_ref() != Some(id)
-                    && previous.project_of(id) == previous.project_id
-                    && !deleted.contains(id)
-                    && !units.iter().any(|u| u.resource_id.as_ref() == Some(id))
-                {
-                    return Err(Error::failed(format!(
-                        "Another source already uses ~/{}.",
-                        unit.path
-                    )));
+        let tracked = tracked_files(home, units, &previous)?;
+        // If a primary owner leaves a shared path, transfer its record
+        // before the generic installer's cleanup chooses what to remove.
+        for (path, users) in &mut previous.skill_users {
+            users.retain(|id| {
+                !deleted.contains(id)
+                    && !units
+                        .iter()
+                        .any(|unit| unit.resource_id.as_ref() == Some(id) && unit.path != *path)
+            });
+            if let (Some(owner), Some(remaining)) = (previous.items.get_mut(path), users.first()) {
+                if !users.contains(owner) {
+                    owner.clone_from(remaining);
                 }
             }
         }
         if let (Some((root, source)), [unit]) = (authored, &*units) {
-            if !previous.items.contains_key(&unit.path)
+            if !unit.review
+                && !previous.items.contains_key(&unit.path)
                 && !tracked
                     .iter()
                     .any(|path| Path::new(path).starts_with(&unit.path))
             {
-                promote(root, source, &home.join(&unit.path), unit)?;
+                promote(root, source, home, unit)?;
             }
         }
-        let decisions = apply::decide(home, units, content, previous, &tracked);
+        let decisions = apply::decide(home, units, content, &previous, &tracked);
         let mut before = previous.clone();
         before.root = home.to_string_lossy().into_owned();
         before.pending = Some(decisions.pending.clone());
         paths::write_json(&self.path, &before)?;
-        let mut report =
-            apply::apply(home, units, content, previous, decisions, &tracked, deleted)?;
+        let mut report = apply::apply(
+            home, units, content, &previous, decisions, &tracked, deleted,
+        )?;
         report.state.root = before.root;
         report.state.pulled_at = crate::commands::now();
-        for (unit, outcome) in units.iter().zip(&report.outcomes) {
+        report
+            .state
+            .skill_users
+            .retain(|path, users| report.state.items.contains_key(path) && !users.is_empty());
+        for (unit, outcome) in units.iter().zip(&mut report.outcomes) {
             if matches!(
                 outcome,
                 Outcome::Added | Outcome::Updated | Outcome::Unchanged
             ) {
-                if let Err(error) = link(home, &unit.path, true) {
-                    warnings.push(error.message);
+                if let Some(id) = &unit.resource_id {
+                    if report.state.items.contains_key(&unit.path) {
+                        report
+                            .state
+                            .skill_users
+                            .entry(unit.path.clone())
+                            .or_default()
+                            .insert(id.clone());
+                    }
+                }
+                if let Err(error) = link(home, &unit.path, Link::Create) {
+                    *outcome = Outcome::Failed(error.message);
                 }
             }
         }
@@ -201,10 +235,23 @@ impl Store {
             .filter(|path| !report.state.items.contains_key(*path))
         {
             if !home.join(deleted).join("SKILL.md").exists() {
-                if let Err(error) = link(home, deleted, false) {
+                if let Err(error) = link(home, deleted, Link::Remove) {
                     warnings.push(error.message);
                 }
             }
+        }
+        if report
+            .state
+            .skill_users
+            .values()
+            .flatten()
+            .chain(report.state.staged_items.values())
+            .any(|id| report.state.project_of(id) == report.state.project_id)
+        {
+            report
+                .state
+                .skill_projects
+                .insert(report.state.project_id.clone());
         }
         Ok(report)
     }
@@ -216,7 +263,8 @@ impl Store {
 
 // Move the exact folder the author just published if it is untracked. The
 // installer sees the result as user-owned, so a deletion can't remove it.
-fn promote(root: &Path, source: &Path, target: &Path, unit: &Unit) -> Result<()> {
+fn promote(root: &Path, source: &Path, home: &Path, unit: &Unit) -> Result<()> {
+    let target = &home.join(&unit.path);
     if !source.starts_with(root) || fs::symlink_metadata(target).is_ok() {
         return Ok(());
     }
@@ -233,12 +281,18 @@ fn promote(root: &Path, source: &Path, target: &Path, unit: &Unit) -> Result<()>
                 && here.entry["executable"] == shared.executable
         })
     {
-        fs::rename(source, target).map_err(|error| {
-            Error::failed(format!(
+        // Confirm that the other provider can use the package before
+        // removing the author's working path, even on systems without links.
+        let reserved = link(home, &unit.path, Link::Reserve)?;
+        if let Err(error) = fs::rename(source, target) {
+            if reserved && !target.exists() {
+                link(home, &unit.path, Link::Remove)?;
+            }
+            return Err(Error::failed(format!(
                 "Couldn't move your skill to {}: {error}",
                 paths::display(target)
-            ))
-        })?;
+            )));
+        }
     }
     Ok(())
 }
@@ -268,15 +322,60 @@ fn select(home: &Path, unit: &mut Unit) -> Result<()> {
     Ok(())
 }
 
+// Dotfiles repositories may start at home, a provider directory, or a
+// skills directory. Find the nearest one even for a deleted tracked entry.
+fn tracked_at(base: &Path, path: &Path) -> Result<BTreeSet<PathBuf>> {
+    let parent = path
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.exists())
+        .ok_or("Missing skill parent")?;
+    files::check_existing_directory(base, parent)?;
+    let Some(repo) = git::checkout_root(parent, None)? else {
+        return Ok(BTreeSet::new());
+    };
+    let relative = files::portable_relative(path.strip_prefix(&repo).map_err(|e| e.to_string())?)?;
+    Ok(git::tracked(&repo, &BTreeSet::from([relative]))?
+        .into_iter()
+        .map(|file| repo.join(file))
+        .collect())
+}
+
+fn tracked_files(home: &Path, units: &[Unit], previous: &State) -> Result<BTreeSet<String>> {
+    let places: BTreeSet<_> = units
+        .iter()
+        .flat_map(|unit| [unit.path.clone(), unit.incoming()])
+        .chain(previous.items.keys().cloned())
+        .chain(previous.staged.keys().cloned())
+        .collect();
+    let mut tracked = BTreeSet::new();
+    for place in places {
+        for file in tracked_at(home, &home.join(place))? {
+            tracked.insert(files::portable_relative(
+                file.strip_prefix(home).map_err(|e| e.to_string())?,
+            )?);
+        }
+    }
+    Ok(tracked)
+}
+
+#[derive(PartialEq)]
+enum Link {
+    Check,
+    Reserve,
+    Create,
+    Remove,
+}
+
 // Some tools read only their own global folder. Link to the single package,
 // never through a link in a parent, and preserve any existing destination.
-fn link(home: &Path, relative: &str, create: bool) -> Result<()> {
+fn link(home: &Path, relative: &str, action: Link) -> Result<bool> {
     let target = home.join(files::safe_relative(relative)?);
     let primary = home.join(SKILL_FOLDERS[0]);
     let config = layout::claude_home()?;
     let parent = if target.parent() == Some(&primary) {
         if !config.is_absolute() || !config.is_dir() {
-            return Ok(());
+            return Ok(false);
         }
         config.join("skills")
     } else if target.parent() == Some(home.join(SKILL_FOLDERS[1]).as_path()) {
@@ -284,8 +383,8 @@ fn link(home: &Path, relative: &str, create: bool) -> Result<()> {
     } else {
         return Err("Unexpected global skill path".into());
     };
-    if Some(parent.as_path()) == target.parent() || (!create && !parent.exists()) {
-        return Ok(());
+    if Some(parent.as_path()) == target.parent() || (action == Link::Remove && !parent.exists()) {
+        return Ok(false);
     }
     let base = if parent.starts_with(home) {
         home
@@ -297,29 +396,51 @@ fn link(home: &Path, relative: &str, create: bool) -> Result<()> {
     };
     files::safe_directory(base, &parent)?;
     let alias = parent.join(target.file_name().ok_or("Missing skill name")?);
-    if fs::read_link(&alias).is_ok_and(|to| to == target) {
-        if !create {
+    let matches = fs::read_link(&alias).is_ok_and(|to| to == target);
+    if matches && action != Link::Remove {
+        return Ok(false);
+    }
+    if !tracked_at(base, &alias)?.is_empty() {
+        return Err(Error::failed(format!(
+            "Git tracks {}. The existing path was preserved.",
+            paths::display(&alias)
+        )));
+    }
+    if action == Link::Remove {
+        if matches {
             #[cfg(unix)]
             paths::remove_file(&alias)?;
             #[cfg(windows)]
             fs::remove_dir(&alias).map_err(|error| error.to_string())?;
         }
-        return Ok(());
+        return Ok(false);
     }
-    if create {
-        files::check_existing_directory(home, &target)?;
-        #[cfg(unix)]
-        let result = std::os::unix::fs::symlink(target, &alias);
-        #[cfg(windows)]
-        let result = std::os::windows::fs::symlink_dir(target, &alias);
-        result.map_err(|error| {
-            Error::failed(format!(
-                "Couldn't link the global skill at {}: {error}",
-                paths::display(&alias)
-            ))
-        })?;
+    if fs::symlink_metadata(&alias).is_ok() {
+        return Err(Error::failed(format!(
+            "Another global skill uses {}. The existing path was preserved.",
+            paths::display(&alias)
+        )));
     }
-    Ok(())
+    if action == Link::Check {
+        return Ok(false);
+    }
+    let directory = if action == Link::Reserve {
+        target.parent().ok_or("Missing skills directory")?
+    } else {
+        &target
+    };
+    files::check_existing_directory(home, directory)?;
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(target, &alias);
+    #[cfg(windows)]
+    let result = std::os::windows::fs::symlink_dir(target, &alias);
+    result.map_err(|error| {
+        Error::failed(format!(
+            "Couldn't link the global skill at {}: {error}",
+            paths::display(&alias)
+        ))
+    })?;
+    Ok(true)
 }
 
 /// Merge the user-facing results, keeping global paths distinct from any

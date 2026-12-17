@@ -300,6 +300,8 @@ pub(super) fn receive(
     // Each pull that can't says so, but once while it stays that way.
     warnings.extend(unmarked.filter(|_| !previous.unmarked));
     let installed = global.apply(&mut skills, &content, &deleted, None, &mut warnings)?;
+    global.save(&installed)?;
+    drop(global);
     let mut retired = deleted;
     // Treat successfully migrated packages as moved. The normal cleanup
     // checks keep edited, unrecorded and Git-tracked checkout files intact.
@@ -327,9 +329,10 @@ pub(super) fn receive(
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();
+    if installed.state.skill_projects.contains(&link.project_id) {
+        report.state.skill_projects.insert(link.project_id.clone());
+    }
     stop_for_tests();
-    global.save(&installed)?;
-    drop(global);
     global_skills::append(&mut report, installed);
     // A file that couldn't be downloaded fails only the items that need it.
     for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {

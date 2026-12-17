@@ -2225,6 +2225,7 @@ fn an_unchanged_skill_keeps_its_project_after_relinking() {
         project.with_other(true);
         let original = project.add_other_review_skill(identical);
         let (home, checkout) = linked(&project);
+        approve_fixture(&home, &project, OTHER, OTHER_SKILL);
         pull(&home, &checkout);
         let run = home.run(&checkout.root, &["link", "--project", OTHER]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -2240,7 +2241,14 @@ fn an_unchanged_skill_keeps_its_project_after_relinking() {
         assert_eq!(state["projects"][SKILL], PROJECT);
         let run = share_plan(&home, &checkout, Some(OTHER));
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-        assert_eq!(last_sources(&project), json!([]));
+        assert_eq!(
+            last_sources(&project),
+            if identical {
+                json!([OTHER_SKILL])
+            } else {
+                json!([])
+            }
+        );
         let run = share_plan(&home, &checkout, Some(PROJECT));
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         assert!(last_sources(&project)
@@ -2251,12 +2259,32 @@ fn an_unchanged_skill_keeps_its_project_after_relinking() {
         project.update(SKILL, &[("SKILL.md", "Updated original review.\n")]);
         let run = home.run(&checkout.root, &["link", "--project", PROJECT]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-        pull(&home, &checkout);
-        for place in places(SKILL) {
+        let output = pull(&home, &checkout);
+        let package = ".agents/skills/review/SKILL.md";
+        if identical {
+            assert!(
+                output["staged"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["reason"] == "other_project"
+                        && item["path"] == "~/.agents/skills/review"),
+                "{output}"
+            );
             assert_eq!(
-                home.read(&format!("{place}/SKILL.md")),
+                home.read(".thencee/incoming/skills/review/SKILL.md"),
                 "Updated original review.\n"
             );
+            assert_eq!(
+                home.read(package),
+                original
+                    .iter()
+                    .find(|(file, _)| file == "SKILL.md")
+                    .unwrap()
+                    .1
+            );
+        } else {
+            assert_eq!(home.read(package), "Updated original review.\n");
         }
     }
 }
@@ -5745,4 +5773,161 @@ fn global_install_refuses_symlinked_roots_and_wrong_record_paths() {
     let run = home.run(&checkout.root, &["pull", "--json"]);
     assert_ne!(run.code, 0, "{}", run.stdout);
     assert_eq!(home.read("important.md"), "Mine.\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shared_package_and_its_link_survive_until_the_last_owner_leaves() {
+    for first in [PROJECT, OTHER] {
+        let project = Project::start(true);
+        project.with_other(true);
+        project.add_other_review_skill(true);
+        let (home, checkout) = linked(&project);
+        fs::create_dir_all(home.path.join(".claude")).unwrap();
+        approve_fixture(&home, &project, OTHER, OTHER_SKILL);
+        let relink = |to: &str| {
+            let run = home.run(&checkout.root, &["link", "--project", to]);
+            assert_eq!(run.code, 0, "{}", run.stderr);
+            pull(&home, &checkout)
+        };
+        pull(&home, &checkout);
+        relink(OTHER);
+        let package = home.path.join(".agents/skills/review");
+        let alias = home.path.join(".claude/skills/review");
+        let delete = |which: &str| {
+            if which == PROJECT {
+                project.delete(SKILL);
+            } else {
+                project.other_items.lock().unwrap()[0]["deleted"] = json!(true);
+            }
+            relink(which);
+        };
+        delete(first);
+        assert!(package.join("SKILL.md").exists());
+        assert_eq!(fs::read_link(&alias).unwrap(), package);
+        let (other, id) = if first == PROJECT {
+            (OTHER, OTHER_SKILL)
+        } else {
+            (PROJECT, SKILL)
+        };
+        let run = share_plan(&home, &checkout, Some(other));
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert!(last_sources(&project)
+            .as_array()
+            .unwrap()
+            .contains(&json!(id)));
+        delete(other);
+        assert!(!package.exists());
+        assert!(!alias.is_symlink());
+    }
+}
+
+#[test]
+fn a_governed_share_stops_if_only_the_global_record_is_lost() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    fs::remove_file(home.skill_record()).unwrap();
+    for _ in 0..2 {
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert!(run.stdout.contains("global skill record"), "{}", run.stdout);
+        pull(&home, &checkout);
+    }
+    assert!(project
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
+}
+
+#[test]
+fn a_repository_in_a_global_skills_home_protects_its_tracked_files() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let repo = home.path.join(".agents");
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "skills/review"]);
+    let file = ".agents/skills/review/SKILL.md";
+    let before = home.read(file);
+    project.update(SKILL, &[("SKILL.md", "New team version.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["reason"], "tracked");
+    assert_eq!(home.read(file), before);
+    project.delete(SKILL);
+    pull(&home, &checkout);
+    assert_eq!(home.read(file), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tracked_alias_is_never_replaced_or_removed() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let repo = home.path.join(".claude");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    pull(&home, &checkout);
+    let alias = repo.join("skills/review");
+    git(&repo, &["add", "skills/review"]);
+    fs::remove_file(&alias).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(run.json()["failed"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Git tracks"));
+    assert!(!alias.is_symlink());
+    std::os::unix::fs::symlink(home.path.join(".agents/skills/review"), &alias).unwrap();
+    project.delete(SKILL);
+    pull(&home, &checkout);
+    assert!(alias.is_symlink());
+}
+
+#[test]
+fn a_package_in_a_custom_global_folder_blocks_a_second_install() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    home.write("custom/skills/review/SKILL.md", "Mine.\n");
+    let config = home.path.join("custom");
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("CLAUDE_CONFIG_DIR", config.to_str().unwrap())],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!home.path.join(".agents/skills/review").exists());
+    assert_eq!(home.read("custom/skills/review/SKILL.md"), "Mine.\n");
+    assert!(home
+        .path
+        .join(".thencee/incoming/skills/review/SKILL.md")
+        .exists());
+}
+
+#[test]
+fn a_conflicting_skill_from_another_source_does_not_block_its_siblings() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let original = home.read(".agents/skills/review/SKILL.md");
+    let repo = Checkout::new("api", Some("https://github.com/org/api.git"));
+    let link = home.run(&repo.root, &["link"]);
+    assert_eq!(link.code, 0, "{}", link.stderr);
+    for (id, name) in [(NEW_SKILL, "review"), (OTHER_SKILL, "different")] {
+        project.add(SKILL, id, name, &[("SKILL.md", "Other source.\n")]);
+        project.edit(id, |resource| {
+            resource["sourceId"] = json!("b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e")
+        });
+    }
+    let report = pull(&home, &repo);
+    assert_eq!(report["staged"][0]["reason"], "other_project");
+    assert_eq!(home.read(".agents/skills/review/SKILL.md"), original);
+    assert_eq!(
+        home.read(".agents/skills/different/SKILL.md"),
+        "Other source.\n"
+    );
+    assert_eq!(
+        home.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Other source.\n"
+    );
 }
