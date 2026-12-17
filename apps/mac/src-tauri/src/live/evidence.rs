@@ -89,7 +89,7 @@ fn read(root: &Path, path: &str) -> Result<String> {
 // Read a blob directly so repository clean filters, textconv and external
 // diff programs never process an agent-supplied path.
 fn diff(root: &Path, path: &str, content: &str) -> Result<String> {
-    let mut git = Command::new("git");
+    let mut git = Command::new("/usr/bin/git");
     git.current_dir(root)
         .env_clear()
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -115,7 +115,7 @@ fn diff(root: &Path, path: &str, content: &str) -> Result<String> {
         let mut f = std::fs::File::create(scratch.path().join(file)).map_err(|_| DIFF)?;
         f.write_all(data.as_bytes()).map_err(|_| DIFF)?;
     }
-    let result = Command::new("git")
+    let result = Command::new("/usr/bin/git")
         .current_dir(scratch.path())
         .env_clear()
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -221,7 +221,7 @@ mod tests {
         let root = tmp.path();
         std::fs::write(root.join("code.txt"), "before\n").unwrap();
         let git = |args: &[&str]| {
-            assert!(Command::new("git")
+            assert!(Command::new("/usr/bin/git")
                 .current_dir(root)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .args([

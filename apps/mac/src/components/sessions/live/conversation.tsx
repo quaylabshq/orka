@@ -104,15 +104,20 @@ export function Conversation({
     scope.projectId,
     roomId,
   ]);
-  const [lastRead, keep] = useState<{ key: string; cursor: number }>();
+  const [lastRead, keep] = useState<{
+    key: string;
+    cursor: number;
+    initial: number;
+  }>();
   const cursor = team.value?.cursor;
   useEffect(() => {
     if (cursor === undefined || !roomId || behind) return;
     const previous = readPositions.get(seenKey);
-    if (previous !== undefined)
-      keep((old) =>
-        old?.key === seenKey ? old : { key: seenKey, cursor: previous },
-      );
+    keep((old) =>
+      old?.key === seenKey
+        ? old
+        : { key: seenKey, cursor: previous ?? cursor, initial: cursor },
+    );
     if (readPositions.size >= 200)
       readPositions.delete(readPositions.keys().next().value!);
     readPositions.set(seenKey, cursor);
@@ -156,7 +161,7 @@ export function Conversation({
     ),
   ];
   const unread =
-    lastRead?.key === seenKey ? messages.length - lastRead.cursor : 0;
+    lastRead?.key === seenKey ? lastRead.initial - lastRead.cursor : 0;
   const direct = Boolean(
     host && host.control !== "watch" && (!roomId || !host.shareable),
   );
@@ -187,7 +192,13 @@ export function Conversation({
   useEffect(() => {
     const scroll = bottom.current;
     if (scroll && follow.current) scroll.scrollTop = scroll.scrollHeight;
-  }, [messages.length, partial]);
+  }, [
+    messages.length,
+    partial,
+    queue.length,
+    host?.approval?.id,
+    team.value?.notes?.length,
+  ]);
   const run: Run = async (action, extra = {}) => {
     if (busy) return false;
     setBusy(true);
@@ -232,6 +243,16 @@ export function Conversation({
     return (
       <div className="live-empty">
         <p role="status">{failure ?? "Opening conversation…"}</p>
+        {failure && (
+          <Button
+            onClick={() => {
+              local.refresh();
+              team.refresh();
+            }}
+          >
+            Try again
+          </Button>
+        )}
         <Button onClick={back}>Back to sessions</Button>
       </div>
     );
@@ -514,8 +535,12 @@ export function Conversation({
                     Cancel
                   </Button>
                 )}
-                {mine &&
+                {(mine || room.ownerId === scope.accountId) &&
+                  sharing &&
                   room.canPrompt &&
+                  !queue.some((item) =>
+                    ["steering", "claimed", "unknown"].includes(item.status),
+                  ) &&
                   room.state === "working" &&
                   room.turnId &&
                   c.status === "queued" && (
@@ -525,6 +550,21 @@ export function Conversation({
                       onClick={() => change("steer", { turnId: room.turnId })}
                     >
                       {steering}
+                    </Button>
+                  )}
+                {mine &&
+                  (c.status === "expired" || c.status === "failed") &&
+                  canSend && (
+                    <Button
+                      size="sm"
+                      disabled={busy || Boolean(text)}
+                      onClick={() => {
+                        edit(undefined);
+                        write(c.text);
+                        setIntent(undefined);
+                      }}
+                    >
+                      Use as draft
                     </Button>
                   )}
                 {host && c.status === "unknown" && (
@@ -869,7 +909,11 @@ export function Conversation({
                   {preview.folder && <code>{preview.folder}</code>}
                   {/bypass|full access|unrestricted|danger/i.test(
                     preview.permissionMode ?? "",
-                  ) && " Tools may run without asking you first."}
+                  ) && (
+                    <span className="live-bypass">
+                      Tools may run without asking you first.
+                    </span>
+                  )}
                 </p>
                 {collaborate && (
                   <>

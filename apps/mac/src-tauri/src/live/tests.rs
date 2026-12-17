@@ -15,6 +15,8 @@ fn timeouts_do_not_retarget_messages() {
     assert!(relay::ready(&snapshot).is_none());
     snapshot["serverTime"] = json!("2026-01-01T00:00:08Z");
     assert_eq!(relay::ready(&snapshot).unwrap()["id"], "now");
+    snapshot["commands"][2]["dueAt"] = Value::Null;
+    assert_eq!(relay::ready(&snapshot).unwrap()["id"], "now");
     snapshot["room"]["turnId"] = json!("other");
     assert!(relay::ready(&snapshot).is_none());
     snapshot["room"]["state"] = json!("idle");

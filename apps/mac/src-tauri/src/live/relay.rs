@@ -112,7 +112,8 @@ pub(super) fn ready(snapshot: &Value) -> Option<&Value> {
         let command = commands
             .iter()
             .find(|c| c["status"] == "steering" && c["turnId"] == room["turnId"])?;
-        if command["authorId"] != room["ownerId"]
+        if !command.get("dueAt").is_some_and(Value::is_null)
+            && command["authorId"] != room["ownerId"]
             && time(&command["dueAt"])? > time(&snapshot["serverTime"])?
         {
             return None;
@@ -224,6 +225,7 @@ impl Room {
             .flatten()
             .find(|c| {
                 c["status"] == "steering"
+                    && !c.get("dueAt").is_some_and(Value::is_null)
                     && c["authorId"] != self.host.scope.account
                     && snapshot["room"]["state"] == "working"
                     && c["turnId"] == snapshot["room"]["turnId"]
