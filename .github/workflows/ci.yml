@@ -461,35 +461,43 @@ jobs:
       # environment variables, so each test process runs them one at a time.
       # Many of the slowest wait out timeouts, so two processes split the
       # tests, each on one core: one runs the modules in `slow`, about half
-      # the time, and the other skips them. `slow` must name at least one
-      # module, or both processes run every test. Meanwhile, on one more core
-      # at a lower priority, Clippy checks thencee's engine companion, which
-      # the CLI release builds without the desktop feature, in its own target
-      # directory.
+      # the time, and the other skips them. A Cargo runner splits the desktop
+      # test binary after one build. The CLI engine check uses its own target
+      # directory and runs at a lower priority.
       - name: Run macOS Rust, recovery, and license checks
         id: native-checks
         shell: bash
         run: |
+          native_runner="$RUNNER_TEMP/run-desktop-tests"
+          cat > "$native_runner" <<'SH'
+          #!/bin/bash
+          set -eu
+          case "$1" in
+            */portable_workspace_mac-*) ;;
+            *) exec "$@" ;;
+          esac
+          slow=(tests::agent_session_sharing_tests:: tests::selective_sharing_tests:: headless_sync:: tests::handoff_tests:: sync_heartbeat::)
+          skip=()
+          for module in "${slow[@]}"; do skip+=(--skip "$module"); done
+          "$@" "${slow[@]}" > "$RUNNER_TEMP/slow-tests.log" 2>&1 &
+          slow_pid=$!
+          status=0
+          "$@" "${skip[@]}" || status=1
+          wait "$slow_pid" || status=1
+          cat "$RUNNER_TEMP/slow-tests.log"
+          exit "$status"
+          SH
+          chmod +x "$native_runner"
           (
             cd apps/mac/src-tauri
             cargo fmt --all --check || exit 1
             CARGO_TARGET_DIR=target/engine nice cargo clippy --locked --no-default-features -j 1 -- -D warnings \
               > "$RUNNER_TEMP/engine-clippy.log" 2>&1 &
             engine_pid=$!
-            slow=(tests::agent_session_sharing_tests:: tests::selective_sharing_tests:: headless_sync:: tests::handoff_tests:: sync_heartbeat::)
-            skip=()
-            for module in "${slow[@]}"; do skip+=(--skip "$module"); done
+            target=$(rustc -vV | sed -n 's/^host: //p')
             status=0
-            if cargo test --workspace --locked --no-run; then
-              cargo test --workspace --locked -- --test-threads=1 "${slow[@]}" \
-                > "$RUNNER_TEMP/slow-tests.log" 2>&1 &
-              slow_pid=$!
-              cargo test --workspace --locked -- --test-threads=1 "${skip[@]}" || status=1
-              wait "$slow_pid" || status=1
-              cat "$RUNNER_TEMP/slow-tests.log"
-            else
-              status=1
-            fi
+            cargo --config "target.$target.runner = '$native_runner'" \
+              test --workspace --locked -- --test-threads=1 || status=1
             [ "$status" = 0 ] && cargo clippy --workspace --locked --all-targets -- -D warnings || status=1
             wait "$engine_pid" || status=1
             cat "$RUNNER_TEMP/engine-clippy.log"
