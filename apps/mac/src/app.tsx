@@ -346,12 +346,12 @@ function WorkspaceApp({
     if (!menuHintKey || state.onboarding?.active || state.platform !== "macos")
       return;
     const finish = () => {
+      setMenuHintSeen(menuHintKey);
       try {
         localStorage.setItem(menuHintKey, "1");
       } catch {
-        // Keep this launch usable when storage is unavailable.
+        return;
       }
-      setMenuHintSeen(menuHintKey);
     };
     const show = () => {
       if (
@@ -360,11 +360,13 @@ function WorkspaceApp({
         menuHintQueued.current === menuHintKey
       )
         return;
+      let alreadySeen: boolean;
       try {
-        if (localStorage.getItem(menuHintKey)) return;
+        alreadySeen = Boolean(localStorage.getItem(menuHintKey));
       } catch {
-        // Still offer the hint when storage is unavailable.
+        alreadySeen = false;
       }
+      if (alreadySeen) return;
       menuHintQueued.current = menuHintKey;
       if (menuHint === "treatment") {
         notify({

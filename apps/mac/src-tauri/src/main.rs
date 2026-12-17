@@ -22,12 +22,13 @@ mod context_sharing;
 mod db;
 #[cfg(feature = "desktop")]
 mod desktop_usage;
-mod feature_flags;
 mod device_metadata;
 #[cfg(feature = "desktop")]
 mod doctor;
 #[cfg(feature = "desktop")]
 mod engine_commands;
+#[cfg(feature = "desktop")]
+mod feature_flags;
 mod git_artifacts;
 mod git_watch;
 mod global_skills;
