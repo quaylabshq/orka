@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.3.43
+
+- Signed-in onboarding offers MCP setup with explicit consent. The project
+  picker can suggest the last accessible project, and the Mac shows a one-time
+  hint for its menu bar controls.
+- New share dialogs start with Only me and explain the optional tool details
+  when sharing a compact session with the team.
+- Open team Inbox items make the Assign to me action easier to find.
+
 ## 0.3.42
 
 - Integration updates queued during a workspace-wide sync resume automatically
