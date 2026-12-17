@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::exclude;
 use crate::files::{self, digest};
 use crate::git;
+use crate::global_skills;
 use crate::layout::{self, Target, Unit};
 use crate::memory;
 use crate::paths::display;
@@ -80,6 +81,7 @@ pub(super) fn receive(
         ));
     }
     super::engine::check_basic_owner(root)?;
+    let _feed = global_skills::hold_feed(&link.project_id)?;
     let session = signed.saved_session();
     let authorization = session.and_then(|session| {
         crate::hook_context::authorization(session, &link.project_id)
@@ -142,7 +144,13 @@ pub(super) fn receive(
         })
         .filter_map(|r| r["files"][0]["hash"].as_str().map(str::to_owned))
         .collect();
-    let held = crate::approvals::hold(&signed.api.server, account, link, &plan.units, json)?;
+    let held = crate::approvals::hold(
+        &signed.api.server,
+        account,
+        &link.project_id,
+        &plan.units,
+        json,
+    )?;
     plan.units.retain(|unit| !held.contains(unit));
     let cache = Cache::open(&signed.api.server, account, &link.project_id);
     let Downloads {
@@ -191,6 +199,14 @@ pub(super) fn receive(
     // a pull for another project put here stay that project's.
     before_apply()?;
     apply::ready_own_folder(root)?;
+    // Never give the installer a checkout record to authorize home writes.
+    let (mut skills, checkout): (Vec<_>, _) = plan
+        .units
+        .into_iter()
+        .partition(|unit| unit.kind == layout::Kind::Skill);
+    plan.units = checkout;
+    let global = global_skills::Store::open(&signed.api.server, account, &link.project_id)?;
+    global.check_project(&skills, &deleted)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan
         .units
@@ -283,6 +299,18 @@ pub(super) fn receive(
     };
     // Each pull that can't says so, but once while it stays that way.
     warnings.extend(unmarked.filter(|_| !previous.unmarked));
+    let installed = global.apply(&mut skills, &content, &deleted, None, &mut warnings)?;
+    let mut retired = deleted;
+    // Treat successfully migrated packages as moved. The normal cleanup
+    // checks keep edited, unrecorded and Git-tracked checkout files intact.
+    for (unit, outcome) in skills.iter().zip(&installed.outcomes) {
+        if matches!(
+            outcome,
+            Outcome::Added | Outcome::Updated | Outcome::Unchanged
+        ) {
+            retired.extend(unit.resource_id.clone());
+        }
+    }
     let mut report = apply::apply(
         root,
         &plan.units,
@@ -290,19 +318,9 @@ pub(super) fn receive(
         &previous,
         decisions,
         &tracked,
-        &deleted,
+        &retired,
     )?;
-    // A file that couldn't be downloaded fails only the items that need it.
-    for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
-        let reason = unit.files.iter().find_map(|file| {
-            let reason = unusable.get(&file.hash)?;
-            Some(format!("Couldn't download {}: {reason}", file.path))
-        });
-        if let (Outcome::Failed(message), Some(reason)) = (outcome, reason) {
-            *message = reason;
-        }
-    }
-    report.absent.retain(|path| !held.kept_path(path));
+    plan.units.extend(skills);
     report.state.root = root.to_string_lossy().into_owned();
     report.state.unmarked = checkout.is_none();
     report.state.checkout = checkout;
@@ -310,6 +328,25 @@ pub(super) fn receive(
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();
     stop_for_tests();
+    global.save(&installed)?;
+    drop(global);
+    global_skills::append(&mut report, installed);
+    // A file that couldn't be downloaded fails only the items that need it.
+    for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
+        let reason = unit.files.iter().find_map(|file| {
+            let reason = unusable.get(&file.hash)?;
+            Some(format!(
+                "Couldn't download {}: {reason}",
+                unit.shown(&file.path)
+            ))
+        });
+        if let (Outcome::Failed(message), Some(reason)) = (outcome, reason) {
+            *message = reason;
+        }
+    }
+    report
+        .absent
+        .retain(|path| !held.kept_path(path.trim_start_matches("~/")));
     apply::save(root, &report.state)?;
     if let Err(error) = crate::hook_context::refresh(
         root,
@@ -487,13 +524,19 @@ fn download(
     sizes: &HashMap<String, u64>,
     policy: DownloadPolicy<'_>,
 ) -> Result<Downloads> {
-    let mut local: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let home = crate::paths::home()?;
+    let mut local: BTreeMap<&str, Vec<(&Path, PathBuf)>> = BTreeMap::new();
     for unit in units {
+        let base = if unit.kind == layout::Kind::Skill {
+            &home
+        } else {
+            root
+        };
         for (file, incoming) in unit.files.iter().zip(unit.incoming_files()) {
-            local
-                .entry(&file.hash)
-                .or_default()
-                .extend([file.path.clone(), incoming.path]);
+            local.entry(&file.hash).or_default().extend([
+                (base, base.join(&file.path)),
+                (base, base.join(incoming.path)),
+            ]);
         }
     }
     let hashes = local
@@ -531,13 +574,13 @@ fn download(
                 .get(hash)
                 .into_iter()
                 .flatten()
-                .find_map(|path| {
-                    let path = root.join(path);
-                    let metadata = fs::symlink_metadata(&path).ok()?;
+                .find_map(|(base, path)| {
+                    files::check_existing_directory(base, path.parent()?).ok()?;
+                    let metadata = fs::symlink_metadata(path).ok()?;
                     if !metadata.is_file() || metadata.len() != size {
                         return None;
                     }
-                    let bytes = fs::read(&path).ok()?;
+                    let bytes = fs::read(path).ok()?;
                     orka_sync::blob_matches(&bytes, hash, size).then_some(bytes)
                 })
                 .or_else(|| policy.cache?.read(hash, size));
@@ -637,8 +680,7 @@ fn summary(
     exclusion: Exclusion,
     warnings: Vec<String>,
 ) -> Output {
-    // One outcome per shared item: a skill's two copies count once, as the
-    // copy that needs the most attention.
+    // One outcome per shared item, showing the most urgent one.
     let mut items: BTreeMap<(layout::Kind, String), &Outcome> = BTreeMap::new();
     let mut staged = Vec::new();
     let mut failed = Vec::new();
@@ -658,17 +700,16 @@ fn summary(
                 waiting += usize::from(staging.again && !staging.yours);
                 staged.push(json!({
                     "title": unit.title,
-                    "path": unit.path,
-                    "incoming": unit.incoming(),
+                    "path": unit.shown(&unit.path),
+                    "incoming": unit.shown(&unit.incoming()),
                     "reason": staging.reason.key(),
                     "detail": staging.reason.describe(),
                     "localCopy": staging.beside,
                     "stagedBefore": staging.again,
                 }))
             }
-            Outcome::Failed(reason) => {
-                failed.push(json!({"title":unit.title,"path":unit.path,"reason":reason}))
-            }
+            Outcome::Failed(reason) => failed
+                .push(json!({"title":unit.title,"path":unit.shown(&unit.path),"reason":reason})),
             _ => {}
         }
     }

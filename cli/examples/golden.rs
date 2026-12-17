@@ -1,5 +1,5 @@
 //! Writes the golden fixtures in `tests/fixtures` from copies of the desktop
-//! app's own code in `apps/mac/src-tauri/src`, as it is at 40be9eb. Functions are
+//! app's own code in `apps/mac/src-tauri/src`. Functions are
 //! copied as they are, named after their originals; SQLite reads become the
 //! same filter and order over a list, and blob reads a map lookup. The tests
 //! compare thencee with these files. The copies don't follow the app:
@@ -493,10 +493,7 @@ fn materialize(project: &Value, resource: &Value) -> Result<Vec<(PathBuf, Value)
         if name.components().count() != 1 {
             return Err("Skill must have a single folder name".into());
         }
-        let paths = vec![
-            root.join(".agents/skills").join(&name),
-            root.join(".claude/skills").join(&name),
-        ];
+        let paths = [Path::new("/home/.agents/skills").join(&name)];
         let mut written = Vec::new();
         for path in paths {
             for file in files.iter().filter(|file| {
@@ -908,7 +905,7 @@ fn main() -> Result<()> {
     write(
         "pull-layout.json",
         &json!({
-            "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, plans::unknown_source, indexer::source_memory_index and memory_context::catalog at 40be9eb, run on pull-scenario.json. Paths are relative to the checkout; the index's File: lines are absolute under /checkout.",
+            "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, plans::unknown_source, indexer::source_memory_index and memory_context::catalog, run on pull-scenario.json. Global skills are under /home. The checkout is under /checkout.",
             "ungoverned": layout(&items, false)?,
             "governed": layout(&items, true)?,
         }),

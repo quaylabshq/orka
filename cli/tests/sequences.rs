@@ -36,7 +36,7 @@ const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
 /// Where an ungoverned project's instruction file goes in thencee's memory
 /// folder too.
 const MEMORY_COPY: &str = ".thencee/memory/instructions/AGENTS.md";
-const SKILL_PLACES: [&str; 2] = [".agents/skills/review", ".claude/skills/review"];
+const SKILL_PLACES: [&str; 1] = [".agents/skills/review"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -217,7 +217,7 @@ struct Model {
     linked: bool,
     version: u32,
     access: Access,
-    /// What the item's places hold: a skill's two copies always hold the same.
+    /// What the item's destination holds.
     place: Option<Text>,
     record: Record,
     /// The version in thencee's memory folder, and whether the record has it.
@@ -479,7 +479,11 @@ impl Model {
             && model.copy != model.staged
             && model.place.is_some();
         if model.record.item || took || moved {
-            places.extend(model.config.places());
+            if model.config.kind == Kind::Skill {
+                places.push("~/.agents/skills/review");
+            } else {
+                places.extend(model.config.places());
+            }
         }
         places.sort();
         places
@@ -682,10 +686,17 @@ impl World<'_> {
         &self.checkout.root
     }
 
+    fn destination(&self) -> &Path {
+        match self.config.kind {
+            Kind::Skill => &self.home.path,
+            Kind::Instruction => self.root(),
+        }
+    }
+
     /// Writes `text` at each of the item's places, in place of what's there.
     fn put(&self, text: Text) {
         for place in self.config.places() {
-            let target = self.root().join(place);
+            let target = self.destination().join(place);
             let files = files_of(self.config.kind, text);
             if self.config.kind == Kind::Skill && matches!(text, Text::Team(_)) {
                 let _ = fs::remove_dir_all(&target);
@@ -706,9 +717,9 @@ impl World<'_> {
     /// Does `op` to the checkout or the service, which the `model` has before
     /// it. What went wrong, if anything did.
     fn act(&self, op: Op, model: &Model) -> Result<(), String> {
-        let copy = self.root().join(self.config.copy());
+        let copy = self.destination().join(self.config.copy());
         let place = self
-            .root()
+            .destination()
             .join(self.config.places()[self.config.places().len() - 1]);
         match op {
             Op::Pull => {
@@ -740,10 +751,7 @@ impl World<'_> {
             Op::Delete => self.service.feed.lock().unwrap().access = Access::Deleted,
             Op::Take | Op::Copy => {
                 if self.config.kind == Kind::Skill {
-                    for other in SKILL_PLACES {
-                        let _ = fs::remove_dir_all(self.root().join(other));
-                    }
-                    copy_folder(&copy, &self.root().join(SKILL_PLACES[0]));
+                    let _ = fs::remove_dir_all(&place);
                     match op {
                         Op::Take => fs::rename(&copy, &place).unwrap(),
                         _ => copy_folder(&copy, &place),
@@ -759,8 +767,8 @@ impl World<'_> {
                     files_of(self.config.kind, Text::Mine(model.edits + 1)).remove(0);
                 for place in self.config.places() {
                     let path = match self.config.kind {
-                        Kind::Instruction => self.root().join(place),
-                        Kind::Skill => self.root().join(place).join("SKILL.md"),
+                        Kind::Instruction => self.destination().join(place),
+                        Kind::Skill => self.destination().join(place).join("SKILL.md"),
                     };
                     fs::create_dir_all(path.parent().unwrap()).unwrap();
                     fs::write(&path, &text).unwrap();
@@ -784,7 +792,7 @@ impl World<'_> {
     /// What is at `relative`: `None` for nothing, or the text it holds as
     /// the model names it.
     fn found(&self, relative: &str, model: Option<Text>) -> Result<Option<Text>, String> {
-        let path = self.root().join(relative);
+        let path = self.destination().join(relative);
         if fs::symlink_metadata(&path).is_err() {
             return Ok(None);
         }

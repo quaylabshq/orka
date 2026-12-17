@@ -1355,6 +1355,7 @@ fn local(root: &Path, relative: &str, folder: bool) -> Result<Local> {
             )))
         }
     };
+    files::check_existing_directory(root, path.parent().ok_or("Missing parent folder")?)?;
     let blocked = || {
         Error::failed(format!(
             "{relative} is a symlink or not a {}, so thencee left it alone",
@@ -1607,7 +1608,7 @@ pub enum Found {
 
 /// Compares a recorded file with the checkout. Anything but a regular file
 /// in real folders counts as different, so it stays.
-fn compare(root: &Path, relative: &str, hash: &str) -> Result<Found> {
+pub(crate) fn compare(root: &Path, relative: &str, hash: &str) -> Result<Found> {
     let path = root.join(relative);
     match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() => {}

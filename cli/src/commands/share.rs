@@ -7,6 +7,7 @@ use crate::config;
 use crate::error::{may_hold_secret, Error, Result};
 use crate::files::{self, Captured};
 use crate::git;
+use crate::global_skills;
 use crate::layout::{self, INSTRUCTION_NAMES, SKILL_FOLDERS};
 use crate::memory;
 use crate::paths::{self, display};
@@ -58,6 +59,15 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
     {
         return Err(Error::usage("To hand off a local transcript, run `thencee sessions list` then `thencee handoff preview --session <id>`. No sign-in is needed to review it."));
+    }
+    if metadata.is_dir() {
+        let home = paths::home()?;
+        if SKILL_FOLDERS
+            .iter()
+            .any(|folder| given.parent() == Some(home.join(folder).as_path()))
+        {
+            files::check_existing_directory(&home, &given)?;
+        }
     }
     let target = paths::canonical(&given)
         .map_err(|error| Error::failed(format!("Can't open {named}: {error}")))?;
@@ -112,15 +122,23 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         None => sources::matching_source(row, &root, &git::remotes(&root).keys)?
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
+    let _feed = (local.kind == "skill")
+        .then(|| global_skills::hold_feed(&project_id))
+        .transpose()?;
     let snapshot = snapshot::fetch(&signed.api, &project_id, signed.saved_session())?;
     let governed = snapshot.governed || row["governed"] == true;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
+    let account = signed
+        .account()?
+        .ok_or("The sign-in did not identify an account.")?;
+    let server = &signed.api.server;
     let sources = context_sources(
         &root,
         &here,
         (&project_id, governed),
         link.as_ref().map(|link| link.project_id.as_str()),
         &snapshot,
+        &global_skills::Store::open(server, &account, &project_id)?,
     )?;
     let mut resource = resource(
         &project_id,
@@ -146,16 +164,26 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     // As the app lists it (`local_resources::normalize`), an item whose files
     // are the shared revision's has nothing to share.
     if current.is_some_and(|shared| shared["deleted"] == false && same_files(shared, &resource)) {
-        return Ok(Output::new(
+        let output = Output::new(
             format!("Already shared; no changes to “{shown}” in {project_name}.\n"),
             json!({
                 "status": "already_shared",
+                "warnings": [],
                 "project": {"id": project_id, "name": row["name"]},
                 "resourceId": resource_id,
                 "kind": resource["kind"],
                 "title": title,
                 "baseRevision": base,
             }),
+        );
+        return Ok(install_shared(
+            server,
+            &account,
+            &project_id,
+            &local,
+            &resource,
+            (&root, &target),
+            output,
         ));
     }
     // A consumer can't share any kind, so this comes before the grant.
@@ -188,7 +216,6 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     }
     keep_sources(&mut resource, &snapshot, governed)?;
     let require_approval = mode.as_deref() == Some("suggest");
-    let account = signed.account()?.unwrap_or_default();
     let device = signed.device()?;
     let id = resources::change_id(
         &account,
@@ -270,7 +297,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         ),
         other => format!("The service answered “{}” for “{shown}”.\n", one_line(other)),
     };
-    Ok(Output::new(
+    let output = Output::new(
         text,
         json!({
             "status": status,
@@ -285,7 +312,89 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             "request": result["request"],
             "warnings": warnings,
         }),
-    ))
+    );
+    Ok(if status == "published" {
+        install_shared(
+            &signed.api.server,
+            &account,
+            &project_id,
+            &local,
+            &resource,
+            (&root, &target),
+            output,
+        )
+    } else {
+        output
+    })
+}
+
+// The server has confirmed the share. A local install failure is retryable
+// on the next pull and must not report the publication itself as failed.
+fn install_shared(
+    server: &str,
+    account: &str,
+    project: &str,
+    local: &Local,
+    resource: &Value,
+    authored: (&Path, &Path),
+    mut output: Output,
+) -> Output {
+    if local.kind != "skill" || crate::desktop::installed().is_some() {
+        return output;
+    }
+    let mut warnings = Vec::new();
+    let result = (|| -> Result<()> {
+        let mut unit = layout::skill_unit(resource)?;
+        let units = std::slice::from_ref(&unit);
+        if crate::approvals::hold(server, account, project, units, true)?.contains(&unit) {
+            let id = unit.resource_id.as_deref().ok_or("Missing resource ID")?;
+            warnings.push(format!("Approve the scripts with `thencee approve {id}` before installing this skill globally."));
+            return Ok(());
+        }
+        let content = local
+            .files
+            .iter()
+            .map(|file| (files::digest(&file.bytes), file.bytes.clone()))
+            .collect();
+        let store = global_skills::Store::open(server, account, project)?;
+        store.check_project(units, &BTreeSet::new())?;
+        let report = store.apply(
+            std::slice::from_mut(&mut unit),
+            &content,
+            &BTreeSet::new(),
+            Some(authored),
+            &mut warnings,
+        )?;
+        store.save(&report)?;
+        match &report.outcomes[0] {
+            apply::Outcome::Failed(reason) => return Err(Error::failed(reason.clone())),
+            apply::Outcome::Staged(_) => warnings.push(format!(
+                "Kept your global skill. The shared version is at ~/{}.",
+                unit.incoming()
+            )),
+            _ => {
+                let path = unit.shown(&unit.path);
+                output
+                    .text
+                    .push_str(&format!("Global skill at {}.\n", one_line(&path)));
+                output.json["globalSkillPath"] = json!(path);
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        warnings.push(format!(
+            "Couldn't install the shared skill globally. {} Run `thencee pull` to retry.",
+            error.message
+        ));
+    }
+    for warning in warnings {
+        let _ = writeln!(io::stderr(), "Note: {}", one_line(&warning));
+        if let Some(list) = output.json["warnings"].as_array_mut() {
+            list.push(json!(warning));
+        }
+    }
+    output
 }
 
 /// The resource the service receives, built like the app's catalog-only
@@ -372,7 +481,7 @@ impl Sources {
         }
         let mut warnings = Vec::new();
         if self.unrecorded {
-            warnings.push("This checkout has no record of what thencee pulled here, so the share names none of the shared items an assistant here may draw on. Outside a governed project every member can read every item, so that changes no one's access.".to_owned());
+            warnings.push("This checkout has no pull record, so the share cannot name items pulled into this checkout. Outside a governed project every member can read every item, so that changes no one's access.".to_owned());
         }
         if !self.unreadable.is_empty() {
             let (what, it, source) = named(&self.unreadable);
@@ -436,6 +545,7 @@ fn context_sources(
     (project, governed): (&str, bool),
     linked: Option<&str>,
     snapshot: &snapshot::Snapshot,
+    global: &global_skills::Store,
 ) -> Result<Sources> {
     let record = apply::load(root)?;
     // Every pull writes the memory index and gives the checkout an ID.
@@ -455,9 +565,17 @@ fn context_sources(
     // as the next pull records it, and in a governed project, so is what is
     // where a staged copy is gone or changed.
     places.extend(taken(root, &pulled, project, governed));
+    let skills = &global.previous;
+    let installed = skills
+        .items
+        .iter()
+        .filter(|(_, id)| skills.project_of(id) == project)
+        .map(|(path, id)| (path.clone(), id.clone()))
+        .chain(taken(&global.home, skills, project, governed));
+    places.extend(installed.map(|(path, id)| (format!("~/{path}"), id)));
     let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
     for (path, id) in &places {
-        if !could_count(root, cwd, path) {
+        if !could_count(root, cwd, path.strip_prefix("~/").unwrap_or(path)) {
             continue;
         }
         match snapshot.get(id) {
@@ -635,12 +753,8 @@ fn here(root: &Path, relative: &str) -> bool {
 
 /// Whether the checkout's file at `relative` is a regular file with `hash`.
 fn holds(root: &Path, relative: &str, hash: &str) -> bool {
-    let Ok(relative) = files::safe_relative(relative) else {
-        return false;
-    };
-    let path = root.join(relative);
-    fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
-        && fs::read(&path).is_ok_and(|bytes| files::digest(&bytes) == hash)
+    files::safe_relative(relative).is_ok()
+        && matches!(apply::compare(root, relative, hash), Ok(apply::Found::Same))
 }
 
 /// Whether two items have the same files: paths, contents and executable bits.
@@ -891,6 +1005,11 @@ pub fn classify(root: &Path, path: &Path, folder: bool) -> Result<Local> {
 
 fn skill(root: &Path, path: &Path) -> Result<Local> {
     let parent = path.parent().unwrap_or(root);
+    let home = git::canonical_home().ok_or("Can't find your home folder.")?;
+    let global = SKILL_FOLDERS
+        .iter()
+        .any(|folder| parent == home.join(folder));
+    let root = if global { &home } else { root };
     if !SKILL_FOLDERS
         .iter()
         .any(|folder| parent == root.join(folder))
@@ -908,11 +1027,16 @@ fn skill(root: &Path, path: &Path) -> Result<Local> {
     if name.starts_with('.') || name.len() > 128 {
         return Err(Error::failed("Invalid skill folder name"));
     }
+    files::check_existing_directory(root, path)?;
     let captured = files::directory(path)?;
     // The app shares a skill only when its copies for each tool agree.
     for folder in SKILL_FOLDERS {
         let copy = root.join(folder).join(&name);
         if copy != path && copy.exists() {
+            files::check_existing_directory(root, &root.join(folder))?;
+            if global && fs::read_link(&copy).is_ok_and(|to| to == path) {
+                continue;
+            }
             let entries = |files: &[Captured]| -> Vec<Value> {
                 files.iter().map(|file| file.entry.clone()).collect()
             };

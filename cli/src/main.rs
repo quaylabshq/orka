@@ -14,6 +14,7 @@ mod error;
 mod exclude;
 mod files;
 mod git;
+mod global_skills;
 mod hook_context;
 mod hooks;
 mod layout;

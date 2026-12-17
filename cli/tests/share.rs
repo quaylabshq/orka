@@ -499,6 +499,9 @@ fn unchanged_items_are_not_shared_again() {
     let run = home.run(&checkout.root, &["share", &path]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(run.stdout.contains("Shared “review” with Team."));
+    assert!(run.stderr.contains("Approve the scripts"));
+    assert!(!home.path.join(".agents/skills/review").exists());
+    assert!(checkout.root.join(&path).exists());
     let before = service.server.requests().len();
 
     // The shared revision now has these files, so there's nothing to send.
@@ -841,4 +844,60 @@ fn paths_and_projects_that_may_hold_secrets_arent_repeated() {
         .server
         .find("POST", "/v2/sharing/selected")
         .is_empty());
+}
+
+#[test]
+fn a_published_skill_moves_to_its_global_home_unless_tracked() {
+    for tracked in [false, true] {
+        let service = Service::start(false, "member", Answer::Publish);
+        let (home, checkout) = setup(&service, true);
+        let package = ".agents/skills/review";
+        let file = format!("{package}/SKILL.md");
+        checkout.write(&file, "Review a change.\n");
+        if tracked {
+            git(&checkout.root, &["add", &file]);
+        }
+        let run = home.run(&checkout.root, &["share", package, "--json"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let published = run.json();
+        assert_eq!(published["status"], "published");
+        assert_eq!(published["warnings"], json!([]));
+        assert_eq!(published["globalSkillPath"], format!("~/{package}"));
+        assert_eq!(checkout.root.join(package).exists(), tracked);
+        assert!(!checkout.root.join(".claude/skills/review").exists());
+        assert_eq!(
+            fs::read_to_string(home.path.join(&file)).unwrap(),
+            "Review a change.\n"
+        );
+        fs::write(home.path.join(&file), "Changed globally.\n").unwrap();
+        let target = home.path.join(package);
+        let run = home.run(
+            &checkout.root,
+            &["share", target.to_str().unwrap(), "--json"],
+        );
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.json()["baseRevision"], 1);
+        assert_eq!(run.json()["resourceId"], published["resourceId"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sharing_an_existing_global_skill_reuses_its_original_directory() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let target = home.path.join(".claude/skills/review");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("SKILL.md"), "Already global.\n").unwrap();
+    let run = home.run(
+        &checkout.root,
+        &["share", target.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["warnings"], json!([]));
+    assert_eq!(
+        fs::read_link(home.path.join(".agents/skills/review")).unwrap(),
+        target
+    );
+    assert!(target.symlink_metadata().unwrap().is_dir());
 }

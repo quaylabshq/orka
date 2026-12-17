@@ -3,7 +3,6 @@
 
 use crate::{
     commands::Output,
-    config::Link,
     error::{Error, Result},
     files,
     layout::{Kind, Unit},
@@ -184,7 +183,13 @@ impl Held {
     }
 }
 
-pub fn hold(server: &str, account: &str, link: &Link, units: &[Unit], json: bool) -> Result<Held> {
+pub fn hold(
+    server: &str,
+    account: &str,
+    project: &str,
+    units: &[Unit],
+    json: bool,
+) -> Result<Held> {
     let mut held = Held::default();
     for unit in units {
         if held.contains(unit) {
@@ -193,18 +198,12 @@ pub fn hold(server: &str, account: &str, link: &Link, units: &[Unit], json: bool
         let Some(version) = version(unit) else {
             continue;
         };
-        if skill_scripts::approved(&marker(
-            server,
-            account,
-            &link.project_id,
-            &version,
-            "approved",
-        )?) {
+        if skill_scripts::approved(&marker(server, account, project, &version, "approved")?) {
             continue;
         }
         if terminal(json)
             && uuid::Uuid::parse_str(&version.id).is_ok()
-            && prompt_once(server, account, &link.project_id, &version)?
+            && prompt_once(server, account, project, &version)?
         {
             continue;
         }

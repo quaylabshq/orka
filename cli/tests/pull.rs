@@ -410,21 +410,22 @@ fn pull_and_sync_hold_unapproved_scripts_and_keep_the_prior_approved_version() {
         .contains(&format!("thencee approve {SKILL}")));
     let script = ".agents/skills/review/scripts/check.sh";
     assert!(!checkout.root.join(script).exists());
+    assert!(!home.path.join(script).exists());
     let no_terminal = home.run(&checkout.root, &["approve", SKILL, "--json"]);
     assert_eq!(no_terminal.code, 2);
     assert_eq!(pull(&home, &checkout)["held"].as_array().unwrap().len(), 1);
 
     approve_fixture(&home, &project, PROJECT, SKILL);
     assert_eq!(pull(&home, &checkout)["held"], json!([]));
-    let prior = checkout.read(script);
+    let prior = home.read(script);
     project.update(SKILL, &[("scripts/check.sh", "exit 2\n")]);
     let synced = home.run(&checkout.root, &["sync", "--json", "--project", PROJECT]);
     assert_eq!(synced.code, 0, "{}{}", synced.stdout, synced.stderr);
     assert_eq!(synced.json()["held"][0]["resourceId"], SKILL);
-    assert_eq!(checkout.read(script), prior);
+    assert_eq!(home.read(script), prior);
     approve_fixture(&home, &project, PROJECT, SKILL);
     assert_eq!(pull(&home, &checkout)["held"], json!([]));
-    assert_eq!(checkout.read(script), "exit 2\n");
+    assert_eq!(home.read(script), "exit 2\n");
 }
 
 #[test]
@@ -484,6 +485,36 @@ fn record(checkout: &Checkout) -> std::path::PathBuf {
 /// What the last pull recorded for the checkout, from its Git folder.
 fn pull_state(checkout: &Checkout) -> Value {
     serde_json::from_slice(&fs::read(record(checkout)).unwrap()).unwrap()
+}
+
+impl Home {
+    fn write(&self, path: &str, text: &str) {
+        let path = self.path.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.path.join(path)).unwrap()
+    }
+
+    fn skill_record(&self) -> std::path::PathBuf {
+        fs::read_dir(self.path.join(".thencee"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("skills-")
+            })
+            .unwrap()
+    }
+
+    fn skill_state(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.skill_record()).unwrap()).unwrap()
+    }
 }
 
 /// The file that holds a checkout's ID, which is random.
@@ -595,9 +626,14 @@ fn pull_writes_what_the_app_writes() {
 
     let (want, index) = expected(false);
     let layout = &fixture("pull-layout.json")["ungoverned"];
-    // The app also copies Claude memories into Claude Code's own folder;
-    // thencee writes only into the checkout.
-    assert_eq!(layout["outsideCheckout"].as_object().unwrap().len(), 2);
+    // The desktop also writes native memory. Here only shared skills live
+    // outside the checkout.
+    let global = files(&home.path);
+    for (path, hash) in layout["outsideCheckout"].as_object().unwrap() {
+        if let Some(path) = path.strip_prefix("/home/") {
+            assert_eq!(global[path], hash.as_str().unwrap());
+        }
+    }
     assert!(!home.path.join(".claude").exists());
     assert_eq!(files(&checkout.root), want);
     assert_eq!(checkout.read(".thencee/memory/index.md"), index);
@@ -609,14 +645,14 @@ fn pull_writes_what_the_app_writes() {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |relative: &str| {
-            fs::metadata(checkout.root.join(relative))
+            fs::metadata(home.path.join(relative))
                 .unwrap()
                 .permissions()
                 .mode()
                 & 0o777
         };
         assert_eq!(mode(".agents/skills/review/scripts/check.sh"), 0o755);
-        assert_eq!(mode(".claude/skills/review/SKILL.md"), 0o644);
+        assert_eq!(mode(".agents/skills/review/SKILL.md"), 0o644);
     }
 
     assert_eq!(output["governed"], false);
@@ -630,9 +666,7 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(
         exclude_block(&checkout),
         [
-            "/.agents/skills/review/",
             "/.claude/plans/design/web.md",
-            "/.claude/skills/review/",
             "/.codex/plans/ship.md",
             "/.thencee/",
             "/AGENTS.md",
@@ -656,7 +690,7 @@ fn pull_writes_what_the_app_writes() {
 
     // Local work is kept and new versions are staged beside it.
     checkout.write("AGENTS.md", "# Agents\n\nMy own rules.\n");
-    checkout.write(".agents/skills/review/SKILL.md", "My skill.\n");
+    home.write(".agents/skills/review/SKILL.md", "My skill.\n");
     checkout.write(".claude/plans/design/web.md", "# API design\n\nMy notes.\n");
     git(&checkout.root, &["add", "--force", "docs/CLAUDE.md"]);
     git(&checkout.root, &["commit", "--quiet", "-m", "Track docs"]);
@@ -675,7 +709,7 @@ fn pull_writes_what_the_app_writes() {
         json!([
             {"title":"AGENTS.md","path":"AGENTS.md","incoming":"AGENTS.md.incoming","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false},
             {"title":"docs/CLAUDE.md","path":"docs/CLAUDE.md","incoming":"docs/CLAUDE.md.incoming","reason":"tracked","detail":"tracked by Git","localCopy":true,"stagedBefore":false},
-            {"title":"review","path":".agents/skills/review","incoming":".thencee/incoming/skills/review","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false}
+            {"title":"review","path":"~/.agents/skills/review","incoming":"~/.thencee/incoming/skills/review","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false}
         ])
     );
     assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
@@ -691,15 +725,8 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(checkout.read("AGENTS.md"), "# Agents\n\nMy own rules.\n");
     assert_eq!(checkout.read("AGENTS.md.incoming"), agents);
     assert_eq!(checkout.read("docs/CLAUDE.md.incoming"), docs);
-    assert_eq!(
-        checkout.read(".agents/skills/review/SKILL.md"),
-        "My skill.\n"
-    );
-    assert_eq!(checkout.read(".claude/skills/review/SKILL.md"), skill);
-    assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
-        skill
-    );
+    assert_eq!(home.read(".agents/skills/review/SKILL.md"), "My skill.\n");
+    assert_eq!(home.read(".thencee/incoming/skills/review/SKILL.md"), skill);
     assert_eq!(
         checkout.read(".thencee/memory/instructions/AGENTS.md"),
         agents
@@ -711,7 +738,6 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(
         exclude_block(&checkout),
         [
-            "/.claude/skills/review/",
             "/.thencee/",
             "/AGENTS.md.incoming",
             "/docs/CLAUDE.md.incoming",
@@ -721,19 +747,13 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(
         output["leftVisible"],
         json!([
-            {"path":".agents/skills/review/","worktree":root},
             {"path":".claude/plans/design/web.md","worktree":root},
             {"path":"AGENTS.md","worktree":root},
         ])
     );
     assert_eq!(
         untracked(&checkout),
-        [
-            ".agents/skills/review/SKILL.md",
-            ".agents/skills/review/scripts/check.sh",
-            ".claude/plans/design/web.md",
-            "AGENTS.md",
-        ]
+        [".claude/plans/design/web.md", "AGENTS.md",]
     );
 
     // Taking the incoming version settles it; the staged copy goes away.
@@ -776,18 +796,16 @@ fn operating_system_metadata_is_no_part_of_a_pulled_skill() {
     let (home, checkout) = linked(&project);
     let output = pull(&home, &checkout);
     assert_eq!(output["kinds"]["skills"], counts(1, 0, 0, 0));
-    let written = files(&checkout.root);
-    for folder in [".agents/skills/review/", ".claude/skills/review/"] {
-        let skill: Vec<&str> = written
-            .keys()
-            .filter_map(|path| path.strip_prefix(folder))
-            .collect();
-        assert_eq!(skill, ["SKILL.md", "scripts/check.sh"]);
-    }
+    let written = files(&home.path);
+    let skill: Vec<&str> = written
+        .keys()
+        .filter_map(|path| path.strip_prefix(".agents/skills/review/"))
+        .collect();
+    assert_eq!(skill, ["SKILL.md", "scripts/check.sh"]);
     // Finder's and Explorer's own files change nothing: the next pull finds
     // the skill unchanged, and Git still doesn't show it.
-    checkout.write(".agents/skills/review/.DS_Store", "Finder\n");
-    checkout.write(".claude/skills/review/scripts/Thumbs.db", "Explorer\n");
+    home.write(".agents/skills/review/.DS_Store", "Finder\n");
+    home.write(".agents/skills/review/scripts/Thumbs.db", "Explorer\n");
     let output = pull(&home, &checkout);
     assert_eq!(output["kinds"]["skills"], counts(0, 0, 1, 0));
     assert_eq!(untracked(&checkout), Vec::<String>::new());
@@ -796,10 +814,8 @@ fn operating_system_metadata_is_no_part_of_a_pulled_skill() {
     project.update(SKILL, &[("SKILL.md", skill)]);
     let output = pull(&home, &checkout);
     assert_eq!(output["kinds"]["skills"], counts(0, 1, 0, 0));
-    for folder in [".agents/skills/review", ".claude/skills/review"] {
-        assert_eq!(checkout.read(&format!("{folder}/SKILL.md")), skill);
-    }
-    assert_eq!(checkout.read(".agents/skills/review/.DS_Store"), "Finder\n");
+    assert_eq!(home.read(".agents/skills/review/SKILL.md"), skill);
+    assert_eq!(home.read(".agents/skills/review/.DS_Store"), "Finder\n");
     assert_eq!(untracked(&checkout), Vec::<String>::new());
 }
 
@@ -816,10 +832,18 @@ fn metadata_an_earlier_thencee_recorded_keeps_no_skill() {
         pull(&home, &checkout);
         let finder = "Finder's view settings\n";
         let mut state = pull_state(&checkout);
+        // Simulate the old per-checkout mirrors and their pull record.
         for folder in [".agents/skills/review", ".claude/skills/review"] {
-            let path = format!("{folder}/.DS_Store");
-            checkout.write(&path, finder);
-            state["files"][path.as_str()] = json!(digest(finder.as_bytes()));
+            state["items"][folder] = json!(SKILL);
+            for (file, text) in project
+                .texts(SKILL)
+                .into_iter()
+                .chain([(".DS_Store".into(), finder.into())])
+            {
+                let path = format!("{folder}/{file}");
+                checkout.write(&path, &text);
+                state["files"][path.as_str()] = json!(digest(text.as_bytes()));
+            }
         }
         fs::write(record(&checkout), state.to_string()).unwrap();
         checkout.write(
@@ -840,8 +864,10 @@ fn metadata_an_earlier_thencee_recorded_keeps_no_skill() {
             project.update(SKILL, &[("SKILL.md", skill)]);
             let output = pull(&home, &checkout);
             assert_eq!(output["kinds"]["skills"], counts(0, 1, 0, 0));
+            assert_eq!(home.read(".agents/skills/review/SKILL.md"), skill);
             for folder in [".agents/skills/review", ".claude/skills/review"] {
-                assert_eq!(checkout.read(&format!("{folder}/SKILL.md")), skill);
+                assert!(!checkout.root.join(folder).join("SKILL.md").exists());
+                assert!(checkout.root.join(folder).join(".DS_Store").exists());
             }
             let output = pull(&home, &checkout);
             assert_eq!(output["kinds"]["skills"], counts(0, 0, 1, 0));
@@ -893,7 +919,7 @@ fn git_still_sees_what_thencee_did_not_write() {
     assert_eq!(output["yours"], json!(["AGENTS.md", "lib/AGENTS.md"]));
 
     let block = exclude_block(&checkout);
-    assert!(block.contains(&"/.claude/skills/review/".to_owned()));
+    assert!(!block.contains(&"/.claude/skills/review/".to_owned()));
     assert!(!block.contains(&"/.agents/skills/review/".to_owned()));
     assert!(!block.contains(&"/AGENTS.md".to_owned()));
     assert!(!block.contains(&"/lib/AGENTS.md".to_owned()));
@@ -924,10 +950,7 @@ fn files_you_shared_stay_yours_at_the_first_pull() {
     checkout.write(".claude/skills/deploy/SKILL.md", skill);
 
     let output = pull(&home, &checkout);
-    assert_eq!(
-        output["yours"],
-        json!([".claude/skills/deploy/", "AGENTS.md"])
-    );
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
     let shown = untracked(&checkout);
     for path in ["AGENTS.md", ".claude/skills/deploy/SKILL.md"] {
         assert!(shown.contains(&path.to_owned()), "{path}: {shown:?}");
@@ -1173,13 +1196,10 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
     assert_eq!(checkout.read("AGENTS.md"), agents);
     assert!(checkout.root.join(".claude/plans/design/web.md").exists());
     assert!(checkout.root.join(".codex/plans/ship.md").exists());
-    assert!(checkout
-        .root
-        .join(".agents/skills/review/SKILL.md")
-        .exists());
-    assert!(checkout
-        .root
-        .join(".claude/skills/review/scripts/check.sh")
+    assert!(home.path.join(".agents/skills/review/SKILL.md").exists());
+    assert!(home
+        .path
+        .join(".agents/skills/review/scripts/check.sh")
         .exists());
     // Only the memory copy thencee wrote for the deleted AGENTS.md goes.
     assert_eq!(
@@ -1192,11 +1212,7 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
     );
     assert_eq!(
         output["notInPull"],
-        json!([
-            ".agents/skills/review/",
-            ".claude/skills/review/",
-            ".codex/plans/ship.md"
-        ])
+        json!([".codex/plans/ship.md", "~/.agents/skills/review/"])
     );
     assert_eq!(output["skipped"][0]["resourceId"], SKILL);
     let run = home.run(&checkout.root, &["pull"]);
@@ -1206,8 +1222,9 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
         run.stdout
     );
     assert!(
-        run.stdout
-            .contains("No longer in this pull; kept:\n  .agents/skills/review/\n"),
+        run.stdout.contains(
+            "No longer in this pull; kept:\n  .codex/plans/ship.md\n  ~/.agents/skills/review/\n"
+        ),
         "{}",
         run.stdout
     );
@@ -1371,8 +1388,7 @@ fn a_bad_download_fails_only_its_item() {
     assert_eq!(
         failed,
         BTreeMap::from([
-            too_large(".agents/skills/review"),
-            too_large(".claude/skills/review"),
+            too_large("~/.agents/skills/review"),
             (
                 ".codex/plans/ship.md".to_owned(),
                 "Couldn't download .codex/plans/ship.md: Downloaded blob failed verification"
@@ -1386,7 +1402,7 @@ fn a_bad_download_fails_only_its_item() {
     assert!(checkout.root.join("AGENTS.md").exists());
     assert!(checkout.root.join(".claude/plans/design/web.md").exists());
     assert!(!checkout.root.join(".codex/plans/ship.md").exists());
-    assert!(!checkout.root.join(".agents/skills/review").exists());
+    assert!(!home.path.join(".agents/skills/review").exists());
     assert!(project
         .server
         .find("GET", &format!("/v2/blobs/{PROJECT}/{huge}"))
@@ -1540,9 +1556,7 @@ fn a_share_says_which_sources_it_cant_name() {
         };
 
         project.delete(SKILL);
-        let deleted = "The team deleted the shared items thencee pulled to .agents/skills/review, \
-                       .claude/skills/review, so, as in Orka for Mac, the share doesn't name them as \
-                       sources.";
+        let deleted = DELETED_SKILL;
         shared(&share("Next steps.\n"), &[deleted]);
         let sources = &project.server.find("POST", "/v2/sharing/selected")[0].json()["resource"]
             ["contextSources"];
@@ -1595,9 +1609,9 @@ fn a_share_says_which_sources_it_cant_name() {
             shared(
                 &run,
                 &[
-                    "This checkout has no record of what thencee pulled here, so the share names \
-                   none of the shared items an assistant here may draw on. Outside a governed \
+                    "This checkout has no pull record, so the share cannot name items pulled into this checkout. Outside a governed \
                    project every member can read every item, so that changes no one's access.",
+                    DELETED_SKILL,
                 ],
             );
         }
@@ -1704,7 +1718,7 @@ fn a_taken_instruction_file_counts_as_a_source() {
 /// you delete it and pull, as the share says, it no longer counts.
 #[test]
 fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
-    let skill = [".agents/skills/review", ".claude/skills/review"];
+    let skill = [".agents/skills/review"];
     for (item, pulled) in [
         (AGENTS, true),
         (AGENTS, false),
@@ -1716,7 +1730,7 @@ fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
         let places: &[&str] = if item == SKILL {
             // Skill folders of yours, so the pull stages the team's.
             for place in skill {
-                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+                home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
             &skill
         } else {
@@ -1724,13 +1738,15 @@ fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
         };
         pull(&home, &checkout);
         for place in places {
-            let place = checkout.root.join(place);
+            let place = if item == SKILL {
+                &home.path
+            } else {
+                &checkout.root
+            }
+            .join(place);
             if item == SKILL {
                 fs::remove_dir_all(&place).unwrap();
-                copy_folder(
-                    &checkout.root.join(".thencee/incoming/skills/review"),
-                    &place,
-                );
+                copy_folder(&home.path.join(".thencee/incoming/skills/review"), &place);
             } else {
                 fs::rename(checkout.root.join("AGENTS.md.incoming"), &place).unwrap();
             }
@@ -1754,7 +1770,10 @@ fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
         assert_eq!(run.code, 1, "{}", run.stdout);
         let (what, it, source) = match places {
             [place] => (
-                format!("the shared item thencee pulled to {place}"),
+                format!(
+                    "the shared item thencee pulled to {}{place}",
+                    if item == SKILL { "~/" } else { "" }
+                ),
                 "it",
                 "a source",
             ),
@@ -1776,7 +1795,12 @@ fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
         assert!(!project.server.requests().iter().any(sends));
 
         for place in places {
-            let place = checkout.root.join(place);
+            let place = if item == SKILL {
+                &home.path
+            } else {
+                &checkout.root
+            }
+            .join(place);
             if item == SKILL {
                 fs::remove_dir_all(place).unwrap();
             } else {
@@ -1795,29 +1819,31 @@ fn sends(request: &Request) -> bool {
 }
 
 /// What a share says of the review skill once the team deleted it.
-const DELETED_SKILL: &str = "The team deleted the shared items thencee pulled to .agents/skills/review, .claude/skills/review, so, as in Orka for Mac, the share doesn't name them as sources.";
+const DELETED_SKILL: &str = "The team deleted the shared item thencee pulled to ~/.agents/skills/review, so, as in Orka for Mac, the share doesn't name it as a source.";
 
 /// The places of `item`, the instruction file or the review skill.
 fn places(item: &str) -> &'static [&'static str] {
     if item == SKILL {
-        &[".agents/skills/review", ".claude/skills/review"]
+        &[".agents/skills/review"]
     } else {
         &["AGENTS.md"]
     }
 }
 
 /// Takes the staged copy of `item` as you would: renames `AGENTS.md.incoming`
-/// to `AGENTS.md`, or moves the skill's copy to `.claude/skills/review` and
-/// copies it to `.agents/skills/review`, in place of what was there.
-fn take_staged(checkout: &Checkout, item: &str) {
-    let root = &checkout.root;
+/// to `AGENTS.md`, or moves the staged package into the global skill folder.
+fn take_staged(home: &Home, checkout: &Checkout, item: &str) {
+    let root = if item == SKILL {
+        &home.path
+    } else {
+        &checkout.root
+    };
     if item == SKILL {
         let incoming = root.join(".thencee/incoming/skills/review");
         for place in places(SKILL) {
             let _ = fs::remove_dir_all(root.join(place));
         }
-        copy_folder(&incoming, &root.join(".agents/skills/review"));
-        fs::rename(&incoming, root.join(".claude/skills/review")).unwrap();
+        fs::rename(&incoming, root.join(".agents/skills/review")).unwrap();
     } else {
         fs::rename(root.join("AGENTS.md.incoming"), root.join("AGENTS.md")).unwrap();
     }
@@ -1855,11 +1881,11 @@ fn a_taken_copy_stays_the_item_when_the_team_updates_it() {
         if item == SKILL {
             // Skill folders of yours, so the pull stages the team's.
             for place in places(SKILL) {
-                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+                home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
         }
         pull(&home, &checkout);
-        take_staged(&checkout, item);
+        take_staged(&home, &checkout, item);
         let file = if item == SKILL {
             "SKILL.md"
         } else {
@@ -1883,7 +1909,10 @@ fn a_taken_copy_stays_the_item_when_the_team_updates_it() {
         let run = share_plan(&home, &checkout, None);
         assert_eq!(run.code, 1, "{}", run.stdout);
         let (what, named) = match places(item) {
-            [place] => ("item", place.to_string()),
+            [place] => (
+                "item",
+                format!("{}{place}", if item == SKILL { "~/" } else { "" }),
+            ),
             all => ("items", all.join(", ")),
         };
         run.fails_with(
@@ -1903,18 +1932,21 @@ fn a_taken_copy_of_a_deleted_item_is_noted() {
         let (home, checkout) = linked(&project);
         if item == SKILL {
             for place in places(SKILL) {
-                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+                home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
         }
         pull(&home, &checkout);
         project.delete(item);
-        take_staged(&checkout, item);
+        take_staged(&home, &checkout, item);
         pull(&home, &checkout);
         let run = share_plan(&home, &checkout, None);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         let (what, it, source) = match places(item) {
             [place] => (
-                format!("the shared item thencee pulled to {place}"),
+                format!(
+                    "the shared item thencee pulled to {}{place}",
+                    if item == SKILL { "~/" } else { "" }
+                ),
                 "it",
                 "a source",
             ),
@@ -1943,16 +1975,16 @@ fn a_skill_a_stopped_pull_wrote_stays_the_item_once_you_change_it() {
     let (home, checkout) = linked(&project);
     stopped_pull(&home, &checkout);
     for place in places(SKILL) {
-        checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
-        checkout.write(&format!("{place}/scripts/check.sh"), "exit 1\n");
+        home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        home.write(&format!("{place}/scripts/check.sh"), "exit 1\n");
     }
     project.hide(SKILL);
     let run = share_plan(&home, &checkout, None);
     assert_eq!(run.code, 1, "{}", run.stdout);
     run.fails_with(
         "failed",
-        "Can't share “next”: you can no longer read the shared items thencee pulled to \
-         .agents/skills/review, .claude/skills/review,",
+        "Can't share “next”: you can no longer read the shared item thencee pulled to \
+         ~/.agents/skills/review,",
     );
     assert!(!project.server.requests().iter().any(sends));
 }
@@ -1968,13 +2000,13 @@ fn a_skill_a_stopped_pull_wrote_and_you_changed_is_noted_once_deleted() {
         let (home, checkout) = linked(&project);
         stopped_pull(&home, &checkout);
         for place in places(SKILL) {
-            checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
         }
         project.delete(SKILL);
         pull(&home, &checkout);
         for place in places(SKILL) {
             assert_eq!(
-                checkout.read(&format!("{place}/SKILL.md")),
+                home.read(&format!("{place}/SKILL.md")),
                 "My review skill.\n"
             );
         }
@@ -2002,17 +2034,21 @@ fn a_taken_copy_you_change_counts_until_the_items_next_pull() {
         let (home, checkout) = linked(&project);
         if item == SKILL {
             for place in places(SKILL) {
-                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+                home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
             }
         }
         pull(&home, &checkout);
-        take_staged(&checkout, item);
+        take_staged(&home, &checkout, item);
         for place in places(item) {
             let file = match item == SKILL {
                 true => format!("{place}/SKILL.md"),
                 false => place.to_string(),
             };
-            checkout.write(&file, "My version of the team's text.\n");
+            if item == SKILL {
+                home.write(&file, "My version of the team's text.\n");
+            } else {
+                checkout.write(&file, "My version of the team's text.\n");
+            }
         }
         if pulled {
             pull(&home, &checkout);
@@ -2069,7 +2105,7 @@ fn a_copy_a_stopped_pull_staged_counts_once_you_take_it() {
     let project = Project::start(true);
     let (home, checkout) = linked(&project);
     stopped_pull(&home, &checkout);
-    take_staged(&checkout, AGENTS);
+    take_staged(&home, &checkout, AGENTS);
     project.hide(AGENTS);
     let run = share_plan(&home, &checkout, None);
     assert_eq!(run.code, 1, "{}", run.stdout);
@@ -2129,14 +2165,12 @@ fn items_stay_their_projects_when_you_link_another() {
             assert_eq!(run.code, 1, "{}", run.stdout);
             run.fails_with(
                 "failed",
-                "Can't share “next”: you can no longer read the shared items thencee pulled to \
-                 .agents/skills/review, .claude/skills/review,",
+                "Can't share “next”: you can no longer read the shared item thencee pulled to \
+                 ~/.agents/skills/review,",
             );
         } else {
             assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-            assert!(run
-                .stderr
-                .contains(".agents/skills/review, .claude/skills/review"));
+            assert!(run.stderr.contains("~/.agents/skills/review"));
         }
     }
 }
@@ -2155,13 +2189,13 @@ fn a_place_stays_its_projects_item_when_another_has_one_there() {
         let (home, checkout) = linked(&project);
         pull(&home, &checkout);
         for place in places(SKILL) {
-            checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
         }
         let run = home.run(&checkout.root, &["link", "--project", OTHER]);
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         pull(&home, &checkout);
         assert_eq!(
-            checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+            home.read(".thencee/incoming/skills/review/SKILL.md"),
             "Their review.\n"
         );
         let run = share_plan(&home, &checkout, Some(OTHER));
@@ -2170,12 +2204,12 @@ fn a_place_stays_its_projects_item_when_another_has_one_there() {
 
         project.hide(SKILL);
         let run = share_plan(&home, &checkout, Some(PROJECT));
-        let named = ".agents/skills/review, .claude/skills/review";
+        let named = "~/.agents/skills/review";
         if governed {
             assert_eq!(run.code, 1, "{}", run.stdout);
             run.fails_with(
                 "failed",
-                &format!("Can't share “next”: you can no longer read the shared items thencee pulled to {named},"),
+                &format!("Can't share “next”: you can no longer read the shared item thencee pulled to {named},"),
             );
         } else {
             assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -2196,10 +2230,10 @@ fn an_unchanged_skill_keeps_its_project_after_relinking() {
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
         pull(&home, &checkout);
 
-        let state = pull_state(&checkout);
+        let state = home.skill_state();
         for place in places(SKILL) {
             for (file, text) in &original {
-                assert_eq!(checkout.read(&format!("{place}/{file}")), *text);
+                assert_eq!(home.read(&format!("{place}/{file}")), *text);
             }
             assert_eq!(state["items"][place], SKILL);
         }
@@ -2220,7 +2254,7 @@ fn an_unchanged_skill_keeps_its_project_after_relinking() {
         pull(&home, &checkout);
         for place in places(SKILL) {
             assert_eq!(
-                checkout.read(&format!("{place}/SKILL.md")),
+                home.read(&format!("{place}/SKILL.md")),
                 "Updated original review.\n"
             );
         }
@@ -2253,7 +2287,7 @@ fn pull_with_reused_resource_id(deleted: bool) {
     assert!(run.json()["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("separate checkout"));
+        .contains("global skill"));
     assert_eq!(fs::read(record(&checkout)).unwrap(), original_record);
     assert_eq!(files(&checkout.root), original_files);
 
@@ -2265,7 +2299,7 @@ fn pull_with_reused_resource_id(deleted: bool) {
         .to_string();
         project.other_items.lock().unwrap()[0]["resourceId"] = json!(id);
         pull(&home, &checkout);
-        let state = pull_state(&checkout);
+        let state = home.skill_state();
         assert_eq!(state["items"][".agents/skills/other-review"], id);
         assert_eq!(state["items"][".agents/skills/review"], SKILL);
         assert_eq!(state["projects"][SKILL], PROJECT);
@@ -2291,7 +2325,7 @@ fn a_staged_skill_keeps_its_project_after_relinking() {
         let (home, checkout) = linked(&project);
         approve_fixture(&home, &project, OTHER, OTHER_SKILL);
         for place in places(SKILL) {
-            checkout.write(&format!("{place}/SKILL.md"), "My local skill.\n");
+            home.write(&format!("{place}/SKILL.md"), "My local skill.\n");
         }
         pull(&home, &checkout);
         let run = home.run(&checkout.root, &["link", "--project", OTHER]);
@@ -2303,10 +2337,10 @@ fn a_staged_skill_keeps_its_project_after_relinking() {
             .unwrap()
             .contains("Another project supplied"));
 
-        let state = pull_state(&checkout);
+        let state = home.skill_state();
         for (file, text) in &original {
             let path = format!(".thencee/incoming/skills/review/{file}");
-            assert_eq!(checkout.read(&path), *text);
+            assert_eq!(home.read(&path), *text);
             assert_eq!(state["stagedItems"][path], SKILL);
         }
         assert_eq!(state["projects"][SKILL], PROJECT);
@@ -2314,11 +2348,11 @@ fn a_staged_skill_keeps_its_project_after_relinking() {
         // A pull can write to an empty place. The existing incoming copy
         // still belongs to its project, even when its bytes happen to match.
         for place in places(SKILL) {
-            fs::remove_dir_all(checkout.root.join(place)).unwrap();
+            fs::remove_dir_all(home.path.join(place)).unwrap();
         }
         pull(&home, &checkout);
         for place in places(SKILL) {
-            assert_eq!(pull_state(&checkout)["items"][place], OTHER_SKILL);
+            assert_eq!(home.skill_state()["items"][place], OTHER_SKILL);
         }
         let run = share_plan(&home, &checkout, Some(PROJECT));
         assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -2592,23 +2626,23 @@ fn edits_to_a_staged_skill_keep_it_whole() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
-    checkout.write(".agents/skills/review/SKILL.md", "My review.\n");
+    home.write(".agents/skills/review/SKILL.md", "My review.\n");
     project.update(SKILL, &[("SKILL.md", "Team review.\n")]);
     let output = pull(&home, &checkout);
     let incoming = ".thencee/incoming/skills/review";
-    assert_eq!(output["staged"][0]["incoming"], incoming);
-    let staged: BTreeMap<String, String> = files(&checkout.root)
+    assert_eq!(output["staged"][0]["incoming"], format!("~/{incoming}"));
+    let staged: BTreeMap<String, String> = files(&home.path)
         .into_iter()
         .filter(|(path, _)| path.starts_with(incoming))
         .collect();
     assert_eq!(staged.len(), 2);
-    checkout.write(&format!("{incoming}/SKILL.md"), "Half-merged review.\n");
+    home.write(&format!("{incoming}/SKILL.md"), "Half-merged review.\n");
 
     project.update(SKILL, &[("SKILL.md", "Newer team review.\n")]);
     let run = home.run(&checkout.root, &["pull", "--json"]);
     assert_eq!(run.code, 1);
     run.fails_with("failed", "Couldn't write 1 shared item.");
-    assert_eq!(run.json()["failed"][0]["path"], ".agents/skills/review");
+    assert_eq!(run.json()["failed"][0]["path"], "~/.agents/skills/review");
     let run = home.run(&checkout.root, &["pull"]);
     assert_eq!(run.code, 1);
     assert!(
@@ -2617,12 +2651,12 @@ fn edits_to_a_staged_skill_keep_it_whole() {
         "{}",
         run.stdout
     );
-    let now = files(&checkout.root);
+    let now = files(&home.path);
     for path in staged.keys() {
         assert!(now.contains_key(path), "{path}");
     }
     assert_eq!(
-        checkout.read(&format!("{incoming}/SKILL.md")),
+        home.read(&format!("{incoming}/SKILL.md")),
         "Half-merged review.\n"
     );
 }
@@ -2761,47 +2795,43 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
     // Two checkouts of the project, one pulled with --json, one without.
     let (home, checkout) = linked(&project);
     let (other_home, other) = linked(&project);
-    let added = ".claude/skills/review/local-config.json";
+    let added = ".agents/skills/review/local-config.json";
     for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
         pull(home, checkout);
-        checkout.write(added, "{\"mine\":true}\n");
+        home.write(added, "{\"mine\":true}\n");
     }
-    let skill: BTreeMap<String, String> = files(&checkout.root)
+    let skill: BTreeMap<String, String> = files(&home.path)
         .into_iter()
         .filter(|(path, _)| path.contains("skills/review/"))
         .collect();
-    assert_eq!(skill.len(), 5);
+    assert_eq!(skill.len(), 3);
     project.delete(SKILL);
     let output = pull(&home, &checkout);
     assert_eq!(output["removed"], json!([]));
     assert_eq!(
         output["kept"],
         json!([{
-            "paths": [".agents/skills/review/", ".claude/skills/review/"],
-            "file": added,
+            "paths": ["~/.agents/skills/review/"],
+            "file": format!("~/{added}"),
             "reason": "unrecorded",
         }])
     );
     let run = other_home.run(&other.root, &["pull"]);
     assert!(
         run.stdout.contains(&format!(
-            "  .agents/skills/review/, .claude/skills/review/ (you added {added}, so they're yours now)\n"
+            "  ~/.agents/skills/review/ (you added ~/{added}, so it's yours now)\n"
         )),
         "{}",
         run.stdout
     );
 
-    // The folders are yours from then on: thencee no longer records them, so
-    // Git shows them and no later pull removes them.
-    let now = files(&checkout.root);
+    // The folder is yours from then on.
+    let now = files(&home.path);
     for (path, hash) in &skill {
         assert_eq!(now.get(path), Some(hash), "{path}");
     }
-    let shown = untracked(&checkout);
-    for path in skill.keys() {
-        assert!(shown.contains(path), "{path}: {shown:?}");
-    }
-    let state = pull_state(&checkout);
+    assert!(untracked(&checkout).is_empty());
+    let state = home.skill_state();
     let recorded = |state: &Value| {
         state["files"]
             .as_object()
@@ -2813,7 +2843,9 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
     let output = pull(&home, &checkout);
     assert_eq!(output["kept"], json!([]));
     assert_eq!(output["removed"], json!([]));
-    assert_eq!(files(&checkout.root), now);
+    for (path, hash) in skill {
+        assert_eq!(files(&home.path)[&path], hash);
+    }
     let run = share_plan(&home, &checkout, None);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(run.json()["warnings"], json!([DELETED_SKILL]));
@@ -2827,9 +2859,9 @@ fn a_new_skill_takes_a_deleted_skills_folder() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
-    assert!(checkout
-        .root
-        .join(".claude/skills/review/scripts/check.sh")
+    assert!(home
+        .path
+        .join(".agents/skills/review/scripts/check.sh")
         .exists());
     project.delete(SKILL);
     project.add(
@@ -2841,14 +2873,14 @@ fn a_new_skill_takes_a_deleted_skills_folder() {
     let run = home.run(&checkout.root, &["pull"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(!run.stdout.contains("Kept the old files"), "{}", run.stdout);
-    new_skill_owns(&checkout, "review");
+    new_skill_owns(&home, "review");
 
     project.update(NEW_SKILL, &[("SKILL.md", "A better review skill.\n")]);
     let output = pull(&home, &checkout);
     assert_eq!(output["staged"], json!([]));
     assert_eq!(output["kinds"]["skills"], counts(0, 1, 0, 0));
     assert_eq!(
-        checkout.read(".agents/skills/review/SKILL.md"),
+        home.read(".agents/skills/review/SKILL.md"),
         "A better review skill.\n"
     );
 
@@ -2868,7 +2900,7 @@ fn a_renamed_skill_leaves_its_folder_to_a_new_one() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
-    let check = checkout.read(".claude/skills/review/scripts/check.sh");
+    let check = home.read(".agents/skills/review/scripts/check.sh");
     project.edit(SKILL, |resource| {
         resource["logicalPath"] = json!("renamed");
         resource["title"] = json!("renamed");
@@ -2882,15 +2914,10 @@ fn a_renamed_skill_leaves_its_folder_to_a_new_one() {
     );
     let output = pull(&home, &checkout);
     assert_eq!(output["kept"], json!([]));
-    new_skill_owns(&checkout, "review");
-    assert_eq!(
-        checkout.read(".claude/skills/renamed/scripts/check.sh"),
-        check
-    );
-    let state = pull_state(&checkout);
-    for copy in [".agents", ".claude"] {
-        assert_eq!(state["items"][format!("{copy}/skills/renamed")], SKILL);
-    }
+    new_skill_owns(&home, "review");
+    assert_eq!(home.read(".agents/skills/renamed/scripts/check.sh"), check);
+    let state = home.skill_state();
+    assert_eq!(state["items"][".agents/skills/renamed"], SKILL);
 }
 
 /// A new skill doesn't take a deleted skill's folder you added a file to:
@@ -2904,9 +2931,9 @@ fn a_new_skill_is_staged_beside_a_deleted_skills_folder_you_added_to() {
     let (other_home, other) = linked(&project);
     for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
         pull(home, checkout);
-        checkout.write(ADDED, "{\"mine\":true}\n");
+        home.write(ADDED, "{\"mine\":true}\n");
     }
-    let before = files(&checkout.root);
+    let before = files(&home.path);
     project.delete(SKILL);
     project.add(
         SKILL,
@@ -2915,7 +2942,7 @@ fn a_new_skill_is_staged_beside_a_deleted_skills_folder_you_added_to() {
         &[("SKILL.md", "A fresh review skill.\n")],
     );
     let output = pull(&home, &checkout);
-    stays_yours(&checkout, &before, &output);
+    stays_yours(&home, &before, &output);
     says_yours(&other_home, &other);
 }
 
@@ -2927,10 +2954,10 @@ fn a_new_skill_is_staged_beside_a_renamed_skills_folder_you_added_to() {
     let (other_home, other) = linked(&project);
     for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
         pull(home, checkout);
-        checkout.write(ADDED, "{\"mine\":true}\n");
+        home.write(ADDED, "{\"mine\":true}\n");
     }
-    let before = files(&checkout.root);
-    let check = checkout.read(".claude/skills/review/scripts/check.sh");
+    let before = files(&home.path);
+    let check = home.read(".agents/skills/review/scripts/check.sh");
     project.edit(SKILL, |resource| {
         resource["logicalPath"] = json!("renamed");
         resource["title"] = json!("renamed");
@@ -2943,25 +2970,20 @@ fn a_new_skill_is_staged_beside_a_renamed_skills_folder_you_added_to() {
         &[("SKILL.md", "A fresh review skill.\n")],
     );
     let output = pull(&home, &checkout);
-    stays_yours(&checkout, &before, &output);
-    assert_eq!(
-        checkout.read(".claude/skills/renamed/scripts/check.sh"),
-        check
-    );
+    stays_yours(&home, &before, &output);
+    assert_eq!(home.read(".agents/skills/renamed/scripts/check.sh"), check);
     says_yours(&other_home, &other);
 }
 
 /// A file you add to the shared skill's folder.
-const ADDED: &str = ".claude/skills/review/local-config.json";
+const ADDED: &str = ".agents/skills/review/local-config.json";
 
-/// The review folders you added `ADDED` to stay as they were, and yours:
-/// thencee records none of their files and Git shows them, though they're
-/// still the old skill, which a share counts while they're there. The new
-/// skill waits in `.thencee/incoming/skills/review/`.
-fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &Value) {
+/// The review package stays yours when you add a file. Its identity
+/// still counts for shares while the new skill waits for review.
+fn stays_yours(home: &Home, before: &BTreeMap<String, String>, output: &Value) {
     assert_eq!(
         output["kept"],
-        json!([{"paths":[".agents/skills/review/",".claude/skills/review/"],"file":ADDED,"reason":"unrecorded"}])
+        json!([{"paths":["~/.agents/skills/review/"],"file":format!("~/{ADDED}"),"reason":"unrecorded"}])
     );
     let mut staged: Vec<(&str, &str)> = output["staged"]
         .as_array()
@@ -2975,38 +2997,30 @@ fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &
         })
         .collect();
     staged.sort();
+    assert_eq!(staged, [("~/.agents/skills/review", "unrecorded")]);
     assert_eq!(
-        staged,
-        [
-            (".agents/skills/review", "unrecorded"),
-            (".claude/skills/review", "unrecorded")
-        ]
-    );
-    assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        home.read(".thencee/incoming/skills/review/SKILL.md"),
         "A fresh review skill.\n"
     );
-    let now = files(&checkout.root);
+    let now = files(&home.path);
     for (path, hash) in before
         .iter()
         .filter(|(path, _)| path.contains("/skills/review/"))
     {
         assert_eq!(now.get(path), Some(hash), "{path}");
     }
-    let state = pull_state(checkout);
+    let state = home.skill_state();
     let recorded: Vec<&String> = state["files"]
         .as_object()
         .unwrap()
         .keys()
-        .filter(|path| {
-            path.starts_with(".agents/skills/review") || path.starts_with(".claude/skills/review")
-        })
+        .filter(|path| path.starts_with(".agents/skills/review"))
         .collect();
     assert!(recorded.is_empty(), "{recorded:?}");
     for place in places(SKILL) {
         assert_eq!(state["items"][place], SKILL, "{state}");
     }
-    assert!(untracked(checkout).contains(&ADDED.to_owned()));
+    assert!(home.path.join(ADDED).exists());
 }
 
 /// The pull without --json says the folders are yours, and where the new
@@ -3015,33 +3029,30 @@ fn says_yours(home: &Home, checkout: &Checkout) {
     let run = home.run(&checkout.root, &["pull"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for line in [
-        format!("  .agents/skills/review/, .claude/skills/review/ (you added {ADDED}, so they're yours now)\n"),
-        "  .claude/skills/review → .thencee/incoming/skills/review (already there, and thencee has no record of writing it)\n".to_owned(),
+        format!("  ~/.agents/skills/review/ (you added ~/{ADDED}, so it's yours now)\n"),
+        "  ~/.agents/skills/review → ~/.thencee/incoming/skills/review (already there, and thencee has no record of writing it)\n".to_owned(),
     ] {
         assert!(run.stdout.contains(&line), "{}", run.stdout);
     }
 }
 
-/// The new skill's files are all that is in `name`'s folders, and the pull
-/// recorded both folders as the new skill's.
-fn new_skill_owns(checkout: &Checkout, name: &str) {
-    let state = pull_state(checkout);
-    for copy in [".agents", ".claude"] {
-        let folder = format!("{copy}/skills/{name}");
-        assert_eq!(
-            checkout.read(&format!("{folder}/SKILL.md")),
-            "A fresh review skill.\n"
-        );
-        assert!(!checkout.root.join(format!("{folder}/scripts")).exists());
-        assert_eq!(state["items"][&folder], NEW_SKILL, "{state}");
-        let recorded: Vec<&String> = state["files"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|path| path.starts_with(&format!("{folder}/")))
-            .collect();
-        assert_eq!(recorded, [&format!("{folder}/SKILL.md")], "{state}");
-    }
+/// Only the new skill's files and pull record remain.
+fn new_skill_owns(home: &Home, name: &str) {
+    let state = home.skill_state();
+    let folder = format!(".agents/skills/{name}");
+    assert_eq!(
+        home.read(&format!("{folder}/SKILL.md")),
+        "A fresh review skill.\n"
+    );
+    assert!(!home.path.join(format!("{folder}/scripts")).exists());
+    assert_eq!(state["items"][&folder], NEW_SKILL, "{state}");
+    let recorded: Vec<&String> = state["files"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|path| path.starts_with(&format!("{folder}/")))
+        .collect();
+    assert_eq!(recorded, [&format!("{folder}/SKILL.md")], "{state}");
 }
 
 /// A moved item's old copy stays until its new place is written.
@@ -3672,20 +3683,20 @@ fn a_skill_staged_with_fewer_files_by_a_stopped_pull_is_staged_again() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     for place in places(SKILL) {
-        checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        home.write(&format!("{place}/SKILL.md"), "My review skill.\n");
     }
     pull(&home, &checkout);
     let copy = ".thencee/incoming/skills/review";
     project.update(SKILL, &[("notes.md", "Notes.\n")]);
     pull(&home, &checkout);
-    assert_eq!(checkout.read(&format!("{copy}/notes.md")), "Notes.\n");
+    assert_eq!(home.read(&format!("{copy}/notes.md")), "Notes.\n");
     project.replace(SKILL, &[("SKILL.md", "Review v3.\n")]);
     stopped_pull(&home, &checkout);
-    assert!(!checkout.root.join(copy).join("notes.md").exists());
+    assert!(!home.path.join(copy).join("notes.md").exists());
     project.replace(SKILL, &[("SKILL.md", "Review v4.\n")]);
     let output = pull(&home, &checkout);
     assert_eq!(output["failed"], json!([]));
-    assert_eq!(checkout.read(&format!("{copy}/SKILL.md")), "Review v4.\n");
+    assert_eq!(home.read(&format!("{copy}/SKILL.md")), "Review v4.\n");
 }
 
 /// How a pull is stopped on the way.
@@ -3734,7 +3745,16 @@ fn stopped_after(
             (name.starts_with(".tmp") && held).then_some(path)
         })
     }
-    let waiting = || find(&checkout.root, text);
+    let waiting = || {
+        find(
+            if path.contains("skills/") {
+                &home.path
+            } else {
+                &checkout.root
+            },
+            text,
+        )
+    };
     // The file that stays there is the one the pull waits to move: others
     // with the same text, as a skill's other copy, move on within moments,
     // also on a busy machine.
@@ -3842,13 +3862,13 @@ fn a_skill_a_pull_stopped_with_ctrl_c_was_writing_holds_nothing_of_yours() {
     let (_, check) = project.texts(SKILL).remove(1);
     let path = ".agents/skills/review/scripts/check.sh";
     stopped_before_moving(&home, &checkout, path, &check, Stop::Interrupt);
-    let skill = checkout.root.join(".agents").join("skills").join("review");
+    let skill = home.path.join(".agents").join("skills").join("review");
     assert_eq!(files(&skill).into_keys().collect::<Vec<_>>(), ["SKILL.md"]);
     assert_eq!(shown(&checkout.root), "");
 
     let output = pull(&home, &checkout);
     assert_eq!(output["staged"], json!([]));
-    assert_eq!(checkout.read(path), check);
+    assert_eq!(home.read(path), check);
     assert_eq!(temporary(&checkout), 0);
     assert_eq!(shown(&checkout.root), "");
 }
@@ -3865,8 +3885,11 @@ fn a_skill_a_killed_pull_was_writing_goes_when_the_team_deletes_it() {
     project.delete(SKILL);
     let output = pull(&home, &checkout);
     assert_eq!(output["kept"], json!([]));
-    assert_eq!(output["removed"], json!([".agents/skills/review/SKILL.md"]));
-    let skill = checkout.root.join(".agents").join("skills").join("review");
+    assert_eq!(
+        output["removed"],
+        json!(["~/.agents/skills/review/SKILL.md"])
+    );
+    let skill = home.path.join(".agents").join("skills").join("review");
     assert!(!skill.exists() || files(&skill).is_empty());
     assert_eq!(shown(&checkout.root), "");
 }
@@ -3977,9 +4000,8 @@ fn a_second_pull_in_a_checkout_waits_for_the_first() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
-/// A file you deleted without `git rm` is still Git's, and so is a skill
-/// folder whose files Git tracks: the team version goes beside it, as for
-/// one you changed, so Git never sees the team's text there.
+/// A tracked file you deleted stays deleted. An incoming skill uses its
+/// global location even if a tracked checkout skill had the same name.
 #[test]
 fn a_tracked_file_you_deleted_gets_the_team_version_beside_it() {
     let project = Project::start(false);
@@ -3996,8 +4018,7 @@ fn a_tracked_file_you_deleted_gets_the_team_version_beside_it() {
     assert!(
         run.stdout.contains(
             "Staged for review:\n  AGENTS.md: the team version is at AGENTS.md.incoming (tracked \
-             by Git)\n  .claude/skills/review: the team version is at \
-             .thencee/incoming/skills/review (tracked by Git)\n"
+             by Git)\n"
         ),
         "{}",
         run.stdout
@@ -4005,16 +4026,15 @@ fn a_tracked_file_you_deleted_gets_the_team_version_beside_it() {
     assert!(!run.stdout.contains("Kept your version"), "{}", run.stdout);
     let output = pull(&home, &checkout);
     let staged = output["staged"].as_array().unwrap();
-    for path in ["AGENTS.md", ".claude/skills/review"] {
-        let item = staged.iter().find(|item| item["path"] == path);
-        assert_eq!(item.unwrap()["reason"], "tracked", "{staged:?}");
-        assert_eq!(item.unwrap()["localCopy"], false, "{staged:?}");
-    }
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0]["path"], "AGENTS.md");
+    assert_eq!(staged[0]["reason"], "tracked", "{staged:?}");
+    assert_eq!(staged[0]["localCopy"], false, "{staged:?}");
     assert!(!checkout.root.join("AGENTS.md").exists());
     assert!(!checkout.root.join(".claude/skills/review").exists());
     assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
     assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        home.read(".agents/skills/review/SKILL.md"),
         project.texts(SKILL).remove(0).1
     );
     assert_eq!(
@@ -4123,7 +4143,14 @@ fn paused_pull(
     variables: &[(&str, &str)],
     change: impl FnOnce(),
 ) -> (i32, Value) {
-    let paused = checkout.root.join(".thencee").join("tmp").join("paused");
+    let paused = if path.contains("skills/") {
+        &home.path
+    } else {
+        &checkout.root
+    }
+    .join(".thencee")
+    .join("tmp")
+    .join("paused");
     let pause = format!("pause:{path}");
     let mut all = vec![("THENCEE_TEST_MOVE", pause.as_str())];
     all.extend_from_slice(variables);
@@ -4203,18 +4230,17 @@ fn a_skill_folder_you_delete_while_a_pull_runs_stays_deleted() {
     pull(&home, &checkout);
     project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
     project.update(SKILL, &[("SKILL.md", "Review v2.\n")]);
-    // AGENTS.md comes before the skill.
-    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
-        fs::remove_dir_all(checkout.root.join(".claude/skills/review")).unwrap()
-    });
-    assert_eq!(code, 0, "{printed}");
-    assert!(!checkout.root.join(".claude/skills/review").exists());
-    assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
-        "Review v2.\n"
+    let (code, printed) = paused_pull(
+        &home,
+        &checkout,
+        ".agents/skills/review/SKILL.md",
+        &[],
+        || fs::remove_dir_all(home.path.join(".agents/skills/review")).unwrap(),
     );
+    assert_eq!(code, 0, "{printed}");
+    assert!(!home.path.join(".agents/skills/review").exists());
     assert_eq!(
-        checkout.read(".agents/skills/review/SKILL.md"),
+        home.read(".thencee/incoming/skills/review/SKILL.md"),
         "Review v2.\n"
     );
 }
@@ -4231,7 +4257,7 @@ fn a_staged_copy_you_change_while_a_pull_replaces_it_stays() {
         pull(&home, &checkout);
         let (path, file, staged, last) = match item == SKILL {
             true => (
-                ".claude/skills/review/SKILL.md",
+                ".agents/skills/review/SKILL.md",
                 "SKILL.md",
                 ".thencee/incoming/skills/review/SKILL.md",
                 "incoming/skills/review/scripts/check.sh",
@@ -4243,20 +4269,35 @@ fn a_staged_copy_you_change_while_a_pull_replaces_it_stays() {
                 "app/AGENTS.md.incoming",
             ),
         };
-        checkout.write(path, "My version.\n");
+        let root = if item == SKILL {
+            &home.path
+        } else {
+            &checkout.root
+        };
+        fs::write(root.join(path), "My version.\n").unwrap();
         project.update(item, &[(file, "Newer team version.\n")]);
         pull(&home, &checkout);
-        assert_eq!(checkout.read(staged), "Newer team version.\n");
+        assert_eq!(
+            fs::read_to_string(root.join(staged)).unwrap(),
+            "Newer team version.\n"
+        );
         project.update(item, &[(file, "Newest team version.\n")]);
         let (code, printed) = paused_pull(&home, &checkout, last, &[], || {
-            checkout.write(staged, "My merge.\n")
+            fs::write(root.join(staged), "My merge.\n").unwrap()
         });
         assert_eq!(code, 1, "{printed}");
-        assert_eq!(checkout.read(staged), "My merge.\n");
+        assert_eq!(
+            fs::read_to_string(root.join(staged)).unwrap(),
+            "My merge.\n"
+        );
         let failed = &printed["failed"][0];
         assert_eq!(
             failed["path"],
-            places(item)[places(item).len() - 1],
+            if item == SKILL {
+                "~/.agents/skills/review"
+            } else {
+                "AGENTS.md"
+            },
             "{printed}"
         );
         assert!(
@@ -4322,7 +4363,7 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
-    checkout.write(".claude/skills/review/SKILL.md", "My review skill.\n");
+    home.write(".agents/skills/review/SKILL.md", "My review skill.\n");
     project.update(
         SKILL,
         &[
@@ -4333,7 +4374,7 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
     approve_fixture(&home, &project, PROJECT, SKILL);
     pull(&home, &checkout);
     assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        home.read(".thencee/incoming/skills/review/SKILL.md"),
         "Review v2.\n"
     );
     project.update(
@@ -4347,21 +4388,21 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
     let path = ".thencee/incoming/skills/review/scripts/check.sh";
     let writing = "incoming/skills/review/scripts/check.sh";
     stopped_before_moving(&home, &checkout, writing, "exit 3\n", Stop::Kill);
-    assert_eq!(checkout.read(path), "exit 2\n");
+    assert_eq!(home.read(path), "exit 2\n");
     assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        home.read(".thencee/incoming/skills/review/SKILL.md"),
         "Review v2.\n"
     );
 
     let output = pull(&home, &checkout);
     assert_eq!(output["failed"], json!([]));
     assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        home.read(".thencee/incoming/skills/review/SKILL.md"),
         "Review v3.\n"
     );
-    assert_eq!(checkout.read(path), "exit 3\n");
+    assert_eq!(home.read(path), "exit 3\n");
     assert_eq!(
-        checkout.read(".claude/skills/review/SKILL.md"),
+        home.read(".agents/skills/review/SKILL.md"),
         "My review skill.\n"
     );
 }
@@ -4391,7 +4432,7 @@ fn a_file_you_delete_from_a_skill_while_a_pull_updates_it_stays_deleted() {
             ],
         );
         approve_fixture(&home, &project, PROJECT, SKILL);
-        let deleted = checkout.root.join(".agents/skills/review").join(file);
+        let deleted = home.path.join(".agents/skills/review").join(file);
         let delete = || fs::remove_file(&deleted).unwrap();
         let replaced = ".agents/skills/review/SKILL.md";
         if killed {
@@ -4404,8 +4445,7 @@ fn a_file_you_delete_from_a_skill_while_a_pull_updates_it_stays_deleted() {
                 delete,
             );
         } else {
-            let saved = |pending: &Value| pending["files"].get(replaced).is_some();
-            let (code, output) = changed_while_pulling(&home, &checkout, saved, delete);
+            let (code, output) = paused_pull(&home, &checkout, replaced, &[], delete);
             assert_eq!(code, 0, "{output}");
         }
 
@@ -4414,10 +4454,10 @@ fn a_file_you_delete_from_a_skill_while_a_pull_updates_it_stays_deleted() {
         let staged = output["staged"].as_array().unwrap();
         let skill = staged
             .iter()
-            .find(|item| item["path"] == ".agents/skills/review");
+            .find(|item| item["path"] == "~/.agents/skills/review");
         assert_eq!(skill.unwrap()["reason"], "changed", "{staged:?}");
         assert_eq!(
-            checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+            home.read(".thencee/incoming/skills/review/SKILL.md"),
             "Review v2.\n"
         );
     }
@@ -4446,15 +4486,12 @@ fn a_skill_a_pull_could_write_only_part_of_is_written_whole_next_time() {
     )];
     let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    assert_eq!(
-        checkout.read(".agents/skills/review/SKILL.md"),
-        "Review v2.\n"
-    );
+    assert_eq!(home.read(".agents/skills/review/SKILL.md"), "Review v2.\n");
     let output = pull(&home, &checkout);
     assert_eq!(output["staged"], json!([]));
     assert_eq!(output["failed"], json!([]));
     assert_eq!(
-        checkout.read(".agents/skills/review/scripts/check.sh"),
+        home.read(".agents/skills/review/scripts/check.sh"),
         "exit 2\n"
     );
     assert_eq!(shown(&checkout.root), "");
@@ -4730,18 +4767,15 @@ fn a_skill_folder_with_a_link_in_it_is_yours() {
     let (home, checkout) = linked(&project);
     let other = add_worktree(&home, &checkout, "app-other");
     assert_eq!(home.run(&other, &["pull"]).code, 0);
-    std::os::unix::fs::symlink("SKILL.md", other.join(".claude/skills/review/link.md")).unwrap();
-
-    let output = pull(&home, &checkout);
-    assert_eq!(
-        output["leftVisible"],
-        json!([{"path":".claude/skills/review/","worktree":other.display().to_string()}])
-    );
+    let link = home.path.join(".agents/skills/review/link.md");
+    std::os::unix::fs::symlink("SKILL.md", &link).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1);
+    assert_eq!(run.json()["failed"][0]["path"], "~/.agents/skills/review");
+    assert!(link.is_symlink());
 }
 
-/// A skill folder you added a file to is yours from the pull that finds it,
-/// and no block hides it, not even the block of a worktree where the folder
-/// is still thencee's.
+/// An unrelated checkout skill stays visible to Git, even after a team deletion.
 #[test]
 fn a_skill_folder_of_yours_leaves_every_block() {
     let project = Project::start(false);
@@ -4750,19 +4784,13 @@ fn a_skill_folder_of_yours_leaves_every_block() {
     pull(&home, &checkout);
     assert_eq!(home.run(&other, &["pull"]).code, 0);
     let added = ".claude/skills/review/local-config.json";
+    fs::create_dir_all(other.join(".claude/skills/review")).unwrap();
     fs::write(other.join(added), "{\"mine\":true}\n").unwrap();
     project.delete(SKILL);
-
     let output = home.run(&other, &["pull", "--json"]).json();
-    assert_eq!(output["kept"][0]["reason"], "unrecorded");
-    let worktree = other.display().to_string();
-    assert_eq!(
-        output["leftVisible"],
-        json!([
-            {"path":".agents/skills/review/","worktree":worktree},
-            {"path":".claude/skills/review/","worktree":worktree},
-        ])
-    );
+    assert_eq!(output["kept"], json!([]));
+    assert_eq!(output["leftVisible"], json!([]));
+    assert!(!home.path.join(".agents/skills/review").exists());
     let text = checkout.read(".git/info/exclude");
     assert!(!text.contains("/skills/review/\n"), "{text}");
     assert!(shown(&other).contains(&format!("?? {added}\n")));
@@ -5509,14 +5537,14 @@ fn staged_copies_of_items_left_out_stay() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
-    checkout.write(".claude/skills/review/SKILL.md", "My own take.\n");
+    home.write(".agents/skills/review/SKILL.md", "My own take.\n");
     project.update(SKILL, &[("SKILL.md", "A newer team version.\n")]);
     let output = pull(&home, &checkout);
     assert_eq!(
         output["staged"][0]["incoming"],
-        ".thencee/incoming/skills/review"
+        "~/.thencee/incoming/skills/review"
     );
-    let staged: BTreeMap<String, String> = files(&checkout.root)
+    let staged: BTreeMap<String, String> = files(&home.path)
         .into_iter()
         .filter(|(path, _)| path.starts_with(".thencee/incoming/skills/review/"))
         .collect();
@@ -5530,11 +5558,11 @@ fn staged_copies_of_items_left_out_stay() {
             output["notInPull"]
                 .as_array()
                 .unwrap()
-                .contains(&json!(".thencee/incoming/skills/review/")),
+                .contains(&json!("~/.thencee/incoming/skills/review/")),
             "{}",
             output["notInPull"]
         );
-        let now = files(&checkout.root);
+        let now = files(&home.path);
         for (path, hash) in &staged {
             assert_eq!(now.get(path), Some(hash), "{path}");
         }
@@ -5637,4 +5665,84 @@ fn links_to_devices_are_never_read() {
         ".claude/plans/design/web.md"
     );
     assert!(checkout.root.join(".codex/plans/ship.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn checkouts_share_one_global_install_and_can_share_its_edits() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let package = ".agents/skills/review";
+    let alias = ".claude/skills/review";
+    fs::create_dir_all(home.path.join(".claude")).unwrap();
+    assert_eq!(
+        pull(&home, &checkout)["kinds"]["skills"],
+        counts(1, 0, 0, 0)
+    );
+    assert_eq!(
+        pull_at(&home, &other)["kinds"]["skills"],
+        counts(0, 0, 1, 0)
+    );
+    for root in [&checkout.root, &other] {
+        for location in [package, alias] {
+            assert!(!root.join(location).exists());
+        }
+    }
+    assert!(home.path.join(package).symlink_metadata().unwrap().is_dir());
+    assert_eq!(
+        fs::read_link(home.path.join(alias)).unwrap(),
+        home.path.join(package)
+    );
+    project.update(SKILL, &[("SKILL.md", "Updated.\n")]);
+    assert_eq!(
+        pull_at(&home, &other)["kinds"]["skills"],
+        counts(0, 1, 0, 0)
+    );
+    assert_eq!(home.read(&format!("{alias}/SKILL.md")), "Updated.\n");
+    home.write(&format!("{package}/SKILL.md"), "Edited.\n");
+    let path = home.path.join(package);
+    let run = home.run(&checkout.root, &["share", path.to_str().unwrap(), "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["resourceId"], SKILL);
+    assert_eq!(run.json()["status"], "published");
+    assert_eq!(home.read(&format!("{alias}/SKILL.md")), "Edited.\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn deletion_removes_only_the_link_to_the_removed_global_skill() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    fs::create_dir_all(home.path.join(".claude")).unwrap();
+    pull(&home, &checkout);
+    let alias = home.path.join(".claude/skills/review");
+    assert!(alias.is_symlink());
+    project.delete(SKILL);
+    pull(&home, &checkout);
+    assert!(!home.path.join(".agents/skills/review").exists());
+    assert!(!alias.is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn global_install_refuses_symlinked_roots_and_wrong_record_paths() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let root = home.path.join(".agents");
+    std::os::unix::fs::symlink(&checkout.root, &root).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_ne!(run.code, 0, "{}", run.stdout);
+    assert!(!checkout.root.join("skills").exists());
+    fs::remove_file(root).unwrap();
+    pull(&home, &checkout);
+    home.write("important.md", "Mine.\n");
+    let mut state = home.skill_state();
+    state["files"]["important.md"] = json!(digest(b"Mine.\n"));
+    state["items"]["important.md"] = json!(SKILL);
+    fs::write(home.skill_record(), state.to_string()).unwrap();
+    project.delete(SKILL);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_ne!(run.code, 0, "{}", run.stdout);
+    assert_eq!(home.read("important.md"), "Mine.\n");
 }

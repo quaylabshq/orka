@@ -1,4 +1,4 @@
-//! Where pulled items go in a checkout. Each rule mirrors the desktop app's
+//! Where shared items go on this machine. Each rule mirrors the desktop app's
 //! layout (`sync::project_memory`, `sync::materialize_install`,
 //! `plans::destination`, `indexer::source_memory_index`) with `.orka/`
 //! renamed to `.thencee/`.
@@ -48,7 +48,7 @@ impl Kind {
     }
 }
 
-/// One file to write, by its path relative to the checkout.
+/// One file to write, relative to the home folder for a skill and the checkout otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub path: String,
@@ -56,13 +56,13 @@ pub struct Target {
     pub executable: bool,
 }
 
-/// Files written and kept together: one file, or one copy of a skill folder.
+/// Files written and kept together as a unit.
 #[derive(Clone, Debug)]
 pub struct Unit {
     pub kind: Kind,
     pub resource_id: Option<String>,
     pub title: String,
-    /// The file, or the folder for a skill copy, relative to the checkout.
+    /// The file or skill folder, relative to its installation root.
     pub path: String,
     pub folder: bool,
     pub files: Vec<Target>,
@@ -72,6 +72,14 @@ pub struct Unit {
 }
 
 impl Unit {
+    pub fn shown(&self, path: &str) -> String {
+        if self.kind == Kind::Skill {
+            format!("~/{path}")
+        } else {
+            path.to_owned()
+        }
+    }
+
     /// Where a version the CLI couldn't write goes: next to the file, or for a
     /// skill folder, inside `.thencee/incoming/skills/` so tools don't load it.
     pub fn incoming(&self) -> String {
@@ -181,7 +189,7 @@ pub fn plan(root: &Path, resources: &[Value], source_id: &Value, governed: bool)
             Some("memory") if is_instruction(resource) => {
                 instruction_unit(resource, governed).map(|unit| vec![unit])
             }
-            Some("skill") => skill_units(resource),
+            Some("skill") => skill_unit(resource).map(|unit| vec![unit]),
             // Mirrors `sync::materialize_install`, which leaves such a plan
             // alone without an error.
             Some("plan") if plan_unknown_source(resource) => continue,
@@ -264,15 +272,14 @@ fn instruction_unit(resource: &Value, governed: bool) -> Result<Unit> {
     })
 }
 
-/// Mirrors the skill branch of `sync::materialize_install`: the whole package
-/// in both `.agents/skills/<name>` and `.claude/skills/<name>`, but for any
-/// operating-system metadata that the revision still holds.
-fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
+/// Installed once, relative to the user's home. Checkout paths remain
+/// valid sources of a share and are recognized for migration.
+pub fn skill_unit(resource: &Value) -> Result<Unit> {
     let logical = resource["logicalPath"]
         .as_str()
         .ok_or("Missing skill path")?;
     let name = safe_relative(logical)?;
-    if name.components().count() != 1 || logical.starts_with('.') {
+    if name.components().count() != 1 || logical.starts_with('.') || logical.contains('/') {
         return Err(Error::failed("Skill must have a single folder name"));
     }
     let files = resource["files"].as_array().ok_or("Missing files")?;
@@ -285,30 +292,25 @@ fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
     if !files.iter().any(|file| file["path"] == "SKILL.md") {
         return Err(Error::failed("Skill is missing SKILL.md"));
     }
-    SKILL_FOLDERS
+    let path = format!("{}/{logical}", SKILL_FOLDERS[0]);
+    let targets = files
         .iter()
-        .map(|folder| {
-            let path = format!("{folder}/{logical}");
-            let targets = files
-                .iter()
-                .filter(|file| !file["path"].as_str().is_some_and(is_os_metadata))
-                .map(|file| {
-                    let relative = file["path"].as_str().ok_or("Missing file path")?;
-                    safe_relative(relative)?;
-                    target(format!("{path}/{relative}"), file)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(Unit {
-                kind: Kind::Skill,
-                resource_id: resource["resourceId"].as_str().map(str::to_owned),
-                title: logical.to_owned(),
-                path,
-                folder: true,
-                files: targets,
-                review: false,
-            })
+        .filter(|file| !file["path"].as_str().is_some_and(is_os_metadata))
+        .map(|file| {
+            let relative = file["path"].as_str().ok_or("Missing file path")?;
+            safe_relative(relative)?;
+            target(format!("{path}/{relative}"), file)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Unit {
+        kind: Kind::Skill,
+        resource_id: resource["resourceId"].as_str().map(str::to_owned),
+        title: logical.to_owned(),
+        path,
+        folder: true,
+        files: targets,
+        review: false,
+    })
 }
 
 fn plan_unit(root: &Path, resource: &Value) -> Result<Unit> {
