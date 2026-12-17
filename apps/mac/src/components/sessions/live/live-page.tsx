@@ -1,12 +1,12 @@
 import React, { useState } from "react";
 import { PlusIcon, RadioIcon, RefreshCwIcon } from "lucide-react";
-import type { Project, ProjectMember } from "../../types.js";
-import { Button } from "../ui/button.js";
-import { Modal } from "../ui/modal.js";
-import { Icon } from "../ui/icon.js";
-import { SegmentedControl } from "../ui/segmented-control.js";
-import { TextField } from "../ui/text-field.js";
-import { SourceLabel, sourceName } from "../projects/source-label.js";
+import type { Project, ProjectMember } from "../../../types.js";
+import { Button } from "../../ui/button.js";
+import { Modal } from "../../ui/modal.js";
+import { Icon } from "../../ui/icon.js";
+import { SegmentedControl } from "../../ui/segmented-control.js";
+import { TextField } from "../../ui/text-field.js";
+import { SourceLabel, sourceName } from "../../projects/source-label.js";
 import { Conversation } from "./conversation.js";
 import {
   live,
@@ -25,13 +25,35 @@ import "./live.css";
 export function LiveAlerts({ account }: { account: Account }) {
   const [error, setError] = useState("");
   const alerts = usePoll(
-    () => live<Alert[]>(account, "alerts"),
+    async () => {
+      const active = await live<Alert[]>(account, "alerts");
+      const now = Date.now();
+      return Array.isArray(active)
+        ? active
+            .filter((a) => a.expires > now)
+            .map((a) => ({
+              ...a,
+              seconds: Math.ceil((a.expires - now) / 1000),
+            }))
+        : [];
+    },
     500,
     account.accountId,
   );
-  const pending = Array.isArray(alerts.value)
-    ? alerts.value.filter((a) => a.expires > Date.now())
-    : [];
+  const pending = alerts.value;
+  async function veto(a: Alert) {
+    try {
+      await live({ ...account, projectId: a.projectId }, "cancel", {
+        roomId: a.roomId,
+        id: a.id,
+        revision: a.revision,
+      });
+      setError("");
+      alerts.refresh();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
   if (!pending?.length) return null;
   return (
     <aside className="live-alerts" aria-label="Pending directions">
@@ -41,23 +63,8 @@ export function LiveAlerts({ account }: { account: Account }) {
             {a.authorName} wants to steer {a.title}
           </strong>
           <p>{a.text}</p>
-          <Button
-            variant="primary"
-            onClick={async () => {
-              try {
-                await live({ ...account, projectId: a.projectId }, "cancel", {
-                  roomId: a.roomId,
-                  id: a.id,
-                  revision: a.revision,
-                });
-                setError("");
-                alerts.refresh();
-              } catch (e) {
-                setError(String(e));
-              }
-            }}
-          >
-            Cancel in {Math.ceil((a.expires - Date.now()) / 1000)}s
+          <Button variant="primary" onClick={() => void veto(a)}>
+            Cancel in {a.seconds}s
           </Button>
         </section>
       ))}
@@ -115,7 +122,6 @@ function Start({
     >
       <div className="live-form">
         <TextField
-          autoFocus
           label="Session name"
           maxLength={120}
           value={title}

@@ -39,14 +39,14 @@ mod history;
 mod host;
 #[cfg(feature = "desktop")]
 mod inbox;
-#[cfg(feature = "desktop")]
-mod live;
-#[cfg(feature = "desktop")]
-mod live_runtime;
 mod indexer;
 mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
+#[cfg(feature = "desktop")]
+mod live;
+#[cfg(feature = "desktop")]
+mod live_runtime;
 mod local_resources;
 #[cfg(feature = "desktop")]
 mod main_window;

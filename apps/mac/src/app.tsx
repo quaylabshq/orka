@@ -56,7 +56,7 @@ import {
   type PluginHost,
 } from "./components/settings/settings-plugin-updates.js";
 import type { WorkspaceResource as Resource } from "./types.js";
-import { LivePage, LiveAlerts } from "./components/live/live-page.js";
+import { LivePage, LiveAlerts } from "./components/sessions/live/live-page.js";
 import type { ProjectPage, ProjectResource, Snapshot } from "./types.js";
 import {
   MembersPage,

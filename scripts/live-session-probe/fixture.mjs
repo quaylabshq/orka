@@ -148,7 +148,8 @@ function responses(write, model, text, file, edit) {
 export async function fixture() {
   const requests = [];
   const options = {};
-  const server = createServer(async (req, res) => {
+  const server = createServer((req, res) => void handle(req, res));
+  async function handle(req, res) {
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -222,7 +223,7 @@ export async function fixture() {
       res.destroy();
       console.error(error.message);
     }
-  });
+  }
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   return {

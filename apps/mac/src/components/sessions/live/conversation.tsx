@@ -1,11 +1,12 @@
+import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowUpIcon, FilesIcon, UsersIcon } from "lucide-react";
-import { Button } from "../ui/button.js";
-import { Icon } from "../ui/icon.js";
-import { Drawer, Modal } from "../ui/modal.js";
-import { Switch } from "../ui/switch.js";
-import { Textarea } from "../ui/textarea.js";
-import { sourceName } from "../projects/source-label.js";
+import { Button } from "../../ui/button.js";
+import { Icon } from "../../ui/icon.js";
+import { Drawer, Modal } from "../../ui/modal.js";
+import { Switch } from "../../ui/switch.js";
+import { Textarea } from "../../ui/textarea.js";
+import { sourceName } from "../../projects/source-label.js";
 import {
   live,
   extend,
@@ -145,7 +146,7 @@ export function Conversation({
   };
   async function submit() {
     if (!text.trim() || busy || !canSend) return;
-    const id = intent ?? crypto.randomUUID();
+    const id = intent ?? createRequestId();
     setIntent(id);
     const ok = editing
       ? await run("edit", { id: editing.id, revision: editing.revision, text })
@@ -284,9 +285,9 @@ export function Conversation({
             </p>
           </div>
         )}
-        {messages.map((m, i) => (
+        {turns(messages).map(({ message: m, position }) => (
           <Bubble
-            key={i}
+            key={position}
             message={m}
             name={
               m.role === "assistant"
@@ -551,8 +552,8 @@ export function Conversation({
                   Sessions until removed.
                 </p>
                 <div className="live-review">
-                  {preview.messages.map((m, i) => (
-                    <p key={i}>
+                  {turns(preview.messages).map(({ message: m, position }) => (
+                    <p key={position}>
                       <strong>{m.role}</strong> {m.text}
                       {m.files?.map((file) => (
                         <code key={file}>{file}</code>
@@ -645,6 +646,10 @@ export function Conversation({
       )}
     </section>
   );
+}
+
+function turns(messages: Message[]) {
+  return messages.map((message, position) => ({ message, position }));
 }
 
 function Bubble({ message, name }: { message: Message; name: string }) {

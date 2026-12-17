@@ -82,7 +82,7 @@ async function exercise(local, file, streaming) {
 
 const executable = await build();
 for (const [tool, binary] of Object.entries(binaries)) {
-  test(tool + " isolated adapter", async () => {
+  void test(tool + " isolated adapter", async () => {
     const root = await realpath(await mkdtemp("/tmp/room-"));
     const local = await fixture();
     let child;

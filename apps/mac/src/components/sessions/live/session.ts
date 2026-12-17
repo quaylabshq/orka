@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { invoke } from "../platform/product-command.js";
+import { invoke } from "../../platform/product-command.js";
 
 export type Account = { accountId: string; serviceOrigin: string };
 export type Scope = Account & { projectId: string };
@@ -90,7 +90,6 @@ export function live<T>(
   return invoke<T>("live_command", { action, input: { ...data, ...scope } });
 }
 
-// Serialize reads. A late response from an old selection cannot refill a new one.
 export function usePoll<T>(
   load: (last: T | undefined) => Promise<T>,
   delay: number,
@@ -112,7 +111,7 @@ export function usePoll<T>(
         last = undefined;
         if (current) set({ key: key!, error: String(error) });
       }
-      if (current) timer = window.setTimeout(refresh, delay);
+      if (current) timer = window.setTimeout(() => void refresh(), delay);
     }
     void refresh();
     return () => {

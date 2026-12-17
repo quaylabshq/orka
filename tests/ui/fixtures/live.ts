@@ -76,7 +76,7 @@ export async function openLive(
       const mine = input.roomId === "ours";
       switch (params?.action) {
         case "list":
-          if (mode === "disabled") throw Error("Unavailable");
+          if (mode === "disabled") throw new Error("Unavailable");
           return { rooms: mode === "team" ? [room] : [] };
         case "discover":
           return {
@@ -116,13 +116,13 @@ export async function openLive(
         case "local":
           return local;
         case "move":
-          if (input.review !== "baseline") throw Error("Missing review");
+          if (input.review !== "baseline") throw new Error("Missing review");
           local.control = "redirect";
           local.shareable = true;
           return local;
         case "share":
           if (!input.collaborate || input.review !== "baseline")
-            throw Error("Check collaboration settings");
+            throw new Error("Check collaboration settings");
           local.roomId = "ours";
           notice = true;
           return {};
@@ -145,7 +145,7 @@ export async function openLive(
           return {};
         case "steer":
           if (input.turnId !== "active" || Number(input.revision) !== 2)
-            throw Error("Wrong target");
+            throw new Error("Wrong target");
           prompts[0].status = "steering";
           return {};
         case "cancel":
@@ -168,7 +168,7 @@ export async function openLive(
               ]
             : [];
         default:
-          throw Error("Unknown live action");
+          throw new Error("Unknown live action");
       }
     };
   }, mode);
