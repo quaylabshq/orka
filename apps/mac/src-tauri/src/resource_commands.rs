@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-mod move_to_global;
+pub(crate) mod move_to_global;
 
 pub(crate) fn context(db: &Connection, input: &Value) -> Result<Value> {
     let user = db::get(db, "user")?;

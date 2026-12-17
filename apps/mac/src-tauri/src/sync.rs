@@ -2961,6 +2961,8 @@ struct SyncPass<'a> {
     preflight_at: HashMap<String, Instant>,
     reconciled_preflight: HashSet<String>,
     reconciliation_progress: HashMap<String, (Value, u64)>,
+    // Only projects with a successful pull can retire tracked skill copies.
+    tracked_skills: HashMap<String, HashSet<String>>,
     /// What a headless pass moved, by project. Only headless passes count.
     moved: Option<&'a mut HashMap<String, Moved>>,
     project_feed_read: bool,
@@ -3063,6 +3065,7 @@ impl<'a> SyncPass<'a> {
             preflight_at: HashMap::new(),
             reconciled_preflight: HashSet::new(),
             reconciliation_progress: HashMap::new(),
+            tracked_skills: HashMap::new(),
             moved: None,
             project_feed_read: false,
             tried: HashMap::new(),
@@ -3099,7 +3102,7 @@ impl<'a> SyncPass<'a> {
             || self.drain_outbox(p).await?.is_break()
             || self.pull_project(p).await?.is_break()
             || boundary(self.db, project)?.is_break()
-            || self.drain_untried(p).await?.is_break()
+            || self.finish_project(p).await?.is_break()
         {
             return Ok(Break(()));
         }
@@ -3822,6 +3825,9 @@ impl<'a> SyncPass<'a> {
                 let id = skill["resourceId"].as_str().ok_or("Missing skill")?;
                 if crate::governance::resource(db, id).is_ok_and(|current| current == skill) {
                     record_result(db, id, materialize(db, p, &skill))?;
+                    if let Some(ids) = self.tracked_skills.get_mut(project) {
+                        ids.extend(crate::resource_commands::move_to_global::pending(p, &skill));
+                    }
                 }
             }
             outbox.advance(db, &q["sequence"])?;
@@ -3865,6 +3871,28 @@ impl<'a> SyncPass<'a> {
             return Ok(Continue(()));
         }
         self.drain_outbox(p).await
+    }
+
+    async fn finish_project(&mut self, p: &Value) -> Stage {
+        if self.drain_untried(p).await?.is_break() {
+            return Ok(Break(()));
+        }
+        let project = p["id"].as_str().ok_or("Missing project")?;
+        if self.held.contains(project) || self.blocked.contains(project) {
+            return Ok(Continue(()));
+        }
+        for id in self.tracked_skills.remove(project).into_iter().flatten() {
+            if crate::projects::foreground_waiting()? || boundary(self.db, project)?.is_break() {
+                return Ok(Break(()));
+            }
+            crate::host::get().check_checkout()?;
+            // An edited, busy or unavailable copy can wait for the next
+            // sync or explicit review without failing unrelated sync work.
+            let _ =
+                crate::resource_commands::move_to_global::automatic(self.db, self.owner, p, &id)
+                    .await;
+        }
+        Ok(Continue(()))
     }
 
     async fn pull_project(&mut self, p: &Value) -> Stage {
@@ -4097,6 +4125,15 @@ impl<'a> SyncPass<'a> {
             let next = if reconcile { 0 } else { completed + 1 };
             self.reconciliation_progress
                 .insert(project.to_owned(), (p.clone(), next));
+            self.tracked_skills.insert(
+                project.to_owned(),
+                resources
+                    .iter()
+                    .filter_map(|resource| {
+                        crate::resource_commands::move_to_global::pending(p, resource)
+                    })
+                    .collect(),
+            );
         }
         if let Some(position) = position {
             crate::host::get().check_checkout()?;
@@ -4215,7 +4252,7 @@ async fn sync_workspace(
         }
     }
     for (p, _) in &local {
-        if pass.drain_untried(p).await?.is_break() {
+        if pass.finish_project(p).await?.is_break() {
             return Ok(WorkspaceSync::Yielded);
         }
     }

@@ -177,6 +177,26 @@ impl Service {
                     reply(&mut stream, status, error);
                     continue;
                 }
+                if route == "POST /v2/governance/action" && json_body["action"] == "installation" {
+                    let query = &json_body["input"];
+                    let team = items.lock().unwrap();
+                    let skill = team.iter().find(|r| {
+                        r["resourceId"] == query["resourceId"]
+                            && r["projectId"] == query["projectId"]
+                            && r["revision"] == query["expectedRevision"]
+                    });
+                    if let Some(skill) = skill {
+                        let access = skill
+                            .get("access")
+                            .cloned()
+                            .unwrap_or_else(|| json!({"mode":"publish"}));
+                        let response = json!({"resource":skill, "access":access});
+                        reply(&mut stream, 200, response.to_string().as_bytes());
+                    } else {
+                        reply(&mut stream, 409, br#"{"error":"Skill changed"}"#);
+                    }
+                    continue;
+                }
                 let answer = set
                     .lock()
                     .unwrap()
@@ -958,6 +978,7 @@ fn an_upload_waiting_for_the_owner_s_review_counts_as_pushed() {
 fn governed_fixture() -> (Fixture, Service, String) {
     let mut f = Fixture::new();
     f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
     f.project["sharing"] = json!({"memory": true, "skill": true});
     let service = Service::start(vec![f.project.clone()]);
     service.answer(
@@ -1046,6 +1067,136 @@ fn a_fresh_cache_publishes_a_new_skill_and_memory_on_its_first_pass() {
             .is_file());
         assert!(!f.root.join(".agents/skills/release").exists());
     });
+}
+
+fn skill_git(f: &Fixture, args: &[&str]) -> String {
+    let result = orka_core::checkout::command(
+        &f.root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+        ],
+    )
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    .env("GIT_CONFIG_NOSYSTEM", "1")
+    .args(args)
+    .output()
+    .unwrap();
+    assert!(
+        result.status.success(),
+        "{:?}: {}",
+        args,
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+fn track_skills(f: &Fixture) {
+    skill_git(f, &["init", "-q", "--template="]);
+    skill_git(f, &["add", "-f", ".agents/skills"]);
+    skill_git(f, &["commit", "-qm", "Track shared skills"]);
+}
+
+fn move_checks(service: &Service) -> usize {
+    service
+        .received
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, _, body)| body["action"] == "installation")
+        .count()
+}
+
+#[test]
+fn tracked_skills_move_automatically_after_publication_and_stay_when_restored() {
+    governed_passes(|f, service, request| {
+        for name in ["lint", "release"] {
+            checkout_skill(f, name, name);
+        }
+        track_skills(f);
+        let index = f.root.join(".git/index");
+        let before = fs::read(&index).unwrap();
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(uploaded_kinds(service), ["skill", "skill"]);
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(move_checks(service), 2, "{output}");
+        assert_eq!(
+            skill_git(f, &["diff", "--name-status"]),
+            "D\t.agents/skills/lint/SKILL.md\nD\t.agents/skills/release/SKILL.md\n"
+        );
+        for name in ["lint", "release"] {
+            let path = format!(".agents/skills/{name}/SKILL.md");
+            assert!(!f.root.join(&path).exists());
+            assert_eq!(
+                fs::read_to_string(db::home().unwrap().join(path)).unwrap(),
+                name
+            );
+        }
+        skill_git(f, &["restore", "--", ".agents/skills"]);
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert!(skill_git(f, &["status", "--porcelain", "--", ".agents/skills"]).is_empty());
+        assert_eq!(move_checks(service), 2);
+        assert_eq!(uploaded_kinds(service), ["skill", "skill"]);
+    });
+}
+
+#[test]
+fn tracked_skills_retry_the_same_revision_after_permission_and_git_checks_pass() {
+    let (f, service, owner) = governed_fixture();
+    let project = f.project["id"].as_str().unwrap();
+    checkout_skill(&f, "release", "Published");
+    track_skills(&f);
+    let mut team = team_skill(project, "release", "Published");
+    team["access"]["mode"] = json!("read");
+    service.team_has(&team);
+    let folder = ".agents/skills/release";
+    let file = f.root.join(folder).join("SKILL.md");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sync = || runtime.block_on(crate::sync::once()).unwrap();
+    sync();
+    assert_eq!(move_checks(&service), 1);
+    assert!(file.is_file());
+    assert!(db::home().unwrap().join(folder).join("SKILL.md").is_file());
+
+    // Another file at the same logical path may belong to Only me.
+    let id = crate::sources::resource_id(&f.project, "skill", "release").unwrap();
+    keep_only_me(&f, &owner, json!([id]));
+    service.team.lock().unwrap()[0]["access"]["mode"] = json!("publish");
+    sync();
+    assert!(file.is_file());
+    assert_eq!(move_checks(&service), 1);
+    keep_only_me(&f, &owner, json!([]));
+
+    fs::write(&file, "Staged work").unwrap();
+    skill_git(&f, &["add", "-f", folder]);
+    fs::write(&file, "Published").unwrap();
+    sync();
+    assert!(file.is_file());
+    assert_eq!(move_checks(&service), 1);
+    assert_eq!(
+        skill_git(&f, &["show", ":.agents/skills/release/SKILL.md"]),
+        "Staged work"
+    );
+    skill_git(&f, &["restore", "--staged", "--", folder]);
+
+    // A matching revision number alone cannot authorize a different package.
+    service.team.lock().unwrap()[0]["files"][0]["hash"] = json!(db::digest(b"Different"));
+    sync();
+    assert_eq!(move_checks(&service), 2);
+    assert!(file.is_file());
+    service.team.lock().unwrap()[0]["files"] = team["files"].clone();
+    sync();
+    assert_eq!(move_checks(&service), 3);
+    assert!(!file.exists());
+    assert!(skill_git(&f, &["diff", "--cached", "--name-only"]).is_empty());
+    assert!(uploaded_skills(&service).is_empty());
+    assert!(crate::sync::project_failures(&f.db, project)
+        .unwrap()
+        .is_empty());
 }
 
 /// A consumer reads the team's items and shares nothing of its own: neither a

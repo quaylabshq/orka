@@ -5,7 +5,8 @@ use crate::{
     db::{self, Result},
     governance,
     host::Progress,
-    indexer, projects, shared_skills, sync,
+    indexer, projects, shared_skills, sources, sync,
+    sync_queue::SyncQueue,
 };
 use orka_sync::skill_move;
 use rusqlite::Connection;
@@ -27,12 +28,23 @@ struct Installed {
 
 fn installed(db: &Connection, project: &Value, input: &Value) -> Result<Installed> {
     let id = input["resourceId"].as_str().ok_or("Choose a skill")?;
-    let resource = governance::resource(db, id)?;
+    let mut resource = governance::resource(db, id)?;
+    // A write receipt may precede the next pull carrying per-item access.
+    // The catalog lets us preflight this publication. The service must
+    // still confirm write access to the exact item before any removal.
+    if resource["access"].is_null() {
+        let project_id = project["id"].as_str().ok_or("Missing project")?;
+        let catalog = db::get(db, &format!("governance:{project_id}"))?;
+        resource["access"] = catalog["access"]["skill"].clone();
+    }
     if resource["resourceId"] != id || !shared_skills::move_candidate(project, &resource) {
         return Err("You need write access to move a shared skill to global.".into());
     }
     let source = source(project, &resource)?;
-    if !source["mergedIntoSourceId"].is_null() || source["firstSyncWaiting"] == true {
+    if !source["mergedIntoSourceId"].is_null()
+        || source["firstSyncWaiting"] == true
+        || sources::waiting_to_sync(db, &source)?
+    {
         return Err(SYNC_FIRST.into());
     }
     let root = PathBuf::from(
@@ -64,6 +76,14 @@ fn installed(db: &Connection, project: &Value, input: &Value) -> Result<Installe
         .as_str()
         .ok_or("Missing skill name")?
         .to_owned();
+    let mut folders = shared_skills::project_paths(&root, &resource)?;
+    folders.push(global.clone());
+    let local_id = sources::resource_id(&source, "skill", &name)?;
+    if crate::private_cloud::kept_only_me(db, id, &folders)?
+        || (id != local_id && crate::private_cloud::kept_only_me(db, &local_id, &folders)?)
+    {
+        return Err("This skill is kept in Only me. Its files were preserved.".into());
+    }
     let guard = db::digest(
         json!([
             scope_identity(&source),
@@ -152,6 +172,24 @@ fn saved(db: &Connection, input: &Value) -> Result<Value> {
     Ok(review)
 }
 
+async fn authorize(input: &Value, revision: &Value) -> Result<Value> {
+    let authorization = sync::api_at(
+        input["accountId"].as_str().ok_or("Sign in required")?,
+        input["serviceOrigin"].as_str().ok_or("Choose a service")?,
+        "POST",
+        "/v2/governance/action",
+        Some(&json!({"action":"installation","input":{
+            "projectId":input["projectId"], "resourceId":input["resourceId"],
+            "expectedRevision":revision
+        }})),
+    )
+    .await?;
+    if authorization["access"]["mode"] != "publish" {
+        return Err("You need write access to move a shared skill to global.".into());
+    }
+    Ok(authorization)
+}
+
 pub(super) async fn confirm(input: &Value, progress: Option<&dyn Progress>) -> Result<Value> {
     // Wait for the service without blocking sync. Recheck the scope and
     // preview under both locks after the request finishes.
@@ -160,20 +198,7 @@ pub(super) async fn confirm(input: &Value, progress: Option<&dyn Progress>) -> R
         context(&db, input)?;
         saved(&db, input)?
     };
-    let authorization = sync::api_at(
-        input["accountId"].as_str().ok_or("Sign in required")?,
-        input["serviceOrigin"].as_str().ok_or("Choose a service")?,
-        "POST",
-        "/v2/governance/action",
-        Some(&json!({"action":"installation","input":{
-            "projectId":input["projectId"], "resourceId":input["resourceId"],
-            "expectedRevision":review["revision"]
-        }})),
-    )
-    .await?;
-    if authorization["access"]["mode"] != "publish" {
-        return Err("You need write access to move a shared skill to global.".into());
-    }
+    let authorization = authorize(input, &review["revision"]).await?;
     report_progress(progress, json!({"label":"Checking the reviewed files"}));
     let _workspace = projects::lock()?;
     let db = db::open()?;
@@ -205,4 +230,73 @@ pub(super) async fn confirm(input: &Value, progress: Option<&dyn Progress>) -> R
             format!("Git staged the removals. Sync again to refresh the skill list. {error}")
         })?;
     Ok(json!({"status":"moved"}))
+}
+
+/// The feed can be unchanged after an upgrade, so check even installations
+/// that did not need a download. Ignore unrelated folders and prior moves.
+pub(crate) fn pending(project: &Value, resource: &Value) -> Option<String> {
+    if resource["kind"] != "skill"
+        || resource["deleted"] != false
+        || resource["local"] == true
+        || project["knowledgeRole"] == "consumer"
+    {
+        return None;
+    }
+    let source = sources::for_resource(project, resource)?;
+    let root = PathBuf::from(source["path"].as_str()?);
+    let id = resource["resourceId"].as_str()?;
+    skill_move::pending(&root, resource["logicalPath"].as_str()?).then(|| id.to_owned())
+}
+
+/// The sync pass owns the project. Never hold the shared installation lock
+/// across a network call or use an earlier check to authorize later edits.
+pub(crate) async fn automatic(
+    db: &mut Connection,
+    owner: &str,
+    project: &Value,
+    id: &str,
+) -> Result<()> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let input = json!({
+        "accountId": owner, "serviceOrigin": db::get(db, "config")?["apiUrl"],
+        "projectId": project_id, "resourceId": id
+    });
+    let (guard, fingerprint, revision) = {
+        let _skills = shared_skills::lock()?;
+        let skill = installed(db, project, &input)?;
+        let review = skill_move::review(
+            &skill.root,
+            &skill.global,
+            &skill.name,
+            &skill.resource["files"],
+        )?;
+        (
+            skill.guard,
+            review.fingerprint,
+            skill.resource["revision"].clone(),
+        )
+    };
+    let authorization = authorize(&input, &revision).await?;
+    if projects::foreground_waiting()? || SyncQueue::cancelled(db, project_id)? {
+        return Ok(());
+    }
+    let skills_lock = shared_skills::lock()?;
+    crate::host::get().check_checkout()?;
+    let current = context(&db::open()?, &input)?;
+    let skill = installed(db, &current, &input)?;
+    if skill.guard != guard || !same_revision(&authorization["resource"], &skill.resource) {
+        return Err(STALE.into());
+    }
+    let moved = skill_move::automatic(
+        &skill.root,
+        &skill.global,
+        &skill.name,
+        &skill.resource["files"],
+        &fingerprint,
+    )?;
+    drop(skills_lock);
+    if moved {
+        crate::codex_skills::queue(db, &skill.source, true)?;
+    }
+    Ok(())
 }
