@@ -76,12 +76,12 @@ function exposures(page: Page) {
   return page.evaluate(() => (window as unknown as FlagWindow).flagExposures);
 }
 
-async function openShare(page: Page) {
+async function openShare(page: Page, menuLabel: string) {
   await page.getByRole("button", { name: /^Sessions/ }).click();
   await page
     .getByRole("button", { name: "Private session notes", exact: true })
     .click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  await page.getByRole("menuitem", { name: menuLabel, exact: true }).click();
 }
 
 test("workspace treatments suggest the recent project and default new shares to Only me", async ({
@@ -101,7 +101,7 @@ test("workspace treatments suggest the recent project and default new shares to 
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await openShare(page);
+  await openShare(page, "Share…");
   const privatePreview = page.getByRole("dialog", { name: "Save as Only me" });
   await expect(privatePreview).toBeVisible();
   await expect(
@@ -165,7 +165,7 @@ test("control keeps the team preview and existing compact share text", async ({
     privateCloud: true,
     teamCompactSessions: true,
   });
-  await openShare(page);
+  await openShare(page, "Share with team…");
   const team = page.getByRole("dialog", { name: "Share with team" });
   await expect(
     team.getByRole("switch", { name: "Include tool calls and results" }),

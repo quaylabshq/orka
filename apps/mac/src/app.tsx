@@ -1236,6 +1236,7 @@ function WorkspaceApp({
     <ResourceMenuProvider
       key={workspaceScope}
       scope={projectScope}
+      projectId={inactiveProject ? undefined : selectedProject?.id}
       state={state}
       resources={catalogResources}
       busy={busy}
