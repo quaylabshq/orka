@@ -7,6 +7,7 @@ import {
   HouseIcon,
   LayersIcon,
   MessagesSquareIcon,
+  RadioIcon,
   ScrollTextIcon,
 } from "lucide-react";
 import { ChecklistIcon, InboxIcon } from "@primer/octicons-react";
@@ -36,6 +37,7 @@ const sections = [
   { kind: "inbox", label: "Inbox", icon: InboxIcon },
   { kind: "memory", label: "Memories", icon: LayersIcon },
   { kind: "skill", label: "Skills", icon: FileIcon },
+  { kind: "live", label: "Live", icon: RadioIcon },
   { kind: "session", label: "Sessions", icon: MessagesSquareIcon },
   { kind: "plan", label: "Plans", icon: ScrollTextIcon },
   { kind: "reviews", label: "Reviews", icon: ChecklistIcon },
@@ -505,6 +507,7 @@ export function ProjectNavigation({
             item.kind === "inbox" ||
             item.kind === "reviews" ||
             item.kind === "home" ||
+            item.kind === "live" ||
             pendingCounts.some((kind) => kind === item.kind)
               ? undefined
               : (counts[item.kind] ?? 0)

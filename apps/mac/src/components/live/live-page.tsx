@@ -1,0 +1,397 @@
+import React, { useState } from "react";
+import { PlusIcon, RadioIcon, RefreshCwIcon } from "lucide-react";
+import type { Project, ProjectMember } from "../../types.js";
+import { Button } from "../ui/button.js";
+import { Modal } from "../ui/modal.js";
+import { Icon } from "../ui/icon.js";
+import { SegmentedControl } from "../ui/segmented-control.js";
+import { TextField } from "../ui/text-field.js";
+import { SourceLabel, sourceName } from "../projects/source-label.js";
+import { Conversation } from "./conversation.js";
+import {
+  live,
+  usePoll,
+  type Scope,
+  type Account,
+  type Alert,
+  type Selection,
+  type Directory,
+  type Provider,
+  type Room,
+  type Local,
+} from "./session.js";
+import "./live.css";
+
+export function LiveAlerts({ account }: { account: Account }) {
+  const [error, setError] = useState("");
+  const alerts = usePoll(
+    () => live<Alert[]>(account, "alerts"),
+    500,
+    account.accountId,
+  );
+  const pending = Array.isArray(alerts.value)
+    ? alerts.value.filter((a) => a.expires > Date.now())
+    : [];
+  if (!pending?.length) return null;
+  return (
+    <aside className="live-alerts" aria-label="Pending directions">
+      {pending.map((a) => (
+        <section key={a.id}>
+          <strong role="alert">
+            {a.authorName} wants to steer {a.title}
+          </strong>
+          <p>{a.text}</p>
+          <Button
+            variant="primary"
+            onClick={async () => {
+              try {
+                await live({ ...account, projectId: a.projectId }, "cancel", {
+                  roomId: a.roomId,
+                  id: a.id,
+                  revision: a.revision,
+                });
+                setError("");
+                alerts.refresh();
+              } catch (e) {
+                setError(String(e));
+              }
+            }}
+          >
+            Cancel in {Math.ceil((a.expires - Date.now()) / 1000)}s
+          </Button>
+        </section>
+      ))}
+      {error && <p role="alert">{error}</p>}
+    </aside>
+  );
+}
+
+function Start({
+  project,
+  onClose,
+  onStart,
+  busy,
+  error,
+}: {
+  project: Project;
+  onClose: () => void;
+  onStart: (input: Record<string, string>) => void;
+  busy: boolean;
+  error: string;
+}) {
+  const folders =
+    project.sources?.filter(
+      (s) => s.path && !s.removedAt && !s.mergedIntoSourceId,
+    ) ?? [];
+  const [source, setSource] = useState<Provider>("codex");
+  const [folder, setFolder] = useState(folders[0]?.id);
+  const [title, setTitle] = useState("");
+  return (
+    <Modal
+      title="New local session"
+      onClose={onClose}
+      closeDisabled={busy}
+      error={error}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy || !title.trim()}
+            onClick={() =>
+              onStart({
+                title: title.trim(),
+                source,
+                ...(folder ? { sourceId: folder } : {}),
+              })
+            }
+          >
+            {busy ? "Starting…" : "Start session"}
+          </Button>
+        </>
+      }
+    >
+      <div className="live-form">
+        <TextField
+          autoFocus
+          label="Session name"
+          maxLength={120}
+          value={title}
+          placeholder="What are you working on?"
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <SegmentedControl
+          label="Local agent"
+          value={source}
+          onChange={setSource}
+          options={providers.map((value) => ({
+            value,
+            label: <SourceLabel source={value} />,
+          }))}
+        />
+        {folders.length > 1 && (
+          <div
+            className="live-folders"
+            role="group"
+            aria-label="Working folder"
+          >
+            {folders.map((f) => (
+              <Button
+                key={f.id}
+                aria-pressed={folder === f.id}
+                variant={folder === f.id ? "primary" : "secondary"}
+                onClick={() => setFolder(f.id)}
+              >
+                {f.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        <p>
+          Runs on this Mac in{" "}
+          {folders.find((f) => f.id === folder)?.name ?? project.name}.{" "}
+          {project.sharing?.session
+            ? "Project settings also share sessions automatically."
+            : "You decide when to share live."}
+        </p>
+      </div>
+    </Modal>
+  );
+}
+const providers: Provider[] = ["codex", "claude"];
+
+export function LivePage({
+  scope,
+  project,
+  members,
+}: {
+  members: ProjectMember[];
+  scope: Scope;
+  project: Project;
+}) {
+  const [selected, select] = useState<Selection>();
+  const [creating, create] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const connected = Boolean(
+    project.path || project.sources?.some((s) => s.path && !s.removedAt),
+  );
+  const local = usePoll(
+    (prev?: Directory) =>
+      live<Directory>(scope, "discover", {
+        refresh: !prev || prev.refreshPending,
+      }),
+    5000,
+    connected ? scope.projectId : undefined,
+  );
+  const shared = usePoll(
+    () => live<{ rooms: Room[] }>(scope, "list"),
+    3500,
+    scope.projectId,
+  );
+  function refresh() {
+    local.refresh();
+    shared.refresh();
+  }
+  async function open(action: "start" | "open", input: Record<string, string>) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await live<Local>(scope, action, input);
+      select({ localId: result.localId });
+      create(false);
+      refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const groups = new Map<string, React.ReactNode[]>();
+  function item(
+    group: string,
+    key: string,
+    title: string,
+    source: Provider,
+    detail: string,
+    active: boolean,
+    onClick: () => void,
+  ) {
+    if (
+      ![title, detail, sourceName(source)]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase())
+    )
+      return;
+    const rows = groups.get(group) ?? [];
+    rows.push(
+      <button
+        type="button"
+        className="live-option"
+        key={key}
+        aria-current={active ? "true" : undefined}
+        onClick={() => {
+          setError("");
+          onClick();
+        }}
+        disabled={busy}
+      >
+        <strong title={title}>{title}</strong>
+        <span>
+          <SourceLabel source={source} />
+          <span>{detail}</span>
+        </span>
+      </button>,
+    );
+    groups.set(group, rows);
+  }
+  const opened = local.value?.open ?? [];
+  for (const entry of opened)
+    item(
+      "On this Mac",
+      entry.localId,
+      entry.title,
+      entry.source,
+      entry.roomId ? "Sharing" : "Open",
+      selected?.localId === entry.localId,
+      () => select({ localId: entry.localId }),
+    );
+  for (const room of shared.value?.rooms ?? []) {
+    if (opened.some((e) => e.roomId === room.roomId)) continue;
+    item(
+      room.state === "ended" ? "Recently ended" : "Team",
+      room.roomId,
+      room.title,
+      room.source,
+      room.state === "offline" ? "Offline" : room.ownerName,
+      selected?.roomId === room.roomId,
+      () => select({ roomId: room.roomId }),
+    );
+  }
+  for (const e of [...(local.value?.sessions ?? [])].sort(
+    (a, b) =>
+      Number(b.observed) - Number(a.observed) ||
+      (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+  )) {
+    item(
+      e.observed ? "Active here" : "Recent on this Mac",
+      e.resourceId,
+      e.title,
+      e.source,
+      e.observed ? "Active" : "Local",
+      false,
+      () => void open("open", { resourceId: e.resourceId }),
+    );
+  }
+  const newSession = () => {
+    create(true);
+    setError("");
+  };
+  return (
+    <section
+      className="live-page"
+      aria-label="Live sessions"
+      data-selected={Boolean(selected)}
+    >
+      <aside className="live-directory">
+        <div className="live-toolbar">
+          <strong>Live</strong>
+          <Button
+            size="sm"
+            variant="tertiary"
+            aria-label="Refresh live sessions"
+            title="Refresh"
+            onClick={refresh}
+          >
+            <Icon icon={RefreshCwIcon} size="sm" />
+          </Button>
+          <Button size="sm" disabled={!connected || busy} onClick={newSession}>
+            <Icon icon={PlusIcon} size="sm" /> New
+          </Button>
+        </div>
+        <TextField
+          aria-label="Find a session"
+          type="search"
+          placeholder="Find a session"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="live-list">
+          {local.error && <p role="alert">{local.error}</p>}
+          {local.value?.errors.length ? (
+            <p>Some local sessions couldn’t be read. Refresh to try again.</p>
+          ) : null}
+          {shared.error && (
+            <p title={shared.error}>
+              Team Live is unavailable. You can still work locally.
+            </p>
+          )}
+          {error && !creating && <p role="alert">{error}</p>}
+          {connected && !local.value && !local.error && (
+            <p role="status">Checking this Mac…</p>
+          )}
+          {!shared.value && !shared.error && (
+            <p role="status">Checking team sessions…</p>
+          )}
+          {Array.from(groups, ([group, rows]) => (
+            <React.Fragment key={group}>
+              <h3>{group}</h3>
+              {rows}
+            </React.Fragment>
+          ))}
+          {!groups.size && (shared.value || shared.error) && (
+            <p>{query ? "No matching sessions." : "No sessions here yet."}</p>
+          )}
+        </div>
+      </aside>
+      {selected ? (
+        <Conversation
+          key={selected.localId ?? selected.roomId}
+          scope={scope}
+          selected={selected}
+          members={members
+            .filter((m) => m.id !== scope.accountId)
+            .map((m) => ({
+              userId: m.id,
+              name: m.displayName || m.name || "Team member",
+            }))}
+          automatic={Boolean(project.sharing?.session)}
+          sharing={Boolean(shared.value)}
+          refresh={refresh}
+          back={() => {
+            select(undefined);
+            refresh();
+          }}
+        />
+      ) : (
+        <div className="live-empty">
+          <Icon icon={RadioIcon} size="lg" />
+          <h2>{groups.size ? "Choose a session" : "Start a live session"}</h2>
+          <p>
+            {connected
+              ? "Join a team conversation or open one on this Mac. You choose when to go live."
+              : "Join a team session or connect a project folder to run your own."}
+          </p>
+          {connected && (
+            <Button variant="primary" onClick={newSession}>
+              New local session
+            </Button>
+          )}
+        </div>
+      )}
+      {creating && (
+        <Start
+          project={project}
+          error={error}
+          busy={busy}
+          onStart={(input) => void open("start", input)}
+          onClose={() => create(false)}
+        />
+      )}
+    </section>
+  );
+}

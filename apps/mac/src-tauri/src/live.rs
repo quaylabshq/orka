@@ -1,0 +1,349 @@
+//! One local controller per native conversation. A room is a revocable lease
+//! on its redacted output and queue, independent of the renderer's lifetime.
+mod relay;
+mod transcript;
+
+use crate::{
+    db::{self, Result},
+    live_runtime::{self, Runtime},
+    selective_sharing, sources,
+};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
+};
+use uuid::Uuid;
+
+type Hosts = HashMap<String, Arc<Host>>;
+static HOSTS: LazyLock<Mutex<Hosts>> = LazyLock::new(Mutex::default);
+fn hosts() -> Result<MutexGuard<'static, Hosts>> {
+    HOSTS
+        .lock()
+        .map_err(|_| "Reopen the app to reconnect local sessions.".into())
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    v[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("Missing {key}."))
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|_| "The local session stopped unexpectedly.")?
+}
+
+#[derive(Clone, PartialEq)]
+struct Scope {
+    account: String,
+    origin: String,
+    project: String,
+    device: String,
+    profile: String,
+}
+
+impl Scope {
+    fn from(input: &Value) -> Result<Self> {
+        let cache = db::CacheScope::current()?;
+        let db = cache.open()?;
+        selective_sharing::context(&db, input)?;
+        Ok(Self {
+            account: field(input, "accountId")?.into(),
+            origin: field(input, "serviceOrigin")?.trim_end_matches('/').into(),
+            project: field(input, "projectId")?.into(),
+            device: db::device(&db)?,
+            profile: cache
+                .account_scope_digest()
+                .ok_or("Sign in before going live.")?,
+        })
+    }
+
+    fn open(&self) -> Result<(Connection, Value)> {
+        let cache = db::CacheScope::current()?;
+        if cache.account_scope_digest().as_ref() != Some(&self.profile) {
+            return Err("Account changed.".into());
+        }
+        let db = cache.open()?;
+        let project = selective_sharing::context(
+            &db,
+            &json!({"accountId":self.account,"serviceOrigin":self.origin,"projectId":self.project}),
+        )?;
+        if db::device(&db)? != self.device {
+            return Err("Device changed.".into());
+        }
+        Ok((db, project))
+    }
+}
+
+struct Host {
+    id: String,
+    scope: Scope,
+    source: Value,
+    tool: String,
+    native: String,
+    title: String,
+    resource: String,
+    entry: Option<Value>,
+    state: Mutex<State>,
+    heartbeat: tokio::sync::Mutex<()>,
+}
+
+struct State {
+    runtime: Option<Arc<Runtime>>,
+    history: transcript::Transcript,
+    room: Option<String>,
+    warning: Option<String>,
+    notices: Vec<Value>,
+    closed: bool,
+    ending: bool,
+    veto: Option<(String, u64, std::time::Instant)>,
+}
+
+impl State {
+    fn preview(&self, title: &str) -> Result<Value> {
+        let view = self
+            .runtime
+            .as_ref()
+            .map(|r| r.snapshot())
+            .unwrap_or_else(|| {
+                json!({
+                    "control":"watch","state":if self.history.observed {"working"}else{"idle"}
+                })
+            });
+        let mut messages = self.history.messages.clone();
+        for message in view["messages"].as_array().into_iter().flatten() {
+            let row = transcript::clean_message(message)?;
+            messages.push(row);
+        }
+        let review = db::digest(
+            json!([title, messages, self.history.context, view["control"]])
+                .to_string()
+                .as_bytes(),
+        );
+        Ok(
+            json!({"messages":messages,"partial":view["partial"],"approval":view["approval"],
+            "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
+            "review":review,"shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
+            "roomId":self.room,"warning":self.warning}),
+        )
+    }
+}
+
+impl Host {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        scope: Scope,
+        source: Value,
+        tool: String,
+        native: String,
+        title: String,
+        resource: String,
+        entry: Option<Value>,
+        runtime: Option<Runtime>,
+    ) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            scope,
+            source,
+            tool,
+            native,
+            title,
+            resource,
+            entry,
+            heartbeat: tokio::sync::Mutex::new(()),
+            state: Mutex::new(State {
+                runtime: runtime.map(Arc::new),
+                history: transcript::Transcript {
+                    messages: Vec::new(),
+                    context: Vec::new(),
+                    stamps: Vec::new(),
+                    observed: false,
+                },
+                room: None,
+                warning: None,
+                notices: Vec::new(),
+                closed: false,
+                ending: false,
+                veto: None,
+            }),
+        }
+    }
+    fn lock(&self) -> Result<MutexGuard<'_, State>> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| "Local session unavailable.")?;
+        if state.closed {
+            return Err("Session closed.".into());
+        }
+        Ok(state)
+    }
+    fn checked(&self) -> Result<(Connection, Value)> {
+        let (db, project) = self.scope.open()?;
+        let source = sources::select(&project, self.source["sourceId"].as_str())?;
+        for key in ["path", "folderIdentity", "sourceId"] {
+            if source[key] != self.source[key] {
+                return Err("The connected project folder changed.".into());
+            }
+        }
+        sources::validate(&source)?;
+        Ok((db, project))
+    }
+    fn summary(&self) -> Result<Value> {
+        Ok(
+            json!({"localId":self.id,"title":self.title,"source":self.tool,"roomId":self.lock()?.room}),
+        )
+    }
+    fn view(&self) -> Result<Value> {
+        self.refresh(false)?;
+        let mut view = self.lock()?.preview(&self.title)?;
+        view.as_object_mut()
+            .unwrap()
+            .extend(self.summary()?.as_object().unwrap().clone());
+        Ok(view)
+    }
+    fn start(scope: Scope, input: &Value) -> Result<Self> {
+        let (db, project) = scope.open()?;
+        let source = sources::select(&project, input["sourceId"].as_str())?;
+        sources::validate(&source)?;
+        let tool = transcript::provider(input)?;
+        let folder = PathBuf::from(field(&source, "path")?);
+        let runtime = Runtime::open(tool, None, &folder)?;
+        let title = transcript::redact(field(input, "title")?.trim());
+        let resource = crate::indexer::agent_session_id(
+            &db,
+            &source,
+            tool,
+            runtime.native_id(),
+            &format!("{tool}/{}", runtime.native_id()),
+        )?;
+        if title.chars().count() > 120 {
+            return Err("Choose a shorter session title.".into());
+        }
+        Ok(Self::new(
+            scope,
+            source,
+            tool.into(),
+            runtime.native_id().into(),
+            title,
+            resource,
+            None,
+            Some(runtime),
+        ))
+    }
+
+    fn local_action(&self, action: &str, input: &Value) -> Result<Value> {
+        if action == "close" {
+            let mut state = self.lock()?;
+            if state.room.is_some() {
+                return Err("End Live before closing this session.".into());
+            }
+            state.closed = true;
+            drop(state);
+            hosts()?.remove(&self.id);
+            return Ok(json!({"ok":true}));
+        }
+        if action == "local" {
+            return self.view();
+        }
+        self.checked()?;
+        if action == "move" {
+            self.takeover(field(input, "review")?)?;
+            return self.view();
+        }
+        let state = self.lock()?;
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or("Move control to this Mac first.")?;
+        match action {
+            "send" => {
+                if state.ending || (state.room.is_some() && runtime.shareable()) {
+                    return Err("Send through the shared queue.".into());
+                }
+                let text = field(input, "text")?;
+                if text.len() > 65536 {
+                    return Err("Shorten the message.".into());
+                }
+                let id = Uuid::new_v4().to_string();
+                runtime.send(text, &id, input["turnId"].as_str())?;
+            }
+            "interrupt" => runtime.interrupt()?,
+            "approve" => runtime.approve(field(input, "id")?, input["allow"] == true)?,
+            _ => return Err("Unknown local action.".into()),
+        }
+        Ok(json!({"ok":true}))
+    }
+}
+
+fn register(host: Host) -> Result<Value> {
+    let host = Arc::new(host);
+    let view = host.view()?;
+    let mut registry = hosts()?;
+    if let Some(existing) = registry
+        .values()
+        .find(|h| h.tool == host.tool && h.native == host.native)
+    {
+        if existing.scope != host.scope {
+            return Err("This session is already open in another project.".into());
+        }
+        return existing.summary();
+    }
+    registry.insert(host.id.clone(), host);
+    Ok(view)
+}
+
+pub(crate) fn disconnect() {
+    if let Ok(mut registry) = hosts() {
+        let active = std::mem::take(&mut *registry);
+        drop(registry);
+        for host in active.values() {
+            if let Ok(mut state) = host.lock() {
+                state.closed = true
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> {
+    if action == "alerts" {
+        return relay::alerts(&input);
+    }
+    let scope = Scope::from(&input)?;
+    match action.as_str() {
+        "discover" => return transcript::discover(scope, input["refresh"] == true).await,
+        "start" | "open" => {
+            return blocking(move || {
+                register(if action == "start" {
+                    Host::start(scope, &input)?
+                } else {
+                    transcript::external(scope, field(&input, "resourceId")?)?
+                })
+            })
+            .await
+        }
+        "list" | "read" | "queue" | "edit" | "cancel" | "steer" => {
+            return relay::client(&scope, &action, &input).await
+        }
+        _ => {}
+    }
+    let host = hosts()?
+        .get(field(&input, "localId")?)
+        .filter(|h| h.scope == scope)
+        .cloned()
+        .ok_or("Reopen the local session.")?;
+    match action.as_str() {
+        "share" => relay::share(host, input).await,
+        "end" | "configure" | "resolve" => relay::manage(host, &action, &input).await,
+        _ => blocking(move || host.local_action(&action, &input)).await,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

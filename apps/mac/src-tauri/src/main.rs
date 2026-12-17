@@ -39,6 +39,10 @@ mod history;
 mod host;
 #[cfg(feature = "desktop")]
 mod inbox;
+#[cfg(feature = "desktop")]
+mod live;
+#[cfg(feature = "desktop")]
+mod live_runtime;
 mod indexer;
 mod intake_receipts;
 #[cfg(target_os = "linux")]
@@ -568,6 +572,7 @@ fn desktop(mut args: Vec<String>) {
                 commands::snapshot,
                 commands::remember_project,
                 inbox::inbox_command,
+                live::live_command,
                 desktop_usage::record_desktop_usage,
                 feature_flags::read_feature_flags,
                 feature_flags::record_flag_exposure,

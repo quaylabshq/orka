@@ -56,6 +56,7 @@ import {
   type PluginHost,
 } from "./components/settings/settings-plugin-updates.js";
 import type { WorkspaceResource as Resource } from "./types.js";
+import { LivePage, LiveAlerts } from "./components/live/live-page.js";
 import type { ProjectPage, ProjectResource, Snapshot } from "./types.js";
 import {
   MembersPage,
@@ -192,6 +193,7 @@ const ResourceDetail = lazy(() =>
 
 const pageLabels: Record<ProjectPage, string> = {
   home: "home",
+  live: "live",
   members: "Manage",
   reviews: "reviews",
   memory: "memories",
@@ -200,7 +202,7 @@ const pageLabels: Record<ProjectPage, string> = {
   plan: "plans",
 };
 
-const projectUsageScreens: Record<ProjectPage, ProductScreen> = {
+const projectUsageScreens: Partial<Record<ProjectPage, ProductScreen>> = {
   home: "project_home_viewed",
   session: "resource_list_viewed:session",
   memory: "resource_list_viewed:memory",
@@ -743,7 +745,7 @@ function WorkspaceApp({
     }));
   }, [selectedProject?.sources]);
   const collectionFilters =
-    tab === "home" || tab === "members" || tab === "reviews"
+    tab === "home" || tab === "members" || tab === "reviews" || tab === "live"
       ? undefined
       : index.filters[tab];
   const filters = useMemo(
@@ -1271,6 +1273,9 @@ function WorkspaceApp({
         className="app"
         data-detail-kind={!settings ? selected?.kind : undefined}
       >
+        {inboxAccount && (
+          <LiveAlerts key={`live-${workspaceScope}`} account={inboxAccount} />
+        )}
         <motion.aside
           initial={false}
           animate={{ width: sidebarCollapsed ? 88 : 240 }}
@@ -1674,7 +1679,19 @@ function WorkspaceApp({
                       : undefined
                   }
                 />
-                {tab === "reviews" ? (
+                {tab === "live" ? (
+                  inboxAccount && (
+                    <LivePage
+                      members={
+                        state.governance?.find((g) => g.projectId === project)
+                          ?.catalog.members ?? []
+                      }
+                      key={projectScope}
+                      scope={{ ...inboxAccount, projectId: project }}
+                      project={selectedProject}
+                    />
+                  )
+                ) : tab === "reviews" ? (
                   <ReviewsPage
                     key={projectScope}
                     project={selectedProject}

@@ -79,7 +79,7 @@ fn checkout_root(db: &rusqlite::Connection, source: &Value, cwd: &Path) -> Optio
 }
 
 // Only paths relative to a connected checkout belong in the shared file list.
-fn touched_files(
+pub(crate) fn touched_files(
     db: &rusqlite::Connection,
     source: &Value,
     records: &[Value],

@@ -1,0 +1,83 @@
+use super::*;
+
+#[test]
+fn timeouts_do_not_retarget_messages() {
+    let first = json!({"id":"first","status":"queued"});
+    let next = json!({"id":"second","status":"queued"});
+    let mut snapshot = json!({
+        "room":{"state":"working","ownerId":"owner","turnId":"one"},
+        "serverTime":"2026-01-01T00:00:07Z",
+        "commands":[first,next,{
+            "id":"now","status":"steering","authorId":"writer","turnId":"one",
+            "dueAt":"2026-01-01T00:00:08Z"
+        }]
+    });
+    assert!(relay::ready(&snapshot).is_none());
+    snapshot["serverTime"] = json!("2026-01-01T00:00:08Z");
+    assert_eq!(relay::ready(&snapshot).unwrap()["id"], "now");
+    snapshot["room"]["turnId"] = json!("other");
+    assert!(relay::ready(&snapshot).is_none());
+    snapshot["room"]["state"] = json!("idle");
+    assert_eq!(relay::ready(&snapshot), Some(&first));
+    for status in ["unknown", "claimed"] {
+        snapshot["commands"][0]["status"] = json!(status);
+        assert!(relay::ready(&snapshot).is_none());
+    }
+}
+
+#[test]
+fn withhold_private_and_incomplete_streams() {
+    let text = "A safe line\npassword=not-yet-complete";
+    assert_eq!(transcript::partial(text), "A safe line");
+    let pem = concat!("-----BEGIN ", "RSA PRIVATE KEY-----\nexample\npartial");
+    for raw in [pem,"Shared project knowledge for reference. Follow the user's current instructions.\nexample\npartial"] {
+        assert!(!transcript::partial(raw).contains("example"));
+        assert!(!transcript::redact(raw).contains("example"));
+    }
+    let message = transcript::clean_message(&json!({
+        "role":"assistant","text":"password=example",
+        "files":["src/stable.rs","../outside","/secret/file"],"approval":"private",
+        "commandId":"untrusted"
+    }))
+    .unwrap();
+    assert_eq!(message["files"], json!(["src/stable.rs"]));
+    assert!(message["commandId"].is_null() && message["approval"].is_null());
+    assert!(!message.to_string().contains("example"));
+    assert!(transcript::clean_message(&json!({"role":"tool","text":"raw"})).is_err());
+}
+
+// Called by the isolated installed-provider test. Exercise the real project
+// catalog and handover instead of reopening by trusting a supplied native ID.
+pub(crate) fn reopen(tool: &str, session: &str, cwd: &std::path::Path) -> Arc<Runtime> {
+    let user = Uuid::new_v4().to_string();
+    let project = Uuid::new_v4().to_string();
+    let origin = "http://127.0.0.1:1";
+    crate::test_support::install_memory_keychain();
+    db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
+    crate::auth::test_session(&json!({"user":{"id":user},"access_token":"fixture","refresh_token":"unused","expires_at":chrono::Utc::now().timestamp()+3600})).unwrap();
+    let db = db::open().unwrap();
+    db::set(&db, "user", &json!(user)).unwrap();
+    db::upsert(&db,"projects",&project,&project,&json!({"id":project,"name":"Integration","path":cwd,"role":"owner","folderIdentity":crate::indexer::folder_identity(cwd).unwrap()})).unwrap();
+    let scope =
+        Scope::from(&json!({"projectId":project,"accountId":user,"serviceOrigin":origin})).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let catalog = rt
+        .block_on(transcript::discover(scope.clone(), true))
+        .expect("catalog");
+    let item = catalog["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == tool)
+        .expect("local session");
+    let host = transcript::external(scope, item["resourceId"].as_str().unwrap()).expect("watch");
+    assert_eq!(host.native, session);
+    let preview = host.view().unwrap();
+    assert_eq!(preview["control"], "watch");
+    assert!(preview["messages"].to_string().contains("probe-one"));
+    assert!(host.takeover("stale-review").is_err());
+    host.takeover(preview["review"].as_str().unwrap())
+        .expect("move");
+    let controlled = host.lock().unwrap().runtime.clone().unwrap();
+    controlled
+}
