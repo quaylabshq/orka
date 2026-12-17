@@ -3,7 +3,7 @@ use crate::{
     governance, indexer, native, packages, pi_sessions, projects, skill_usage,
     sync_queue::{Priority, SyncQueue},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -288,12 +288,19 @@ fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
     let resource = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?;
     if resource.first().is_some_and(|r| r["deleted"] != true)
         || !db::get(db, &format!("installation:{id}"))?.is_null()
+        || indexer::binding(db, &id)?["globalSkillPath"].is_string()
     {
         return Ok(false);
     }
     if let Some(root) = project["path"].as_str() {
-        for folder in [".agents/skills", ".claude/skills"] {
-            if fs::symlink_metadata(Path::new(root).join(folder).join(name)).is_ok() {
+        for folder in [".agents", ".claude"] {
+            let parent = Path::new(root).join(folder);
+            for dir in [&parent, &parent.join("skills")] {
+                if fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_dir()) {
+                    return Ok(false);
+                }
+            }
+            if fs::symlink_metadata(parent.join("skills").join(name)).is_ok() {
                 return Ok(false);
             }
         }
@@ -436,54 +443,52 @@ pub fn add(db: &Connection, project: &Value, skill_id: &str) -> Result<Value> {
 }
 
 fn install(db: &Connection, project: &Value, skill: &GlobalSkill) -> Result<Value> {
-    let root = Path::new(
-        project["path"]
-            .as_str()
-            .ok_or("Connect a project folder first")?,
-    );
     crate::sources::validate(project)?;
     if let Some(error) = &skill.error {
         return Err(error.clone());
     }
-    if skill.exists || !available(db, project, &skill.name)? {
+    crate::shared_skills::validate_path(&skill.path)?;
+    let files = packages::directory(&skill.path)?;
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if skill.exists || !available(&tx, project, &skill.name)? {
         return Err("A skill with this folder name is already in the project. Existing files were preserved.".into());
     }
-    let files = packages::directory(&skill.path)?;
-    let id = indexer::scoped_resource_id(db, project, "skill", &skill.name)?;
-    let paths = [
-        root.join(".agents/skills").join(&skill.name),
-        root.join(".claude/skills").join(&skill.name),
-    ];
-    packages::install_mirrors(db, project, &id, &paths, &files)?;
-    db::set(db, &format!("global-skill-origin:{id}"), &json!(true))?;
-    // A consumer can't publish, so the skill stays on this Mac as with sharing off.
-    let sharing =
-        projects::sharing_allowed(project, "skill") && project["knowledgeRole"] != "consumer";
+    let id = indexer::scoped_resource_id(&tx, project, "skill", &skill.name)?;
+    // Only the selected package becomes a source for this project. Commit its
+    // location together with the draft or upload so a failure is retryable.
+    let mut binding = indexer::binding(&tx, &id)?;
+    binding["globalSkillPath"] = json!(skill.path);
+    binding["globalSkillName"] = json!(skill.name);
+    binding["globalSkillSourceId"] = project["sourceId"].clone();
+    binding["globalSkillOwned"] = json!(false);
+    db::upsert(&tx, "bindings", &id, project_id, &binding)?;
+    db::set(&tx, &format!("global-skill-origin:{id}"), &json!(true))?;
+    let sharing = projects::sharing_allowed(project, "skill")
+        && project["knowledgeRole"] != "consumer"
+        && !crate::private_cloud::kept_only_me(&tx, &id, std::slice::from_ref(&skill.path))?;
     let status = if governance::governed(project) || !sharing {
         let resource = json!({"resourceId":id,"kind":"skill","source":"shared","logicalPath":skill.name,"title":skill.name,"files":files,"deleted":false});
-        let draft = governance::capture(db, project, &resource, &json!(paths))?;
+        let draft = governance::capture(&tx, project, &resource, &json!([skill.path]))?;
         if sharing {
-            queue_share(db, project, &draft)?;
+            crate::context_sharing::queue_in(&tx, project, &draft, false)?;
             "queued"
         } else {
             "local"
         }
     } else {
-        indexer::scan(db, &crate::sources::without_waiting(db, project)?.0)?;
-        SyncQueue::request(
-            db,
-            project["id"].as_str().ok_or("Missing project")?,
-            Priority::Local,
-            "skill",
-        )?;
+        indexer::import_skill(&tx, project, &skill.name, &skill.path, files)?;
+        SyncQueue::request(&tx, project_id, Priority::Local, "skill")?;
         "queued"
     };
+    crate::codex_skills::queue(&tx, project, true)?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(json!({"resourceId":id,"status":status}))
 }
 
 #[cfg(test)]
-pub use crate::context_sharing::complete as complete_share;
-pub use crate::context_sharing::queue as queue_share;
+pub use crate::context_sharing::{complete as complete_share, queue as queue_share};
 
 pub fn adopt_import(
     db: &Connection,
@@ -514,40 +519,18 @@ pub fn adopt_import(
     let Some(root) = project["path"].as_str().map(Path::new) else {
         return Ok(binding);
     };
-    if project["folderIdentity"]
-        .as_str()
-        .is_some_and(|identity| !indexer::folder_identity_matches(root, identity).unwrap_or(false))
-    {
-        return Ok(binding);
-    }
-    let Ok(canonical_root) = root.canonicalize() else {
+    let Ok(Some(path)) = crate::shared_skills::selected(&binding, resource) else {
         return Ok(binding);
     };
-    let logical = packages::safe_relative(
-        resource["logicalPath"]
-            .as_str()
-            .ok_or("Missing skill path")?,
-    )?;
-    let paths: Vec<_> = [".agents/skills", ".claude/skills"]
-        .into_iter()
-        .map(|folder| root.join(folder).join(&logical))
-        .collect();
-    if paths.iter().any(|path| {
-        path.canonicalize().ok().as_ref()
-            != path
-                .strip_prefix(root)
-                .ok()
-                .map(|relative| canonical_root.join(relative))
-                .as_ref()
-    }) {
+    if crate::sources::validate(project).is_err() {
         return Ok(binding);
     }
     let mut candidate = binding.clone();
-    candidate["paths"] = json!(paths);
+    candidate["paths"] = json!([path]);
     let guards = crate::sync::live_hash(&candidate, "skill", root).unwrap_or_default();
     let hash = indexer::manifest_hash(&resource["files"]);
     let local = indexer::local_manifest_hash("skill", &resource["files"]);
-    if guards.len() != 2 || guards.iter().any(|guard| guard != &local) {
+    if guards != [local] {
         return Ok(binding);
     }
     candidate["base"] = resource.clone();
@@ -588,13 +571,25 @@ pub fn local_skills(db: &Connection, project: &Value) -> Result<Vec<Value>> {
         }
         let Some(logical) = resource["logicalPath"].as_str() else { continue };
         let Ok(relative) = packages::safe_relative(logical) else { continue };
-        let paths: Vec<_> = [".agents/skills", ".claude/skills"].into_iter()
-            .map(|folder| root.join(folder).join(&relative))
-            .filter(|path| {
-                draft["paths"].as_array().is_some_and(|paths| paths.contains(&json!(path)))
-                    && path.canonicalize().ok().as_ref() == path.strip_prefix(root).ok().map(|relative| canonical_root.join(relative)).as_ref()
-                    && fs::symlink_metadata(path.join("SKILL.md")).is_ok_and(|meta| meta.is_file())
-            }).collect();
+        let binding = indexer::binding(db, id)?;
+        let paths: Vec<_> = if binding["globalSkillPath"].is_string() {
+            let Ok(Some(path)) = crate::shared_skills::selected(&binding, &resource) else { continue };
+            if draft["paths"] != json!([path])
+                || !fs::symlink_metadata(path.join("SKILL.md")).is_ok_and(|meta| meta.is_file())
+                || crate::sources::for_resource(&governance::project(db, project_id)?, &resource)
+                    .is_none_or(|source| source["path"] != project["path"]) {
+                continue;
+            }
+            vec![path]
+        } else {
+            [".agents/skills", ".claude/skills"].into_iter()
+                .map(|folder| root.join(folder).join(&relative))
+                .filter(|path| {
+                    draft["paths"].as_array().is_some_and(|paths| paths.contains(&json!(path)))
+                        && path.canonicalize().ok().as_ref() == path.strip_prefix(root).ok().map(|relative| canonical_root.join(relative)).as_ref()
+                        && fs::symlink_metadata(path.join("SKILL.md")).is_ok_and(|meta| meta.is_file())
+                }).collect()
+        };
         if paths.is_empty() { continue; }
         resource["projectId"] = json!(project_id);
         resource["revision"] = json!(0);

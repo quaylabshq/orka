@@ -671,7 +671,27 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
             preserve_queued(db, p, &queued, &b["paths"])?;
             db.execute("DELETE FROM outbox WHERE id=?",[queued["id"].as_str()]).map_err(|e|e.to_string())?;
         }
-        if let Some(paths) = b["paths"].as_array().filter(|_| available) {
+        let _skill_lock = (r["kind"] == "skill" && b["globalSkillPath"].is_string())
+            .then(crate::shared_skills::lock)
+            .transpose()?;
+        if r["kind"] == "skill" && b["globalSkillPath"].is_string() {
+            let mut binding = b.clone();
+            if b["globalSkillOwned"] == true {
+                if let Some(path) =
+                    crate::shared_skills::selected(&b, &r)?.filter(|path| path.exists())
+                {
+                    let files = json!(packages::directory(&path)?);
+                    let hash = indexer::manifest_hash(&files);
+                    if hash != indexer::local_manifest_hash("skill", &b["base"]["files"]) {
+                        let mut draft = r.clone();
+                        draft["files"] = files;
+                        capture(db, p, &draft, &json!([path]))?;
+                    }
+                    binding["guards"] = json!([hash]);
+                }
+                crate::shared_skills::remove(db, &r, &mut binding)?;
+            }
+        } else if let Some(paths) = b["paths"].as_array().filter(|_| available) {
             for raw in paths {
                 let path = Path::new(raw.as_str().ok_or("Invalid binding")?);
                 if !path.exists() {
@@ -999,11 +1019,11 @@ pub fn installation_binding(db: &Connection, r: &Value, p: &Value) -> Result<Val
     if b["paths"].is_null() {
         let root = Path::new(p["path"].as_str().ok_or("Connect a folder")?);
         b["paths"] = if r["kind"] == "skill" {
-            let name = packages::safe_relative(r["logicalPath"].as_str().ok_or("Missing path")?)?;
-            json!([
-                root.join(".agents/skills").join(&name),
-                root.join(".claude/skills").join(&name)
-            ])
+            if let Some(path) = crate::shared_skills::selected(&b, r)? {
+                json!([path])
+            } else {
+                json!(crate::shared_skills::project_paths(root, r)?)
+            }
         } else {
             json!([root.join(packages::safe_relative(
                 r["logicalPath"]
@@ -1041,7 +1061,10 @@ pub fn install_preview(db: &Connection, id: &str) -> Result<Value> {
     let mut first_existing = None;
     for raw in b["paths"].as_array().ok_or("Missing installation paths")? {
         let path = Path::new(raw.as_str().ok_or("Invalid installation path")?);
-        packages::safe_directory(root, path.parent().ok_or("Missing parent")?)?;
+        if r["kind"] != "skill" || crate::shared_skills::selected(&b, &r)?.as_deref() != Some(path)
+        {
+            packages::safe_directory(root, path.parent().ok_or("Missing parent")?)?;
+        }
         let exists = path.exists();
         let files = if !exists {
             vec![]

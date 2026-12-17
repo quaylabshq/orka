@@ -19,6 +19,12 @@ fn write_skill(path: &Path, front_matter: &str) {
     fs::write(path.join("SKILL.md"), markdown).unwrap();
 }
 
+fn no_project_copies(f: &Fixture, name: &str) {
+    for folder in [".agents/skills", ".claude/skills"] {
+        assert!(fs::symlink_metadata(f.root.join(folder).join(name)).is_err());
+    }
+}
+
 fn scan(f: &Fixture) -> Value {
     serde_json::to_value(global_skills::scan(&f.db, &f.project).unwrap()).unwrap()
 }
@@ -106,11 +112,24 @@ fn global_skills_batch_installs_once_reports_failures_and_refreshes_codex_once()
             .count(),
         2
     );
-    for folder in [".agents/skills", ".claude/skills"] {
-        for name in ["first", "second"] {
-            assert!(f.root.join(folder).join(name).join("SKILL.md").is_file());
-        }
-        assert!(!f.root.join(folder).join("unsafe").exists());
+    for name in ["first", "second", "unsafe"] {
+        no_project_copies(&f, name);
+    }
+    let added = global_skills::local_skills(&f.db, &f.project).unwrap();
+    assert_eq!(added.len(), 2);
+    for skill in added {
+        let folder = if skill["logicalPath"] == "first" {
+            ".codex"
+        } else {
+            ".claude"
+        };
+        let path = f
+            ._home
+            .path()
+            .join(folder)
+            .join("skills")
+            .join(skill["logicalPath"].as_str().unwrap());
+        assert_eq!(skill["paths"], json!([path.canonicalize().unwrap()]));
     }
     assert!(f.outbox().is_empty());
     let log =
@@ -436,7 +455,7 @@ fn global_skills_scan_skips_folders_under_a_file_and_reports_unreadable_folders(
 }
 
 #[test]
-fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirrors() {
+fn global_skills_add_binds_only_the_selected_global_package() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let path = global(&f, ".config/opencode", "example");
@@ -471,10 +490,10 @@ fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirror
 
     let result = global_skills::add(&f.db, &f.project, &id("example", "opencode")).unwrap();
     assert_eq!(result["status"], "queued");
-    let mirrors = [".agents/skills/example", ".claude/skills/example"];
-    for folder in mirrors {
-        assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
-    }
+    no_project_copies(&f, "example");
+    let binding = indexer::binding(&f.db, result["resourceId"].as_str().unwrap()).unwrap();
+    assert_eq!(binding["paths"], json!([path.canonicalize().unwrap()]));
+    assert_eq!(f.outbox()[0]["resource"]["files"], json!(before));
     assert!(!f.root.join(".opencode").exists());
     assert!(!f.root.join(".pi").exists());
     assert_eq!(packages::directory(&path).unwrap(), before);
@@ -491,9 +510,8 @@ fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirror
     assert!(global_skills::add(&f.db, &f.project, &id("example", "pi"))
         .unwrap_err()
         .contains("already"));
-    for folder in mirrors {
-        assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
-    }
+    no_project_copies(&f, "example");
+    assert_eq!(packages::directory(&path).unwrap(), before);
 
     for (name, expected) in [
         ("secret", "Secret files"),
@@ -509,7 +527,7 @@ fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirror
 }
 
 #[test]
-fn global_skills_add_preserves_assets_modes_and_global_originals_in_both_project_folders() {
+fn global_skills_add_preserves_assets_modes_and_indexes_the_global_original() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let path = global(&f, ".codex", "example");
@@ -534,9 +552,11 @@ fn global_skills_add_preserves_assets_modes_and_global_originals_in_both_project
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     assert_eq!(jobs[0]["project"], f.project["id"]);
     assert_eq!(jobs[0]["priority"], 1, "{jobs:?}");
-    for folder in [".agents/skills/example", ".claude/skills/example"] {
-        assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
-    }
+    no_project_copies(&f, "example");
+    let found = indexer::discover(&f.db, &f.project, "skill").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["paths"], json!([path.canonicalize().unwrap()]));
+    assert_eq!(found[0]["resource"]["files"], json!(before));
     assert_eq!(packages::directory(&path).unwrap(), before);
     assert_eq!(scan(&f)["skills"][0]["exists"], true);
     assert_eq!(f.outbox().len(), 1);
@@ -544,6 +564,34 @@ fn global_skills_add_preserves_assets_modes_and_global_originals_in_both_project
         .unwrap_err()
         .contains("already"));
     assert!(global_skills::add(&f.db, &f.project, "../../elsewhere").is_err());
+}
+
+#[test]
+fn failed_skill_upload_queue_does_not_claim_the_global_selection() {
+    for governed in [false, true] {
+        let mut f = Fixture::new();
+        f.project["governed"] = json!(governed);
+        let original = global(&f, ".agents", "nested/example");
+        let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_owned();
+        let mut paused = f.project.clone();
+        paused["sharing"] = json!({"skill":false});
+        let project = f.project["id"].as_str().unwrap();
+        db::upsert(&f.db, "projects", project, "", &paused).unwrap();
+        assert!(global_skills::add(&f.db, &f.project, &id)
+            .unwrap_err()
+            .contains("Sharing for skill is off"));
+        assert!(f.outbox().is_empty());
+        assert!(db::rows(&f.db, "SELECT value FROM drafts", &[])
+            .unwrap()
+            .is_empty());
+        assert_eq!(scan(&f)["skills"][0]["exists"], false);
+        db::upsert(&f.db, "projects", project, "", &f.project).unwrap();
+        global_skills::add(&f.db, &f.project, &id).unwrap();
+        assert_eq!(f.outbox().len(), 1);
+        assert_eq!(scan(&f)["skills"][0]["exists"], true);
+        no_project_copies(&f, "example");
+        assert!(original.join("SKILL.md").is_file());
+    }
 }
 
 #[test]
@@ -580,8 +628,13 @@ fn global_skills_import_waits_for_sync_and_uses_current_sharing_choices() {
     sync.join().unwrap();
     assert!(!crate::projects::foreground_waiting().unwrap());
     assert_eq!(result["status"], "local");
-    assert!(f.root.join(".agents/skills/example/SKILL.md").is_file());
-    assert!(f.root.join(".claude/skills/example/SKILL.md").is_file());
+    no_project_copies(&f, "example");
+    assert_eq!(
+        global_skills::local_skills(&f.db, &f.project)
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(f.outbox().is_empty());
 }
 
@@ -701,7 +754,7 @@ fn global_skills_add_refuses_existing_copies_cloud_resources_and_unsafe_destinat
 #[test]
 fn global_skills_governed_import_stays_a_local_draft_and_sharing_off_stays_local() {
     let mut f = Fixture::new();
-    global(&f, ".agents", "example");
+    let original = global(&f, ".agents", "example").canonicalize().unwrap();
     let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
     f.project["governed"] = json!(true);
     let result = global_skills::add(&f.db, &f.project, &id).unwrap();
@@ -711,8 +764,9 @@ fn global_skills_governed_import_stays_a_local_draft_and_sharing_off_stays_local
     let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
     assert_eq!(drafts.len(), 1);
     assert_eq!(drafts[0]["status"], "local");
-    assert_eq!(drafts[0]["paths"].as_array().unwrap().len(), 2);
-    assert!(f.root.join(".agents/skills/example/SKILL.md").is_file());
+    assert_eq!(drafts[0]["paths"], json!([original]));
+    assert_eq!(scan(&f)["skills"][0]["exists"], true);
+    no_project_copies(&f, "example");
 
     global(&f, ".claude", "private");
     let private = scan(&f)["skills"]
@@ -728,7 +782,13 @@ fn global_skills_governed_import_stays_a_local_draft_and_sharing_off_stays_local
     f.project["sharing"] = json!({"skill":false});
     let result = global_skills::add(&f.db, &f.project, &private).unwrap();
     assert_eq!(result["status"], "local");
-    assert!(f.root.join(".claude/skills/private/SKILL.md").is_file());
+    no_project_copies(&f, "private");
+    assert_eq!(
+        global_skills::local_skills(&f.db, &f.project)
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(f.outbox().len(), 1);
 }
 
@@ -742,7 +802,13 @@ fn global_skills_a_consumers_import_stays_on_this_mac() {
     f.project["knowledgeRole"] = json!("consumer");
     let result = global_skills::add(&f.db, &f.project, &id).unwrap();
     assert_eq!(result["status"], "local");
-    assert!(f.root.join(".agents/skills/example/SKILL.md").is_file());
+    no_project_copies(&f, "example");
+    assert_eq!(
+        global_skills::local_skills(&f.db, &f.project)
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(f.outbox().is_empty());
     let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
     assert_eq!(drafts.len(), 1);
@@ -828,7 +894,7 @@ fn global_skills_publication_only_adopts_the_authors_exact_unchanged_local_packa
             &f.project,
         )
         .unwrap();
-        global(&f, ".codex", "automatic");
+        let original = global(&f, ".codex", "automatic").canonicalize().unwrap();
         let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
         global_skills::add(&f.db, &f.project, &id).unwrap();
         let value = f.outbox().remove(0);
@@ -847,14 +913,10 @@ fn global_skills_publication_only_adopts_the_authors_exact_unchanged_local_packa
         };
         resource["revision"] = json!(1);
         if variant == "edited" {
-            fs::write(
-                f.root.join(".agents/skills/automatic/SKILL.md"),
-                "My edits\n",
-            )
-            .unwrap();
+            fs::write(original.join("SKILL.md"), "My edits\n").unwrap();
         }
         if variant == "removed" {
-            fs::remove_dir_all(f.root.join(".agents/skills/automatic")).unwrap();
+            fs::remove_dir_all(&original).unwrap();
         }
         global_skills::complete_share(
             &f.db,
@@ -870,13 +932,18 @@ fn global_skills_publication_only_adopts_the_authors_exact_unchanged_local_packa
         );
         if variant == "edited" {
             assert_eq!(
-                fs::read_to_string(f.root.join(".agents/skills/automatic/SKILL.md")).unwrap(),
+                fs::read_to_string(original.join("SKILL.md")).unwrap(),
                 "My edits\n"
             );
         }
         if variant == "removed" {
-            assert!(!f.root.join(".agents/skills/automatic").exists());
+            assert!(!original.exists());
         }
+        if binding["reviewedRevision"] == 1 {
+            assert_eq!(binding["paths"], json!([original]));
+            assert_eq!(binding["guards"].as_array().unwrap().len(), 1);
+        }
+        no_project_copies(&f, "automatic");
         assert_eq!(f.resources().len(), 1);
     }
 }
@@ -900,7 +967,7 @@ fn history(f: &Fixture, source: &str, name: &str, records: &[Value]) -> PathBuf 
 #[test]
 fn global_skills_local_catalog_inspects_imports_and_counts_usage_without_publishing() {
     let mut f = Fixture::new();
-    global(&f, ".codex", "example");
+    let original = global(&f, ".codex", "example").canonicalize().unwrap();
     f.project["governed"] = json!(true);
     f.project["sharing"] = json!({"skill":false});
     db::upsert(
@@ -928,13 +995,13 @@ fn global_skills_local_catalog_inspects_imports_and_counts_usage_without_publish
         .as_str()
         .unwrap()
         .contains("name: example"));
-    assert_eq!(inspection["paths"].as_array().unwrap().len(), 2);
+    assert_eq!(inspection["paths"], json!([original]));
     history(
         &f,
         "codex",
         "local-use",
         &[
-            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":format!("<skill>\n<path>{}/.agents/skills/example/SKILL.md</path>\n</skill>", f.root.display())}]}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":format!("<skill>\n<path>{}/SKILL.md</path>\n</skill>", original.display())}]}}),
         ],
     );
     let usage =
@@ -973,7 +1040,7 @@ fn global_skills_local_catalog_uses_latest_draft_and_deduplicates_shared_and_rem
     f.project["governed"] = json!(true);
     let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
     global_skills::add(&f.db, &f.project, &id).unwrap();
-    let mut draft = db::rows(&f.db, "SELECT value FROM drafts", &[])
+    let draft = db::rows(&f.db, "SELECT value FROM drafts", &[])
         .unwrap()
         .remove(0);
     let mut resource = draft["resource"].clone();
@@ -1002,14 +1069,19 @@ fn global_skills_local_catalog_uses_latest_draft_and_deduplicates_shared_and_rem
             .len(),
         1
     );
-    draft["resource"]["projectId"] = f.project["id"].clone();
-    f.accept(&draft["resource"]);
+    resource["projectId"] = f.project["id"].clone();
+    f.accept(&resource);
     assert!(global_skills::local_skills(&f.db, &f.project)
         .unwrap()
         .is_empty());
-    let mut removed = draft["resource"].clone();
+    let mut removed = resource;
     removed["deleted"] = json!(true);
+    removed["files"] = json!([]);
     f.accept(&removed);
+    assert_eq!(
+        fs::read_to_string(path.join("SKILL.md")).unwrap(),
+        "# New draft"
+    );
     assert!(global_skills::local_skills(&f.db, &f.project)
         .unwrap()
         .is_empty());
@@ -1018,7 +1090,7 @@ fn global_skills_local_catalog_uses_latest_draft_and_deduplicates_shared_and_rem
 #[test]
 fn global_skills_local_catalog_requires_the_original_connected_folder_and_existing_safe_files() {
     let mut f = Fixture::new();
-    global(&f, ".codex", "example");
+    let original = global(&f, ".codex", "example").canonicalize().unwrap();
     f.project["governed"] = json!(true);
     let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
     global_skills::add(&f.db, &f.project, &id).unwrap();
@@ -1036,15 +1108,16 @@ fn global_skills_local_catalog_requires_the_original_connected_folder_and_existi
     assert!(global_skills::local_skills(&f.db, &other)
         .unwrap()
         .is_empty());
-    fs::remove_dir_all(f.root.join(".agents/skills/example")).unwrap();
     assert_eq!(
-        global_skills::local_skills(&f.db, &f.project).unwrap()[0]["paths"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        global_skills::local_skills(&f.db, &f.project).unwrap()[0]["paths"],
+        json!([original])
     );
-    fs::remove_dir_all(f.root.join(".claude/skills/example")).unwrap();
+    fs::remove_dir_all(&original).unwrap();
+    assert!(global_skills::local_skills(&f.db, &f.project)
+        .unwrap()
+        .is_empty());
+    let outside = global(&f, ".other", "example");
+    std::os::unix::fs::symlink(outside, original).unwrap();
     assert!(global_skills::local_skills(&f.db, &f.project)
         .unwrap()
         .is_empty());
@@ -1073,7 +1146,10 @@ fn global_skills_fresh_import_of_a_previously_deleted_skill_is_readable_locally(
         .as_str()
         .unwrap()
         .contains("name: example"));
-    assert_eq!(inspection["paths"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        inspection["paths"],
+        json!([original.canonicalize().unwrap()])
+    );
     assert_eq!(f.resources()[0]["deleted"], true);
     assert!(f.outbox().is_empty());
     sync::materialize(&f.db, &f.project, &removed).unwrap();
@@ -1089,12 +1165,8 @@ fn global_skills_fresh_import_of_a_previously_deleted_skill_is_readable_locally(
     newer_removal["updatedAt"] = json!("9999-01-01T00:00:00.000Z");
     sync::apply_event(&f.db, &json!({"resource":newer_removal,"conflicts":[]})).unwrap();
     sync::materialize(&f.db, &f.project, &newer_removal).unwrap();
-    for folder in [".agents", ".claude"] {
-        assert_eq!(
-            fs::read(f.root.join(folder).join("skills/example/SKILL.md")).unwrap(),
-            fs::read(original.join("SKILL.md")).unwrap()
-        );
-    }
+    no_project_copies(&f, "example");
+    assert!(original.join("SKILL.md").is_file());
     assert_eq!(
         indexer::binding(&f.db, &rid).unwrap()["base"],
         newer_removal
@@ -1201,7 +1273,7 @@ fn global_skill_usage_saves_counts_for_the_picker_and_recovers_from_partial_hist
 }
 
 #[test]
-fn skill_usage_project_counts_both_copies_once_per_chat_and_isolates_other_paths() {
+fn skill_usage_counts_the_global_selection_and_historical_paths_once_per_chat() {
     let f = Fixture::new();
     let global = global(&f, ".codex", "example");
     let global_id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
@@ -1233,7 +1305,10 @@ fn skill_usage_project_counts_both_copies_once_per_chat_and_isolates_other_paths
             json!({"type":"user","sessionId":"second-chat","message":{"content":[{"type":"tool_result","tool_use_id":"read-project","content":"skill loaded"}]}}),
         ],
     );
-    history(&f, "codex", "global-only", &records[2..]);
+    let mut another = records[2].clone();
+    another["payload"]["id"] = json!("another-attachment");
+    history(&f, "codex", "global-only", &[another]);
+    history(&f, "codex", "unrelated", &records[3..]);
     let other = json!({"resourceId":"other-resource","kind":"skill","logicalPath":"example","deleted":false});
     db::upsert(
         &f.db,
@@ -1257,9 +1332,9 @@ fn skill_usage_project_counts_both_copies_once_per_chat_and_isolates_other_paths
     let result =
         serde_json::to_value(crate::skill_usage::collect_project(&f.db, &f.project).unwrap())
             .unwrap();
-    assert_eq!(result["counts"], json!({id:2}));
+    assert_eq!(result["counts"], json!({id:3}));
     assert_eq!(result["partial"], false);
-    assert_eq!(usage(&f, "example"), (1, false));
+    assert_eq!(usage(&f, "example"), (2, false));
     let mut disconnected = f.project.clone();
     disconnected["path"] = Value::Null;
     assert!(crate::skill_usage::collect_project(&f.db, &disconnected).is_err());

@@ -94,6 +94,16 @@ fn checked_paths(resource: &Value, source: &Value, binding: &Value) -> Result<Ve
         return canonical_path(&crate::pi_sessions::copy_directory()?, &path)
             .map(|path| vec![path]);
     }
+    if resource["kind"] == "skill" {
+        if let Some(path) = crate::shared_skills::selected(binding, resource)? {
+            if (resource["local"] != true && binding["paths"] != json!([path]))
+                || !fs::symlink_metadata(path.join("SKILL.md")).is_ok_and(|meta| meta.is_file())
+            {
+                return Err("The selected global skill is unavailable".into());
+            }
+            return Ok(vec![path]);
+        }
+    }
     let raw = if resource["paths"].is_array() {
         &resource["paths"]
     } else {
@@ -349,7 +359,7 @@ pub(crate) fn preview_delete(db: &Connection, project: &Value, input: &Value) ->
     let state = deletion_state(db, project, &resource)?;
     let note = match resource["kind"].as_str() {
         Some("memory") => "Removes this memory from shared project context and its installed shared copies. Personal learned memory is kept. Previously exported copies are not recalled.",
-        Some("skill") => "Removes this skill from shared project context and installed project skill folders on Macs that sync skills. The original global skill is kept. Local edits need review before removal.",
+        Some("skill") => "Removes this skill from the project and uninstalls unchanged global copies that Thencee manages. Your original skill stays in place. Local edits need review before removal.",
         Some("plan") => "Removes this plan from shared project context and materialized plan files on Macs that sync plans. An extracted plan's original session remains intact.",
         Some("session") if resource["source"] == "pi" => "Removes this snapshot from shared history. The original Pi session stays on its Mac.",
         Some("session") if resource["source"] == "opencode" => "Removes this snapshot from shared history. The original OpenCode session stays on its Mac.",

@@ -1024,6 +1024,11 @@ fn a_governed_project_publishes_a_new_skill_and_memory_in_one_pass() {
         assert_eq!(code, 0, "{output}");
         assert_eq!(output["projects"][0]["pushed"], 2, "{output}");
         assert_eq!(uploaded_kinds(service), ["memory", "skill"]);
+        assert!(db::home()
+            .unwrap()
+            .join(".agents/skills/release/SKILL.md")
+            .is_file());
+        assert!(!f.root.join(".agents/skills/release").exists());
     });
 }
 
@@ -1035,6 +1040,11 @@ fn a_fresh_cache_publishes_a_new_skill_and_memory_on_its_first_pass() {
         assert_eq!(code, 0, "{output}");
         assert_eq!(output["projects"][0]["pushed"], 2, "{output}");
         assert_eq!(uploaded_kinds(service), ["memory", "skill"]);
+        assert!(db::home()
+            .unwrap()
+            .join(".agents/skills/release/SKILL.md")
+            .is_file());
+        assert!(!f.root.join(".agents/skills/release").exists());
     });
 }
 
@@ -1361,7 +1371,11 @@ fn a_warm_cache_scans_before_it_pulls_and_sends_an_edit_of_a_team_skill() {
             )
             .unwrap();
         });
-        checkout_skill(f, "format", "# Format\nRun the formatter, then commit.\n");
+        fs::write(
+            db::home().unwrap().join(".agents/skills/format/SKILL.md"),
+            "# Format\nRun the formatter, then commit.\n",
+        )
+        .unwrap();
         checkout_skill(f, "release", "# Release\nTag, then publish.\n");
         let (code, output) = exit(&request.execute(proceed));
         assert_eq!(code, 0, "{output}");

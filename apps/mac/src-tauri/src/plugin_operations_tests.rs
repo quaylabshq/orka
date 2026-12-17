@@ -696,7 +696,7 @@ fn incoming_unbound_identical_skill_is_adopted_without_a_false_collision() {
     sync::materialize(&f.db, &f.project, &resource).unwrap();
     assert_eq!(
         fs::read(path.join("SKILL.md")).unwrap(),
-        fs::read(f.root.join(".claude/skills/identical/SKILL.md")).unwrap()
+        fs::read(f._home.path().join(".agents/skills/identical/SKILL.md")).unwrap()
     );
     assert_eq!(
         indexer::binding(&f.db, resource["resourceId"].as_str().unwrap()).unwrap()["base"],

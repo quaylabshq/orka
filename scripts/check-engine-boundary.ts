@@ -62,6 +62,7 @@ const engine = [
   "session_presentation",
   "session_redaction",
   "session_translation",
+  "shared_skills",
   "settings",
   "skill_decision",
   "skill_reconciliation",

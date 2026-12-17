@@ -94,18 +94,23 @@ proposer or policy changes can make requests stale.
 
 ## Local installation and revocation
 
-Authorized shared skills install automatically into both project skill folders
-in a connected repository under either sharing choice. Clean updates and
-shared removals apply during sync. Local edits, conflicting copies, unsafe
+Authorized shared skills install globally under either sharing choice. A single
+package is available from every folder. The connected repository still determines
+who can publish edits. Adding a global skill selects its original directory.
+Other installations normally use `~/.agents/skills/<name>`, with links for
+readers that need a separate path. Sync migrates clean managed project copies,
+leaves Git-tracked files alone and keeps script approvals in force. Removing
+a share preserves personal originals and installations another project uses.
+Clean updates and shared removals apply during sync. Local edits, conflicting copies, unsafe
 destinations, and interrupted installations stay protected and appear as sync
 issues for resolution.
 Shared instructions still need explicit local installation review.
 **Requests → Updates on this Mac** and file-specific reviews show Current,
 Update available, Locally modified or Review pending. Conflict and instruction
-reviews bind the live diff to the exact shared version and local hashes. Both
-skill mirrors, assets and executable flags are covered by a durable installation
-journal. Changed local hashes invalidate the preview. Edits are preserved as
-private drafts; deleting a mirror never deletes the shared skill.
+reviews bind the live diff to the exact shared version and local hashes. Skill comparisons
+cover package files, assets and executable flags. Changed local hashes
+invalidate the preview. Edits are preserved as private drafts. Removing a
+local installation does not delete the shared skill.
 
 Revocation removes Orka-managed context after reconnect and retains dirty work
 privately. It cannot erase previously downloaded files or existing conversations.

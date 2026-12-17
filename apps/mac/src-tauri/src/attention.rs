@@ -52,7 +52,15 @@ fn paths(project: &Value, resource: &Value) -> Result<Vec<PathBuf>> {
 fn matching_paths(project: &Value, resource: &Value, binding: &Value) -> Result<Option<Value>> {
     sources::validate(project)?;
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
-    let paths = paths(project, resource)?;
+    let global = if resource["kind"] == "skill" {
+        crate::shared_skills::selected(binding, resource)?
+    } else {
+        None
+    };
+    let paths = match &global {
+        Some(path) => vec![path.clone()],
+        None => paths(project, resource)?,
+    };
     if binding["paths"].as_array().is_some_and(|existing| {
         existing.iter().any(|value| {
             value.as_str().is_none_or(|raw| {
@@ -75,7 +83,9 @@ fn matching_paths(project: &Value, resource: &Value, binding: &Value) -> Result<
         if !parent.is_dir() {
             return Ok(None);
         }
-        packages::safe_directory(root, parent)?;
+        if global.is_none() {
+            packages::safe_directory(root, parent)?;
+        }
         if !path.try_exists().map_err(|error| error.to_string())? {
             return Ok(None);
         }

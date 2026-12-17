@@ -1628,6 +1628,33 @@ impl Fixture {
     fn outbox(&self) -> Vec<Value> {
         db::rows(&self.db, "SELECT value FROM outbox", &[]).unwrap()
     }
+    /// Reconstruct a local installation made by an earlier release.
+    fn legacy_skill(&self, resource: &Value) -> Value {
+        let mut r = resource.clone();
+        r["revision"] = json!(r["revision"].as_u64().unwrap_or_default().max(1));
+        let paths = crate::shared_skills::project_paths(&self.root, &r).unwrap();
+        let id = r["resourceId"].as_str().unwrap();
+        let project = self.project["id"].as_str().unwrap();
+        packages::install_mirrors(
+            &self.db,
+            &self.project,
+            id,
+            &paths,
+            r["files"].as_array().unwrap(),
+        )
+        .unwrap();
+        let hash = indexer::local_manifest_hash("skill", &r["files"]);
+        let binding = json!({"managed":true,"installationState":"current","base":r,"paths":paths,"reviewedRevision":r["revision"],"guards":[hash,hash],"writeGuard":hash,"lastSeenHash":hash});
+        db::upsert(&self.db, "resources", id, project, &r).unwrap();
+        db::upsert(&self.db, "bindings", id, project, &binding).unwrap();
+        self.db
+            .execute(
+                "DELETE FROM outbox WHERE json_extract(value,'$.resource.resourceId')=?",
+                [id],
+            )
+            .unwrap();
+        r
+    }
     fn accept(&self, resource: &Value) -> Value {
         self.db.execute("DELETE FROM outbox", []).unwrap();
         let mut r = resource.clone();
@@ -1901,7 +1928,7 @@ fn divergent_skill_recovery_preserves_queued_bytes_before_removing_uploads() {
 }
 
 #[test]
-fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
+fn global_skills_preserve_assets_and_modes_without_feedback_uploads() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     let service = "https://service.example";
@@ -1917,7 +1944,7 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     .unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     let accepted = f.accept(&f.resources()[0]);
-    let mirror = f.root.join(".claude/skills/test-skill");
+    let mirror = f._home.path().join(".agents/skills/test-skill");
     assert!(!mirror.join("scripts/run.sh").exists());
     let owner = db::get(&f.db, "user").unwrap();
     let marker = orka_sync::skill_scripts::marker(
@@ -1937,9 +1964,10 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     fs::write(marker, b"yes").unwrap();
     sync::materialize(&f.db, &f.project, &accepted).unwrap();
     assert_eq!(
-        fs::read(directory.join("scripts/run.sh")).unwrap(),
-        fs::read(mirror.join("scripts/run.sh")).unwrap()
+        fs::read(mirror.join("scripts/run.sh")).unwrap(),
+        b"#!/bin/sh\necho ok\n"
     );
+    assert!(!f.root.join(".claude/skills/test-skill").exists());
     assert_ne!(
         fs::metadata(mirror.join("scripts/run.sh"))
             .unwrap()
@@ -1950,20 +1978,26 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     );
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
-    fs::write(directory.join("SKILL.md"), "codex edit").unwrap();
-    fs::write(mirror.join("scripts/run.sh"), "claude edit").unwrap();
+    fs::write(mirror.join("SKILL.md"), "instruction edit").unwrap();
+    fs::write(mirror.join("scripts/run.sh"), "script edit").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    assert_eq!(f.outbox().len(), 2);
+    assert_eq!(f.outbox().len(), 1);
 }
 #[test]
-fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
+fn acknowledged_skill_edits_settle_one_global_install_without_requeuing() {
     let f = Fixture::new();
     let directory = f.root.join(".agents/skills/test-skill");
-    let mirror = f.root.join(".claude/skills/test-skill");
+    fs::create_dir_all(native::claude_home().unwrap()).unwrap();
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("SKILL.md"), "original").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     let mut accepted = f.accept(&f.resources()[0]);
+    let directory = f._home.path().join(".agents/skills/test-skill");
+    let mirror = f._home.path().join(".claude/skills/test-skill");
+    assert_eq!(
+        directory.canonicalize().unwrap(),
+        mirror.canonicalize().unwrap()
+    );
     for (index, edited) in [&directory, &mirror].into_iter().enumerate() {
         let text = format!("edit {index}");
         fs::write(edited.join("SKILL.md"), &text).unwrap();
@@ -1994,7 +2028,7 @@ fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
 fn operating_system_metadata_is_no_part_of_a_skill() {
     let f = Fixture::new();
     let directory = f.root.join(".agents/skills/test-skill");
-    let mirror = f.root.join(".claude/skills/test-skill");
+    let mirror = f._home.path().join(".agents/skills/test-skill");
     let listed = |copy: &Path| -> Vec<String> {
         let mut files: Vec<String> = walkdir::WalkDir::new(copy)
             .into_iter()
@@ -2024,7 +2058,6 @@ fn operating_system_metadata_is_no_part_of_a_skill() {
     assert!(f.outbox().is_empty());
 
     // Nor does a change to them change the skill.
-    fs::write(directory.join(".DS_Store"), "Finder").unwrap();
     fs::write(mirror.join(".DS_Store"), "Finder").unwrap();
     fs::write(mirror.join("desktop.ini"), "Explorer").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
@@ -2051,7 +2084,8 @@ fn operating_system_metadata_is_no_part_of_a_skill() {
     )
     .unwrap();
     sync::materialize(&f.db, &f.project, &update).unwrap();
-    for copy in [&directory, &mirror] {
+    {
+        let copy = &mirror;
         assert_eq!(listed(copy), ["SKILL.md"]);
         assert_eq!(
             fs::read_to_string(copy.join("SKILL.md")).unwrap(),
@@ -2075,7 +2109,7 @@ fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("SKILL.md"), "skill").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    let accepted = f.accept(&f.resources()[0]);
+    let accepted = f.legacy_skill(&f.resources()[0]);
     // An older app noted its copies with Finder's file, which the shared
     // revision lacks, as when the service dropped its upload as unchanged.
     let mut noted = packages::directory(&directory).unwrap();
@@ -2155,6 +2189,7 @@ fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_queued() {
     fs::write(&skill, "First").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     let first = f.accept(&f.resources()[0]);
+    let skill = f._home.path().join(".agents/skills/release/SKILL.md");
     fs::write(&skill, "Edited").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     // The team published the edit as revision 2, but no pull installed it.
@@ -2195,7 +2230,7 @@ fn a_held_skill_edit_reverted_before_a_restore_holds_the_revert() {
     fs::create_dir_all(copies[0].parent().unwrap()).unwrap();
     fs::write(&copies[0], "Shared").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    f.accept(&f.resources()[0]);
+    f.legacy_skill(&f.resources()[0]);
     let deleted = capture_only(&f);
     for copy in &copies {
         fs::write(copy, "Held edit").unwrap();
@@ -2248,14 +2283,14 @@ fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refus
         .starts_with("Secret files"));
 }
 #[test]
-fn deleting_a_skill_mirror_produces_one_tombstone() {
+fn deleting_the_global_skill_produces_one_tombstone() {
     let f = Fixture::new();
     let directory = f.root.join(".agents/skills/test-skill");
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("SKILL.md"), "skill").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     f.accept(&f.resources()[0]);
-    fs::remove_dir_all(&directory).unwrap();
+    fs::remove_dir_all(f._home.path().join(".agents/skills/test-skill")).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox().len(), 1);
     assert_eq!(f.outbox()[0]["resource"]["deleted"], true);
@@ -4248,7 +4283,7 @@ fn deleted_skill_capture_coalesces_each_mirror_independently() {
     fs::create_dir_all(&first).unwrap();
     fs::write(&first_file, "baseline").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    f.accept(&f.resources()[0]);
+    f.legacy_skill(&f.resources()[0]);
     assert_eq!(fs::read_to_string(&second_file).unwrap(), "baseline");
 
     let mut deleted = f.project.clone();

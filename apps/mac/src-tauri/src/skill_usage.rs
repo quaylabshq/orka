@@ -624,18 +624,17 @@ pub fn collect_project(db: &Connection, project: &Value) -> Result<Usage> {
             continue;
         };
         packages::safe_relative(logical)?;
+        // Keep earlier chats that loaded the project mirrors. A global read
+        // counts only for the package this source actually selected.
+        let binding = crate::indexer::binding(db, id)?;
+        let global = crate::shared_skills::selected(&binding, &resource)
+            .ok()
+            .flatten();
         let keys: BTreeSet<_> = [".agents/skills", ".claude/skills"]
             .into_iter()
-            .filter_map(|folder| {
-                homes.skill_key(
-                    &root
-                        .join(folder)
-                        .join(logical)
-                        .join("SKILL.md")
-                        .to_string_lossy(),
-                    root,
-                )
-            })
+            .map(|folder| root.join(folder).join(logical))
+            .chain(global)
+            .filter_map(|path| homes.skill_key(&path.join("SKILL.md").to_string_lossy(), root))
             .collect();
         let chats: BTreeSet<_> = events
             .values()

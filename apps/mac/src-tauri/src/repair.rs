@@ -217,6 +217,10 @@ pub fn deletion_complete(resource: &Value, binding: &Value) -> Result<bool> {
     if resource["deleted"] != true {
         return Ok(false);
     }
+    // The package may already be gone while its global alias and selection remain.
+    if resource["kind"] == "skill" && binding["globalSkillPath"].is_string() {
+        return Ok(false);
+    }
     // Pi and OpenCode sessions belong to their agent. Orka only ever had a
     // shared snapshot, so acknowledging the deletion touches no native files.
     if resource["kind"] == "session" && crate::agent_sessions::snapshot_source(&resource["source"])

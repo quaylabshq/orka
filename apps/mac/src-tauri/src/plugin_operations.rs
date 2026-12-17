@@ -217,6 +217,26 @@ pub(crate) fn install(
     } else {
         project.clone()
     };
+    if input["origin"] == "shared" {
+        if !install_targets().contains(&target) {
+            return Err("Choose an installation target".into());
+        }
+        let id = resource["resourceId"]
+            .as_str()
+            .ok_or("Missing shared skill")?;
+        sync::materialize(db, project, resource)?;
+        let binding = indexer::binding(db, id)?;
+        if binding["base"]["revision"] != resource["revision"]
+            || !crate::shared_skills::current(&binding, resource)
+        {
+            return Err(
+                "Review this shared skill in Thencee before installing it globally.".into(),
+            );
+        }
+        return Ok(
+            json!({"status":"installed","target":target,"paths":binding["paths"],"files":files.len(),"snapshotHash":input["snapshotHash"],"automaticSharingChanged":false,"note":"Shared skills use one global installation, available from every project folder."}),
+        );
+    }
     let (base, paths) = match target {
         "project" => {
             let root = PathBuf::from(source["path"].as_str().ok_or("Connect a folder")?);

@@ -833,6 +833,30 @@ enum ScannedSession<'a> {
     },
 }
 
+pub(crate) fn import_skill(
+    db: &rusqlite::Connection,
+    project: &Value,
+    name: &str,
+    path: &Path,
+    files: Vec<Value>,
+) -> Result<()> {
+    collect(
+        db,
+        project,
+        Scanned {
+            kind: "skill",
+            source: "shared",
+            logical: name,
+            title: name,
+            files,
+            paths: vec![path.to_owned()],
+            native_id: None,
+            native_parent: None,
+        },
+        &mut BTreeSet::new(),
+    )
+}
+
 fn collect(
     db: &rusqlite::Connection,
     project: &Value,
@@ -2650,6 +2674,30 @@ fn scan_source(
                 skills.entry(name).or_default().push(e.path());
             }
         }
+        // A global directory belongs to a scan only after this source explicitly
+        // selected it or installed its shared revision. Never enumerate the home.
+        for entry in db::rows(db,
+            "SELECT json_object('id',id,'name',json_extract(value,'$.globalSkillName'),'readOnly',json_extract(value,'$.globalSkillReadOnly'),'path',json_extract(value,'$.globalSkillPath')) FROM bindings WHERE project=? AND json_type(value,'$.globalSkillPath')='text' AND coalesce(json_extract(value,'$.globalSkillSourceId'),'')=?",
+            &[&project_id, &project["sourceId"].as_str().unwrap_or("")])? {
+            let Some((name, path)) = entry["name"].as_str().zip(entry["path"].as_str()) else {continue;};
+            let path = PathBuf::from(path);
+            let id = scoped_resource_id(db, project, "skill", name)?;
+            if entry["id"] != id { continue; }
+            skills.remove(name);
+            if entry["readOnly"] == 1 || crate::shared_skills::used_elsewhere(db, &id, &path)? {
+                seen.insert(id);
+                continue;
+            }
+            if path.try_exists().is_ok_and(|present| !present) {
+                continue;
+            }
+            if let Err(error) = crate::shared_skills::validate_path(&path) {
+                seen.insert(id);
+                crate::sync::record_result(db, &format!("{scan_id}:scan:skills/{name}"), Err(error))?;
+                continue;
+            }
+            skills.insert(name.to_owned(), vec![path]);
+        }
         for (name, paths) in skills {
             report_file(&paths[0].join("SKILL.md"))?;
             let id = scoped_resource_id(db, project, "skill", &name)?;
@@ -2819,14 +2867,18 @@ fn scan_source(
                         logical: &name,
                         title: &name,
                         files: selected_files,
-                        paths: vec![
-                            selected.clone(),
-                            if selected == root.join(".agents/skills").join(&name) {
-                                root.join(".claude/skills").join(&name)
-                            } else {
-                                root.join(".agents/skills").join(&name)
-                            },
-                        ],
+                        paths: if b["globalSkillPath"].is_string() {
+                            vec![selected.clone()]
+                        } else {
+                            vec![
+                                selected.clone(),
+                                if selected == root.join(".agents/skills").join(&name) {
+                                    root.join(".claude/skills").join(&name)
+                                } else {
+                                    root.join(".agents/skills").join(&name)
+                                },
+                            ]
+                        },
                         native_id: None,
                         native_parent: None,
                     },

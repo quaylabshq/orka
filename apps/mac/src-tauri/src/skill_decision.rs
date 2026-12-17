@@ -19,7 +19,7 @@ pub(crate) fn candidate<'a>(
         .map(Value::as_array)
         .collect::<Option<_>>()?;
     if originals.len() > 200
-        || participants.len() != 3
+        || !(2..=3).contains(&participants.len())
         || participants
             .iter()
             .any(|files| files.len() != originals.len())

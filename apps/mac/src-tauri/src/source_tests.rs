@@ -232,12 +232,10 @@ fn global_skill_publication_adopts_the_selected_repository_in_a_multi_source_pro
         let binding = indexer::binding(&f.db, resource["resourceId"].as_str().unwrap()).unwrap();
         assert_eq!(binding["installationState"], "current");
         assert_eq!(binding["reviewedRevision"], 1);
-        assert!(binding["paths"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|path| PathBuf::from(path.as_str().unwrap())
-                .starts_with(source["path"].as_str().unwrap())));
+        assert_eq!(binding["paths"], json!([global.canonicalize().unwrap()]));
+        assert!(!Path::new(source["path"].as_str().unwrap())
+            .join(".agents/skills/example")
+            .exists());
         assert_eq!(binding["base"]["sourceId"], source["sourceId"]);
     }
 }

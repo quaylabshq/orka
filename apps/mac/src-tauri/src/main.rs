@@ -86,6 +86,7 @@ mod session_translation;
 mod settings;
 #[cfg(feature = "desktop")]
 mod settings_lifecycle;
+mod shared_skills;
 mod skill_decision;
 mod skill_reconciliation;
 mod skill_usage;

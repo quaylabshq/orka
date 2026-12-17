@@ -16,8 +16,7 @@ fn setup(base: &str, current: &str, local: &str, mode: &str) -> (Fixture, Value,
     shared["access"]["mode"] = json!(mode);
     persist(&f, &shared);
     sync::materialize(&f.db, &f.project, &shared).unwrap();
-    let agents = f.root.join(".agents/skills/decision/SKILL.md");
-    let claude = f.root.join(".claude/skills/decision/SKILL.md");
+    let [agents, claude] = global_skill_files(&f, "decision");
     fs::write(&claude, local).unwrap();
     shared["revision"] = json!(2);
     shared["files"][0]["hash"] = json!(db::blob(current.as_bytes()).unwrap());
@@ -66,7 +65,7 @@ fn skill_decision_queues_once_and_installs_only_after_exact_receipt() {
         db::blob_read(files[0]["hash"].as_str().unwrap()).unwrap(),
         expected.as_bytes()
     );
-    assert_eq!(fs::read_to_string(&agents).unwrap(), BASE);
+    assert_eq!(fs::read_to_string(&agents).unwrap(), LOCAL);
     assert_eq!(fs::read_to_string(&claude).unwrap(), LOCAL);
     assert_eq!(indexer::binding(&f.db, &id).unwrap()["base"]["revision"], 1);
     sync::materialize(&f.db, &f.project, &shared).unwrap();
@@ -97,7 +96,7 @@ fn skill_decision_queues_once_and_installs_only_after_exact_receipt() {
 }
 
 #[test]
-fn skill_decision_rechecks_role_sharing_head_live_mirrors_and_pending_work() {
+fn skill_decision_rechecks_role_sharing_head_live_files_and_pending_work() {
     for condition in [
         "read",
         "suggest",
@@ -191,7 +190,7 @@ fn skill_decision_holds_delayed_ack_and_keeps_later_local_edits() {
     shared["files"] = row["value"]["resource"]["files"].clone();
     persist(&f, &shared);
     let _ = sync::materialize(&f.db, &f.project, &shared);
-    assert_eq!(fs::read_to_string(&agents).unwrap(), BASE);
+    assert_eq!(fs::read_to_string(&agents).unwrap(), LOCAL);
     assert_eq!(fs::read_to_string(&claude).unwrap(), LOCAL);
     let later = "A later local edit was never part of this request.\n";
     fs::write(&claude, later).unwrap();
@@ -218,7 +217,7 @@ fn skill_decision_holds_delayed_ack_and_keeps_later_local_edits() {
         "retained"
     );
     assert_eq!(fs::read_to_string(claude).unwrap(), later);
-    assert_eq!(fs::read_to_string(agents).unwrap(), BASE);
+    assert_eq!(fs::read_to_string(agents).unwrap(), later);
 }
 
 #[test]
@@ -550,7 +549,7 @@ fn skill_decision_recovers_definitive_stale_rejection_without_replacing_transpor
     assert_eq!(f.outbox()[0]["baseRevision"], 3);
     assert_ne!(f.outbox()[0]["id"], row["id"]);
     assert_eq!(fs::read_to_string(claude).unwrap(), LOCAL);
-    assert_eq!(fs::read_to_string(agents).unwrap(), BASE);
+    assert_eq!(fs::read_to_string(agents).unwrap(), LOCAL);
 }
 
 fn ordinary_skill_upload(f: &Fixture) -> Value {
@@ -668,7 +667,7 @@ fn skill_decision_holds_a_stale_ordinary_publication() {
             .unwrap()
             .iter()
             .any(|mirror| { mirror["files"] == row["value"]["resource"]["files"] }));
-        assert_eq!(fs::read_to_string(agents).unwrap(), BASE);
+        assert_eq!(fs::read_to_string(agents).unwrap(), LOCAL);
         assert_eq!(fs::read_to_string(claude).unwrap(), LOCAL);
     }
 }
@@ -769,7 +768,12 @@ fn skill_decision_holds_cross_file_edits_modes_blank_files_and_ambiguous_referen
     let base = json!([file("SKILL.md", BASE), file("notes.md", "original")]);
     let team = json!([file("SKILL.md", TEAM), file("notes.md", "original")]);
     let local = json!([file("SKILL.md", LOCAL), file("notes.md", "original")]);
-    assert!(crate::skill_decision::candidate(&base, &team, [&base, &local].into_iter()).is_some());
+    let single = crate::skill_decision::candidate(&base, &team, [&local].into_iter());
+    assert!(single.is_some());
+    assert_eq!(
+        single,
+        crate::skill_decision::candidate(&base, &team, [&base, &local].into_iter())
+    );
     let mut mode = local.clone();
     mode[0]["executable"] = json!(true);
     let added = json!([
@@ -792,6 +796,7 @@ fn skill_decision_holds_cross_file_edits_modes_blank_files_and_ambiguous_referen
             file("notes.md", "original")
         ]),
     ] {
+        assert!(crate::skill_decision::candidate(&base, &team, [&blocked].into_iter()).is_none());
         assert!(
             crate::skill_decision::candidate(&base, &team, [&base, &blocked].into_iter()).is_none()
         );
@@ -894,6 +899,7 @@ fn skill_decision_retains_competing_versions_and_reconsiders_a_new_revision() {
     assert_eq!(status(&prior), "dismissed");
     assert_eq!(status("proposal"), "proposed");
     let archived = &rows[0];
+    assert_eq!(archived["mirrors"].as_array().unwrap().len(), 1);
     assert_eq!(
         db::blob_read(archived["baseFiles"][0]["hash"].as_str().unwrap()).unwrap(),
         b"Read notes."
@@ -903,7 +909,7 @@ fn skill_decision_retains_competing_versions_and_reconsiders_a_new_revision() {
         b"Read one file."
     );
     assert_eq!(
-        db::blob_read(archived["mirrors"][1]["files"][0]["hash"].as_str().unwrap()).unwrap(),
+        db::blob_read(archived["mirrors"][0]["files"][0]["hash"].as_str().unwrap()).unwrap(),
         b"Delete notes."
     );
     assert!(archived["candidateFiles"].is_null());
@@ -922,7 +928,7 @@ fn skill_decision_retains_competing_versions_and_reconsiders_a_new_revision() {
         indexer::binding(&f.db, &id).unwrap()["heldSkillEvidence"],
         evidence
     );
-    assert_eq!(fs::read(&a).unwrap(), b"Read notes.");
+    assert_eq!(fs::read(&a).unwrap(), b"Delete notes.");
     assert_eq!(fs::read(&b).unwrap(), b"Delete notes.");
     assert_eq!(
         crate::context_sharing::queue(&f.db, &f.project, archived["id"].as_str().unwrap()).unwrap()
@@ -935,7 +941,7 @@ fn skill_decision_retains_competing_versions_and_reconsiders_a_new_revision() {
         .is_empty());
     assert_eq!(indexer::binding(&f.db, &id).unwrap()["base"]["revision"], 1);
     shared["revision"] = json!(3);
-    shared["files"] = archived["mirrors"][1]["files"].clone();
+    shared["files"] = archived["mirrors"][0]["files"].clone();
     persist(&f, &shared);
     sync::materialize(&f.db, &f.project, &shared).unwrap();
     assert_eq!(fs::read(&a).unwrap(), b"Delete notes.");
@@ -1031,7 +1037,7 @@ fn skill_decision_backtest() {
             .unwrap();
             assert_eq!(archived.len(), 1);
             assert_eq!(fs::read_to_string(&claude).unwrap(), row["incoming"]);
-            assert_eq!(fs::read_to_string(&agents).unwrap(), row["base"]);
+            assert_eq!(fs::read_to_string(&agents).unwrap(), row["incoming"]);
             assert!(f.outbox().is_empty());
             assert!(result.is_ok());
             report["retained"] = json!(true);

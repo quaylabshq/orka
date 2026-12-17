@@ -3,6 +3,7 @@ use crate::governance;
 
 fn governed_fixture() -> Fixture {
     let mut f = Fixture::new();
+    fs::create_dir_all(native::claude_home().unwrap()).unwrap();
     f.project["governed"] = json!(true);
     db::upsert(
         &f.db,
@@ -14,6 +15,14 @@ fn governed_fixture() -> Fixture {
     .unwrap();
     f
 }
+fn global_skill_files(f: &Fixture, name: &str) -> [PathBuf; 2] {
+    [
+        f._home.path().join(".agents"),
+        native::claude_home().unwrap(),
+    ]
+    .map(|home| home.join("skills").join(name).join("SKILL.md"))
+}
+
 fn shared(f: &Fixture, kind: &str, path: &str, text: &str) -> Value {
     let id = uuid::Uuid::new_v4().to_string();
     json!({"resourceId":id,"kind":kind,"source":if kind=="memory"{"claude"}else{"shared"},"logicalPath":path,"title":"Shared fixture","files":[{"path":if kind=="skill"{"SKILL.md"}else{"content.md"},"hash":db::blob(text.as_bytes()).unwrap(),"size":text.len(),"executable":false}],"deleted":false,"projectId":f.project["id"],"owner":"teammate","updatedBy":"teammate","revision":1,"access":{"mode":"read"}})
@@ -101,8 +110,7 @@ fn governed_skills_install_and_update_automatically_and_bind_conflict_review_to_
     let mut r = shared(&f, "skill", "reviewed-skill", "Approved skill\n");
     persist(&f, &r);
     sync::materialize(&f.db, &f.project, &r).unwrap();
-    let a = f.root.join(".agents/skills/reviewed-skill/SKILL.md");
-    let b = f.root.join(".claude/skills/reviewed-skill/SKILL.md");
+    let [a, b] = global_skill_files(&f, "reviewed-skill");
     assert_eq!(fs::read_to_string(&a).unwrap(), "Approved skill\n");
     assert_eq!(fs::read(&a).unwrap(), fs::read(&b).unwrap());
     let bytes = b"Approved update\n";
@@ -139,7 +147,7 @@ fn governed_skills_install_and_update_automatically_and_bind_conflict_review_to_
     assert!(!db::rows(&f.db, "SELECT value FROM drafts", &[])
         .unwrap()
         .is_empty());
-    fs::remove_dir_all(b.parent().unwrap()).unwrap();
+    fs::remove_dir_all(a.parent().unwrap()).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
 }
@@ -156,23 +164,18 @@ fn operating_system_metadata_never_drafts_a_governed_skill() {
     );
     persist(&f, &r);
     sync::materialize(&f.db, &f.project, &r).unwrap();
-    let copies = [
-        f.root.join(".agents/skills/reviewed-skill"),
-        f.root.join(".claude/skills/reviewed-skill"),
-    ];
-    for copy in &copies {
-        assert_eq!(
-            fs::read_to_string(copy.join("SKILL.md")).unwrap(),
-            "Approved skill\n"
-        );
-        assert!(!copy.join(".DS_Store").exists());
-    }
+    let installed = f._home.path().join(".agents/skills/reviewed-skill");
+    assert_eq!(
+        fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+        "Approved skill\n"
+    );
+    assert!(!installed.join(".DS_Store").exists());
     let drafts = || db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(drafts().is_empty());
     // Nor are Finder's and Explorer's own files a local edit.
-    fs::write(copies[0].join(".DS_Store"), "Finder").unwrap();
-    fs::write(copies[1].join("Thumbs.db"), "Explorer").unwrap();
+    fs::write(installed.join(".DS_Store"), "Finder").unwrap();
+    fs::write(installed.join("Thumbs.db"), "Explorer").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(drafts().is_empty());
     assert!(f.outbox().is_empty());
@@ -259,11 +262,10 @@ fn install_preview_identifies_binary_only_updates_without_confusing_literal_text
 }
 
 #[test]
-fn install_preview_uses_the_first_existing_copy_and_empty_manifest_for_removal() {
+fn legacy_install_preview_uses_the_first_existing_copy_and_empty_manifest_for_removal() {
     let f = governed_fixture();
     let mut r = shared(&f, "skill", "remaining-copy", "Installed instructions\n");
-    persist(&f, &r);
-    sync::materialize(&f.db, &f.project, &r).unwrap();
+    f.legacy_skill(&r);
     fs::remove_dir_all(f.root.join(".agents/skills/remaining-copy")).unwrap();
 
     let preview = command(&f, "preview-install", json!({"resourceId":r["resourceId"]})).unwrap();
@@ -449,7 +451,7 @@ fn governed_skill_auto_install_respects_access_and_folder_identity_when_sharing_
     let mut f = governed_fixture();
     let mut r = shared(&f, "skill", "automatic", "Shared skill\n");
     persist(&f, &r);
-    let path = f.root.join(".agents/skills/automatic/SKILL.md");
+    let path = f._home.path().join(".agents/skills/automatic/SKILL.md");
     f.project["sharing"] = json!({"skill":false});
     r["access"]["mode"] = json!("hidden");
     assert!(sync::materialize(&f.db, &f.project, &r)
@@ -618,7 +620,8 @@ fn untracked_skill_mirrors_need_one_review_and_keep_the_exact_local_copies() {
         json!({"resourceId":id,"token":preview["token"],"preserveLocal":true}),
     )
     .unwrap();
-    assert_eq!(fs::read(claude.join("SKILL.md")).unwrap(), accepted);
+    let [installed, _] = global_skill_files(&f, "matching-mirror");
+    assert_eq!(fs::read(installed).unwrap(), accepted);
     let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
     assert_eq!(drafts.len(), 2);
     assert!(drafts.into_iter().any(|draft| db::blob_read(
@@ -638,8 +641,7 @@ fn known_base_skill_edits_merge_into_one_private_draft_without_changing_active_f
         "First line\n\nMiddle line\n\nLast line\n",
     );
     let id = r["resourceId"].as_str().unwrap().to_owned();
-    persist(&f, &r);
-    sync::materialize(&f.db, &f.project, &r).unwrap();
+    f.legacy_skill(&r);
     let agents = f.root.join(".agents/skills/known-base/SKILL.md");
     let claude = f.root.join(".claude/skills/known-base/SKILL.md");
     let local = b"Local first line\n\nMiddle line\n\nLast line\n";
@@ -706,7 +708,7 @@ fn known_base_skill_edits_merge_into_one_private_draft_without_changing_active_f
 }
 
 #[test]
-fn skill_update_already_containing_the_local_change_updates_both_mirrors() {
+fn skill_update_already_containing_the_local_change_updates_the_global_package() {
     let f = governed_fixture();
     let mut r = shared(
         &f,
@@ -716,8 +718,7 @@ fn skill_update_already_containing_the_local_change_updates_both_mirrors() {
     );
     persist(&f, &r);
     sync::materialize(&f.db, &f.project, &r).unwrap();
-    let a = f.root.join(".agents/skills/already-merged/SKILL.md");
-    let b = f.root.join(".claude/skills/already-merged/SKILL.md");
+    let [a, b] = global_skill_files(&f, "already-merged");
     fs::write(&b, b"Local first line\n\nMiddle line\n\nLast line\n").unwrap();
     let accepted = b"Local first line\n\nMiddle line\n\nNew last line\n";
     r["files"][0]["hash"] = json!(db::blob(accepted).unwrap());
@@ -734,12 +735,11 @@ fn skill_update_already_containing_the_local_change_updates_both_mirrors() {
 }
 
 #[test]
-fn reviewed_skill_install_applies_to_divergent_mirrors_on_the_same_shared_revision() {
+fn reviewed_skill_install_archives_divergent_legacy_mirrors_on_the_same_shared_revision() {
     let f = governed_fixture();
     let r = shared(&f, "skill", "dual-edits", "Accepted version\n");
     let id = r["resourceId"].as_str().unwrap();
-    persist(&f, &r);
-    sync::materialize(&f.db, &f.project, &r).unwrap();
+    f.legacy_skill(&r);
     let agents = f.root.join(".agents/skills/dual-edits/SKILL.md");
     let claude = f.root.join(".claude/skills/dual-edits/SKILL.md");
     fs::write(&agents, b"Agents local edit\n").unwrap();
@@ -756,14 +756,17 @@ fn reviewed_skill_install_applies_to_divergent_mirrors_on_the_same_shared_revisi
         json!({"resourceId":id,"token":preview["token"],"preserveLocal":true}),
     )
     .unwrap();
-    assert_eq!(fs::read(agents).unwrap(), b"Accepted version\n");
-    assert_eq!(fs::read(claude).unwrap(), b"Accepted version\n");
-    assert_eq!(
-        db::rows(&f.db, "SELECT value FROM drafts", &[])
-            .unwrap()
-            .len(),
-        2
-    );
+    let installed = f._home.path().join(".agents/skills/dual-edits/SKILL.md");
+    assert_eq!(fs::read(installed).unwrap(), b"Accepted version\n");
+    assert!(!agents.exists() && !claude.exists());
+    let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
+    assert_eq!(drafts.len(), 2);
+    for edit in ["Agents local edit\n", "Claude local edit\n"] {
+        let hash = db::digest(edit.as_bytes());
+        assert!(drafts
+            .iter()
+            .any(|draft| draft["resource"]["files"][0]["hash"] == hash));
+    }
 }
 
 #[test]
@@ -778,7 +781,11 @@ fn governed_skill_clean_deletions_apply_automatically() {
     persist(&f, &r);
     sync::materialize(&f.db, &f.project, &r).unwrap();
     for folder in [".agents", ".claude"] {
-        assert!(!f.root.join(folder).join("skills/automatic").exists());
+        let path = f._home.path().join(folder).join("skills/automatic");
+        assert_eq!(
+            fs::symlink_metadata(path).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
     }
 }
 
@@ -824,7 +831,7 @@ fn governed_revocation_removes_imported_context_and_preserves_dirty_work_private
         json!({"resourceId":r["resourceId"],"token":preview["token"],"preserveLocal":true}),
     )
     .unwrap();
-    let directory = f.root.join(".agents/skills/revoked-skill");
+    let directory = f._home.path().join(".agents/skills/revoked-skill");
     fs::write(directory.join("SKILL.md"), "Keep my edits\n").unwrap();
     governance::reset(&f.db, f.project["id"].as_str().unwrap(), &json!([])).unwrap();
     assert!(!directory.exists());
@@ -1090,7 +1097,7 @@ fn governed_reset_preserves_visible_dirty_knowledge_and_starts_a_fresh_context_e
 }
 
 #[test]
-fn installed_skills_are_known_context_sources_and_failed_installation_preflights_both_mirrors() {
+fn installed_global_skills_are_known_context_sources() {
     let f = governed_fixture();
     let r = shared(
         &f,
@@ -1108,6 +1115,23 @@ fn installed_skills_are_known_context_sources_and_failed_installation_preflights
     .unwrap();
     let (_, sources) = governance::context(&f.db, &f.project, &f.root).unwrap();
     assert!(sources.contains(&r["resourceId"]));
+    let installed = f._home.path().join(".agents/skills/context-skill");
+    assert_eq!(
+        fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+        "Shared executable instructions\n"
+    );
+}
+
+#[test]
+fn legacy_installation_preflights_both_mirrors() {
+    let f = governed_fixture();
+    let r = shared(
+        &f,
+        "skill",
+        "context-skill",
+        "Shared executable instructions\n",
+    );
+    f.legacy_skill(&r);
     let a = f.root.join(".agents/skills/context-skill");
     let b = f.root.join(".claude/skills/context-skill");
     fs::write(b.join(".env"), "LOCAL_SYNTHETIC=value").unwrap();
@@ -1212,7 +1236,7 @@ fn reviewed_skill_removal_preserves_local_edits_and_legacy_cache_detaches() {
         json!({"resourceId":r["resourceId"],"token":preview["token"],"preserveLocal":true}),
     )
     .unwrap();
-    let a = f.root.join(".agents/skills/removed-skill/SKILL.md");
+    let [a, alias] = global_skill_files(&f, "removed-skill");
     fs::write(&a, "Private edits before removal\n").unwrap();
     r["deleted"] = json!(true);
     r["files"] = json!([]);
@@ -1234,7 +1258,7 @@ fn reviewed_skill_removal_preserves_local_edits_and_legacy_cache_detaches() {
     )
     .unwrap();
     assert!(!a.exists());
-    assert!(!f.root.join(".claude/skills/removed-skill").exists());
+    assert!(fs::symlink_metadata(alias.parent().unwrap()).is_err());
     assert!(db::rows(&f.db, "SELECT value FROM drafts", &[])
         .unwrap()
         .iter()
@@ -1509,3 +1533,144 @@ fn save_candidate_records_decisions_with_reason_and_rejects_partial_input() {
 
 #[path = "skill_decision_tests.rs"]
 mod skill_decision_tests;
+
+#[test]
+fn shared_skill_has_one_global_package_and_no_project_mirrors() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "everywhere", "Team skill\n");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let installed = f._home.path().join(".agents/skills/everywhere");
+    assert!(installed.join("SKILL.md").is_file());
+    let alias = native::claude_home().unwrap().join("skills/everywhere");
+    assert_eq!(
+        alias.canonicalize().unwrap(),
+        installed.canonicalize().unwrap()
+    );
+    for folder in [".agents/skills", ".claude/skills"] {
+        assert!(!f.root.join(folder).join("everywhere").exists());
+    }
+    let id = r["resourceId"].as_str().unwrap();
+    assert_eq!(
+        indexer::binding(&f.db, id).unwrap()["paths"],
+        json!([installed.canonicalize().unwrap()])
+    );
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+
+#[test]
+fn shared_skill_migrates_clean_mirrors_at_the_same_revision_and_preserves_tracked_files() {
+    let f = governed_fixture();
+    let r = f.legacy_skill(&shared(&f, "skill", "existing", "Team skill\n"));
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git")
+            .current_dir(&f.root)
+            .args(args)
+            .status()
+            .unwrap()
+            .success())
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-f", ".agents/skills/existing/SKILL.md"]);
+    for _ in 0..2 {
+        sync::materialize(&f.db, &f.project, &r).unwrap();
+    }
+    assert!(f.root.join(".agents/skills/existing/SKILL.md").is_file());
+    assert!(!f.root.join(".claude/skills/existing").exists());
+    let [file, link] = global_skill_files(&f, "existing");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Team skill\n");
+    assert_eq!(file.canonicalize().unwrap(), link.canonicalize().unwrap());
+}
+
+#[test]
+fn shared_skill_never_claims_a_matching_personal_package_based_on_content_alone() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "personal", "Personal\n");
+    let [file, _] = global_skill_files(&f, "personal");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "Personal\n").unwrap();
+    persist(&f, &r);
+    assert!(crate::global_skills::global_origin(&f.db, &r).unwrap());
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let mut update = r.clone();
+    update["revision"] = json!(2);
+    update["files"] = shared(&f, "skill", "personal", "Changed\n")["files"].clone();
+    assert!(sync::materialize(&f.db, &f.project, &update).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Personal\n");
+    fs::write(&file, "Unrelated private edit\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &update).is_err());
+    assert!(f.outbox().is_empty());
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "Unrelated private edit\n"
+    );
+}
+
+#[test]
+fn shared_skill_across_projects_only_uninstalls_after_the_last_reference() {
+    let f = governed_fixture();
+    let first = shared(&f, "skill", "common", "Shared\n");
+    let mut second = shared(&f, "skill", "common", "Shared\n");
+    let mut other = f.project.clone();
+    other["id"] = json!(uuid::Uuid::new_v4().to_string());
+    other["path"] = json!(f.root.join("other"));
+    fs::create_dir(f.root.join("other")).unwrap();
+    second["projectId"] = other["id"].clone();
+    for (project, resource) in [(&f.project, &first), (&other, &second)] {
+        let project_id = project["id"].as_str().unwrap();
+        db::upsert(&f.db, "projects", project_id, "", project).unwrap();
+        db::upsert(
+            &f.db,
+            "resources",
+            resource["resourceId"].as_str().unwrap(),
+            project_id,
+            resource,
+        )
+        .unwrap();
+        sync::materialize(&f.db, project, resource).unwrap();
+    }
+    let [file, link] = global_skill_files(&f, "common");
+    let mut update = first.clone();
+    update["revision"] = json!(2);
+    update["files"] = shared(&f, "skill", "common", "Different\n")["files"].clone();
+    assert!(sync::materialize(&f.db, &f.project, &update).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Shared\n");
+    for (project, mut resource, remains) in [(&f.project, first, true), (&other, second, false)] {
+        resource["revision"] = json!(2);
+        resource["deleted"] = json!(true);
+        resource["files"] = json!([]);
+        sync::materialize(&f.db, project, &resource).unwrap();
+        assert_eq!(file.exists(), remains);
+        assert_eq!(
+            fs::symlink_metadata(link.parent().unwrap()).is_ok(),
+            remains
+        );
+    }
+}
+
+#[test]
+fn shared_skill_rejects_a_redirected_global_root() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "bad-link", "Team skill\n");
+    let outside = f.root.join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, f._home.path().join(".agents")).unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &r).is_err());
+    assert!(!outside.join("skills").exists());
+}
+
+#[test]
+fn shared_skill_explicit_install_reuses_the_synced_global_directory() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "explicit", "Team skill\n");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let input = json!({"origin":"shared","target":"project","snapshotHash":indexer::manifest_hash(&r["files"])});
+    let result = crate::plugin_operations::install(&f.db, &f.project, &r, &input).unwrap();
+    crate::plugin_mcp::check_output("install_skill", &result).unwrap();
+    assert_eq!(result["paths"].as_array().unwrap().len(), 1);
+    assert!(!f.root.join(".agents/skills/explicit").exists());
+    assert!(!f.root.join(".claude/skills/explicit").exists());
+}

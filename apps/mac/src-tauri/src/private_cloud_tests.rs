@@ -2644,9 +2644,12 @@ async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
         }],
     });
     sync::materialize(&db, &f.project, &resource).unwrap();
+    assert_eq!(
+        fs::read_to_string(f._home.path().join(".agents/skills/notes/SKILL.md")).unwrap(),
+        shared
+    );
     for folder in [".agents", ".claude"] {
-        let skill = f.root.join(folder).join("skills/notes/SKILL.md");
-        assert_eq!(fs::read_to_string(skill).unwrap(), shared);
+        assert!(!f.root.join(folder).join("skills/notes").exists());
     }
     let folders = [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes"));
     assert!(

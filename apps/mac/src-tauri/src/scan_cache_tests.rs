@@ -1258,7 +1258,14 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
     let applied_0 = sync::pull_applied_resources(&project_id);
     rt.block_on(sync::once()).unwrap();
     let applied_1 = sync::pull_applied_resources(&project_id);
-    assert_eq!(applied_1 - applied_0, 4);
+    // The upload receipt installs the skill once, before the pull. The
+    // pull applies the two instructions and plan without reapplying it.
+    assert_eq!(applied_1 - applied_0, 3);
+    assert!(!skill_dir.exists());
+    assert_eq!(
+        fs::read_to_string(f._home.path().join(".agents/skills/alpha/SKILL.md")).unwrap(),
+        "# Alpha\n"
+    );
     let sync1_errors = db::rows(
         &account_db,
         "SELECT json_object('source',source,'error',error) FROM errors",
