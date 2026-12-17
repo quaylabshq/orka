@@ -6,6 +6,7 @@
 
 use crate::{
     db::Result,
+    desktop_usage,
     global_skills::{self, Scan},
     governance,
     handoffs::{self, CreateHandoffError, HandoffSessionSelection},
@@ -163,7 +164,23 @@ pub async fn settings_command(
     context: Value,
     input: Option<Value>,
 ) -> Result<Value> {
-    settings::settings_command(action, context, input).await
+    let cloud_setup = if action == "set-analytics-preference"
+        && input
+            .as_ref()
+            .is_some_and(|value| value[settings::OPT_OUT] == false)
+    {
+        context["user"]
+            .as_str()
+            .zip(context["service"].as_str())
+            .map(|(account, origin)| (account.to_owned(), origin.to_owned()))
+    } else {
+        None
+    };
+    let result = settings::settings_command(action, context, input).await?;
+    if let Some((account, origin)) = cloud_setup.filter(|_| result[settings::OPT_OUT] == false) {
+        desktop_usage::report_cloud_setup(account, origin);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
