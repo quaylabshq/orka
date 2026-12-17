@@ -1463,7 +1463,7 @@ const states: Record<string, State> = {
     trapFocus: true,
     opener: (page) => actions(page, "code-review"),
     open: async (page) => {
-      await skills(page);
+      await skills(page, { repositories: true });
       await actions(page, "code-review").click();
       await page.getByRole("menuitem", { name: /Delete shared skill/ }).click();
       return page.getByRole("dialog");
@@ -1858,7 +1858,7 @@ function moveSkillState(mode: "ok" | "error" | "hold"): State {
     opener: (page) =>
       page.locator('button.index-table-open[title="code-review"]'),
     open: async (page) => {
-      await skills(page, { moveToGlobal: mode });
+      await skills(page, { moveToGlobal: mode, repositories: true });
       await actions(page, "code-review").click();
       await page.getByRole("menuitem", { name: "Move to global…" }).click();
       const dialog = page.getByRole("dialog", { name: "Move to global" });

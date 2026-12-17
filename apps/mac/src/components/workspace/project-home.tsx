@@ -8,6 +8,7 @@ import {
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Project, ProjectResource as Resource } from "../../types.js";
 import { ResourceItemMenu } from "../library/resource-menu.js";
+import { groupSkillCopies } from "../library/resource-catalog.js";
 import {
   resourceDisplayTitle,
   sessionFallbackTitle,
@@ -88,21 +89,17 @@ export function ProjectHome({
   const memberName = useMemberLabel(user ?? null);
   const items = useMemo(
     () =>
-      resources.filter(
-        (item) => item.projectId === project.id && !item.deleted,
+      groupSkillCopies(
+        resources
+          .filter((item) => item.projectId === project.id && !item.deleted)
+          .sort(
+            (a, b) =>
+              (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0),
+          ),
       ),
     [resources, project.id],
   );
-  const recent = useMemo(
-    () =>
-      [...items]
-        .sort(
-          (a, b) =>
-            (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0),
-        )
-        .slice(0, 6),
-    [items],
-  );
+  const recent = useMemo(() => items.slice(0, 6), [items]);
   const sessionTitles = useSessionTitles(recent, true, titleCache);
   const [titleRetry, setTitleRetry] = useState<TitleRetry>();
   const updatesHeading = useRef<HTMLHeadingElement>(null);
@@ -243,6 +240,9 @@ export function ProjectHome({
                             type="button"
                             className="home-update"
                             data-resource-id={item.resourceId}
+                            data-skill-copies={item.skillCopies
+                              ?.map((copy) => copy.resourceId)
+                              .join(" ")}
                             onClick={() => onOpen(item)}
                           >
                             <span
@@ -277,6 +277,8 @@ export function ProjectHome({
                                 </span>
                               </span>
                               <span className="home-update-metadata">
+                                {item.skillCopies &&
+                                  `${item.skillCopies.map((copy) => copy.repositoryName).join(", ")} · `}
                                 Updated by {actor === "You" ? "you" : actor}
                                 {time && (
                                   <>

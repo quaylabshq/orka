@@ -13,9 +13,10 @@ import { ChecklistIcon, InboxIcon } from "@primer/octicons-react";
 import React from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "motion/react";
-import type { WorkspaceResource as Resource } from "../../types.js";
+import type { ProjectResource as Resource } from "../../types.js";
 import type { Project, ProjectPage } from "../../types.js";
 import { displayText } from "../library/resource-presentation.js";
+import { groupSkillCopies } from "../library/resource-catalog.js";
 import { spring } from "../../lib/springs.js";
 import {
   useFluidHover,
@@ -467,9 +468,13 @@ export function ProjectNavigation({
   };
   const counts = React.useMemo(() => {
     const result: Partial<Record<Resource["kind"], number>> = {};
-    for (const r of resources)
-      if (r.projectId === projectId && !r.deleted)
-        result[r.kind] = (result[r.kind] ?? 0) + 1;
+    const skills: Resource[] = [];
+    for (const r of resources) {
+      if (r.projectId !== projectId || r.deleted) continue;
+      if (r.kind === "skill") skills.push(r);
+      else result[r.kind] = (result[r.kind] ?? 0) + 1;
+    }
+    result.skill = groupSkillCopies(skills).length;
     return result;
   }, [resources, projectId]);
   return (

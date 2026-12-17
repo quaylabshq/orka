@@ -5,6 +5,7 @@ import {
   ClockIcon,
   FileIcon,
   FolderIcon,
+  FoldersIcon,
   SquareTerminalIcon,
   UserIcon,
 } from "lucide-react";
@@ -31,7 +32,8 @@ import {
 import { ItemMenuButton } from "../ui/item-menu.js";
 import { useMemberPhoto } from "../access/member-names.js";
 import { ResourceItemMenu } from "./resource-menu.js";
-import type { IndexStatus } from "../skills/skill-status.js";
+import type { ResourceRow } from "./resource-catalog.js";
+import { statusRank, type IndexStatus } from "../skills/skill-status.js";
 import { SourceLabel, sourceName } from "../projects/source-label.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import type { SkillSummaries } from "../skills/use-skill-summaries.js";
@@ -182,7 +184,7 @@ export function IndexTable({
   titleDetail,
 }: {
   page: IndexPage;
-  resources: Resource[];
+  resources: ResourceRow[];
   user: string | null;
   memberName: (id: string) => string;
   statusOf: (resource: Resource) => IndexStatus | null;
@@ -446,7 +448,7 @@ export function IndexTable({
         resource={resource}
         title={displayTitle(resource)}
         titleDetail={titleDetail?.(resource)}
-        status={statusOf(resource)}
+        statusOf={statusOf}
         trailing={titleTrailing?.(resource)}
         person={person}
         personName={person === undefined ? undefined : memberName(person)}
@@ -507,7 +509,7 @@ const IndexRow = React.memo(function IndexRow({
   resource,
   title,
   titleDetail,
-  status,
+  statusOf,
   trailing,
   person,
   personName,
@@ -517,10 +519,10 @@ const IndexRow = React.memo(function IndexRow({
   events,
 }: {
   index: number;
-  resource: Resource;
+  resource: ResourceRow;
   title: string;
   titleDetail?: string;
-  status: IndexStatus | null;
+  statusOf: (resource: Resource) => IndexStatus | null;
   trailing: React.ReactNode;
   person?: string;
   personName?: string;
@@ -531,6 +533,14 @@ const IndexRow = React.memo(function IndexRow({
 }) {
   const id = resource.resourceId;
   const rowLabel = titleDetail ? `${title}, ${resource.logicalPath}` : title;
+  const copies = resource.skillCopies;
+  const repositories =
+    copies?.map((copy) => copy.repositoryName).join(", ") ??
+    resource.repositoryName;
+  const RepositoryIcon = copies ? FoldersIcon : FolderIcon;
+  const status = copies
+    ? copies.map(statusOf).sort((a, b) => statusRank(a) - statusRank(b))[0]
+    : statusOf(resource);
   const location = locationOf(resource);
   useEffect(() => {
     if (!menuOpen) return;
@@ -553,14 +563,14 @@ const IndexRow = React.memo(function IndexRow({
       case "repository":
         return (
           <td key={column} className="index-table-repository">
-            {resource.repositoryName && (
+            {repositories && (
               <span
                 className="index-table-repository-label"
-                title={resource.repositoryName}
-                aria-label={`Repository: ${resource.repositoryName}`}
+                title={repositories}
+                aria-label={`${copies ? "Repositories" : "Repository"}: ${repositories}`}
               >
-                <FolderIcon size={12} aria-hidden="true" />
-                <span>{resource.repositoryName}</span>
+                <RepositoryIcon size={12} aria-hidden="true" />
+                <span>{repositories}</span>
               </span>
             )}
           </td>
@@ -588,6 +598,7 @@ const IndexRow = React.memo(function IndexRow({
   return (
     <ResourceItemMenu
       resource={resource}
+      statusOf={statusOf}
       flat
       onOpenChange={(open) => events.menu(id, open)}
     >
@@ -620,6 +631,9 @@ const IndexRow = React.memo(function IndexRow({
                 type="button"
                 className="index-table-open"
                 data-resource-id={id}
+                data-skill-copies={copies
+                  ?.map((copy) => copy.resourceId)
+                  .join(" ")}
                 title={resource.title}
                 aria-label={titleDetail ? rowLabel : undefined}
                 aria-describedby={peekId}

@@ -13,6 +13,7 @@ export type SkillsScene = {
     boolean | "duplicate" | "many" | "partial" | "none" | "removed";
   accessRequest?: "pending" | "roleBased";
   locals?: boolean;
+  skillCopies?: boolean;
   conflict?: boolean;
   review?: boolean;
   usage?: "ok" | "hold" | "error" | "partial";
@@ -355,6 +356,40 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
           updatedBy: user,
         }))
       : [];
+    if (scene.skillCopies) {
+      const skill = shared[0];
+      const script = {
+        path: "scripts/check.sh",
+        hash: "script-1",
+        size: 80,
+        executable: true,
+      };
+      skill.files.push(script);
+      shared.push(
+        {
+          ...skill,
+          resourceId: "backend-copy",
+          sourceId: "backend",
+          revision: 9,
+          hash: "backend-9",
+          files: skill.files.toReversed(),
+        },
+        {
+          ...skill,
+          resourceId: "website-version",
+          sourceId: "website",
+          files: [skill.files[0], { ...script, hash: "script-2" }],
+        },
+      );
+      locals.push({
+        ...skill,
+        resourceId: "docs-copy",
+        sourceId: "docs",
+        revision: 0,
+        local: true,
+        sharing: "paused",
+      });
+    }
     const bindings = scene.review
       ? [
           {
@@ -637,7 +672,11 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
               previewToken: "delete-skill",
               title: shared[0].title,
               kind: "skill",
-              paths: ["/Users/test/.agents/skills/" + shared[0].title],
+              paths: [
+                scene.skillCopies
+                  ? `/test/${shared.find((item) => item.resourceId === args.input.resourceId)?.sourceId}/.agents/skills/${shared[0].title}`
+                  : "/Users/test/.agents/skills/" + shared[0].title,
+              ],
               note: "Removes this skill from the project. The global skill stays if you added it yourself or another project uses it. Otherwise, sync uninstalls it after any local edits are reviewed.",
             };
           if (

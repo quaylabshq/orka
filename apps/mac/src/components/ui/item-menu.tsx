@@ -21,6 +21,9 @@ export interface ItemMenuAction {
   danger?: boolean;
   separator?: boolean;
   children?: ItemMenuAction[];
+  renderChildren?: (
+    render: (actions: ItemMenuAction[]) => React.ReactNode,
+  ) => React.ReactNode;
   restoreFocus?: boolean;
 }
 
@@ -56,10 +59,13 @@ function MenuItems({
 }) {
   const Menu = contextual ? ContextMenu : DropdownMenu;
   const separated = separators(actions);
+  const submenu = (items: ItemMenuAction[]) => (
+    <MenuItems actions={items} contextual={contextual} onSelect={onSelect} />
+  );
   return actions.map((action, index) => (
     <React.Fragment key={action.id}>
       {separated[index] && <Menu.Separator className="item-menu-separator" />}
-      {action.children?.length ? (
+      {action.children?.length || action.renderChildren ? (
         <Menu.Sub>
           <Menu.SubTrigger
             className="item-menu-action"
@@ -77,11 +83,9 @@ function MenuItems({
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
             >
-              <MenuItems
-                actions={action.children}
-                contextual={contextual}
-                onSelect={onSelect}
-              />
+              {action.renderChildren
+                ? action.renderChildren(submenu)
+                : submenu(action.children ?? [])}
             </Menu.SubContent>
           </Menu.Portal>
         </Menu.Sub>

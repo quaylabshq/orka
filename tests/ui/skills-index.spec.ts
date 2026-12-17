@@ -412,6 +412,108 @@ test("the Skills toolbar has no refresh button", async ({ page }) => {
   ).toHaveCount(0);
 });
 
+const copies: SkillsScene = {
+  repositories: "many",
+  count: 1,
+  skillCopies: true,
+};
+
+test("matching packages share one row and count, while a changed script stays separate", async ({
+  page,
+}) => {
+  await skillsIndexFixture(page, copies);
+  await expect(names(page)).toHaveText(["code-review", "code-review"]);
+  await expect(
+    page.getByRole("button", { name: "Skills 2", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".index-table-repository-label")).toHaveText([
+    "backend, desktop, docs",
+    "website",
+  ]);
+  await expect(pills(page)).toHaveText(["Sharing paused"]);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "View Skills 2", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".home-update")).toHaveCount(2);
+  await expect(page.locator(".home-update").first()).toContainText(
+    "desktop, backend, docs",
+  );
+});
+
+test("each repository offers its own actions and returns focus to the grouped skill", async ({
+  page,
+}) => {
+  await skillsIndexFixture(page, copies);
+  const row = rows(page).first();
+  const actions = row.getByRole("button", { name: "Actions for code-review" });
+  await actions.click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "backend",
+    "desktop",
+    "docs · Sharing paused",
+  ]);
+  await page.getByRole("menuitem", { name: "docs · Sharing paused" }).hover();
+  await expect(
+    page.getByRole("menuitem", { name: /Share with team/ }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("menuitem", { name: /Delete shared skill/ }),
+  ).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "desktop", exact: true }).hover();
+  const remove = page.getByRole("menuitem", { name: /Delete shared skill/ });
+  await expect(remove).toBeVisible();
+  // Move across to the submenu before moving down to the last action.
+  const open = await page
+    .getByRole("menuitem", { name: "Open", exact: true })
+    .boundingBox();
+  await page.mouse.move(open!.x + open!.width / 2, open!.y + open!.height / 2, {
+    steps: 12,
+  });
+  await remove.click();
+  const dialog = page.getByRole("dialog", { name: "Delete shared skill" });
+  await expect(dialog.getByLabel("Selected item")).toContainText("desktop");
+  await expect(dialog).toContainText(
+    "/test/desktop/.agents/skills/code-review",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(names(page).first()).toBeFocused();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "desktop", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(
+    page.getByRole("menuitem", { name: "Open", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".detail-facts")).toContainText("desktop");
+  await page
+    .getByRole("button", { name: "Back to Skills", exact: true })
+    .click();
+  await expect(names(page).first()).toBeFocused();
+});
+
+test("a repository filter targets the matching copy even in a narrow window", async ({
+  page,
+}) => {
+  await page.setViewportSize(compact);
+  await skillsIndexFixture(page, copies);
+  const label = page.locator(".index-table-repository-label");
+  await expect(label.first()).toHaveAttribute(
+    "title",
+    "backend, desktop, docs",
+  );
+  expect(
+    await rows(page)
+      .first()
+      .evaluate((row) => row.getBoundingClientRect().height),
+  ).toBe(44);
+  await pick(page, "Repository", "docs");
+  await expect(names(page)).toHaveText(["code-review"]);
+  await expect(label).toHaveText(["docs"]);
+  await expect(names(page)).toHaveAttribute("data-resource-id", "docs-copy");
+  await expect(pills(page)).toHaveText(["Sharing paused"]);
+});
+
 test("skills with no repository leave the cell empty and are not offered as a filter", async ({
   page,
 }) => {

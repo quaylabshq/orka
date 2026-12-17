@@ -62,6 +62,7 @@ import { sourcePath } from "../projects/project-sources.js";
 import { inactiveReason } from "../projects/project-inactive.js";
 import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { skillReviewState } from "../skills/skill-review-state.js";
+import type { ResourceRow } from "./resource-catalog.js";
 import {
   sessionTool,
   useResourceActions,
@@ -1083,6 +1084,7 @@ const flatten = (actions: ItemMenuAction[]) =>
 
 export function ResourceItemMenu({
   resource,
+  statusOf,
   file,
   sessionSelection,
   handoffSelection,
@@ -1091,7 +1093,8 @@ export function ResourceItemMenu({
   onOpenChange,
   children,
 }: {
-  resource: ProjectResource;
+  resource: ResourceRow;
+  statusOf?: (resource: ProjectResource) => { label: string } | null;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
   handoffSelection?: HandoffSessionSelection | null;
@@ -1102,6 +1105,32 @@ export function ResourceItemMenu({
 }) {
   const context = useContext(ResourceMenuContext);
   if (!context) return children([]);
+  const menu = (actions: ItemMenuAction[]) => (
+    <ItemContextMenu
+      actions={actions}
+      label={`${resource.kind} actions`}
+      onOpenChange={onOpenChange}
+    >
+      {children(actions)}
+    </ItemContextMenu>
+  );
+  if (resource.skillCopies) {
+    return menu(
+      resource.skillCopies.map((copy) => ({
+        id: copy.resourceId,
+        label: [copy.repositoryName, statusOf?.(copy)?.label]
+          .filter(Boolean)
+          .join(" · "),
+        icon: FolderIcon,
+        onSelect: () => {},
+        renderChildren: (render) => (
+          <ResourceMenuTarget resource={copy} flat>
+            {(actions) => render(flatten(actions))}
+          </ResourceMenuTarget>
+        ),
+      })),
+    );
+  }
   return (
     <ResourceMenuTarget
       resource={resource}
@@ -1111,18 +1140,7 @@ export function ResourceItemMenu({
       extraActions={extraActions}
       flat={flat}
     >
-      {(nested) => {
-        const actions = flat ? flatten(nested) : nested;
-        return (
-          <ItemContextMenu
-            actions={actions}
-            label={`${resource.kind} actions`}
-            onOpenChange={onOpenChange}
-          >
-            {children(actions)}
-          </ItemContextMenu>
-        );
-      }}
+      {(nested) => menu(flat ? flatten(nested) : nested)}
     </ResourceMenuTarget>
   );
 }
@@ -1179,7 +1197,7 @@ function restoreResourceFocus(
   }
   if (typeof globalThis.CSS?.escape !== "function") return;
   const target = document.querySelector<HTMLElement>(
-    `button[data-resource-id="${globalThis.CSS.escape(resourceId)}"]`,
+    `button[data-resource-id="${globalThis.CSS.escape(resourceId)}"], button[data-skill-copies~="${globalThis.CSS.escape(resourceId)}"]`,
   );
   if (!target) return;
   event.preventDefault();
@@ -1428,6 +1446,12 @@ function ResourceCommandDialog({
     }
   };
   const confirmLabel = moving ? "Move to global" : "Confirm deletion";
+  const itemTitle = [
+    preview?.title ?? resource.title,
+    skill && resource.repositoryName,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const title = moving
     ? "Move to global"
     : resource.kind === "session"
@@ -1505,9 +1529,7 @@ function ResourceCommandDialog({
         <Icon icon={FileIcon} size="sm" variant="secondary" />
         <div>
           <span className="resource-command-kind">{resource.kind}</span>
-          <p title={preview?.title ?? resource.title}>
-            {preview?.title ?? resource.title}
-          </p>
+          <p title={itemTitle}>{itemTitle}</p>
         </div>
       </section>
       <div
