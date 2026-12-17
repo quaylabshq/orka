@@ -2047,7 +2047,7 @@ fn moving_a_large_tracked_skill_stages_literal_paths_in_both_folders() {
 }
 
 #[test]
-fn automatic_move_leaves_the_index_intact_and_respects_a_restored_checkout() {
+fn automatic_move_rechecks_restored_copies_without_staging_or_losing_edits() {
     use super::worktree_tests::git;
     use orka_sync::skill_move;
     let f = Fixture::new();
@@ -2074,7 +2074,7 @@ fn automatic_move_leaves_the_index_intact_and_respects_a_restored_checkout() {
     };
     let migrate = |key: &str| skill_move::automatic(&f.root, &global, name, &files, key);
     let old = preflight();
-    git(&f.root, &["checkout", "-qb", "new-branch"]);
+    git(&f.root, &["checkout", "-qb", "feat/review-updates"]);
     assert!(migrate(&old).is_err());
     let current = preflight();
     let index = f.root.join(".git/index");
@@ -2098,12 +2098,93 @@ fn automatic_move_leaves_the_index_intact_and_respects_a_restored_checkout() {
         fs::read_to_string(global.join("SKILL.md")).unwrap(),
         "Review"
     );
-    git(&f.root, &["restore", "--", ".agents/skills/review"]);
     assert!(!skill_move::pending(&f.root, name));
     assert!(!migrate(&current).unwrap());
-    assert!(skill.join("SKILL.md").is_file());
+    git(&f.root, &["restore", "--", ".agents/skills/review"]);
+    assert!(skill_move::pending(&f.root, name));
+    let file = skill.join("SKILL.md");
+    let restored = preflight();
+    fs::write(&file, "Edited during authorization").unwrap();
+    assert!(migrate(&restored).is_err());
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "Edited during authorization"
+    );
+    git(&f.root, &["add", "-f", ".agents/skills/review"]);
+    fs::write(&file, "Review").unwrap();
+    assert!(migrate(&restored).is_err());
+    assert_eq!(
+        git(&f.root, &["show", ":.agents/skills/review/SKILL.md"]),
+        "Edited during authorization"
+    );
+    git(
+        &f.root,
+        &["restore", "--staged", "--", ".agents/skills/review"],
+    );
+    let before = fs::read(f.root.join(".git/index")).unwrap();
+    assert!(migrate(&preflight()).unwrap());
+    assert!(!file.exists());
+    assert_eq!(fs::read(f.root.join(".git/index")).unwrap(), before);
+    git(&f.root, &["restore", "--", ".agents/skills/review"]);
     skill_move::apply(&f.root, &global, name, &files, &preflight()).unwrap();
     assert!(!skill.join("SKILL.md").exists());
+    git(
+        &f.root,
+        &[
+            "restore",
+            "--staged",
+            "--worktree",
+            "--",
+            ".agents/skills/review",
+        ],
+    );
+    assert!(migrate(&preflight()).unwrap());
+    assert!(!file.exists());
+    assert_eq!(
+        git(&f.root, &["diff", "--cached", "--name-status"]),
+        "A\tstaged\n"
+    );
+}
+
+#[test]
+fn automatic_move_handles_just_one_of_two_restored_project_folders() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+    let f = governed_fixture();
+    let r = f.legacy_skill(&shared(&f, "skill", "review", "notes\n"));
+    let first = ".agents/skills/review";
+    let second = ".claude/skills/review";
+    git(&f.root, &["init", "-q", "--template="]);
+    git(&f.root, &["add", "-f", first, second]);
+    git(&f.root, &["commit", "-qm", "Track both copies"]);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let global = db::home().unwrap().join(first);
+    let metadata = f.root.join(first).join(".DS_Store");
+    fs::write(&metadata, "metadata").unwrap();
+    let reconcile = || {
+        let review = skill_move::review(&f.root, &global, "review", &r["files"]).unwrap();
+        assert!(skill_move::automatic(
+            &f.root,
+            &global,
+            "review",
+            &r["files"],
+            &review.fingerprint
+        )
+        .unwrap());
+        assert!(!f.root.join(first).join("SKILL.md").exists());
+        assert!(!f.root.join(second).join("SKILL.md").exists());
+        assert_eq!(
+            fs::read_to_string(global.join("SKILL.md")).unwrap(),
+            "notes\n"
+        );
+        assert!(git(&f.root, &["diff", "--cached", "--name-only"]).is_empty());
+    };
+    reconcile();
+    for folder in [first, second] {
+        git(&f.root, &["restore", "--", folder]);
+        reconcile();
+    }
+    assert_eq!(fs::read_to_string(metadata).unwrap(), "metadata");
 }
 
 #[test]

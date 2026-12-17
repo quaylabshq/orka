@@ -233,7 +233,7 @@ pub(super) async fn confirm(input: &Value, progress: Option<&dyn Progress>) -> R
 }
 
 /// The feed can be unchanged after an upgrade, so check even installations
-/// that did not need a download. Ignore unrelated folders and prior moves.
+/// that did not need a download. Git may have restored a project copy.
 pub(crate) fn pending(project: &Value, resource: &Value) -> Option<String> {
     if resource["kind"] != "skill"
         || resource["deleted"] != false

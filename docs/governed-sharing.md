@@ -102,17 +102,18 @@ readers that need a separate path. Sync migrates clean managed project copies
 and keeps script approvals in force. Removing a share preserves personal
 originals and installations another project uses.
 
-For owners and publishers, sync also retires fully committed project copies
-automatically once per skill in each checkout. It verifies current publishing
-access, the shared revision, the installed package and each tracked folder.
-Pending edits, untracked files, conflicting skills and other repositories
-inside a skill folder prevent the move. Git shows the removals as unstaged
-changes. Review and commit them to finish the migration for the repository.
-The shared skill keeps its history and future edits come from the global
-folder. Other branches retain their files until they incorporate the removal.
+For owners and publishers, each sync checks for tracked copies that Git
+restored during a branch switch, pull or restore. Sync removes a clean
+project copy only after verifying current publishing access and an exact
+match with both the global installation and the published revision.
+Edit the global folder to update the shared skill. A different branch
+version, pending edits, extra files, conflicting skills or a nested
+repository prevent cleanup. Resolve any differences before syncing again.
 
-If you restore a project copy, sync leaves it in place. **Move to global**
-lets you review the paths and explicitly stage the removals later.
+Automatic cleanup leaves the removals unstaged and preserves your staged
+changes. Review and commit the removals to stop Git restoring those copies
+on branches that include the commit. To review and stage the matching
+removals yourself before sync, choose **Move to global**.
 
 Clean updates and shared removals apply during sync. Local edits, conflicting copies, unsafe
 destinations, and interrupted installations stay protected and appear as sync

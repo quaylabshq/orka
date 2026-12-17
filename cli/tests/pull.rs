@@ -6145,7 +6145,7 @@ fn restore_review(checkout: &Checkout) {
 }
 
 #[test]
-fn move_to_global_automatically_handles_all_clean_skills_once_without_staging() {
+fn move_to_global_rechecks_restored_skills_without_staging() {
     let project = Project::start(true);
     let (home, checkout) = tracked_review(&project);
     let first = ".agents/skills/review/SKILL.md";
@@ -6183,10 +6183,106 @@ fn move_to_global_automatically_handles_all_clean_skills_once_without_staging() 
         format!("D\t{first}\nD\t{second}\nM\tother.txt\n")
     );
     assert_eq!(checkout.read("other.txt"), "also unstaged\n");
-    restore_review(&checkout);
     assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
-    assert_eq!(checkout.read(first), project.text(SKILL));
+    restore_review(&checkout);
+    assert_eq!(pull(&home, &checkout)["movedToGlobal"], json!(["review"]));
+    assert!(!checkout.root.join(first).exists());
     assert!(!checkout.root.join(second).exists());
+    assert_eq!(home.read(first), project.text(SKILL));
+    assert_eq!(
+        git(&checkout.root, &["diff", "--cached", "--name-status"]),
+        "A\tother.txt\n"
+    );
+    assert_eq!(checkout.read("other.txt"), "also unstaged\n");
+}
+
+#[test]
+fn move_to_global_rechecks_a_skill_brought_back_by_git_pull() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let file = ".agents/skills/review/SKILL.md";
+    // Clone beside the linked checkout in its temporary folder. Pulling
+    // directly from the clone leaves the linked origin unchanged.
+    let teammate = checkout.root.with_file_name("teammate");
+    git(&checkout.root, &["clone", "-q", ".", "../teammate"]);
+    git(&teammate, &["config", "core.autocrlf", "false"]);
+    let git_pull = || {
+        git(
+            &checkout.root,
+            &["pull", "--ff-only", "../teammate", "HEAD"],
+        )
+    };
+    assert_eq!(pull(&home, &checkout)["movedToGlobal"], json!(["review"]));
+    assert!(!checkout.root.join(file).exists());
+
+    // An upstream change can bring back the file over an unstaged deletion.
+    fs::write(teammate.join(file), "Branch version.\n").unwrap();
+    git(&teammate, &["commit", "-qam", "Change project skill"]);
+    git_pull();
+    assert_eq!(checkout.read(file), "Branch version.\n");
+    assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
+    assert_eq!(checkout.read(file), "Branch version.\n");
+    assert_eq!(home.read(file), project.text(SKILL));
+
+    git(&teammate, &["revert", "--no-edit", "HEAD"]);
+    git_pull();
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    assert_eq!(pull(&home, &checkout)["movedToGlobal"], json!(["review"]));
+    assert_eq!(home.read(file), project.text(SKILL));
+    assert_eq!(
+        git(&checkout.root, &["diff", "--name-status"]),
+        format!("D\t{file}\n")
+    );
+    assert!(git(&checkout.root, &["diff", "--cached", "--name-status"]).is_empty());
+}
+
+#[test]
+fn move_to_global_rechecks_access_and_edits_after_a_branch_switch() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let file = ".agents/skills/review/SKILL.md";
+    git(
+        &checkout.root,
+        &["checkout", "-qb", "fix/remove-tracked-skill"],
+    );
+    assert_eq!(pull(&home, &checkout)["movedToGlobal"], json!(["review"]));
+    git(&checkout.root, &["commit", "-qam", "Remove project copy"]);
+    git(&checkout.root, &["checkout", "-q", "-"]);
+    assert_eq!(checkout.read(file), project.text(SKILL));
+
+    project.edit(SKILL, |item| item["access"]["mode"] = json!("read"));
+    assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    project.edit(SKILL, |item| item["access"]["mode"] = json!("publish"));
+
+    checkout.write(file, "Staged edit.\n");
+    git(&checkout.root, &["add", file]);
+    checkout.write(file, &project.text(SKILL));
+    assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
+    assert_eq!(
+        git(&checkout.root, &["show", &format!(":{file}")]),
+        "Staged edit.\n"
+    );
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    git(&checkout.root, &["reset", "-q", "HEAD", "--", file]);
+
+    let extra = ".agents/skills/review/local.md";
+    checkout.write(extra, "Local notes.\n");
+    assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
+    assert_eq!(checkout.read(extra), "Local notes.\n");
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    fs::remove_file(checkout.root.join(extra)).unwrap();
+
+    let run = home.run(&checkout.root, &["sync", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["movedToGlobal"], json!(["review"]));
+    assert!(!checkout.root.join(file).exists());
+    assert!(git(&checkout.root, &["diff", "--cached", "--name-status"]).is_empty());
+    restore_review(&checkout);
+    home.write(file, "Private edit.\n");
+    assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    assert_eq!(home.read(file), "Private edit.\n");
 }
 
 #[test]

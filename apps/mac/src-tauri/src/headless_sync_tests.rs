@@ -1099,6 +1099,13 @@ fn track_skills(f: &Fixture) {
     skill_git(f, &["commit", "-qm", "Track shared skills"]);
 }
 
+fn add_branch_without_skills(f: &Fixture) {
+    skill_git(f, &["switch", "-qc", "refactor/use-global-skills"]);
+    skill_git(f, &["rm", "-qr", ".agents/skills"]);
+    skill_git(f, &["commit", "-qm", "Use global skills"]);
+    skill_git(f, &["switch", "-q", "-"]);
+}
+
 fn move_checks(service: &Service) -> usize {
     service
         .received
@@ -1110,42 +1117,101 @@ fn move_checks(service: &Service) -> usize {
 }
 
 #[test]
-fn tracked_skills_move_automatically_after_publication_and_stay_when_restored() {
+fn tracked_skills_move_after_publication_and_again_when_a_branch_restores_them() {
     governed_passes(|f, service, request| {
         for name in ["lint", "release"] {
             checkout_skill(f, name, name);
         }
         track_skills(f);
+        add_branch_without_skills(f);
         let index = f.root.join(".git/index");
-        let before = fs::read(&index).unwrap();
-        let (code, output) = exit(&request.execute(proceed));
-        assert_eq!(code, 0, "{output}");
-        assert_eq!(uploaded_kinds(service), ["skill", "skill"]);
-        assert_eq!(
-            output["projects"][0]["movedToGlobal"],
-            json!(["lint", "release"])
-        );
-        assert_eq!(fs::read(&index).unwrap(), before);
-        assert_eq!(move_checks(service), 2, "{output}");
-        assert_eq!(
-            skill_git(f, &["diff", "--name-status"]),
-            "D\t.agents/skills/lint/SKILL.md\nD\t.agents/skills/release/SKILL.md\n"
-        );
-        for name in ["lint", "release"] {
-            let path = format!(".agents/skills/{name}/SKILL.md");
-            assert!(!f.root.join(&path).exists());
+        let sync_copies = |checks| {
+            let before = fs::read(&index).unwrap();
+            let (code, output) = exit(&request.execute(proceed));
+            assert_eq!(code, 0, "{output}");
+            assert_eq!(uploaded_kinds(service), ["skill", "skill"]);
             assert_eq!(
-                fs::read_to_string(db::home().unwrap().join(path)).unwrap(),
-                name
+                output["projects"][0]["movedToGlobal"],
+                json!(["lint", "release"])
             );
-        }
-        skill_git(f, &["restore", "--", ".agents/skills"]);
+            assert_eq!(fs::read(&index).unwrap(), before);
+            assert_eq!(move_checks(service), checks, "{output}");
+            assert_eq!(
+                skill_git(f, &["diff", "--name-status"]),
+                "D\t.agents/skills/lint/SKILL.md\nD\t.agents/skills/release/SKILL.md\n"
+            );
+            for name in ["lint", "release"] {
+                let path = format!(".agents/skills/{name}/SKILL.md");
+                assert!(!f.root.join(&path).exists());
+                assert_eq!(
+                    fs::read_to_string(db::home().unwrap().join(path)).unwrap(),
+                    name
+                );
+            }
+        };
+        sync_copies(2);
+        skill_git(f, &["switch", "-q", "refactor/use-global-skills"]);
+        skill_git(f, &["switch", "-q", "-"]);
+        assert!(f.root.join(".agents/skills/lint/SKILL.md").is_file());
+        assert!(f.root.join(".agents/skills/release/SKILL.md").is_file());
+        sync_copies(4);
+
         let (code, output) = exit(&request.execute(proceed));
         assert_eq!(code, 0, "{output}");
         assert!(output["projects"][0].get("movedToGlobal").is_none());
-        assert!(skill_git(f, &["status", "--porcelain", "--", ".agents/skills"]).is_empty());
-        assert_eq!(move_checks(service), 2);
+        assert_eq!(move_checks(service), 4);
         assert_eq!(uploaded_kinds(service), ["skill", "skill"]);
+    });
+}
+
+#[test]
+fn tracked_skills_preserve_divergent_branch_files_and_local_edits_after_a_switch() {
+    governed_passes(|f, service, request| {
+        let project = f.project["id"].as_str().unwrap();
+        for name in ["format", "lint", "release"] {
+            service.team_has(&team_skill(project, name, name));
+            checkout_skill(f, name, name);
+        }
+        track_skills(f);
+        add_branch_without_skills(f);
+        skill_git(f, &["switch", "-qc", "feat/custom-lint-rules"]);
+        checkout_skill(f, "lint", "Branch rules");
+        skill_git(f, &["commit", "-qam", "Customize lint rules"]);
+        skill_git(f, &["switch", "-q", "-"]);
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(
+            output["projects"][0]["movedToGlobal"],
+            json!(["format", "lint", "release"])
+        );
+
+        skill_git(f, &["switch", "-q", "refactor/use-global-skills"]);
+        skill_git(f, &["switch", "-q", "feat/custom-lint-rules"]);
+        checkout_skill(f, "release", "Uncommitted steps");
+        let lint = ".agents/skills/lint/SKILL.md";
+        let release = ".agents/skills/release/SKILL.md";
+        let home = db::home().unwrap();
+        fs::write(home.join(release), "Edited globally").unwrap();
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["movedToGlobal"], json!(["format"]));
+        assert_eq!(move_checks(service), 4);
+        assert!(uploaded_skills(service).is_empty());
+        assert!(!f.root.join(".agents/skills/format/SKILL.md").exists());
+        assert_eq!(
+            fs::read_to_string(f.root.join(lint)).unwrap(),
+            "Branch rules"
+        );
+        assert_eq!(fs::read_to_string(home.join(lint)).unwrap(), "lint");
+        assert_eq!(
+            fs::read_to_string(f.root.join(release)).unwrap(),
+            "Uncommitted steps"
+        );
+        assert_eq!(
+            fs::read_to_string(home.join(release)).unwrap(),
+            "Edited globally"
+        );
+        assert!(skill_git(f, &["diff", "--cached", "--name-only"]).is_empty());
     });
 }
 
@@ -1197,6 +1263,25 @@ fn tracked_skills_retry_the_same_revision_after_permission_and_git_checks_pass()
     sync();
     assert_eq!(move_checks(&service), 3);
     assert!(!file.exists());
+
+    // A global edit while the service reauthorizes a restored copy must
+    // preserve both directories even when Git still reports a clean skill.
+    skill_git(&f, &["restore", "--", folder]);
+    let global = db::home().unwrap().join(folder).join("SKILL.md");
+    let edit = global.clone();
+    let requests = Arc::clone(&service.received);
+    service.before("POST /v2/governance/action", move || {
+        if requests.lock().unwrap().last().unwrap().2["action"] == "installation" {
+            fs::write(&edit, "Edited during authorization").unwrap();
+        }
+    });
+    sync();
+    assert_eq!(move_checks(&service), 4);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Published");
+    assert_eq!(
+        fs::read_to_string(global).unwrap(),
+        "Edited during authorization"
+    );
     assert!(skill_git(&f, &["diff", "--cached", "--name-only"]).is_empty());
     assert!(uploaded_skills(&service).is_empty());
     assert!(crate::sync::project_failures(&f.db, project)

@@ -1,4 +1,4 @@
-//! A clean tracked skill can move once per checkout after publication.
+//! Reconcile clean tracked copies whenever Git puts them back in a checkout.
 //! The global installation and the published manifest are read-only here.
 use orka_core::{checkout, digest, paths};
 use serde_json::{json, Value};
@@ -38,6 +38,8 @@ fn git(root: &Path, args: &[&str]) -> Command {
             "--literal-pathspecs",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "diff.autoRefreshIndex=false",
             "-c",
             "core.hooksPath=/dev/null",
         ],
@@ -98,7 +100,7 @@ fn directory(path: &Path) -> Result<()> {
 
 // Validate the entire package, including ignored files, without following a
 // link, reading an unexpected file or walking an unbounded directory tree.
-fn verify(path: &Path, files: &BTreeMap<&str, &Value>, project: bool) -> Result<()> {
+fn verify(path: &Path, files: &BTreeMap<&str, &Value>, project: bool) -> Result<bool> {
     let mut pending = vec![path.to_owned()];
     let mut count = 0;
     while let Some(dir) = pending.pop() {
@@ -158,10 +160,14 @@ fn verify(path: &Path, files: &BTreeMap<&str, &Value>, project: bool) -> Result<
             count += 1;
         }
     }
+    // Git may leave an otherwise empty project folder with OS metadata.
+    if project && count == 0 {
+        return Ok(false);
+    }
     if count != files.len() {
         return Err(MISMATCH.into());
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<Review> {
@@ -203,6 +209,7 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
     verify(&global, &manifest, false)?;
 
     let packages = FOLDERS.map(|base| format!("{base}/{name}"));
+    let mut present = Vec::new();
     let mut paths = Vec::new();
     let mut expected = BTreeMap::new();
     'packages: for package in &packages {
@@ -220,7 +227,10 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
                 return Err(UNSAFE.into());
             }
         }
-        verify(&path, &manifest, true)?;
+        if !verify(&path, &manifest, true)? {
+            continue;
+        }
+        present.push(package.clone());
         for (key, file) in &manifest {
             let mode = if file["executable"] == true {
                 "100755"
@@ -234,9 +244,16 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
     if paths.is_empty() {
         return Err("There is no project copy to move. Check the global skill instead.".into());
     }
-    // The filesystem alone cannot tell us what Git recorded. A checkout
-    // can materialize a symlink as text or ignore the executable bit.
-    let indexed = inspect(&root, &["ls-files", "-v", "-z", "--stage"], &packages)?;
+    // A pull may restore just one folder. The other can still be an
+    // unstaged deletion from the last sync. Keep checking both for staged work.
+    inspect(
+        &root,
+        &["diff-index", "--cached", "--quiet", "HEAD"],
+        &packages,
+    )
+    .map_err(|_| DIRTY)?;
+    // A checkout can materialize a symlink as text or ignore the executable bit.
+    let indexed = inspect(&root, &["ls-files", "-v", "-z", "--stage"], &present)?;
     let mut tracked = Vec::new();
     for entry in indexed.split_terminator('\0') {
         let (fields, path) = entry.split_once('\t').ok_or(DIRTY)?;
@@ -252,11 +269,17 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
     if !expected.is_empty() {
         return Err(DIRTY.into());
     }
-    for args in [
-        &["diff-index", "--cached", "--quiet", "HEAD"][..],
-        &["diff", "--quiet", "--no-ext-diff", "--no-textconv"][..],
-    ] {
-        inspect(&root, args, &packages).map_err(|_| DIRTY)?;
+    // With index refresh disabled, --quiet can mistake stale stat data
+    // after a restore for a content change. Request the actual diff counts.
+    if !inspect(
+        &root,
+        &["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv"],
+        &present,
+    )
+    .map_err(|_| DIRTY)?
+    .is_empty()
+    {
+        return Err(DIRTY.into());
     }
     let state = json!([identity, branch, head, root, global, tracked, files]);
     Ok(Review {
@@ -267,12 +290,6 @@ pub fn review(root: &Path, global: &Path, name: &str, files: &Value) -> Result<R
     })
 }
 
-// Keep the receipt in this worktree's own Git directory. Restoring a
-// tracked file or switching branches must not repeatedly remove it.
-fn receipt(git_dir: &Path, name: &str) -> PathBuf {
-    git_dir.join(format!("thencee-moved-{}", digest(name.as_bytes())))
-}
-
 pub fn pending(root: &Path, name: &str) -> bool {
     !name.starts_with('.')
         && !name.contains('/')
@@ -280,10 +297,7 @@ pub fn pending(root: &Path, name: &str) -> bool {
         && FOLDERS
             .iter()
             .any(|folder| root.join(folder).join(name).join("SKILL.md").is_file())
-        && checkout::git_dirs(root).is_some_and(|(dir, _)| {
-            fs::symlink_metadata(receipt(&dir, name))
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        })
+        && checkout::git_dirs(root).is_some()
 }
 
 // Git will lock the private index, so reserve the real index during the
@@ -368,12 +382,6 @@ fn move_files(
     // move, after verifying every removal. Keep the old index for recovery.
     let index = dir.join("index");
     fs::copy(&index, &lock.path).map_err(|e| e.to_string())?;
-    let marker = receipt(dir, name);
-    let created = match fs::create_dir(&marker) {
-        Ok(()) => true,
-        Err(e) if stage && e.kind() == std::io::ErrorKind::AlreadyExists => false,
-        Err(e) => return Err(e.to_string()),
-    };
     let result = remove(root, &checked, &lock.path).and_then(|()| {
         if stage {
             fs::rename(&lock.path, &index).map_err(|e| e.to_string())?;
@@ -382,11 +390,7 @@ fn move_files(
         Ok(())
     });
     if result.is_err() {
-        let restored = restore_missing(root, &checked);
-        if created {
-            let _ = fs::remove_dir(&marker);
-        }
-        restored?;
+        restore_missing(root, &checked)?;
     }
     result
 }
