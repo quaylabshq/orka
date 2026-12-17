@@ -8,12 +8,14 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 
 /// Neither a stalled stdin nor an unbounded notification can block the host.
 pub(super) struct Pipe {
     child: Child,
     input: Option<SyncSender<Value>>,
     output: Receiver<Value>,
+    pub(super) updates: watch::Receiver<u64>,
 }
 
 const START: &str = "Could not start the local agent. Check the installation.";
@@ -47,7 +49,7 @@ pub(super) fn command(tool: &str, cwd: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
-fn read_output(output: impl Read, tx: SyncSender<Value>) {
+fn read_output(output: impl Read, tx: SyncSender<Value>, updates: watch::Sender<u64>) {
     let mut reader = BufReader::new(output);
     let mut line = String::new();
     loop {
@@ -59,15 +61,20 @@ fn read_output(output: impl Read, tx: SyncSender<Value>) {
             .is_err()
             || !line.ends_with('\n')
         {
-            return;
+            break;
         }
         let Ok(value) = serde_json::from_str(&line) else {
-            return;
+            break;
         };
         if tx.send(value).is_err() {
             return;
         }
+        updates.send_modify(|revision| *revision += 1);
     }
+    // A final wake-up must observe disconnection even when no last line
+    // arrived. Mark the output closed before publishing it.
+    drop(tx);
+    updates.send_modify(|revision| *revision += 1);
 }
 
 impl Pipe {
@@ -77,7 +84,8 @@ impl Pipe {
         let stdout = child.stdout.take().ok_or(START)?;
         let (tx, output) = mpsc::sync_channel(16);
         let (input, rx) = mpsc::sync_channel::<Value>(8);
-        thread::spawn(move || read_output(stdout, tx));
+        let (changes, updates) = watch::channel(0);
+        thread::spawn(move || read_output(stdout, tx, changes));
         thread::spawn(move || {
             for value in rx {
                 if serde_json::to_writer(&mut stdin, &value).is_err()
@@ -92,6 +100,7 @@ impl Pipe {
             child,
             input: Some(input),
             output,
+            updates,
         })
     }
 
@@ -99,7 +108,7 @@ impl Pipe {
         self.child.id()
     }
 
-    pub(super) fn poll(&self) -> Result<Option<Value>> {
+    pub(super) fn try_receive(&self) -> Result<Option<Value>> {
         match self.output.try_recv() {
             Ok(value) => Ok(Some(value)),
             Err(TryRecvError::Empty) => Ok(None),
@@ -126,11 +135,15 @@ impl Pipe {
         if self.input.take().is_none() {
             return;
         }
-        for _ in 0..15 {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
+        // Allow the provider to flush history and release the writer lock.
+        let until = Instant::now() + Duration::from_millis(500);
+        while let Some(remaining) = until.checked_duration_since(Instant::now()) {
+            if self.output.recv_timeout(remaining).is_err() {
+                break;
             }
-            thread::sleep(Duration::from_millis(10));
+        }
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
         }
         let _ = self.child.kill();
         let _ = self.child.wait();

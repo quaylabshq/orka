@@ -11,14 +11,16 @@ use approvals::Approval;
 use pipe::Pipe;
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 use uuid::Uuid;
 
 const OFFLINE: &str = "The local agent disconnected. Check the original session before continuing.";
-const MISMATCH: &str = "The local agent did not confirm this session and its restrictions.";
+const MISMATCH: &str = "Check the original session, account and permissions before reconnecting.";
 const UNKNOWN: &str = "Could not confirm delivery. Check the original session before resending.";
 const STALE: &str = "The active turn changed. Refresh the session.";
 const FAILED: &str =
@@ -67,6 +69,7 @@ pub(crate) fn registered_sessions() -> Result<std::collections::HashSet<String>>
 pub(crate) struct Runtime {
     native_id: String,
     connection: Mutex<Connection>,
+    updates: watch::Receiver<u64>,
 }
 
 struct Connection {
@@ -78,12 +81,18 @@ struct Session {
     protocol: Protocol,
     id: String,
     root: PathBuf,
-    shareable: bool,
+    permission_mode: String,
+    account_mode: &'static str,
+    // Compare native settings on later events without exposing them to the UI.
+    policy: Value,
+    auth: String,
+    activity: &'static str,
     offline: bool,
     turn: Option<String>,
     messages: Vec<Value>,
     partial: String,
-    approval: Option<Approval>,
+    approvals: VecDeque<Approval>,
+    patch: Option<(String, Value)>,
     error: Option<&'static str>,
     pending: Option<(String, String)>,
     files: Vec<String>,
@@ -95,12 +104,17 @@ impl Session {
             protocol,
             root,
             id: id.unwrap_or_default().into(),
-            shareable: false,
+            permission_mode: String::new(),
+            account_mode: "",
+            auth: String::new(),
+            policy: Value::Null,
+            activity: "",
             offline: false,
             turn: None,
             messages: Vec::new(),
             partial: String::new(),
-            approval: None,
+            approvals: VecDeque::new(),
+            patch: None,
             error: None,
             pending: None,
             files: Vec::new(),
@@ -119,12 +133,37 @@ impl Session {
         }));
         self.pending = None;
         self.partial.clear();
+        self.activity = "";
         self.error = None;
         Ok(())
     }
 
+    /// Only display project-relative references reported by native tools.
+    /// Never infer paths by parsing shell text or tool output.
+    fn note_file(&mut self, file: &Value) {
+        let Some(raw) = file.as_str() else { return };
+        let path = Path::new(raw);
+        let relative = path.strip_prefix(&self.root).unwrap_or(path);
+        let Ok(name) = orka_core::paths::portable_relative(relative) else {
+            return;
+        };
+        if name.len() <= 1024
+            && self.files.len() < 32
+            && !self.files.contains(&name)
+            && !name.split('/').any(|part| part.starts_with('.'))
+            && !orka_core::paths::is_env_path(&name)
+            && !name
+                .chars()
+                .any(|c| matches!(c,'\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+            && SessionRedactor::text(&name) == name
+        {
+            self.files.push(name);
+        }
+    }
+
     fn assistant(&mut self, text: &str) {
         self.partial.clear();
+        self.activity = "";
         if !text.trim().is_empty() {
             self.messages.push(json!({
                 "role":"assistant", "text":SessionRedactor::text(text),
@@ -137,14 +176,16 @@ impl Session {
         self.turn = None;
         self.partial.clear();
         self.files.clear();
-        self.approval = None;
+        self.approvals.clear();
+        self.patch = None;
+        self.activity = "";
         self.error = failed.then_some(FAILED);
     }
 
     fn snapshot(&self) -> Value {
         let state = if self.offline {
             "offline"
-        } else if self.approval.is_some() {
+        } else if !self.approvals.is_empty() {
             "approval"
         } else if self.turn.is_some() || self.pending.is_some() {
             "working"
@@ -154,10 +195,12 @@ impl Session {
         let mut snapshot = json!({
             "state":state, "turnId":self.turn, "messages":self.messages,
             "control":if self.protocol == Protocol::Server { "steer" } else { "redirect" },
+            "activity":self.activity, "permissionMode":self.permission_mode,
+            "accountMode":self.account_mode,
             // The sharing boundary holds unfinished lines and checks them again.
             "partial":SessionRedactor::text(&self.partial),
         });
-        if let Some(request) = &self.approval {
+        if let Some(request) = self.approvals.front() {
             snapshot["approval"] = request.preview();
         }
         if let Some(error) = self.error {
@@ -169,7 +212,21 @@ impl Session {
 
 impl Runtime {
     pub(crate) fn open(tool: &str, native_id: Option<&str>, cwd: &Path) -> Result<Self> {
+        Self::open_with_mode(tool, native_id, cwd, None)
+    }
+
+    /// The optional mode is taken from the original session's verified,
+    /// locally reviewed transcript. Prompts cannot set or change it.
+    pub(crate) fn open_with_mode(
+        tool: &str,
+        native_id: Option<&str>,
+        cwd: &Path,
+        mode: Option<&str>,
+    ) -> Result<Self> {
         let protocol = protocol(tool)?;
+        if mode.is_some() && (protocol != Protocol::Stream || native_id.is_none()) {
+            return Err(MISMATCH.into());
+        }
         let root = cwd.canonicalize().map_err(|_| MISMATCH)?;
         if !root.is_dir() || root.parent().is_none() {
             return Err(MISMATCH.into());
@@ -182,13 +239,20 @@ impl Runtime {
         let session = Session::new(protocol, root, native_id);
         let connection = match protocol {
             Protocol::Server => app_server::open(session)?,
-            Protocol::Stream => stream::open(session)?,
+            Protocol::Stream => stream::open(session, mode)?,
         };
         valid_id(&connection.session.id)?;
         Ok(Self {
             native_id: connection.session.id.clone(),
+            updates: connection.pipe.updates.clone(),
             connection: Mutex::new(connection),
         })
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<u64> {
+        let mut updates = self.updates.clone();
+        updates.borrow_and_update();
+        updates
     }
 
     pub(crate) fn native_id(&self) -> &str {
@@ -196,9 +260,12 @@ impl Runtime {
     }
 
     pub(crate) fn shareable(&self) -> bool {
-        self.connection
-            .lock()
-            .is_ok_and(|mut c| c.drain().is_ok() && c.session.shareable)
+        self.drain().is_ok()
+    }
+
+    /// Advance the native event stream even when no renderer is watching.
+    pub(crate) fn drain(&self) -> Result<()> {
+        self.connection.lock().map_err(|_| OFFLINE)?.drain()
     }
 
     pub(crate) fn snapshot(&self) -> Value {
@@ -220,7 +287,7 @@ impl Runtime {
         let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
         c.verify_control()?;
         if c.session.pending.is_some()
-            || c.session.approval.is_some()
+            || !c.session.approvals.is_empty()
             || c.session.turn.as_deref() != expected_turn
             || c.session
                 .messages
@@ -238,7 +305,7 @@ impl Runtime {
         if dispatched.is_err()
             || (c.session.pending.is_some() && c.until(|s, _| s.pending.is_none()).is_err())
         {
-            c.disconnect();
+            c.disconnect(UNKNOWN);
             return Err(UNKNOWN.into());
         }
         Ok(())
@@ -267,13 +334,15 @@ impl Runtime {
     pub(crate) fn approve(&self, id: &str, allow: bool) -> Result<()> {
         let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
         c.verify_control()?;
-        let req = c
-            .session
-            .approval
-            .take_if(|request| request.id() == id)
-            .ok_or(STALE)?;
-        let response = req.answer(&mut c.session, allow);
-        c.write(response)
+        if c.session
+            .approvals
+            .front()
+            .is_none_or(|request| request.id() != id)
+        {
+            return Err(STALE.into());
+        }
+        let req = c.session.approvals.pop_front().ok_or(STALE)?;
+        c.write(req.answer(allow))
     }
 }
 
@@ -285,7 +354,7 @@ impl Connection {
             Protocol::Stream => stream::only_writer(self),
         };
         if let Err(error) = result {
-            self.disconnect();
+            self.disconnect(MISMATCH);
             return Err(error);
         }
         // The provider may have closed a turn or withdrawn a request while
@@ -293,17 +362,17 @@ impl Connection {
         self.drain()
     }
 
-    fn disconnect(&mut self) {
+    fn disconnect(&mut self, reason: &'static str) {
         self.session.complete(false);
         self.session.pending = None;
         self.session.offline = true;
-        self.session.error = Some(OFFLINE);
+        self.session.error = Some(reason);
         self.pipe.stop();
     }
 
     fn write(&mut self, message: Value) -> Result<()> {
         if self.pipe.write(message).is_err() {
-            self.disconnect();
+            self.disconnect(OFFLINE);
             return Err(OFFLINE.into());
         }
         Ok(())
@@ -318,7 +387,7 @@ impl Connection {
             Ok(Some(response)) => self.write(response)?,
             Ok(None) if self.session.partial.len() <= 1024 * 1024 => (),
             _ => {
-                self.disconnect();
+                self.disconnect(MISMATCH);
                 return Err(MISMATCH.into());
             }
         }
@@ -330,11 +399,11 @@ impl Connection {
             return Err(OFFLINE.into());
         }
         loop {
-            match self.pipe.poll() {
+            match self.pipe.try_receive() {
                 Ok(Some(event)) => self.process(&event)?,
                 Ok(None) => return Ok(()),
                 Err(_) => {
-                    self.disconnect();
+                    self.disconnect(OFFLINE);
                     return Err(OFFLINE.into());
                 }
             }

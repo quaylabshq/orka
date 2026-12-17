@@ -1,3 +1,5 @@
+import { LiveIndicator } from "../sessions/live/live-page.js";
+import type { Scope } from "../sessions/live/session.js";
 import { productAction } from "../platform/desktop-usage.js";
 import {
   CheckIcon,
@@ -347,6 +349,7 @@ export function ProjectPicker({
 function Section({
   item,
   index,
+  liveScope,
   count,
   queueCount,
   selected,
@@ -356,6 +359,7 @@ function Section({
   onNavigate,
 }: {
   item: NavigationSection;
+  liveScope?: Scope;
   index: number;
   count?: number;
   queueCount?: QueueCount;
@@ -379,7 +383,9 @@ function Section({
           ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
           : undefined
       }
-      aria-label={collapsed || queueCount ? item.label : undefined}
+      aria-label={
+        collapsed || queueCount || item.kind === "live" ? item.label : undefined
+      }
       aria-describedby={queueCount ? descriptionId : undefined}
       aria-current={selected ? "page" : undefined}
       disabled={disabled}
@@ -392,6 +398,9 @@ function Section({
         focusable="false"
       />
       <span>{item.label}</span>
+      {item.kind === "live" && liveScope && !selected && (
+        <LiveIndicator key={JSON.stringify(liveScope)} scope={liveScope} />
+      )}
       {count !== undefined && (
         <small className="project-section-total">{count}</small>
       )}
@@ -422,6 +431,7 @@ export function ProjectNavigation({
   pendingCounts,
   inbox,
   reviewCount,
+  liveScope,
   onNavigate,
   collapsed,
 }: {
@@ -432,6 +442,7 @@ export function ProjectNavigation({
   pendingCounts: readonly LocalKind[];
   inbox?: { openCount?: number };
   reviewCount?: number;
+  liveScope?: Scope;
   onNavigate: (kind: SidebarPage) => void;
   collapsed: boolean;
 }) {
@@ -501,6 +512,7 @@ export function ProjectNavigation({
       {visibleSections.map((item, index) => (
         <Section
           key={item.kind}
+          liveScope={liveScope}
           item={item}
           index={index}
           count={

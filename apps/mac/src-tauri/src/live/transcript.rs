@@ -10,7 +10,41 @@ pub(super) struct Transcript {
     pub(super) context: Vec<Value>,
     pub(super) stamps: Vec<(PathBuf, FileStamp)>,
     pub(super) observed: bool,
-    pub(super) last_probe: Option<std::time::Instant>,
+    pub(super) mode: Option<String>,
+}
+
+// Only the last native user record can establish an inherited permission.
+// Ignore model text, user-supplied JSON inside messages and other checkouts.
+pub(super) fn recorded_mode(records: &[Value], session: &str, root: &str) -> Option<String> {
+    let record = records.iter().rev().find(|r| {
+        r["type"] == "user"
+            && r["isSidechain"] != true
+            && r["message"]["role"] == "user"
+            && (r["message"]["content"].is_string()
+                || r["message"]["content"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["type"] == "text")))
+    })?;
+    let cwd = Path::new(record["cwd"].as_str()?);
+    let mode = record["permissionMode"].as_str()?;
+    if record["sessionId"] != session
+        || !cwd.is_absolute()
+        || root.is_empty()
+        || cwd.canonicalize().ok()? != Path::new(root).canonicalize().ok()?
+        || !matches!(
+            mode,
+            "default"
+                | "manual"
+                | "acceptEdits"
+                | "bypassPermissions"
+                | "plan"
+                | "dontAsk"
+                | "auto"
+        )
+    {
+        return None;
+    }
+    Some(mode.to_owned())
 }
 
 pub(super) fn provider(input: &Value) -> Result<&str> {
@@ -116,11 +150,6 @@ impl Host {
                 }
             }
             if state.runtime.is_none() {
-                if force
-                    || state
-                        .history
-                        .last_probe
-                        .is_none_or(|t| t.elapsed().as_secs() >= 5)
                 {
                     let observed = if native::active_record(&db, &self.native) {
                         true
@@ -132,7 +161,6 @@ impl Host {
                         state.released = true;
                     }
                     state.history.observed = observed;
-                    state.history.last_probe = Some(std::time::Instant::now());
                 }
                 let stamps = &state.history.stamps;
                 if force
@@ -170,6 +198,13 @@ impl Host {
                         {
                             last["files"] = json!(files);
                         }
+                    }
+                    if self.tool == "claude" {
+                        state.history.mode = recorded_mode(
+                            &records.redacted_records,
+                            &self.native,
+                            self.source["path"].as_str().unwrap_or_default(),
+                        );
                     }
                     state.history.messages = messages;
                     state.history.stamps = records.deps;
@@ -216,7 +251,20 @@ impl Host {
         {
             return Err("The transcript changed during handover. Review it again.".into());
         }
-        let runtime = Runtime::open(&self.tool, Some(&self.native), &folder.path)?;
+        if state.history.mode.is_some()
+            && Path::new(field(&self.source, "path")?).canonicalize().ok()
+                != folder.path.canonicalize().ok()
+        {
+            return Err(
+                "Confirm the original project folder before transferring permissions.".into(),
+            );
+        }
+        let runtime = Runtime::open_with_mode(
+            &self.tool,
+            Some(&self.native),
+            &folder.path,
+            state.history.mode.as_deref(),
+        )?;
         if runtime.native_id() != self.native {
             return Err("The provider opened another session.".into());
         }
@@ -232,6 +280,7 @@ impl Host {
             return Err("The conversation changed during handover. Review it again.".into());
         }
         state.released = false;
+        state.moving = None;
         state.runtime = Some(Arc::new(runtime));
         Ok(())
     }

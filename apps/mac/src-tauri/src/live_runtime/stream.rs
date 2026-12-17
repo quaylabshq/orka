@@ -1,52 +1,73 @@
 use super::{
     approvals, json, pipe, Connection, Pipe, Result, Session, Uuid, Value, MISMATCH, TIMEOUT,
 };
-use crate::native;
 use std::{
-    io::Read,
     path::Path,
-    process::Stdio,
-    sync::mpsc,
+    process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
 };
+use tokio::io::AsyncReadExt;
 
-const RESTRICTED: &[&str] = &["--safe-mode", "--restricted", "--strict-mcp-config"];
+const REGISTRY_ERROR: &str = "Could not verify the original agent's status.";
+
+fn command(cwd: &Path) -> Result<Command> {
+    let mut cmd = pipe::command("claude", cwd)?;
+    // An explicit override selects a different Keychain identity, even if
+    // its path happens to be the provider's ordinary home.
+    if let Some(directory) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        cmd.env("CLAUDE_CONFIG_DIR", directory);
+    }
+    Ok(cmd)
+}
+
+async fn read_registry(cmd: std::process::Command) -> Result<Vec<Value>> {
+    const MAX: u64 = 4 * 1024 * 1024;
+    let mut child = tokio::process::Command::from(cmd)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| REGISTRY_ERROR)?;
+    let mut data = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or(REGISTRY_ERROR)?
+        .take(MAX + 1)
+        .read_to_end(&mut data)
+        .await
+        .map_err(|_| REGISTRY_ERROR)?;
+    if data.len() as u64 > MAX || !child.wait().await.map_err(|_| REGISTRY_ERROR)?.success() {
+        return Err(REGISTRY_ERROR.into());
+    }
+    serde_json::from_slice(&data).map_err(|_| REGISTRY_ERROR.into())
+}
 
 pub(super) fn registry() -> Result<Vec<Value>> {
-    let error = "Could not verify the original agent's status.";
-    let mut cmd = pipe::command("claude", &crate::db::home()?)?;
-    let mut child = cmd
-        .env("CLAUDE_CONFIG_DIR", native::claude_home()?)
-        .args(RESTRICTED)
-        .args(["agents", "--json"])
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|_| error)?;
-    let output = child.stdout.take().ok_or(error)?;
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let rows = serde_json::from_reader::<_, Vec<Value>>(output.take(4 * 1024 * 1024));
-        let _ = tx.send(rows);
-    });
-    let until = Instant::now() + TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.into());
-            }
-        }
-    }
-    let rows = rx
-        .recv_timeout(until.saturating_duration_since(Instant::now()))
-        .map_err(|_| error)?
-        .map_err(|_| error)?;
+    let mut cmd = command(&crate::db::home()?)?;
+    cmd.args([
+        "--safe-mode",
+        "--restricted",
+        "--strict-mcp-config",
+        "agents",
+        "--json",
+    ])
+    .stdin(Stdio::null());
+    // Discovery and dispatch can run on blocking workers with or without
+    // a Tokio handle. Wait for process completion in a bounded query.
+    let rows = thread::spawn(move || -> Result<Vec<Value>> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| REGISTRY_ERROR)?
+            .block_on(async {
+                tokio::time::timeout(TIMEOUT, read_registry(cmd))
+                    .await
+                    .map_err(|_| REGISTRY_ERROR)?
+            })
+    })
+    .join()
+    .map_err(|_| REGISTRY_ERROR)??;
     if rows.iter().any(|row| row["sessionId"].as_str().is_none()) {
-        return Err(error.into());
+        return Err(REGISTRY_ERROR.into());
     }
     Ok(rows)
 }
@@ -79,21 +100,56 @@ pub(super) fn only_writer(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn keyed(account: &Value) -> bool {
-    account["apiKeySource"] == "ANTHROPIC_API_KEY"
-        && account["tokenSource"] == "none"
-        && account["apiProvider"] == "firstParty"
+fn mode(value: &str) -> Result<&'static str> {
+    match value {
+        "default" | "manual" => Ok("Default"),
+        "acceptEdits" => Ok("Accept edits"),
+        "bypassPermissions" => Ok("Bypass permissions"),
+        "plan" => Ok("Plan mode"),
+        "dontAsk" => Ok("Never ask"),
+        "auto" => Ok("Automatic"),
+        _ => Err(MISMATCH.into()),
+    }
 }
 
-pub(super) fn open(mut session: Session) -> Result<Connection> {
-    let mut cmd = pipe::command("claude", &session.root)?;
-    cmd.env("CLAUDE_CONFIG_DIR", native::claude_home()?)
-        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+pub(super) fn account_mode(account: &Value) -> &'static str {
+    if account["apiProvider"]
+        .as_str()
+        .is_some_and(|v| v != "firstParty")
+    {
+        return "Managed";
+    }
+    if account["subscriptionType"]
+        .as_str()
+        .is_some_and(|v| !v.trim().is_empty())
+        || account["tokenSource"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty() && v != "none")
+    {
+        return "Subscription";
+    }
+    if account["apiKeySource"]
+        .as_str()
+        .is_some_and(|v| !v.is_empty() && v != "none")
+    {
+        return "API key";
+    }
+    "Unknown"
+}
+
+pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Connection> {
+    let mut cmd = command(&session.root)?;
+    cmd.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         .env("DISABLE_AUTOUPDATER", "1")
-        .args(RESTRICTED)
         .args([
             "-p",
+            "--safe-mode",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "user",
             "--disable-slash-commands",
+            "--disallowed-tools",
+            "EnterPlanMode,ExitPlanMode",
             "--verbose",
             "--input-format",
             "stream-json",
@@ -103,14 +159,16 @@ pub(super) fn open(mut session: Session) -> Result<Connection> {
             "--replay-user-messages",
             "--permission-prompt-tool",
             "stdio",
-            "--tools",
-            "Read,Edit",
-            "--settings",
-            r#"{"permissions":{"ask":["Read","Edit"]}}"#,
         ]);
+    // Without an override --resume follows today's defaults and silently
+    // loses a one-off mode chosen for the original conversation.
+    if let Some(previous) = previous {
+        mode(previous)?;
+        cmd.args(["--permission-mode", previous]);
+    }
     let key = std::env::var_os("ANTHROPIC_API_KEY").filter(|v| !v.is_empty());
     if let Some(key) = &key {
-        cmd.arg("--bare").env("ANTHROPIC_API_KEY", key);
+        cmd.env("ANTHROPIC_API_KEY", key);
     }
     #[cfg(test)]
     if let Ok(origin) = std::env::var("ANTHROPIC_BASE_URL") {
@@ -132,13 +190,19 @@ pub(super) fn open(mut session: Session) -> Result<Connection> {
         session,
     };
     let init = control(&mut c, "initialize")?;
-    if init["current_permission_mode"] != "default"
-        || init["pid"] != c.pipe.pid()
-        || (key.is_some() && !keyed(&init["account"]))
-    {
+    let current = init["current_permission_mode"].as_str().ok_or(MISMATCH)?;
+    let label = mode(current)?;
+    if init["pid"] != c.pipe.pid() || previous.is_some_and(|value| mode(value) != Ok(label)) {
         return Err(MISMATCH.into());
     }
-    c.session.shareable = key.is_some();
+    let account = &init["account"];
+    c.session.permission_mode = label.into();
+    c.session.account_mode = account_mode(account);
+    if c.session.account_mode == "Unknown" && account["tokenSource"] == "none" {
+        return Err("Sign in to the local agent before starting a session.".into());
+    }
+    c.session.policy = json!(current);
+    c.session.auth = account["apiKeySource"].as_str().unwrap_or("none").into();
     only_writer(&c)?;
     Ok(c)
 }
@@ -165,18 +229,31 @@ pub(super) fn send(c: &mut Connection, text: &str, id: &str, redirect: bool) -> 
     c.write(prompt)
 }
 
+fn activity(tool: &Value) -> &'static str {
+    match tool.as_str() {
+        Some("Edit" | "Write" | "NotebookEdit") => "Editing a file",
+        Some("Read") => "Reading a file",
+        Some("Grep" | "Glob") => "Searching files",
+        Some("Bash" | "PowerShell") => "Running a command",
+        Some("WebSearch" | "WebFetch") => "Searching the web",
+        Some("Agent") => "Running a task",
+        _ => "Using a tool",
+    }
+}
+
 pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
     if !v["session_id"].is_null() && v["session_id"] != s.id {
         return Err(MISMATCH.into());
     }
     match v["type"].as_str() {
-        Some("system") if v["subtype"] == "init" => {
-            if v["permissionMode"] != "default"
-                || !v["mcp_servers"].as_array().is_some_and(Vec::is_empty)
-                || !v["tools"]
-                    .as_array()
-                    .is_some_and(|tools| tools.iter().all(|t| t == "Read" || t == "Edit"))
-                || (s.shareable && v["apiKeySource"] != "ANTHROPIC_API_KEY")
+        Some("system") => {
+            if !v["permissionMode"].is_null() && v["permissionMode"] != s.policy {
+                return Err(MISMATCH.into());
+            }
+            if v["subtype"] == "init"
+                && (v["permissionMode"] != s.policy
+                    || !v["mcp_servers"].as_array().is_some_and(Vec::is_empty)
+                    || v["apiKeySource"].as_str().unwrap_or("none") != s.auth)
             {
                 return Err(MISMATCH.into());
             }
@@ -186,31 +263,40 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
             s.record_input(id, v["message"]["content"].as_str().ok_or(MISMATCH)?)?;
             s.turn = Some(id.into());
         }
-        Some("stream_event") if v["event"]["delta"]["type"] == "text_delta" => {
+        Some("user") if v["tool_use_result"].is_object() && v["parent_tool_use_id"].is_null() => {
+            let result = &v["tool_use_result"];
+            s.note_file(&result["filePath"]);
+            s.note_file(&result["file"]["filePath"]);
+            s.activity = "";
+        }
+        Some("stream_event")
+            if v["event"]["delta"]["type"] == "text_delta" && v["parent_tool_use_id"].is_null() =>
+        {
             if let Some(text) = v["event"]["delta"]["text"].as_str() {
+                s.activity = "";
                 s.partial.push_str(text);
             }
+        }
+        Some("stream_event") if v["event"]["content_block"]["type"] == "tool_use" => {
+            s.activity = activity(&v["event"]["content_block"]["name"]);
         }
         Some("assistant")
             if v["message"]["model"] != "<synthetic>" && v["parent_tool_use_id"].is_null() =>
         {
-            if let Some(blocks) = v["message"]["content"].as_array() {
-                for block in blocks.iter().filter(|b| b["type"] == "text") {
-                    s.assistant(block["text"].as_str().unwrap_or_default());
+            for block in v["message"]["content"].as_array().into_iter().flatten() {
+                match block["type"].as_str() {
+                    Some("text") => s.assistant(block["text"].as_str().unwrap_or_default()),
+                    Some("tool_use") => s.activity = activity(&block["name"]),
+                    _ => (),
                 }
             }
         }
         Some("result") => s.complete(v["is_error"] == true),
         Some("control_request") => {
-            return Ok(approvals::request(s, &v["request_id"], &v["request"]));
+            s.activity = activity(&v["request"]["tool_name"]);
+            return Ok(approvals::stream(s, &v["request_id"], &v["request"]));
         }
-        Some("control_cancel_request")
-            if s.approval
-                .as_ref()
-                .is_some_and(|a| a.matches(&v["request_id"])) =>
-        {
-            s.approval = None
-        }
+        Some("control_cancel_request") => s.withdraw(&v["request_id"]),
         _ => (),
     }
     Ok(None)

@@ -2,21 +2,9 @@ use super::{approvals, json, pipe, Connection, Pipe, Result, Session, Uuid, Valu
 use crate::native;
 use std::{fs::OpenOptions, io::ErrorKind, path::Path};
 
-const DISABLED: &[&str] = &[
-    "hooks",
-    "shell_tool",
-    "unified_exec",
-    "shell_snapshot",
-    "plugins",
-    "apps",
-    "multi_agent",
-    "computer_use",
-    "view_image",
-    "image_generation",
-    "goals",
-    "code_mode",
-    "memories",
-];
+// Native commands and file edits stay under the provider's own policy.
+// Unrelated desktop integrations do not join a shared conversation.
+const DISABLED: &[&str] = &["hooks", "plugins", "apps", "computer_use"];
 
 /// The native writer holds this lock even between turns. Merely reading
 /// history through a second app-server cannot tell us who owns the thread.
@@ -51,21 +39,65 @@ fn same_path(value: &Value, expected: &Path) -> bool {
     path.is_dir() && expected.canonicalize().is_ok_and(|root| root == path)
 }
 
-pub(super) fn keyed(auth: &Value) -> bool {
-    auth["account"]["type"] == "apiKey" && auth["requiresOpenaiAuth"] == true
+pub(super) fn account_mode(account: &Value) -> &'static str {
+    match account["account"]["type"].as_str() {
+        Some("apiKey") => "API key",
+        Some("chatgpt") => "Subscription",
+        Some(_) => "Managed",
+        None if account["requiresOpenaiAuth"] == false => "Local",
+        None => "Unknown",
+    }
+}
+
+fn auth_fingerprint(account: &Value) -> String {
+    // Keep account identity out of snapshots, messages and diagnostics.
+    crate::db::digest(
+        json!([
+            account["userId"],
+            account["account"],
+            account["requiresOpenaiAuth"]
+        ])
+        .to_string()
+        .as_bytes(),
+    )
+}
+
+fn policy(settings: &Value, sandbox: &Value) -> Value {
+    json!({
+        "sandbox":sandbox, "approval":settings["approvalPolicy"],
+        "reviewer":settings["approvalsReviewer"], "profile":settings["activePermissionProfile"],
+        "provider":settings["modelProvider"],
+    })
+}
+
+fn mode(settings: &Value) -> Result<String> {
+    let access = match settings["sandbox"]["type"].as_str() {
+        Some("readOnly") => "Read only",
+        Some("workspaceWrite") => "Workspace write",
+        Some("dangerFullAccess") => "Full access",
+        Some("externalSandbox") => "External sandbox",
+        _ => return Err(MISMATCH.into()),
+    };
+    let approval = match settings["approvalPolicy"].as_str() {
+        Some("never") => "Never ask",
+        Some("on-request") => "Ask when needed",
+        Some("untrusted") => "Ask for untrusted commands",
+        None if settings["approvalPolicy"]["granular"].is_object() => "Custom approvals",
+        _ => return Err(MISMATCH.into()),
+    };
+    let reviewer = match settings["approvalsReviewer"].as_str() {
+        Some("user") => "",
+        Some("auto_review" | "guardian_subagent") => " · Automatic review",
+        _ => return Err(MISMATCH.into()),
+    };
+    Ok(format!("{access} · {approval}{reviewer}"))
 }
 
 pub(super) fn open(session: Session) -> Result<Connection> {
     let home = native::codex_home()?;
     let mut cmd = pipe::command("codex", &session.root)?;
-    cmd.env("CODEX_HOME", &home).args([
-        "app-server",
-        "--stdio",
-        "-c",
-        "notify=[]",
-        "-c",
-        "web_search=\"disabled\"",
-    ]);
+    cmd.env("CODEX_HOME", &home)
+        .args(["app-server", "--stdio", "-c", "notify=[]"]);
     for feature in DISABLED {
         cmd.args(["--disable", feature]);
     }
@@ -86,12 +118,28 @@ pub(super) fn open(session: Session) -> Result<Connection> {
     }
     c.write(json!({"method":"initialized"}))?;
     let cwd = c.session.root.clone();
-    let config = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
-    let config = &config["config"];
+    let effective = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
+    let config = &effective["config"];
+    // A repository file can be modified during a turn. It must never select
+    // a broader permission profile for the next hosted conversation.
+    let origins = effective["origins"].as_object().ok_or(MISMATCH)?;
+    if origins.iter().any(|(key, origin)| {
+        origin["name"]["type"] == "project"
+            && matches!(
+                key.split('.').next().unwrap_or_default(),
+                "approval_policy"
+                    | "approvals_reviewer"
+                    | "sandbox_mode"
+                    | "sandbox_workspace_write"
+                    | "permissions"
+                    | "default_permissions"
+            )
+    }) {
+        return Err("Choose the agent permission mode in your own local settings first.".into());
+    }
     if DISABLED
         .iter()
         .any(|name| config["features"][name] != false)
-        || config["web_search"] != "disabled"
     {
         return Err(MISMATCH.into());
     }
@@ -106,12 +154,10 @@ pub(super) fn open(session: Session) -> Result<Connection> {
     if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
         return Err("Sign in to the local agent before starting a session.".into());
     }
-    let mut params = json!({
-        "cwd":cwd, "sandbox":"read-only","approvalPolicy":"on-request",
-        "approvalsReviewer":"user","config":{"mcp_servers":servers}
-    });
+    // Omit sandbox and approval overrides. This also lets the provider
+    // restore the original thread's one-off settings on resume.
+    let mut params = json!({"cwd":cwd, "config":{"mcp_servers":servers}});
     let method = if c.session.id.is_empty() {
-        params["dynamicTools"] = approvals::tools();
         "thread/start"
     } else {
         params["threadId"] = json!(c.session.id);
@@ -124,15 +170,14 @@ pub(super) fn open(session: Session) -> Result<Connection> {
     if !same_path(&thread["cwd"], &cwd)
         || (!c.session.id.is_empty() && c.session.id != id)
         || thread["status"]["type"] != "idle"
-        || result["sandbox"]["type"] != "readOnly"
-        || result["sandbox"]["networkAccess"] != false
-        || result["approvalPolicy"] != "on-request"
-        || result["approvalsReviewer"] != "user"
     {
         return Err(MISMATCH.into());
     }
     c.session.id = id.into();
-    c.session.shareable = result["modelProvider"] == "openai" && keyed(&account);
+    c.session.permission_mode = mode(&result)?;
+    c.session.policy = policy(&result, &result["sandbox"]);
+    c.session.account_mode = account_mode(&account);
+    c.session.auth = auth_fingerprint(&account);
     Ok(c)
 }
 
@@ -147,9 +192,11 @@ pub(super) fn rpc(c: &mut Connection, method: &str, params: Value) -> Result<Val
 }
 
 pub(super) fn verify(c: &mut Connection) -> Result<()> {
-    if !active(&c.session.id)?
-        || (c.session.shareable && !keyed(&rpc(c, "account/read", json!({"refreshToken":false}))?))
-    {
+    if !active(&c.session.id)? {
+        return Err(MISMATCH.into());
+    }
+    let account = rpc(c, "account/read", json!({"refreshToken":false}))?;
+    if auth_fingerprint(&account) != c.session.auth {
         return Err(MISMATCH.into());
     }
     Ok(())
@@ -175,22 +222,73 @@ pub(super) fn send(c: &mut Connection, text: &str, id: &str, target: Option<&str
     Ok(())
 }
 
+fn tool(s: &mut Session, item: &Value, completed: bool) {
+    match item["type"].as_str() {
+        Some("commandExecution") => {
+            s.activity = "Running a command";
+            for action in item["commandActions"].as_array().into_iter().flatten() {
+                s.activity = match action["type"].as_str() {
+                    Some("read") => "Reading a file",
+                    Some("listFiles" | "search") => "Searching files",
+                    _ => "Running a command",
+                };
+                if completed && item["status"] == "completed" && action["type"] == "read" {
+                    s.note_file(&action["path"]);
+                }
+            }
+        }
+        Some("fileChange") => {
+            s.activity = "Editing files";
+            if !completed {
+                if let Some(id) = item["id"].as_str() {
+                    s.patch = Some((id.into(), item["changes"].clone()));
+                }
+            } else {
+                s.patch = None;
+                if item["status"] == "completed" {
+                    for change in item["changes"].as_array().into_iter().flatten() {
+                        s.note_file(&change["path"]);
+                        s.note_file(&change["kind"]["move_path"]);
+                    }
+                }
+            }
+        }
+        Some("webSearch") => s.activity = "Searching the web",
+        Some("imageView") => s.activity = "Viewing an image",
+        Some("mcpToolCall" | "dynamicToolCall" | "collabAgentToolCall") => {
+            s.activity = "Using a tool"
+        }
+        _ => return,
+    }
+    if completed {
+        s.activity = "";
+    }
+}
+
 pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
     let Some(method) = v["method"].as_str() else {
         return Ok(None);
     };
     let p = &v["params"];
-    if method == "account/updated" && s.shareable && p["authMode"] != "apikey" {
-        return Err(MISMATCH.into());
+    if method == "account/updated" && !s.auth.is_empty() {
+        let same_mode = matches!(
+            (s.account_mode, p["authMode"].as_str()),
+            ("Subscription", Some("chatgpt" | "chatgptAuthTokens"))
+                | ("API key", Some("apikey"))
+                | ("Local", None)
+        );
+        if !same_mode {
+            return Err(MISMATCH.into());
+        }
     }
     let in_turn =
         p["threadId"] == s.id && s.turn.as_deref().is_some_and(|turn| p["turnId"] == turn);
     if !v["id"].is_null() {
-        if method == "item/tool/call" && in_turn {
-            return Ok(approvals::request(s, &v["id"], p));
+        if in_turn {
+            return Ok(approvals::server(s, method, &v["id"], p));
         }
         return Ok(Some(
-            json!({"id":v["id"],"error":{"code":-32601,"message":"Request not permitted"}}),
+            json!({"id":v["id"],"error":{"code":-32601,"message":"Unknown turn"}}),
         ));
     }
     if p["threadId"] != s.id {
@@ -204,11 +302,34 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
             }
             s.turn = Some(turn.into());
         }
+        "thread/settings/updated" => {
+            let settings = &p["threadSettings"];
+            if !same_path(&settings["cwd"], &s.root)
+                || policy(settings, &settings["sandboxPolicy"]) != s.policy
+            {
+                return Err(MISMATCH.into());
+            }
+        }
         "item/agentMessage/delta" if in_turn => {
             if let Some(delta) = p["delta"].as_str() {
+                s.activity = "";
                 s.partial.push_str(delta);
             }
         }
+        "item/fileChange/patchUpdated" if in_turn => {
+            if let Some(id) = p["itemId"].as_str() {
+                // Never honor an approval for a different revision of a patch.
+                if !s.approvals.is_empty()
+                    && s.patch
+                        .as_ref()
+                        .is_some_and(|(item, changes)| item == id && *changes != p["changes"])
+                {
+                    return Err(MISMATCH.into());
+                }
+                s.patch = Some((id.into(), p["changes"].clone()));
+            }
+        }
+        "item/started" if in_turn => tool(s, &p["item"], false),
         "item/completed" if in_turn => {
             let item = &p["item"];
             match item["type"].as_str() {
@@ -217,19 +338,13 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
                     item["content"][0]["text"].as_str().ok_or(MISMATCH)?,
                 )?,
                 Some("agentMessage") => s.assistant(item["text"].as_str().unwrap_or_default()),
-                _ => (),
+                _ => tool(s, item, true),
             }
         }
         "turn/completed" if s.turn.as_deref() == p["turn"]["id"].as_str() => {
             s.complete(p["turn"]["status"] == "failed");
         }
-        "serverRequest/resolved"
-            if s.approval
-                .as_ref()
-                .is_some_and(|a| a.matches(&p["requestId"])) =>
-        {
-            s.approval = None
-        }
+        "serverRequest/resolved" => s.withdraw(&p["requestId"]),
         "thread/closed" | "mcpServer/startupStatus/updated" => return Err(MISMATCH.into()),
         _ => (),
     }

@@ -1,4 +1,6 @@
 import { useEffect, useEffectEvent, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { createRequestId } from "../../../lib/request-id.js";
 import { invoke } from "../../platform/product-command.js";
 
 export type Account = { accountId: string; serviceOrigin: string };
@@ -8,6 +10,7 @@ export type Message = {
   role: "assistant" | "user";
   text: string;
   authorName?: string;
+  authorId?: string;
   files?: string[];
 };
 export type Command = {
@@ -33,6 +36,9 @@ type Connection = {
   state: "idle" | "working" | "approval" | "offline" | "ended";
   control: "watch" | "steer" | "redirect";
   turnId?: string;
+  accountMode?: string;
+  permissionMode?: string;
+  activity?: string;
 };
 export type Room = Connection & {
   roomId: string;
@@ -41,9 +47,27 @@ export type Room = Connection & {
   canPrompt: boolean;
   collaborate: boolean;
   blocked?: string[];
-  members?: { userId: string; name: string; canPrompt: boolean }[];
+  members?: {
+    userId: string;
+    name: string;
+    canPrompt: boolean;
+    hidden?: boolean;
+    canHide?: boolean;
+  }[];
+};
+export type Evidence = {
+  path: string;
+  revision: string;
+  position: number;
+  kind: "excerpt" | "diff";
+  text: string;
+  line: number;
 };
 export type Snapshot = {
+  participants?: { userId: string; name: string }[];
+  canNote?: boolean;
+  notes?: { id: string; position: number; text: string; authorName: string }[];
+  evidence?: (Evidence & { id: string })[];
   room: Room;
   messages: Message[];
   partial?: string;
@@ -52,6 +76,8 @@ export type Snapshot = {
 };
 export type Local = Connection & {
   localId: string;
+  folder?: string;
+  awaitingMove?: boolean;
   roomId?: string;
   shareable: boolean;
   review: string;
@@ -82,43 +108,135 @@ export type Alert = Pick<Command, "id" | "revision" | "authorName" | "text"> & {
   expires: number;
 };
 
-export function live<T>(
+export async function live<T>(
   scope: Scope | Account,
   action: string,
   data: Record<string, unknown> = {},
 ) {
-  return invoke<T>("live_command", { action, input: { ...data, ...scope } });
+  const result = await invoke<T>("live_command", {
+    action,
+    input: { ...data, ...scope },
+  });
+  if (["share", "end", "cancel"].includes(action)) notify({ kind: "alerts" });
+  return result;
 }
 
-export function usePoll<T>(
+type Feed = "team" | "local" | "alerts" | "catalog";
+type Invalidation = { projectId?: string; kind: Feed | "lost" | "unavailable" };
+const listeners = new Set<(event: Invalidation) => void>();
+function notify(event: Invalidation) {
+  for (const receive of listeners) receive(event);
+}
+
+export function useLiveEvents() {
+  useEffect(() => {
+    let active = true;
+    const cleanup = listen<Invalidation>("live-change", ({ payload }) => {
+      if (active) notify(payload);
+    })
+      .then((stop) => {
+        if (active) {
+          notify({ kind: "alerts" });
+          notify({ kind: "team" });
+          notify({ kind: "local" });
+        }
+        return stop;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      void cleanup.then((stop) => stop?.());
+    };
+  }, []);
+}
+
+export function useSubscription(
+  { projectId, accountId, serviceOrigin }: Scope,
+  catalog = true,
+) {
+  const [status, show] = useState("");
+  useEffect(() => {
+    const scope = { projectId, accountId, serviceOrigin };
+    const input = { subscription: createRequestId(), catalog };
+    let active = true;
+    const receive = (event: Invalidation) => {
+      if (event.projectId !== projectId) return;
+      if (event.kind === "lost") show("Reconnecting to Live…");
+      if (event.kind === "unavailable") show("Team Live is unavailable.");
+      if (event.kind === "team") show("");
+    };
+    listeners.add(receive);
+    const start = live(scope, "subscribe", input).catch(() => {
+      if (active) show("Team Live is unavailable.");
+    });
+    return () => {
+      listeners.delete(receive);
+      active = false;
+      void start.then(() => live(scope, "unsubscribe", input)).catch(() => {});
+    };
+  }, [projectId, accountId, serviceOrigin, catalog]);
+  return status;
+}
+
+export function useFeed<T>(
   load: (last: T | undefined) => Promise<T>,
-  delay: number,
+  kind: Feed,
   key: string | undefined,
+  projectId?: string,
 ) {
   const [result, set] = useState<{ key: string; value?: T; error?: string }>();
   const read = useEffectEvent(load);
   const [revision, bump] = useState(0);
   useEffect(() => {
     if (!key) return;
-    let current = true;
-    let timer: number | undefined;
+    const currentKey = key;
+    let active = true;
+    let loading = false;
+    let dirty = false;
     let last: T | undefined;
+    let timer: number | undefined;
     async function refresh() {
+      if (!active || loading) return;
+      dirty = false;
+      loading = true;
       try {
         last = await read(last);
-        if (current) set({ key: key!, value: last });
+        if (active) set({ key: currentKey, value: last });
       } catch (error) {
         last = undefined;
-        if (current) set({ key: key!, error: String(error) });
+        if (active) set({ key: currentKey, error: String(error) });
+      } finally {
+        loading = false;
+        if (active && dirty) schedule();
       }
-      if (current) timer = window.setTimeout(() => void refresh(), delay);
     }
+    function schedule() {
+      dirty = true;
+      if (loading || timer !== undefined) return;
+      timer = window.setTimeout(
+        () => {
+          timer = undefined;
+          void refresh();
+        },
+        kind === "catalog" ? 400 : kind === "team" ? 100 : 0,
+      );
+    }
+    const receive = (event: Invalidation) => {
+      if (projectId && event.projectId && event.projectId !== projectId) return;
+      if (
+        event.kind === kind ||
+        (kind === "team" && event.kind === "unavailable")
+      )
+        schedule();
+    };
+    listeners.add(receive);
     void refresh();
     return () => {
-      current = false;
+      active = false;
+      listeners.delete(receive);
       window.clearTimeout(timer);
     };
-  }, [key, delay, revision]);
+  }, [key, kind, projectId, revision]);
   return {
     ...(result?.key === key ? result : undefined),
     refresh: () => bump((i) => i + 1),

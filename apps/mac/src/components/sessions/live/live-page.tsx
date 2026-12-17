@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { PlusIcon, RadioIcon, RefreshCwIcon } from "lucide-react";
 import type { Project, ProjectMember } from "../../../types.js";
 import { Button } from "../../ui/button.js";
@@ -10,7 +10,9 @@ import { SourceLabel, sourceName } from "../../projects/source-label.js";
 import { Conversation } from "./conversation.js";
 import {
   live,
-  usePoll,
+  useFeed,
+  useSubscription,
+  useLiveEvents,
   type Scope,
   type Account,
   type Alert,
@@ -22,25 +24,63 @@ import {
 } from "./session.js";
 import "./live.css";
 
+export function LiveIndicator({ scope }: { scope: Scope }) {
+  useSubscription(scope, false);
+  const rooms = useFeed(
+    () => live<{ rooms: Room[] }>(scope, "list"),
+    "team",
+    scope.projectId,
+    scope.projectId,
+  );
+  const attention = useFeed(
+    () => live<{ sharing: number; approval: number }>(scope, "attention"),
+    "local",
+    scope.accountId,
+  );
+  const liveCount =
+    rooms.value?.rooms?.filter((r) => !["ended", "offline"].includes(r.state))
+      .length ?? 0;
+  const { sharing, approval } = attention.value ?? {};
+  if (!liveCount && !sharing && !approval) return null;
+  return (
+    <small
+      className="project-section-badge"
+      data-status={approval ? "pending" : "open"}
+      title={`${liveCount} live · ${sharing ?? 0} sharing · ${approval ?? 0} awaiting approval`}
+    >
+      {approval
+        ? `${approval} waiting`
+        : sharing
+          ? `${sharing} sharing`
+          : liveCount}
+    </small>
+  );
+}
+
 export function LiveAlerts({ account }: { account: Account }) {
   const [error, setError] = useState("");
-  const alerts = usePoll(
-    async () => {
-      const active = await live<Alert[]>(account, "alerts");
-      const now = Date.now();
-      return Array.isArray(active)
-        ? active
-            .filter((a) => a.expires > now)
-            .map((a) => ({
-              ...a,
-              seconds: Math.ceil((a.expires - now) / 1000),
-            }))
-        : [];
-    },
-    500,
+  useLiveEvents();
+  const alerts = useFeed(
+    () => live<Alert[]>(account, "alerts"),
+    "alerts",
     account.accountId,
   );
-  const pending = alerts.value;
+  const [now, tick] = useState(Date.now);
+  const pending = Array.isArray(alerts.value)
+    ? alerts.value
+        .filter((a) => a.expires > now)
+        .map((a) => ({
+          ...a,
+          seconds: Math.min(8, Math.ceil((a.expires - now) / 1000)),
+        }))
+    : [];
+  const showing = pending.length > 0;
+  useEffect(() => {
+    if (!showing) return;
+    tick(Date.now());
+    const timer = window.setInterval(() => tick(Date.now()), 200);
+    return () => window.clearInterval(timer);
+  }, [showing]);
   async function veto(a: Alert) {
     try {
       await live({ ...account, projectId: a.projectId }, "cancel", {
@@ -185,20 +225,17 @@ export function LivePage({
   const connected = Boolean(
     project.path || project.sources?.some((s) => s.path && !s.removedAt),
   );
-  const local = usePoll(
-    async (prev?: Directory & { lastScan: number }) => {
-      const now = Date.now();
-      const refresh =
-        !prev || prev.refreshPending || now - prev.lastScan >= 30_000;
-      const directory = await live<Directory>(scope, "discover", { refresh });
-      return { ...directory, lastScan: refresh ? now : prev.lastScan };
-    },
-    5000,
+  const connection = useSubscription(scope);
+  const local = useFeed(
+    () => live<Directory>(scope, "discover", { refresh: true }),
+    "catalog",
     connected ? scope.projectId : undefined,
+    scope.projectId,
   );
-  const shared = usePoll(
+  const shared = useFeed(
     () => live<{ rooms: Room[] }>(scope, "list"),
-    3500,
+    "team",
+    scope.projectId,
     scope.projectId,
   );
   function refresh() {
@@ -330,6 +367,7 @@ export function LivePage({
           onChange={(e) => setQuery(e.target.value)}
         />
         <div className="live-list">
+          {connection && !shared.error && <p role="status">{connection}</p>}
           {local.error && <p role="alert">{local.error}</p>}
           {local.value?.errors.length ? (
             <p>Some local sessions couldn’t be read. Refresh to try again.</p>
@@ -369,7 +407,7 @@ export function LivePage({
               name: m.displayName || m.name || "Team member",
             }))}
           automatic={Boolean(project.sharing?.session)}
-          sharing={Boolean(shared.value)}
+          sharing={Boolean(shared.value) && !connection}
           refresh={refresh}
           back={() => {
             select(undefined);

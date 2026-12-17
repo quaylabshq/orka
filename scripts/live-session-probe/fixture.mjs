@@ -76,7 +76,7 @@ function messages(write, model, text, file, edit) {
   };
 }
 
-function responses(write, model, text, file, edit) {
+function responses(write, model, text, file, edit, requestAccess) {
   const response = {
     id: "resp_" + randomUUID(),
     object: "response",
@@ -91,14 +91,26 @@ function responses(write, model, text, file, edit) {
       id: "fc_" + randomUUID(),
       call_id: "call_" + randomUUID(),
       type: "function_call",
-      name: edit ? "edit_project_file" : "read_project_file",
+      name: "exec_command",
       arguments: "",
       status: "in_progress",
     };
     write("response.output_item.added", { output_index: 0, item });
     return () => {
       const index = { output_index: 0, item_id: item.id };
-      item.arguments = toolInput(file, edit);
+      item.arguments = JSON.stringify(
+        edit
+          ? {
+              cmd: "printf 'reviewed change' > fixture.txt",
+              ...(requestAccess
+                ? {
+                    sandbox_permissions: "require_escalated",
+                    justification: "Update the fixture",
+                  }
+                : {}),
+            }
+          : { cmd: "cat fixture.txt" },
+      );
       item.status = "completed";
       write("response.function_call_arguments.delta", {
         ...index,
@@ -147,6 +159,7 @@ function responses(write, model, text, file, edit) {
 
 export async function fixture() {
   const requests = [];
+  const events = new EventTarget();
   const options = {};
   const server = createServer((req, res) => void handle(req, res));
   async function handle(req, res) {
@@ -195,12 +208,14 @@ export async function fixture() {
             "\n\n",
         );
       const text = "Reply-" + (requests.length + 1) + " from local fixture.";
+      const planned = options.steps?.[requests.length] ?? options;
       const finish = (body.input ? responses : messages)(
         send,
         body.model,
         text,
-        options.readFile ?? options.editFile,
-        !!options.editFile,
+        planned.readFile ?? planned.editFile,
+        !!planned.editFile,
+        !!planned.requestAccess,
       );
       delete options.readFile;
       delete options.editFile;
@@ -209,6 +224,10 @@ export async function fixture() {
         input,
         text,
         closed: false,
+        async untilClosed() {
+          if (!this.closed)
+            await once(res, "close", { signal: AbortSignal.timeout(12000) });
+        },
         release() {
           if (res.writableEnded || res.destroyed) return;
           finish();
@@ -216,6 +235,7 @@ export async function fixture() {
         },
       };
       requests.push(entry);
+      events.dispatchEvent(new Event(String(requests.length - 1)));
       res.on("close", () => {
         entry.closed = true;
       });
@@ -231,7 +251,11 @@ export async function fixture() {
     origin: "http://127.0.0.1:" + server.address().port,
     requests,
     async request(index) {
-      return waitFor(() => requests[index], "local request " + index);
+      if (!requests[index])
+        await once(events, String(index), {
+          signal: AbortSignal.timeout(12000),
+        });
+      return requests[index];
     },
     close() {
       server.close();

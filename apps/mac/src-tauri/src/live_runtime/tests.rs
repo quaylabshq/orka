@@ -12,29 +12,38 @@ fn rejects_untrusted_identifiers() {
     assert!(valid_id("00000000-0000-0000-0000-000000000000").is_err());
     assert!(valid_id(&Uuid::new_v4().to_string()).is_ok());
     assert!(protocol("unknown").is_err());
+    assert!(
+        Runtime::open_with_mode("claude", None, Path::new("."), Some("bypassPermissions")).is_err()
+    );
 }
 
 #[test]
-fn personal_or_unverified_logins_cannot_accept_team_commands() {
-    let mut account = json!({"requiresOpenaiAuth":true,"account":{"type":"apiKey"}});
-    assert!(app_server::keyed(&account));
-    account["requiresOpenaiAuth"] = json!(false);
-    assert!(!app_server::keyed(&account));
-    account["requiresOpenaiAuth"] = json!(true);
-    account["account"]["type"] = json!("chatgpt");
-    assert!(!app_server::keyed(&account));
-    assert!(!app_server::keyed(&Value::Null));
-
-    let mut account = json!({
-        "apiKeySource":"ANTHROPIC_API_KEY","tokenSource":"none","apiProvider":"firstParty"
-    });
-    assert!(stream::keyed(&account));
-    account["tokenSource"] = json!("oauth");
-    assert!(!stream::keyed(&account));
-    account["tokenSource"] = json!("none");
-    account["apiProvider"] = json!("unknown");
-    assert!(!stream::keyed(&account));
-    assert!(!stream::keyed(&Value::Null));
+fn reports_native_login_without_identity_or_credentials() {
+    for (kind, label) in [
+        ("apiKey", "API key"),
+        ("chatgpt", "Subscription"),
+        ("amazonBedrock", "Managed"),
+    ] {
+        let auth = json!({"account":{"type":kind,"email":"private"}});
+        assert_eq!(app_server::account_mode(&auth), label);
+    }
+    assert_eq!(
+        app_server::account_mode(&json!({"requiresOpenaiAuth":false})),
+        "Local"
+    );
+    assert_eq!(
+        stream::account_mode(&json!({"apiKeySource":"ANTHROPIC_API_KEY","tokenSource":"none"})),
+        "API key"
+    );
+    assert_eq!(
+        stream::account_mode(&json!({"tokenSource":"claude.ai","apiKeySource":"none"})),
+        "Subscription"
+    );
+    assert_eq!(
+        stream::account_mode(&json!({"apiProvider":"firstParty","subscriptionType":"paid"})),
+        "Subscription"
+    );
+    assert_eq!(stream::account_mode(&Value::Null), "Unknown");
 }
 
 #[test]
@@ -59,94 +68,153 @@ fn records_only_matching_input_and_visible_messages() {
 }
 
 #[test]
-fn rejects_unrelated_and_elevated_requests() {
+fn routes_only_one_shot_approval_and_rejects_unrelated_turns() {
     let mut s = session(Protocol::Server);
-    let v = json!({"id":12,"method":"item/commandExecution/requestApproval",
-        "params":{"threadId":"example","turnId":"active","command":"untrusted"}});
+    let mut v = json!({"id":0,"method":"item/commandExecution/requestApproval",
+        "params":{"threadId":"example","turnId":"unrelated","command":"echo sample",
+        "cwd":"/tmp","proposedExecpolicyAmendment":["echo"],"availableDecisions":["accept","cancel"]}});
     let reply = app_server::event(&mut s, &v).unwrap().unwrap();
-    assert_eq!(reply["id"], 12);
+    assert_eq!(reply["id"], 0);
     assert!(reply["error"].is_object());
-    let event = json!({"method":"item/agentMessage/delta","params":{
-        "threadId":"another","turnId":"active","delta":"unrelated"}});
-    app_server::event(&mut s, &event).unwrap();
-    assert!(s.partial.is_empty());
-    s.shareable = true;
-    let event = json!({"method":"account/updated","params":{"authMode":"chatgpt"}});
-    assert!(app_server::event(&mut s, &event).is_err());
+    v["params"]["turnId"] = json!("active");
+    assert!(app_server::event(&mut s, &v).unwrap().is_none());
+    assert_eq!(s.snapshot()["state"], "approval");
+    assert_eq!(
+        s.approvals.pop_front().unwrap().answer(true),
+        json!({"id":0,"result":{"decision":"accept"}})
+    );
+    app_server::event(&mut s, &v).unwrap();
+    assert_eq!(
+        s.approvals.pop_front().unwrap().answer(false)["result"]["decision"],
+        "cancel"
+    );
+    v["method"] = json!("item/permissions/requestApproval");
+    assert_eq!(
+        app_server::event(&mut s, &v).unwrap().unwrap()["result"]["permissions"],
+        json!({})
+    );
 }
 
 #[test]
-fn filters_tool_outputs_and_scope_changes() {
+fn shows_the_exact_native_patch_without_exposing_it_in_messages() {
+    let mut s = session(Protocol::Server);
+    let patch = json!({"id":"file","type":"fileChange","changes":[{"path":"test.rs","diff":"private edit"}]});
+    app_server::event(&mut s,&json!({"method":"item/started","params":{"threadId":"example","turnId":"active","item":patch}})).unwrap();
+    assert_eq!(s.activity, "Editing files");
+    let request = json!({"id":4,"method":"item/fileChange/requestApproval",
+        "params":{"threadId":"example","turnId":"active","itemId":"file"}});
+    app_server::event(&mut s, &request).unwrap();
+    assert!(s.snapshot()["approval"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("private edit"));
+    assert!(s.messages.is_empty());
+    let changed = json!({"method":"item/fileChange/patchUpdated","params":{
+        "threadId":"example","turnId":"active","itemId":"file",
+        "changes":[{"path":"test.rs","diff":"a different edit"}]
+    }});
+    assert!(app_server::event(&mut s, &changed).is_err());
+    app_server::event(
+        &mut s,
+        &json!({"method":"serverRequest/resolved","params":{"threadId":"example","requestId":4}}),
+    )
+    .unwrap();
+    assert!(s.approvals.is_empty());
+}
+
+#[test]
+fn refuses_changed_mode_and_filters_private_outputs() {
     let mut s = session(Protocol::Stream);
+    s.policy = json!("default");
     let input =
         json!({"type":"user","message":{"content":[{"type":"tool_result","content":"private"}]}});
     let reply = json!({"type":"assistant","message":{"content":[
         {"type":"thinking","text":"private"}, {"type":"text","text":"public"},
-        {"type":"tool_use","text":"private"}
+        {"type":"tool_use","name":"Edit","text":"private"}
     ]}});
     stream::event(&mut s, &input).unwrap();
     stream::event(&mut s, &reply).unwrap();
+    assert_eq!(s.activity, "Editing a file");
     assert_eq!(s.messages.len(), 1);
     assert_eq!(s.messages[0]["text"], "public");
     assert!(!s.snapshot().to_string().contains("private"));
     assert!(stream::event(&mut s, &json!({"type":"result","session_id":"wrong"})).is_err());
+    assert!(stream::event(
+        &mut s,
+        &json!({"type":"system","subtype":"status","permissionMode":"bypassPermissions"})
+    )
+    .is_err());
+    let mut s = session(Protocol::Server);
+    s.auth = "original".into();
+    s.account_mode = "Subscription";
+    let event = json!({"method":"account/updated","params":{"authMode":"apikey"}});
+    assert!(app_server::event(&mut s, &event).is_err());
+    let event = json!({"method":"thread/settings/updated","params":{"threadId":"example",
+        "threadSettings":{"sandboxPolicy":{"type":"dangerFullAccess"}}}});
+    assert!(app_server::event(&mut s, &event).is_err());
+}
+
+#[test]
+fn streaming_approval_cannot_install_new_rules() {
+    let mut s = session(Protocol::Stream);
+    let input = json!({"file_path":"fixture.txt","new_string":"hello"});
+    let request = json!({"type":"control_request","request_id":"abc","request":{
+        "subtype":"can_use_tool","input":input,"tool_name":"Edit",
+        "permission_suggestions":[{"type":"setMode","mode":"acceptEdits"}]}});
+    stream::event(&mut s, &request).unwrap();
+    let response = s.approvals.pop_front().unwrap().answer(true);
+    assert_eq!(
+        response["response"]["response"],
+        json!({"behavior":"allow","updatedInput":input})
+    );
+    stream::event(&mut s, &request).unwrap();
+    stream::event(
+        &mut s,
+        &json!({"type":"control_cancel_request","request_id":"abc"}),
+    )
+    .unwrap();
+    assert!(s.approvals.is_empty());
+}
+
+#[test]
+fn only_relative_file_references_are_visible() {
+    let mut s = session(Protocol::Server);
+    s.root = PathBuf::from("/workspace");
+    for path in [
+        "/workspace/src/main.rs",
+        "src/main.rs",
+        "/other/private.txt",
+        ".env",
+        "../outside.rs",
+        ".git/config",
+    ] {
+        s.note_file(&json!(path));
+    }
+    s.assistant("done");
+    assert_eq!(s.messages[0]["files"], json!(["src/main.rs"]));
 }
 
 #[cfg(unix)]
-#[test]
-fn approval_is_bound_to_a_single_unchanged_safe_file() {
-    use std::fs;
-    let dir = tempfile::tempdir().unwrap();
-    let mut s = session(Protocol::Server);
-    s.root = dir.path().canonicalize().unwrap();
-    fs::write(s.root.join("file.txt"), "one").unwrap();
-    fs::write(s.root.join("key.txt"), "token=private").unwrap();
-    std::os::unix::fs::symlink("file.txt", s.root.join("link.txt")).unwrap();
-    fs::hard_link(s.root.join("file.txt"), s.root.join("alias.txt")).unwrap();
-    let request = |s: &mut Session, path: &str| {
-        approvals::request(
-            s,
-            &json!(1),
-            &json!({"tool":"read_project_file","arguments":{"file_path":path}}),
-        )
-    };
-    for path in ["../file.txt", ".env", "/etc/passwd", "link.txt", "unknown"] {
-        assert_eq!(request(&mut s, path).unwrap()["result"]["success"], false);
-    }
-    for path in ["alias.txt", "key.txt"] {
-        assert!(request(&mut s, path).is_none());
-        let blocked = s.approval.take().unwrap().answer(&mut s, true);
-        assert_eq!(blocked["result"]["success"], false);
-        assert!(!blocked.to_string().contains("private"));
-    }
-    fs::remove_file(s.root.join("alias.txt")).unwrap();
-    let edit = |s: &mut Session| {
-        approvals::request(
-            s,
-            &json!(2),
-            &json!({"tool":"edit_project_file","arguments":{
-                "file_path":"file.txt","old_string":"one","new_string":"two"
-            }}),
-        )
-    };
-    assert!(edit(&mut s).is_none());
-    assert_eq!(s.snapshot()["state"], "approval");
-    fs::write(s.root.join("file.txt"), "one changed").unwrap();
-    let stale = s.approval.take().unwrap().answer(&mut s, true);
-    assert_eq!(stale["result"]["success"], false);
-    assert!(edit(&mut s).is_none());
-    let approval = s.approval.take().unwrap();
-    assert!(approval.preview()["description"]
-        .as_str()
+#[tokio::test]
+async fn stdout_and_disconnect_wake_the_host_without_polling() {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", r#"read -r _; echo '{"update":1}'; read -r _"#])
+        .stdout(Stdio::piped());
+    let pipe = Pipe::start(&mut cmd).unwrap();
+    let mut changes = pipe.updates.clone();
+    pipe.write(json!("next")).unwrap();
+    tokio::time::timeout(TIMEOUT, changes.changed())
+        .await
         .unwrap()
-        .contains("two"));
-    assert_eq!(approval.answer(&mut s, true)["result"]["success"], true);
-    assert_eq!(
-        fs::read_to_string(s.root.join("file.txt")).unwrap(),
-        "two changed"
-    );
-    s.assistant("done");
-    assert_eq!(s.messages[0]["files"], json!(["file.txt"]));
+        .unwrap();
+    assert_eq!(pipe.try_receive().unwrap(), Some(json!({"update":1})));
+    pipe.write(json!("exit")).unwrap();
+    tokio::time::timeout(TIMEOUT, changes.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pipe.try_receive().is_err());
 }
 
 #[test]
@@ -173,27 +241,47 @@ fn exercise_local_adapters() {
         .unwrap()
         .starts_with(crate::db::home().unwrap()));
     let tool = std::env::var("TEST_PROVIDER").unwrap();
+    let bypass = std::env::var("TEST_ACCESS").unwrap() == "full";
+    let observer = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
     let wait = |r: &Runtime, condition: fn(&Value) -> bool| {
-        let start = Instant::now();
-        loop {
-            let v = r.snapshot();
-            if condition(&v) {
-                return v;
-            }
-            assert!(
-                start.elapsed() < TIMEOUT && v["state"] != "offline",
-                "state {:?}, error {:?}",
-                v["state"],
-                v["error"]
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let mut changes = r.changes();
+        observer.block_on(async {
+            tokio::time::timeout(TIMEOUT, async {
+                loop {
+                    let v = r.snapshot();
+                    if condition(&v) {
+                        return v;
+                    }
+                    assert!(v["state"] != "offline", "local runtime disconnected");
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("native output")
+        })
     };
     let r = Runtime::open(&tool, None, &cwd).expect("opening");
     let session = r.native_id().to_owned();
     assert!(active(&tool, &session).unwrap());
     assert!(Runtime::open(&tool, Some(&session), &cwd).is_err());
-    assert_eq!(r.shareable(), tool == "claude");
+    assert!(r.shareable());
+    let permission = r.snapshot()["permissionMode"].clone();
+    assert_eq!(
+        permission,
+        match (tool.as_str(), bypass) {
+            ("claude", true) => "Bypass permissions",
+            ("claude", false) => "Default",
+            (_, true) => "Full access · Never ask",
+            (_, false) => "Read only · Ask when needed",
+        }
+    );
+    assert_eq!(
+        r.snapshot()["accountMode"],
+        if tool == "claude" { "API key" } else { "Local" }
+    );
     let id = || Uuid::new_v4().to_string();
     r.send("probe-one", &id(), None).expect("start");
     let view = wait(&r, |v| v["partial"].is_string() && v["partial"] != "");
@@ -217,15 +305,19 @@ fn exercise_local_adapters() {
     r.interrupt().unwrap();
     wait(&r, |v| v["state"] == "idle");
     r.send("probe-tool", &id(), None).expect("tool input");
-    for instruction in ["Read fixture.txt", "Edit fixture.txt"] {
+    if !bypass {
         let review = wait(&r, |v| v["state"] == "approval");
         assert!(review["approval"]["description"]
             .as_str()
             .unwrap()
-            .starts_with(instruction));
+            .contains("fixture.txt"));
         assert!(r.approve("invalid", true).is_err());
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("fixture.txt")).unwrap(),
+            "fixture-body"
+        );
         r.approve(review["approval"]["id"].as_str().unwrap(), true)
-            .expect("allow");
+            .expect("allow once");
     }
     let last = wait(&r, |v| v["state"] == "idle");
     assert_eq!(
@@ -234,9 +326,57 @@ fn exercise_local_adapters() {
     );
     assert!(last["messages"].to_string().contains("fixture.txt"));
     assert!(!last["messages"].to_string().contains("fixture-body"));
+    // A one-off session setting must survive a different user default.
+    if bypass && tool == "codex" {
+        let config = crate::native::codex_home().unwrap().join("config.toml");
+        let settings = std::fs::read_to_string(&config)
+            .unwrap()
+            .replace("danger-full-access", "read-only")
+            .replace("never", "on-request");
+        std::fs::write(config, settings).unwrap();
+    }
+    if bypass && tool == "claude" {
+        std::fs::write(
+            crate::native::claude_home().unwrap().join("settings.json"),
+            "{}",
+        )
+        .unwrap();
+    }
     let r = crate::live::tests::reopen(&tool, &session, &cwd, r);
     assert_eq!(r.native_id(), session);
+    assert_eq!(r.snapshot()["permissionMode"], permission);
     r.send("probe-after", &id(), None).expect("resumed input");
     let last = wait(&r, |v| v["state"] == "idle");
     assert_eq!(last["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "explicit opt-in with both providers signed in and no API keys"]
+fn subscription_handshake_only() {
+    assert!(std::env::var("LIVE_VERIFY_SUBSCRIPTION").is_ok_and(|value| value == "1"));
+    for variable in [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ORKA_TEST_HOME",
+    ] {
+        assert!(std::env::var_os(variable).is_none());
+    }
+    let mut confirmed = 0;
+    for tool in ["codex", "claude"] {
+        let workspace = tempfile::tempdir().unwrap();
+        match Runtime::open(tool, None, workspace.path()) {
+            Ok(runtime) => {
+                let view = runtime.snapshot();
+                let active = runtime.shareable() && view["state"] == "idle";
+                let label = view["accountMode"].as_str().unwrap_or("Unknown");
+                eprintln!("{tool} account {label}, available {active}");
+                if active && label == "Subscription" && view["messages"] == json!([]) {
+                    confirmed += 1;
+                }
+            }
+            Err(error) => eprintln!("{tool} failed to initialize. {error}"),
+        }
+    }
+    assert_eq!(confirmed, 2);
 }

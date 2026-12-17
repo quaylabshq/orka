@@ -1,3 +1,4 @@
+import { Notes, Sources } from "./annotations.js";
 import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, ArrowUpIcon, FilesIcon, UsersIcon } from "lucide-react";
@@ -10,7 +11,7 @@ import { sourceName } from "../../projects/source-label.js";
 import {
   live,
   extend,
-  usePoll,
+  useFeed,
   type Message,
   type Command,
   type Scope,
@@ -19,6 +20,7 @@ import {
   type Selection,
 } from "./session.js";
 
+const readPositions = new Map<string, number>();
 type Panel =
   "move" | "share" | "access" | "files" | "end" | "close" | "approve";
 type Run = (
@@ -51,14 +53,15 @@ export function Conversation({
   refresh: () => void;
   back: () => void;
 }) {
-  const local = usePoll(
+  const local = useFeed(
     () => live<Local>(scope, "local", selected),
-    850,
+    "local",
     selected.localId,
+    scope.projectId,
   );
   const host = local.value;
   const roomId = host?.roomId ?? selected.roomId;
-  const team = usePoll(
+  const team = useFeed(
     async (previous?: Snapshot) =>
       extend(
         previous,
@@ -67,8 +70,9 @@ export function Conversation({
           cursor: previous?.cursor ?? 0,
         }),
       ),
-    950,
+    "team",
     roomId,
+    scope.projectId,
   );
   const room = team.value?.room;
   const current = host ?? room;
@@ -91,14 +95,46 @@ export function Conversation({
   const [intent, setIntent] = useState<string>();
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [behind, markBehind] = useState(false);
+  const [limit, page] = useState(80);
+  const [citation, selectCitation] = useState<number>();
+  const seenKey = JSON.stringify([
+    scope.serviceOrigin,
+    scope.accountId,
+    scope.projectId,
+    roomId,
+  ]);
+  const [lastRead, keep] = useState<{ key: string; cursor: number }>();
+  const cursor = team.value?.cursor;
+  useEffect(() => {
+    if (cursor === undefined || !roomId || behind) return;
+    const previous = readPositions.get(seenKey);
+    if (previous !== undefined)
+      keep((old) =>
+        old?.key === seenKey ? old : { key: seenKey, cursor: previous },
+      );
+    if (readPositions.size >= 200)
+      readPositions.delete(readPositions.keys().next().value!);
+    readPositions.set(seenKey, cursor);
+  }, [cursor, roomId, seenKey, behind]);
+  function jumpToLive() {
+    const scroll = bottom.current;
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    follow.current = true;
+    markBehind(false);
+  }
   const target = useRef<number | undefined>(undefined);
   function showSource(file: string) {
-    target.current = messages.findIndex((m) => m.files?.includes(file));
+    target.current =
+      citation ?? messages.findIndex((m) => m.files?.includes(file));
+    page((n) => Math.max(n, messages.length - target.current!));
     closePanel();
   }
   function focusSource(event: Event) {
     if (target.current === undefined) return;
-    const turn = bottom.current?.querySelectorAll("article")[target.current];
+    const turn = bottom.current?.querySelector<HTMLElement>(
+      `[data-position="${target.current}"]`,
+    );
     target.current = undefined;
     if (turn) {
       event.preventDefault();
@@ -112,19 +148,36 @@ export function Conversation({
     team.value?.commands.filter(
       (c) => !["sent", "canceled"].includes(c.status),
     ) ?? [];
-  const files = [...new Set(messages.flatMap((m) => m.files ?? []))];
+  const files = [
+    ...new Set(
+      (citation === undefined ? messages : [messages[citation]]).flatMap(
+        (m) => m?.files ?? [],
+      ),
+    ),
+  ];
+  const unread =
+    lastRead?.key === seenKey ? messages.length - lastRead.cursor : 0;
   const direct = Boolean(
     host && host.control !== "watch" && (!roomId || !host.shareable),
   );
   const canSend = direct
     ? host?.state === "idle" || Boolean(host?.turnId)
-    : room?.canPrompt;
+    : sharing && room?.canPrompt;
   const closePanel = () => {
+    if (panel === "move" && roomId && host?.localId)
+      void live(scope, "cancel-move", { localId: host.localId, roomId }).catch(
+        () => {},
+      );
     show(undefined);
+    selectCitation(undefined);
     freeze(undefined);
     setError("");
   };
   function inspect(next: Panel) {
+    if (next === "move" && roomId && host?.localId)
+      void live(scope, "prepare-move", { localId: host.localId, roomId }).catch(
+        (e) => setError(String(e)),
+      );
     freeze(host);
     show(next);
     enable(next === "access" && Boolean(room?.collaborate));
@@ -186,7 +239,9 @@ export function Conversation({
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
   const permissions = Boolean(
-    room && room.control !== "watch" && host?.shareable,
+    room &&
+    (room.members?.some((m) => m.canHide) ||
+      (room.control !== "watch" && host?.shareable)),
   );
   const canReview = Boolean(
     sharing && host?.messages.length && host.state !== "offline",
@@ -280,6 +335,25 @@ export function Conversation({
         </Button>
         {ownerTools}
       </header>
+      {room && (
+        <div className="live-notice live-context">
+          <span>
+            {room.activity || (room.canPrompt ? "Can prompt" : "Watching")} ·{" "}
+            {room.ownerName}’s{" "}
+            {room.accountMode?.toLowerCase() || "local account"}
+            {room.permissionMode && ` · ${room.permissionMode}`}
+          </span>
+          {team.value?.participants?.length ? (
+            <details>
+              <summary>{team.value.participants.length} with access</summary>
+              {team.value.participants.map((p) => p.name).join(", ")}
+            </details>
+          ) : null}
+        </div>
+      )}
+      {!room && host?.activity && (
+        <div className="live-notice">{host.activity}</div>
+      )}
       {(failure || host?.warning || host?.error || (!panel && error)) && (
         <p className="live-notice" role="alert">
           {error || failure || host?.warning || host?.error}
@@ -290,8 +364,40 @@ export function Conversation({
         ref={bottom}
         onScroll={({ currentTarget: t }) => {
           follow.current = t.scrollHeight - t.clientHeight - t.scrollTop < 48;
+          markBehind(!follow.current);
         }}
       >
+        {messages.length > limit && (
+          <Button
+            size="sm"
+            onClick={() => {
+              const scroll = bottom.current;
+              const offset = scroll && scroll.scrollHeight - scroll.scrollTop;
+              page((n) => n + 80);
+              requestAnimationFrame(() => {
+                if (scroll && offset)
+                  scroll.scrollTop = scroll.scrollHeight - offset;
+              });
+            }}
+          >
+            Show earlier messages
+          </Button>
+        )}
+        {unread > 0 && (
+          <Button
+            size="sm"
+            onClick={() => {
+              page(messages.length);
+              requestAnimationFrame(() =>
+                bottom.current
+                  ?.querySelector(`[data-position="${lastRead?.cursor}"]`)
+                  ?.scrollIntoView({ block: "center" }),
+              );
+            }}
+          >
+            {unread} new since your last visit
+          </Button>
+        )}
         {!messages.length && (
           <div className="live-empty">
             <h2>What should we work on?</h2>
@@ -302,17 +408,51 @@ export function Conversation({
             </p>
           </div>
         )}
-        {turns(messages).map(({ message: m, position }) => (
-          <Bubble
-            key={position}
-            message={m}
-            name={
-              m.role === "assistant"
-                ? sourceName(current.source)
-                : (m.authorName ?? room?.ownerName ?? "You")
-            }
-          />
-        ))}
+        {turns(messages)
+          .slice(-limit)
+          .map(({ message: m, position }) => {
+            const byTeammate =
+              room && m.authorId && m.authorId !== room.ownerId;
+            return (
+              <div key={position} className="live-turn">
+                <Bubble
+                  message={m}
+                  position={position}
+                  name={
+                    m.role === "assistant"
+                      ? sourceName(current.source)
+                      : byTeammate
+                        ? `${m.authorName ?? "Member"} via ${room.ownerName}’s account`
+                        : (m.authorName ?? room?.ownerName ?? "You")
+                  }
+                />
+                <div className="live-turn-tools">
+                  {m.files?.length ? (
+                    <Button
+                      size="sm"
+                      variant="tertiary"
+                      onClick={() => {
+                        selectCitation(position);
+                        inspect("files");
+                      }}
+                    >
+                      {m.files.length === 1
+                        ? "1 file"
+                        : `${m.files.length} files`}
+                    </Button>
+                  ) : null}
+                  {team.value && (
+                    <Notes
+                      scope={scope}
+                      snapshot={team.value}
+                      position={position}
+                      refresh={team.refresh}
+                    />
+                  )}
+                </div>
+              </div>
+            );
+          })}
         {partial && (
           <Bubble
             name={sourceName(current.source)}
@@ -320,6 +460,13 @@ export function Conversation({
           />
         )}
       </div>
+      {behind && (
+        <div className="live-notice">
+          <Button size="sm" onClick={jumpToLive}>
+            Jump to live
+          </Button>
+        </div>
+      )}
       {host?.approval && (
         <div className="live-notice">
           A local tool needs your permission.{" "}
@@ -340,6 +487,8 @@ export function Conversation({
                 <span>
                   <strong>
                     {c.authorName} · {c.status}
+                    {c.authorId !== room.ownerId &&
+                      ` · via ${room.ownerName}’s account`}
                   </strong>
                   <span title={c.text}>{c.text}</span>
                 </span>
@@ -463,7 +612,9 @@ export function Conversation({
                   ? host?.turnId
                     ? steering
                     : "Send"
-                  : "Queue"}
+                  : room?.state === "idle"
+                    ? "Send"
+                    : "Queue"}
             </Button>
           </div>
         </form>
@@ -497,14 +648,44 @@ export function Conversation({
                   Choose a file to jump to its reference in the conversation.
                 </p>
                 {files.map((file) => (
-                  <button
-                    type="button"
-                    className="live-source"
-                    key={file}
-                    onClick={() => showSource(file)}
-                  >
-                    <code>{file}</code>
-                  </button>
+                  <div className="live-form" key={file}>
+                    <button
+                      type="button"
+                      className="live-source"
+                      onClick={() => showSource(file)}
+                    >
+                      <code>{file}</code>
+                    </button>
+                    {team.value && (
+                      <Sources
+                        scope={scope}
+                        snapshot={team.value}
+                        path={file}
+                        host={host}
+                        refresh={team.refresh}
+                        position={
+                          citation ??
+                          messages.findIndex((m) => m.files?.includes(file))
+                        }
+                        ask={
+                          canSend && !editing
+                            ? (question) => {
+                                write((old) =>
+                                  old ? old + "\n" + question : question,
+                                );
+                                setIntent(undefined);
+                                closePanel();
+                                requestAnimationFrame(() =>
+                                  bottom.current?.parentElement
+                                    ?.querySelector("textarea")
+                                    ?.focus(),
+                                );
+                              }
+                            : undefined
+                        }
+                      />
+                    )}
+                  </div>
                 ))}
               </>
             ) : (
@@ -602,17 +783,23 @@ export function Conversation({
                 </div>
                 {!preview.shareable && (
                   <p>
-                    Watch only. Collaborative input needs a controlled local
-                    agent with eligible API access.
+                    Watch only. Move control here to let writers send messages
+                    through your signed-in local agent.
                   </p>
                 )}
               </>
             )}
             {panel === "move" && (
               <p>
+                {preview.roomId &&
+                  "We’ll keep Live open for two minutes while you move control. "}
                 Close the original session first. This Mac will reopen it in its
                 original folder. Leave the original app disconnected while you
                 work here.
+                {preview.folder && <code>{preview.folder}</code>}
+                {preview.permissionMode && (
+                  <strong>{preview.permissionMode}</strong>
+                )}
               </p>
             )}
             {panel === "end" && (
@@ -629,7 +816,35 @@ export function Conversation({
                   : "The original session will keep running."}
               </p>
             )}
-            {(panel === "access" ||
+            {panel === "access" && room?.members?.some((m) => m.canHide) && (
+              <>
+                <strong>Live and saved conversation</strong>
+                <p>
+                  Changes apply immediately and also affect the copy in
+                  Sessions. Restoring access follows the project’s permissions.
+                </p>
+                {room.members
+                  .filter((m) => m.canHide)
+                  .map((m) => (
+                    <div className="live-toolbar" key={m.userId}>
+                      <strong>{m.name}</strong>
+                      <Button
+                        disabled={busy}
+                        size="sm"
+                        onClick={() =>
+                          void run("hide", {
+                            userId: m.userId,
+                            hidden: !m.hidden,
+                          })
+                        }
+                      >
+                        {m.hidden ? "Restore project access" : "Remove access"}
+                      </Button>
+                    </div>
+                  ))}
+              </>
+            )}
+            {((panel === "access" && preview.shareable) ||
               (panel === "share" && preview.shareable)) && (
               <>
                 <label>
@@ -641,9 +856,20 @@ export function Conversation({
                   />
                 </label>
                 <p>
-                  Writers can use your local agent while you’re away. You have
-                  eight seconds to cancel a direction change. File operations
-                  require your approval.
+                  Writers use your local account and its usage limits, even when
+                  you’re away. Queued messages run when ready. You have eight
+                  seconds to cancel a direction change. Files and tools follow
+                  your current permissions.
+                </p>
+                <p>
+                  <strong>
+                    {preview.accountMode || "Local account"} ·{" "}
+                    {preview.permissionMode || "Local settings"}
+                  </strong>
+                  {preview.folder && <code>{preview.folder}</code>}
+                  {/bypass|full access|unrestricted|danger/i.test(
+                    preview.permissionMode ?? "",
+                  ) && " Tools may run without asking you first."}
                 </p>
                 {collaborate && (
                   <>
@@ -653,7 +879,11 @@ export function Conversation({
                       permissions still apply.
                     </p>
                     {(room?.members ?? members)
-                      .filter((m) => m.userId !== scope.accountId)
+                      .filter(
+                        (m) =>
+                          m.userId !== scope.accountId &&
+                          !("hidden" in m && m.hidden),
+                      )
                       .map((m) => (
                         <label key={m.userId}>
                           {m.name}
@@ -691,9 +921,22 @@ function turns(messages: Message[]) {
   return messages.map((message, position) => ({ message, position }));
 }
 
-function Bubble({ message, name }: { message: Message; name: string }) {
+function Bubble({
+  message,
+  name,
+  position,
+}: {
+  message: Message;
+  name: string;
+  position?: number;
+}) {
   return (
-    <article tabIndex={-1} className="live-message" data-role={message.role}>
+    <article
+      tabIndex={-1}
+      data-position={position}
+      className="live-message"
+      data-role={message.role}
+    >
       <strong>{name}</strong>
       <p>{message.text}</p>
     </article>

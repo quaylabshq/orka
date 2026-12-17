@@ -1,5 +1,7 @@
 //! One local controller per native conversation. A room is a revocable lease
 //! on its redacted output and queue, independent of the renderer's lifetime.
+pub(crate) mod events;
+mod evidence;
 mod relay;
 mod transcript;
 
@@ -38,7 +40,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         .map_err(|_| "The local session stopped unexpectedly.")?
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Scope {
     account: String,
     origin: String,
@@ -91,17 +93,20 @@ struct Host {
     entry: Option<Value>,
     state: Mutex<State>,
     heartbeat: tokio::sync::Mutex<()>,
+    changed: tokio::sync::Notify,
 }
 
 struct State {
     runtime: Option<Arc<Runtime>>,
     history: transcript::Transcript,
+    watcher: Option<notify::RecommendedWatcher>,
     room: Option<String>,
     warning: Option<String>,
     notices: Vec<Value>,
     closed: bool,
     ending: bool,
     released: bool,
+    moving: Option<Uuid>,
     veto: Option<(String, u64, std::time::Instant)>,
 }
 
@@ -121,16 +126,28 @@ impl State {
             let row = transcript::clean_message(message)?;
             messages.push(row);
         }
+        let permission = view["permissionMode"]
+            .as_str()
+            .or(self.history.mode.as_deref())
+            .unwrap_or("Managed by the original app");
         let review = db::digest(
-            json!([title, messages, self.history.context, view["control"]])
-                .to_string()
-                .as_bytes(),
+            json!([
+                title,
+                messages,
+                self.history.context,
+                view["control"],
+                permission,
+                view["accountMode"]
+            ])
+            .to_string()
+            .as_bytes(),
         );
         Ok(
             json!({"messages":messages,"partial":view["partial"],"approval":view["approval"],
+            "accountMode":view["accountMode"],"permissionMode":permission,"activity":view["activity"],
             "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
             "review":review,"shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
-            "roomId":self.room,"warning":self.warning}),
+            "roomId":self.room,"warning":self.warning,"awaitingMove":self.moving.is_some()}),
         )
     }
 }
@@ -157,14 +174,16 @@ impl Host {
             resource,
             entry,
             heartbeat: tokio::sync::Mutex::new(()),
+            changed: tokio::sync::Notify::new(),
             state: Mutex::new(State {
                 runtime: runtime.map(Arc::new),
+                watcher: None,
                 history: transcript::Transcript {
                     messages: Vec::new(),
                     context: Vec::new(),
                     stamps: Vec::new(),
                     observed: false,
-                    last_probe: None,
+                    mode: None,
                 },
                 room: None,
                 warning: None,
@@ -172,9 +191,14 @@ impl Host {
                 closed: false,
                 ending: false,
                 released: false,
+                moving: None,
                 veto: None,
             }),
         }
+    }
+    fn signal(&self) {
+        self.changed.notify_one();
+        events::tell(&self.scope, "local");
     }
     fn lock(&self) -> Result<MutexGuard<'_, State>> {
         let state = self
@@ -205,6 +229,7 @@ impl Host {
     fn view(&self) -> Result<Value> {
         self.refresh(false)?;
         let mut view = self.lock()?.preview(&self.title)?;
+        view["folder"] = self.source["path"].clone();
         view.as_object_mut()
             .unwrap()
             .extend(self.summary()?.as_object().unwrap().clone());
@@ -297,11 +322,13 @@ fn register(host: Host) -> Result<Value> {
         }
         return existing.summary();
     }
+    events::observe(&host)?;
     registry.insert(host.id.clone(), host);
     Ok(view)
 }
 
 pub(crate) fn disconnect() {
+    events::reset();
     if let Ok(mut registry) = hosts() {
         let active = std::mem::take(&mut *registry);
         drop(registry);
@@ -315,11 +342,18 @@ pub(crate) fn disconnect() {
 
 #[tauri::command]
 pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> {
+    if action == "attention" {
+        return relay::attention(&input);
+    }
     if action == "alerts" {
         return relay::alerts(&input);
     }
+    if action == "unsubscribe" {
+        return events::unlisten(&input);
+    }
     let scope = Scope::from(&input)?;
     match action.as_str() {
+        "subscribe" => return events::listen(scope, &input),
         "discover" => return transcript::discover(scope, input["refresh"] == true).await,
         "start" | "open" => {
             return blocking(move || {
@@ -331,7 +365,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
             })
             .await
         }
-        "list" | "read" | "queue" | "edit" | "cancel" | "steer" => {
+        "list" | "read" | "queue" | "edit" | "cancel" | "steer" | "note" => {
             return relay::client(&scope, &action, &input).await
         }
         _ => {}
@@ -342,9 +376,54 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
         .cloned()
         .ok_or("Reopen the local session.")?;
     match action.as_str() {
+        "prepare-move" => {
+            let token = Uuid::new_v4();
+            {
+                let mut state = host.lock()?;
+                if state.runtime.is_some()
+                    || state.room.as_deref() != Some(field(&input, "roomId")?)
+                {
+                    return Err("Reopen the original session.".into());
+                }
+                state.moving = Some(token);
+            }
+            let weak = Arc::downgrade(&host);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+                if let Some(host) = weak.upgrade() {
+                    if let Ok(mut state) = host.lock() {
+                        if state.moving == Some(token) {
+                            state.moving = None;
+                            drop(state);
+                            host.signal();
+                        }
+                    }
+                }
+            });
+            Ok(json!({"ok":true}))
+        }
+        "cancel-move" => {
+            host.lock()?.moving = None;
+            host.signal();
+            Ok(json!({"ok":true}))
+        }
         "share" => relay::share(host, input).await,
-        "end" | "configure" | "resolve" => relay::manage(host, &action, &input).await,
-        _ => blocking(move || host.local_action(&action, &input)).await,
+        "preview-evidence" => blocking(move || evidence::preview(&host, &input)).await,
+        "end" | "configure" | "resolve" | "evidence" | "hide" => {
+            relay::manage(host, &action, &input).await
+        }
+        _ => {
+            blocking(move || {
+                let value = host.local_action(&action, &input)?;
+                if action == "move" {
+                    events::observe(&host)?;
+                } else if action != "local" {
+                    host.signal();
+                }
+                Ok(value)
+            })
+            .await
+        }
     }
 }
 

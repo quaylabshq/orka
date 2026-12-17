@@ -1295,6 +1295,11 @@ function WorkspaceApp({
             aria-hidden="true"
           />
           <ProjectNavigation
+            liveScope={
+              inboxAccount && selectedProject
+                ? { ...inboxAccount, projectId: project }
+                : undefined
+            }
             collapsed={sidebarCollapsed}
             projects={state.projects}
             projectId={project}

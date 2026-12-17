@@ -31,6 +31,8 @@ export async function openLive(
       source: "codex",
       control: "steer",
       turnId: "active",
+      accountMode: "Subscription",
+      permissionMode: "Workspace write",
       canPrompt: true,
     };
     const messages = [
@@ -47,6 +49,7 @@ export async function openLive(
       {
         role: "user",
         authorName: "Avery",
+        authorId: "avery",
         text: "Include the migration notes and check the rollback steps.",
       },
     ];
@@ -55,6 +58,8 @@ export async function openLive(
       source: "claude",
       state: "idle",
       review: "baseline",
+      accountMode: "Subscription",
+      permissionMode: "Bypass permissions",
       control: "watch",
       shareable: false,
       localId: "personal",
@@ -70,11 +75,16 @@ export async function openLive(
       status: string;
     }[] = [];
     let notice = false;
+    const notes: Record<string, string>[] = [];
+    const evidence: Record<string, string>[] = [];
     bridge.invoke = async (cmd, params) => {
       if (cmd !== "live_command") return invoke(cmd, params);
       const input = params?.input as Record<string, string>;
       const mine = input.roomId === "ours";
       switch (params?.action) {
+        case "subscribe":
+        case "unsubscribe":
+          return { ok: true };
         case "list":
           if (mode === "disabled") throw new Error("Unavailable");
           return { rooms: mode === "team" ? [room] : [] };
@@ -91,6 +101,25 @@ export async function openLive(
             ],
             errors: [],
           };
+        case "note":
+          notes.push({ ...input, authorName: "Alex" });
+          return {};
+        case "preview-evidence":
+          return {
+            ...input,
+            review: "pinned",
+            revision: "a".repeat(64),
+            text: "release.prepare()",
+          };
+        case "evidence":
+          if (input.review !== "pinned" || input.text)
+            throw new Error("Invalid review");
+          evidence.push({
+            ...input,
+            revision: "a".repeat(64),
+            text: "release.prepare()",
+          });
+          return {};
         case "read":
           return {
             room: mine
@@ -111,6 +140,13 @@ export async function openLive(
             partial:
               "I found two changes in the migration guide. I’m checking the rollback instructions now.",
             commands: prompts,
+            canNote: true,
+            notes,
+            evidence,
+            participants: [
+              { name: "Morgan", userId: "teammate" },
+              { name: "Avery", userId: "avery" },
+            ],
           };
         case "open":
         case "local":
@@ -157,6 +193,8 @@ export async function openLive(
           prompts = [];
           notice = false;
           return {};
+        case "attention":
+          return { sharing: local.roomId ? 1 : 0, approval: 0 };
         case "alerts":
           return notice
             ? [

@@ -68,3 +68,46 @@ test("compact, older services keep local sessions private and usable", async ({
     page.getByRole("button", { name: /Review the migration/ }),
   ).toBeVisible();
 });
+
+test("writer attribution and notes stay separate from agent drafts", async ({
+  page,
+}) => {
+  await openLive(page);
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  await expect(page.getByText("Avery via Morgan’s account")).toBeVisible();
+  await page.getByRole("button", { name: "Add note" }).first().click();
+  await page
+    .getByRole("textbox", { name: "Team note" })
+    .fill("Pending team sign-off");
+  await page.getByRole("button", { name: "Pin note" }).click();
+  await expect(page.getByText("Pending team sign-off")).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toHaveValue("");
+  await expect(page.getByLabel("Message queue")).toHaveCount(0);
+});
+
+test("the owner reviews a specific revision before offering it in a draft", async ({
+  page,
+}) => {
+  await openLive(page, "owner");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Move control" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Move control" }).click();
+  await page.getByRole("button", { name: "Share live" }).click();
+  await expect(dialog.getByText(/Bypass permissions/)).toBeVisible();
+  await dialog.getByText("Allow project writers to prompt").click();
+  await dialog.getByText("Mira", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Share live" }).click();
+  await page.getByRole("button", { name: /Cancel steer/ }).click();
+  await page.getByRole("button", { name: "2 files", exact: true }).click();
+  await dialog.getByRole("button", { name: "Preview lines" }).first().click();
+  await expect(dialog.getByText("release.prepare()")).toBeVisible();
+  await dialog.getByRole("button", { name: "Share excerpt" }).click();
+  await dialog.getByRole("button", { name: "Ask about this" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toHaveValue(/scripts\/release.ts.*aaaaaaaaaaaa\nrelease.prepare/);
+  await expect(page.getByLabel("Message queue")).toHaveCount(0);
+});

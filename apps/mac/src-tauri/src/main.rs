@@ -507,6 +507,7 @@ fn desktop(mut args: Vec<String>) {
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     builder
         .setup(|_app| {
+            live::events::install(_app.handle());
             #[cfg(target_os = "macos")]
             settings_lifecycle::install_quit_menu(_app.handle())?;
             #[cfg(target_os = "macos")]

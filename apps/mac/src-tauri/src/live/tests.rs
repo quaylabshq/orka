@@ -90,3 +90,37 @@ pub(crate) fn reopen(
     let controlled = host.lock().unwrap().runtime.clone().unwrap();
     controlled
 }
+
+#[test]
+fn heartbeats_are_not_read_requests() {
+    assert!(events::signal(b"data: ready\r"));
+    assert!(events::signal(b"data: change"));
+    for line in [
+        b": keepalive".as_slice(),
+        b"event: change",
+        b"data: refresh",
+        b"",
+    ] {
+        assert!(!events::signal(line));
+    }
+}
+
+#[test]
+fn inherited_permissions_require_a_matching_user_record() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let directory = root.path().to_str().unwrap();
+    let user = json!({"type":"user","sessionId":"native","cwd":directory,"permissionMode":"bypassPermissions","message":{"role":"user","content":"task"}});
+    let result =
+        json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result"}]}});
+    let rows = [user.clone(), result];
+    assert_eq!(
+        transcript::recorded_mode(&rows, "native", directory).as_deref(),
+        Some("bypassPermissions")
+    );
+    assert!(transcript::recorded_mode(&rows, "another", directory).is_none());
+    assert!(transcript::recorded_mode(&rows, "native", other.path().to_str().unwrap()).is_none());
+    let mut missing = user.clone();
+    missing["permissionMode"] = Value::Null;
+    assert!(transcript::recorded_mode(&[user, missing], "native", directory).is_none());
+}

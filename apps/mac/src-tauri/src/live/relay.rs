@@ -27,6 +27,7 @@ pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result
         "list" => &[],
         "read" => &["roomId", "cursor"],
         "queue" => &["roomId", "id", "text"],
+        "note" => &["roomId", "id", "position", "text"],
         "edit" => &["roomId", "id", "revision", "text"],
         "cancel" => &["roomId", "id", "revision"],
         "steer" => &["roomId", "id", "revision", "turnId"],
@@ -44,13 +45,13 @@ pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result
     request(scope, action, body).await
 }
 
-pub(super) fn alerts(input: &Value) -> Result<Value> {
+fn for_account(input: &Value) -> Result<Vec<Arc<Host>>> {
     let all = hosts()?.values().cloned().collect::<Vec<_>>();
     if all.is_empty() {
-        return Ok(json!([]));
+        return Ok(Vec::new());
     }
     let current = db::CacheScope::current()?.account_scope_digest();
-    let mut notices = Vec::new();
+    let mut matched = Vec::new();
     for host in all {
         if current.as_ref() == Some(&host.scope.profile)
             && input["accountId"] == host.scope.account
@@ -59,10 +60,37 @@ pub(super) fn alerts(input: &Value) -> Result<Value> {
                 .map(|s| s.trim_end_matches('/'))
                 == Some(&host.scope.origin)
         {
-            notices.extend(host.lock()?.notices.clone());
+            matched.push(host);
         }
     }
+    Ok(matched)
+}
+
+pub(super) fn alerts(input: &Value) -> Result<Value> {
+    let mut notices = Vec::new();
+    for host in for_account(input)? {
+        notices.extend(host.lock()?.notices.clone());
+    }
     Ok(json!(notices))
+}
+
+pub(super) fn attention(input: &Value) -> Result<Value> {
+    let mut sharing = 0;
+    let mut approval = 0;
+    for host in for_account(input)? {
+        let state = host.lock()?;
+        if state.room.is_some() {
+            sharing += 1;
+        }
+        if state
+            .runtime
+            .as_ref()
+            .is_some_and(|r| r.snapshot()["state"] == "approval")
+        {
+            approval += 1;
+        }
+    }
+    Ok(json!({"sharing":sharing,"approval":approval}))
 }
 
 fn time(value: &Value) -> Option<i64> {
@@ -127,6 +155,11 @@ impl Room {
         state.veto = None;
         state.ending = false;
         state.released = false;
+        state.moving = None;
+        drop(state);
+        self.host.signal();
+        events::tell(&self.host.scope, "alerts");
+        events::tell(&self.host.scope, "catalog");
         Ok(())
     }
 
@@ -161,6 +194,11 @@ impl Room {
             }
         }
         let mut frame = json!({"messages":rows,"state":view["state"],"control":control,"contextSources":state.history.context});
+        for key in ["accountMode", "permissionMode", "activity"] {
+            if let Some(value) = view[key].as_str().filter(|s| !s.is_empty()) {
+                frame[key] = json!(transcript::redact(value));
+            }
+        }
         if control != "watch" && view["turnId"].is_string() {
             frame["turnId"] = view["turnId"].clone()
         }
@@ -176,15 +214,20 @@ impl Room {
 
     fn remember(&self, snapshot: &Value) -> Result<()> {
         let mut state = self.active()?;
-        state.warning = None;
-        state.notices.clear();
+        let warning = state.warning.take();
+        let old = std::mem::take(&mut state.notices);
         // The server enforces the minimum delay. Start our own clock on
-        // observation so a slow heartbeat cannot eat the owner's window.
+        // observation so a slow connection cannot eat the owner's window.
         let pending = snapshot["commands"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|c| c["status"] == "steering" && c["authorId"] != self.host.scope.account);
+            .find(|c| {
+                c["status"] == "steering"
+                    && c["authorId"] != self.host.scope.account
+                    && snapshot["room"]["state"] == "working"
+                    && c["turnId"] == snapshot["room"]["turnId"]
+            });
         if let Some(c) = pending {
             let id = field(c, "id")?;
             let revision = c["revision"].as_u64().ok_or("Missing revision.")?;
@@ -208,6 +251,14 @@ impl Room {
         } else {
             state.veto = None;
         }
+        let updated = old != state.notices;
+        drop(state);
+        if updated {
+            events::tell(&self.host.scope, "alerts");
+        }
+        if warning.is_some() {
+            events::tell(&self.host.scope, "local");
+        }
         Ok(())
     }
 
@@ -215,7 +266,7 @@ impl Room {
         if self.active()?.ending {
             return Ok(());
         }
-        // Dispatch is serialized. A claim still present on the next poll
+        // Dispatch is serialized. A claim still present on the next snapshot
         // lost its acknowledgment. Never send it twice, even after reconnect.
         if let Some(command) = snapshot["commands"]
             .as_array()
@@ -281,79 +332,159 @@ impl Room {
         Ok(())
     }
 
+    fn warn(&self, message: &str) {
+        if let Ok(mut state) = self.active() {
+            if state.warning.as_deref() != Some(message) {
+                state.warning = Some(message.to_owned());
+                drop(state);
+                events::tell(&self.host.scope, "local");
+            }
+        }
+    }
+
+    async fn finish(&self, error: Option<String>) {
+        if self.stop().is_ok() {
+            if let Some(error) = error {
+                if let Ok(mut state) = self.host.lock() {
+                    state.warning = Some(format!("Sharing stopped. {error}"));
+                }
+                events::tell(&self.host.scope, "local");
+            }
+            let _ = self.post("end", json!({})).await;
+        }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        let state = self.active().ok()?;
+        if state.notices.is_empty() {
+            return None;
+        }
+        state
+            .veto
+            .as_ref()
+            .map(|(_, _, seen)| *seen + Duration::from_secs(8))
+    }
+
     async fn run(self, mut cursor: usize) {
-        let mut pending = None;
+        let mut remote = events::remote(&self.host.scope);
+        let mut pending: Option<Value> = None;
         let mut last_ack = Instant::now();
+        let mut lease = last_ack + Duration::from_secs(4);
+        let mut retry = None;
+        let mut dirty = true;
+        let mut connected = *remote.borrow_and_update();
         loop {
+            if !self.active().is_ok_and(|s| !s.ending) {
+                return;
+            }
+            let expires = last_ack + Duration::from_secs(55);
+            if Instant::now() >= expires {
+                self.finish(Some("Lost the Live connection.".into())).await;
+                return;
+            }
+            if !connected || !dirty || retry.is_some() {
+                let deadline = if connected {
+                    retry
+                        .unwrap_or_else(|| self.deadline().unwrap_or(lease).min(lease))
+                        .min(expires)
+                } else {
+                    expires
+                };
+                tokio::select! {
+                    event=remote.changed()=>{
+                        if event.is_err(){
+                            self.finish(Some("Live updates unavailable.".into())).await;
+                            return;
+                        }
+                        connected = *remote.borrow_and_update();
+                        if !connected {
+                            self.warn("Reconnecting to Live…");
+                            if let Ok(mut state)=self.active(){
+                                state.notices.clear();
+                                state.veto=None;
+                            }
+                            events::tell(&self.host.scope,"alerts");
+                        }
+                        dirty=true;
+                    },
+                    _=self.host.changed.notified()=>{dirty=true;},
+                    _=tokio::time::sleep_until(deadline.into())=>{
+                        if !connected {continue;}
+                        if retry.take().is_some() || self.deadline().is_some_and(|at|at<=Instant::now()){
+                            dirty=true;
+                        }
+                    }
+                }
+                if !connected || retry.is_some() {
+                    continue;
+                }
+            }
             let guard = self.host.heartbeat.lock().await;
             if !self.active().is_ok_and(|s| !s.ending) {
                 return;
             }
-            let host = self.host.clone();
-            let refreshed = blocking(move || host.refresh(false)).await;
-            let result: Result<Value> = async {
-                refreshed?;
+            let result: Result<()> = async {
+                if !dirty {
+                    // Write-only lease. No snapshots or commands on an idle timer.
+                    self.post("lease", json!({})).await?;
+                    lease = Instant::now() + Duration::from_secs(4);
+                    return Ok(());
+                }
+                dirty = false;
+                let host = self.host.clone();
+                blocking(move || host.refresh(false)).await?;
                 let frame = self.frame(None, cursor)?;
                 if pending
                     .as_ref()
-                    .is_some_and(|prior: &Value| prior["contextSources"] != frame["contextSources"])
+                    .is_some_and(|prior| prior["contextSources"] != frame["contextSources"])
                 {
                     return Err("409: Session context changed. Review before sharing again.".into());
                 }
-                let pending = pending.get_or_insert(frame);
-                let count = pending["messages"].as_array().map_or(0, Vec::len);
-                let snapshot = self.post("publish", pending.clone()).await?;
+                let retrying = pending.is_some();
+                let update = pending.get_or_insert(frame);
+                let count = update["messages"].as_array().map_or(0, Vec::len);
+                let snapshot = self.post("publish", update.clone()).await?;
                 if snapshot["cursor"].as_u64() != Some((cursor + count) as u64) {
-                    return Err("The shared transcript changed.".into());
+                    return Err("409: The shared transcript changed.".into());
                 }
                 cursor += count;
+                pending = None;
+                dirty = retrying;
+                lease = Instant::now() + Duration::from_secs(4);
                 self.remember(&snapshot)?;
-                Ok(snapshot)
-            }
-            .await;
-            let mut delay = Duration::from_millis(750);
-            match result {
-                Ok(snapshot) => {
-                    last_ack = Instant::now();
-                    pending = None;
-                    // The verified external writer exited. Its last observed
-                    // transcript has been acknowledged, so seal this generation.
-                    if self.active().is_ok_and(|s| {
-                        s.released && !s.ending && cursor == s.history.messages.len()
-                    }) {
-                        if self.stop().is_ok() {
-                            let _ = self.post("end", json!({})).await;
-                        }
-                        return;
-                    }
+                if self.active().is_ok_and(|s| {
+                    s.released
+                        && s.moving.is_none()
+                        && !s.ending
+                        && cursor == s.history.messages.len()
+                }) {
+                    self.finish(None).await;
+                    return Ok(());
+                }
+                if *remote.borrow() && !remote.has_changed().unwrap_or(true) {
                     if let Err(error) = self.dispatch(&snapshot).await {
-                        if let Ok(mut state) = self.active() {
-                            state.warning = Some(error)
-                        }
+                        self.warn(&error);
+                        retry = Some(Instant::now() + Duration::from_secs(2));
                     }
                 }
+                Ok(())
+            }
+            .await;
+            match result {
+                Ok(()) => last_ack = Instant::now(),
                 Err(error) => {
-                    if last_ack.elapsed() >= Duration::from_secs(55)
-                        || ["403:", "404:", "409:", "410:", "422:"]
-                            .iter()
-                            .any(|code| error.starts_with(code))
+                    if ["403:", "404:", "409:", "410:", "422:"]
+                        .iter()
+                        .any(|code| error.starts_with(code))
                     {
-                        if self.stop().is_ok() {
-                            if let Ok(mut state) = self.host.lock() {
-                                state.warning = Some(format!("Sharing stopped. {error}"))
-                            }
-                            let _ = self.post("end", json!({})).await;
-                        }
+                        self.finish(Some(error)).await;
                         return;
                     }
-                    if let Ok(mut state) = self.active() {
-                        state.warning = Some(error)
-                    }
-                    delay = Duration::from_secs(2);
+                    self.warn(&error);
+                    retry = Some(Instant::now() + Duration::from_secs(2));
                 }
             }
             drop(guard);
-            tokio::time::sleep(delay).await;
         }
     }
 }
@@ -397,6 +528,8 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
     .await;
     match result {
         Ok((result, cursor)) => {
+            room.host.signal();
+            events::tell(&room.host.scope, "catalog");
             tauri::async_runtime::spawn(room.run(cursor));
             Ok(result)
         }
@@ -444,6 +577,24 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
                 "Live ended. The latest messages may be missing from the saved conversation."
             })?;
             Ok(result)
+        }
+        "hide" => {
+            room.post(
+                "hide",
+                json!({"userId":input["userId"],"hidden":input["hidden"]}),
+            )
+            .await
+        }
+        "evidence" => {
+            let host = room.host.clone();
+            let data = input.clone();
+            let mut preview = blocking(move || evidence::preview(&host, &data)).await?;
+            if preview["review"] != field(input, "review")? {
+                return Err("The source changed. Review it again.".into());
+            }
+            preview.as_object_mut().unwrap().remove("review");
+            preview["id"] = json!(field(input, "id")?);
+            room.post("evidence", preview).await
         }
         "configure" => {
             if input["collaborate"] == true
