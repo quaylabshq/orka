@@ -1250,16 +1250,12 @@ async fn deleting_a_project_during_another_projects_sync() {
             assert!(same_project.starts_with("A sync or project operation is in progress"));
             assert!(crate::projects::try_lock().unwrap().is_none());
 
-            db::set(
-                db,
-                "env:fixture:pending:1",
-                &json!({"header":{"manifest":{"projectId":b}}}),
-            )
-            .unwrap();
-            let pending = delete(&b.to_uppercase()).await.unwrap_err();
-            assert!(pending.contains("The encrypted data remains on this device."));
-            db.execute("DELETE FROM meta WHERE key='env:fixture:pending:1'", [])
-                .unwrap();
+            let publication = "env:fixture:pending:1";
+            let historical_record = json!({
+                "header":{"manifest":{"projectId":b}},
+                "ciphertext":"historical"
+            });
+            db::set(db, publication, &historical_record).unwrap();
 
             let sync = sync::api_as(&owner, "GET", "/v2/sync/pull", None);
             let delete = async {
@@ -1282,6 +1278,7 @@ async fn deleting_a_project_during_another_projects_sync() {
                 .any(|row| row["projectId"] == a && row["state"] == "running"));
             assert!(crate::projects::active(db, a).is_ok());
             assert!(crate::projects::active(db, &b).is_err());
+            assert_eq!(db::get(db, publication).unwrap(), historical_record);
             assert_eq!(
                 db::rows(db, "SELECT value FROM projects WHERE id=?", &[&b]).unwrap()[0]
                     ["lifecycleRevision"],
