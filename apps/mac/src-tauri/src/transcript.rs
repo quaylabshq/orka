@@ -236,8 +236,9 @@ fn open_in_scope(
     };
     let snapshot_hash = session_snapshot_hash(&resource);
     let oversized = resource["oversizedLocalSession"].is_object();
+    let live = data.as_ref().is_ok_and(|data| data.tape.is_some());
     let session_snapshot = (!oversized)
-        .then(|| SessionSnapshotSelection::from_resource(conflict_id.clone(), &resource));
+        .then(|| SessionSnapshotSelection::from_resource(conflict_id.clone(), &resource, live));
     let local_content_revision = data
         .as_ref()
         .ok()
@@ -1072,6 +1073,7 @@ pub(crate) fn conversation_turns(
         session_snapshot: SessionSnapshotSelection::from_resource(
             conflict.clone(),
             &snapshot.resource,
+            snapshot.is_live(),
         ),
     });
     let mut cache = CONVERSATIONS
@@ -1104,9 +1106,9 @@ impl SessionSnapshotSelection {
         }
     }
 
-    pub(crate) fn from_resource(conflict_id: Option<String>, resource: &Value) -> Self {
+    pub(crate) fn from_resource(conflict_id: Option<String>, resource: &Value, live: bool) -> Self {
         let mut snapshot = Self::hashed(conflict_id, session_snapshot_hash(resource));
-        if snapshot.conflict_id.is_none() {
+        if live && snapshot.conflict_id.is_none() {
             snapshot.file_sizes = resource["files"].as_array().and_then(|files| {
                 files
                     .iter()

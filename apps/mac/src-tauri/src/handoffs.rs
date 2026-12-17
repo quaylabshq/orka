@@ -1150,6 +1150,7 @@ pub(crate) fn candidates_with(
                 _ => None,
             }),
             &session.resource,
+            session.live,
         )),
     };
     let mut snapshot = HandoffSnapshot {
