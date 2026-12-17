@@ -17,11 +17,14 @@ test("move to global shows both locations, guards the Git change and disappears 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await skillsIndexFixture(page, { moveToGlobal: "hold" });
   await opener(page).press("Enter");
+  await expect(action(page)).toBeInViewport({ ratio: 0.99 });
   await action(page).press("Enter");
   const review = dialog(page);
   const heading = review.getByRole("heading", { name: "Move to global" });
   await expect(review.getByRole("progressbar")).toBeVisible();
   await expect(confirm(page)).toBeDisabled();
+  const frame = await review.boundingBox();
+  expect(frame!.height).toBeLessThanOrEqual(380);
   const title = await heading.boundingBox();
   const button = await confirm(page).boundingBox();
   await page.evaluate(() =>
@@ -36,11 +39,13 @@ test("move to global shows both locations, guards the Git change and disappears 
   await expect(review).toContainText(
     "stages the project files for removal in Git",
   );
+  expect(await review.boundingBox()).toEqual(frame);
   expect(await heading.boundingBox()).toEqual(title);
   expect(await confirm(page).boundingBox()).toEqual(button);
   await confirm(page).click();
   const working = review.getByRole("button", { name: "Working…" });
   await expect(working).toBeDisabled();
+  expect(await review.boundingBox()).toEqual(frame);
   expect(await working.boundingBox()).toEqual(button);
   await expect(review.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await page.keyboard.press("Escape");
@@ -98,6 +103,16 @@ test("long move paths remain readable in the compact review after retry", async 
   await expect(confirm(page)).toBeDisabled();
   await review.getByRole("button", { name: "Try again" }).click();
   await expect(confirm(page)).toBeEnabled();
+  const details = review.getByRole("region", { name: "Review details" });
+  expect(
+    await details.evaluate((node) => node.scrollHeight > node.clientHeight),
+  ).toBe(true);
+  const before = await confirm(page).boundingBox();
+  await details.press("End");
+  await expect(review.getByText(/stages the project files/)).toBeInViewport({
+    ratio: 0.99,
+  });
+  expect(await confirm(page).boundingBox()).toEqual(before);
   const paths = review.getByRole("listitem");
   await expect(paths).toHaveCount(2);
   expect(
@@ -119,3 +134,38 @@ test("a disconnected checkout cannot start a move from an older skill listing", 
   ).toBeDisabled();
   await expect(action(page)).toHaveCount(0);
 });
+
+for (const width of [900, 1160])
+  test(`skill confirmations fit their contents at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await skillsIndexFixture(page, { moveToGlobal: "ok" });
+    await opener(page).click();
+    await expect(action(page)).toBeInViewport({ ratio: 0.99 });
+    await action(page).click();
+    const review = dialog(page);
+    await expect(confirm(page)).toBeEnabled();
+    const moveHeight = await review.evaluate((node) => node.clientHeight);
+    expect(moveHeight).toBeLessThanOrEqual(380);
+    await expect(review.getByText(/stages the project files/)).toBeInViewport({
+      ratio: 0.99,
+    });
+    await page.keyboard.press("Escape");
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "Delete shared skill…" }).click();
+    const deletion = page.getByRole("dialog", { name: "Delete shared skill" });
+    await expect(deletion.getByRole("listitem")).toHaveText(
+      "/Users/test/.agents/skills/code-review",
+    );
+    await expect(deletion.getByText(/The global skill stays/)).toBeInViewport({
+      ratio: 0.99,
+    });
+    expect(await deletion.evaluate((node) => node.clientHeight)).toBeLessThan(
+      moveHeight,
+    );
+    await expect(
+      deletion.getByRole("button", { name: "Confirm deletion" }),
+    ).toBeInViewport({ ratio: 0.99 });
+  });

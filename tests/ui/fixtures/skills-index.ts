@@ -632,6 +632,14 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
               paths: [],
             };
           }
+          if (name === "resource_command" && args.action === "preview-delete")
+            return {
+              previewToken: "delete-skill",
+              title: shared[0].title,
+              kind: "skill",
+              paths: ["/Users/test/.agents/skills/" + shared[0].title],
+              note: "Removes this skill from the project. The global skill stays if you added it yourself or another project uses it. Otherwise, sync uninstalls it after any local edits are reviewed.",
+            };
           if (
             scene.moveToGlobal &&
             name === "resource_command" &&
@@ -662,7 +670,11 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
                 previewToken: "move-" + moveReviews,
                 title: shared[0].title,
                 kind: "skill",
-                paths: ["/test/orka/" + folder],
+                paths: [
+                  "/test/orka/" +
+                    (scene.extremes ? "workspaces/".repeat(20) : "") +
+                    folder,
+                ],
                 globalPath: "/Users/test/" + folder,
                 note: "The shared skill is already installed globally. This stages the project files for removal in Git. Review and commit the change to finish the move for your team.",
               };

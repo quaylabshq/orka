@@ -290,9 +290,9 @@ test("a shared skill keeps everyday actions and deletion at the top level", asyn
       .map((item) => item.textContent),
   ).toEqual([
     "Export ZIP…",
+    "Move to global…",
     "Show in Finder",
     "Copy local path",
-    "Move to global…",
     "Review local update…",
     "Review local edits…",
   ]);

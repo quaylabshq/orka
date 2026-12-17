@@ -656,6 +656,7 @@ function ResourceMenuTarget({
   sessionSelection,
   handoffSelection = sessionSelection,
   extraActions = [],
+  flat = false,
   returnFocus,
   children,
 }: {
@@ -664,6 +665,7 @@ function ResourceMenuTarget({
   sessionSelection?: SessionSnapshotSelection | null;
   handoffSelection?: HandoffSessionSelection | null;
   extraActions?: ItemMenuAction[];
+  flat?: boolean;
   returnFocus?: () => HTMLElement | null;
   children: (actions: ItemMenuAction[]) => React.ReactNode;
 }) {
@@ -716,6 +718,7 @@ function ResourceMenuTarget({
       entry.project === resource.projectId &&
       entry.resourceId === resource.resourceId,
   );
+  const secondary: ItemMenuAction[] = [];
   const items: ItemMenuAction[] = [
     {
       id: "open",
@@ -787,6 +790,22 @@ function ResourceMenuTarget({
         : undefined,
       onSelect: () => void actions.openEditor(selectedFile),
     });
+    if (
+      connected &&
+      shared &&
+      resource.kind === "skill" &&
+      resource.canMoveToGlobal === true &&
+      !resource.deleted &&
+      !resource.localChanges
+    )
+      (flat ? items : secondary).push({
+        id: "move-to-global",
+        icon: GlobeIcon,
+        label: "Move to global…",
+        disabled: context.busy,
+        onSelect: () =>
+          context.request("move-to-global", resource, { returnFocus }),
+      });
     items.push({
       id: "content",
       icon: CopyIcon,
@@ -840,7 +859,6 @@ function ResourceMenuTarget({
       disabled: context.busy,
       onSelect: () => context.request("public-link", resource),
     });
-  const secondary: ItemMenuAction[] = [];
   if (connected && !oversized) {
     secondary.push({
       id: "reveal",
@@ -871,21 +889,6 @@ function ResourceMenuTarget({
           "resource_path_copied",
         ),
     });
-    if (
-      shared &&
-      resource.kind === "skill" &&
-      resource.canMoveToGlobal === true &&
-      !resource.deleted &&
-      !resource.localChanges
-    )
-      secondary.push({
-        id: "move-to-global",
-        icon: GlobeIcon,
-        label: "Move to global…",
-        disabled: context.busy,
-        onSelect: () =>
-          context.request("move-to-global", resource, { returnFocus }),
-      });
   }
   if (queuedUpload)
     items.push({
@@ -1050,6 +1053,7 @@ export function ResourceItemMenu({
       sessionSelection={sessionSelection}
       handoffSelection={handoffSelection}
       extraActions={extraActions}
+      flat={flat}
     >
       {(nested) => {
         const actions = flat ? flatten(nested) : nested;
@@ -1231,13 +1235,17 @@ function ResourceCommandDialog({
   onClose: () => void;
 }) {
   const moving = action === "move-to-global";
+  const skill = resource.kind === "skill";
   const project = context.state.projects.find(
     (item) => item.id === resource.projectId,
   );
   const [preview, setPreview] = useState<CommandPreview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ reviewHeight?: number } | null>(
+    null,
+  );
+  const busy = pending !== null;
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [attempt, setAttempt] = useState(0);
   const active = useRef(true);
@@ -1311,7 +1319,9 @@ function ResourceCommandDialog({
   const submit = async () => {
     if (busy || !preview || stale) return;
     const record = productAction();
-    setBusy(true);
+    setPending({
+      reviewHeight: skill ? workspace.current?.clientHeight : undefined,
+    });
     setError("");
     setProgress({
       label: moving
@@ -1357,7 +1367,7 @@ function ResourceCommandDialog({
       }
     } finally {
       finished = true;
-      if (active.current) setBusy(false);
+      if (active.current) setPending(null);
     }
   };
   const confirmLabel = moving ? "Move to global" : "Confirm deletion";
@@ -1382,12 +1392,16 @@ function ResourceCommandDialog({
   return (
     <Modal
       title={title}
-      size="compact"
+      size={skill ? "default" : "compact"}
       closeDisabled={busy}
       onClose={() => {
         if (!busy) onClose();
       }}
-      className="resource-command-dialog"
+      className={
+        skill
+          ? "resource-command-dialog skill-command-dialog"
+          : "resource-command-dialog"
+      }
       onCloseAutoFocus={(event) =>
         restoreResourceFocus(event, resource.resourceId, returnFocus)
       }
@@ -1441,6 +1455,8 @@ function ResourceCommandDialog({
       </section>
       <div
         className="resource-command-workspace"
+        data-preparing={skill && loading ? action : undefined}
+        style={{ flexBasis: pending?.reviewHeight }}
         ref={workspace}
         role="region"
         aria-label="Review details"

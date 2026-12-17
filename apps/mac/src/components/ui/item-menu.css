@@ -71,7 +71,9 @@
   background: var(--border-default);
 }
 
-.modal.toast-host-modal.ui-modal.resource-command-dialog {
+.modal.toast-host-modal.ui-modal.resource-command-dialog:not(
+    .skill-command-dialog
+  ) {
   height: min(560px, calc(100vh - 48px));
 }
 
@@ -342,6 +344,65 @@
 
 .resource-command-paths li + li {
   margin-top: 6px;
+}
+
+.modal.toast-host-modal.ui-modal.skill-command-dialog {
+  max-height: min(440px, calc(100vh - 48px));
+}
+
+.skill-command-dialog .resource-command-item {
+  flex-basis: auto;
+  padding: 8px 10px;
+}
+
+.skill-command-dialog .resource-command-item > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.skill-command-dialog .resource-command-kind {
+  margin-bottom: 0;
+}
+
+.modal.skill-command-dialog .resource-command-item p {
+  height: auto;
+}
+
+.skill-command-dialog .resource-command-workspace {
+  flex-basis: auto;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.skill-command-dialog .resource-command-workspace[data-preparing] {
+  flex-basis: 120px;
+  justify-content: center;
+}
+
+.skill-command-dialog
+  .resource-command-workspace[data-preparing="move-to-global"] {
+  flex-basis: 186px;
+}
+
+.skill-command-dialog .resource-command-progress {
+  flex-basis: auto;
+  padding: 10px 12px;
+}
+
+.skill-command-dialog .resource-command-progress-status {
+  height: auto;
+}
+
+.skill-command-dialog .resource-command-progress-track {
+  margin-top: 10px;
+}
+
+.skill-command-dialog .resource-command-paths ul {
+  max-height: none;
+  overflow: visible;
+  margin-top: 4px;
+  padding: 6px 10px;
 }
 
 .resource-command-progress {
