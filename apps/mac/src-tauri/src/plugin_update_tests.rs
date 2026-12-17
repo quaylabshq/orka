@@ -3,12 +3,12 @@ use serde_json::json;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 pub(super) const SKILLS: &[&str] = &[
-    "orka-claude-handoff",
-    "orka-local-handoff",
-    "orka-operate",
-    "orka-project-context",
-    "orka-share-selected",
-    "orka-team-sessions",
+    "thencee-claude-handoff",
+    "thencee-local-handoff",
+    "thencee-operate",
+    "thencee-project-context",
+    "thencee-share-selected",
+    "thencee-team-sessions",
 ];
 const LOCAL: Transports = Transports {
     codex: Transport::Local,
@@ -719,7 +719,7 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
     assert_eq!(local_source_version(&root), Some(version));
     assert!(root
         .join(PLUGIN_PATH)
-        .join("skills/orka-project-context/SKILL.md")
+        .join("skills/thencee-project-context/SKILL.md")
         .is_file());
     assert!(first.join("marketplace-calls").is_file());
     assert!(!second.join("marketplace-calls").exists());
@@ -892,7 +892,7 @@ fn installation_requires_an_explicit_update_for_an_older_or_incomplete_package()
     assert_eq!(local_source_version(&root), Some(version));
     let skill = root
         .join(PLUGIN_PATH)
-        .join("skills/orka-project-context/SKILL.md");
+        .join("skills/thencee-project-context/SKILL.md");
     fs::remove_file(&skill).unwrap();
     assert_eq!(
         install_plugin(&root, &assistants[0], None, &LOCAL)
@@ -954,13 +954,13 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
         );
     }
     assert!(source
-        .join("skills/orka-project-context/SKILL.md")
+        .join("skills/thencee-project-context/SKILL.md")
         .is_file());
     assert!(!source.join("obsolete.txt").exists());
     assert_eq!(fs::read(root.join(CATALOGS[0])).unwrap(), original_catalog);
     // The new package uses the bundled resolver and still counts as standard.
     assert_eq!(local_source_version(&root), Some(version.clone()));
-    let resolver = fs::metadata(source.join("libexec/orka-mcp")).unwrap();
+    let resolver = fs::metadata(source.join("libexec/thencee-mcp")).unwrap();
     assert_eq!(resolver.permissions().mode() & 0o111, 0o111);
 
     fs::remove_file(claude.join("fail")).unwrap();
@@ -1154,63 +1154,67 @@ fn refuses_newer_symlinked_or_overridden_plugin_sources() {
 
 #[test]
 fn recognizes_only_standard_resolver_configs() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("marketplace");
-    fixture(&root, "0.3.4");
-    let source = root.join(PLUGIN_PATH);
-    let server = |command: &str, args: Value| json!({"mcpServers": {"orka": {"command": command, "args": args}}});
-    let mut codex_mcp = server("./libexec/orka-mcp", json!(["--orka-plugin"]));
-    codex_mcp["mcpServers"]["orka"]["cwd"] = json!(".");
-    // Without forwarded env vars the Codex config is not the standard one.
-    put(&source.join(CODEX_MCP), codex_mcp.clone());
-    put(
-        &source.join(CODEX_MANIFEST),
-        json!({"name": "orka", "version": "0.3.4", "mcpServers": CODEX_MCP}),
-    );
-    put(
-        &source.join(".mcp.json"),
-        server(CLAUDE_BRIDGE, json!(["--orka-plugin"])),
-    );
-    assert!(local_source_version(&root).is_none());
-    codex_mcp["mcpServers"]["orka"]["env_vars"] = json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
-    put(
-        &source.join(".mcp.json"),
-        server(CLAUDE_BRIDGE, json!(["--orka-plugin"])),
-    );
-    put(&source.join(CODEX_MCP), codex_mcp.clone());
-    // Legacy manifests point Codex at .mcp.json; the new resolver needs its own file.
-    put(
-        &source.join(CODEX_MANIFEST),
-        json!({"name": "orka", "version": "0.3.4", "mcpServers": "./.mcp.json"}),
-    );
-    assert!(local_source_version(&root).is_none());
-    put(
-        &source.join(CODEX_MANIFEST),
-        json!({"name": "orka", "version": "0.3.4", "mcpServers": CODEX_MCP}),
-    );
-    assert_eq!(local_source_version(&root), Some(Version::new(0, 3, 4)));
+    // The package's resolver, and the one packages up to 0.3.8 hold.
+    for resolver in RESOLVERS {
+        let claude_bridge = format!("${{CLAUDE_PLUGIN_ROOT}}/libexec/{resolver}");
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("marketplace");
+        fixture(&root, "0.3.4");
+        let source = root.join(PLUGIN_PATH);
+        let server = |command: &str, args: Value| json!({"mcpServers": {"orka": {"command": command, "args": args}}});
+        let mut codex_mcp = server(&format!("./libexec/{resolver}"), json!(["--orka-plugin"]));
+        codex_mcp["mcpServers"]["orka"]["cwd"] = json!(".");
+        // Without forwarded env vars the Codex config is not the standard one.
+        put(&source.join(CODEX_MCP), codex_mcp.clone());
+        put(
+            &source.join(CODEX_MANIFEST),
+            json!({"name": "orka", "version": "0.3.4", "mcpServers": CODEX_MCP}),
+        );
+        put(
+            &source.join(".mcp.json"),
+            server(&claude_bridge, json!(["--orka-plugin"])),
+        );
+        assert!(local_source_version(&root).is_none());
+        codex_mcp["mcpServers"]["orka"]["env_vars"] = json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
+        put(
+            &source.join(".mcp.json"),
+            server(&claude_bridge, json!(["--orka-plugin"])),
+        );
+        put(&source.join(CODEX_MCP), codex_mcp.clone());
+        // Legacy manifests point Codex at .mcp.json; the new resolver needs its own file.
+        put(
+            &source.join(CODEX_MANIFEST),
+            json!({"name": "orka", "version": "0.3.4", "mcpServers": "./.mcp.json"}),
+        );
+        assert!(local_source_version(&root).is_none());
+        put(
+            &source.join(CODEX_MANIFEST),
+            json!({"name": "orka", "version": "0.3.4", "mcpServers": CODEX_MCP}),
+        );
+        assert_eq!(local_source_version(&root), Some(Version::new(0, 3, 4)));
 
-    let profile = json!(["--orka-plugin", "--profile", "demo"]);
-    put(
-        &source.join(".mcp.json"),
-        server(CLAUDE_BRIDGE, profile.clone()),
-    );
-    assert!(local_source_version(&root).is_none());
-    put(
-        &source.join(".mcp.json"),
-        server(CLAUDE_BRIDGE, json!(["--orka-plugin"])),
-    );
-    codex_mcp["mcpServers"]["orka"]["args"] = profile;
-    put(&source.join(CODEX_MCP), codex_mcp);
-    assert!(local_source_version(&root).is_none());
-    put(
-        &source.join(".mcp.json"),
-        server(
-            "/tmp/Orka.app/Contents/MacOS/orka-desktop",
-            json!(["--orka-plugin"]),
-        ),
-    );
-    assert!(local_source_version(&root).is_none());
+        let profile = json!(["--orka-plugin", "--profile", "demo"]);
+        put(
+            &source.join(".mcp.json"),
+            server(&claude_bridge, profile.clone()),
+        );
+        assert!(local_source_version(&root).is_none());
+        put(
+            &source.join(".mcp.json"),
+            server(&claude_bridge, json!(["--orka-plugin"])),
+        );
+        codex_mcp["mcpServers"]["orka"]["args"] = profile;
+        put(&source.join(CODEX_MCP), codex_mcp);
+        assert!(local_source_version(&root).is_none());
+        put(
+            &source.join(".mcp.json"),
+            server(
+                "/tmp/Orka.app/Contents/MacOS/orka-desktop",
+                json!(["--orka-plugin"]),
+            ),
+        );
+        assert!(local_source_version(&root).is_none());
+    }
 }
 
 #[test]

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type extension from "../plugins/orka/pi/index.js";
+import type extension from "../plugins/thencee-desktop/pi/index.js";
 
 // The extension keeps Pi's types to itself, within the syntax Pi's loader
 // was checked against.
@@ -45,7 +45,10 @@ esac
   await chmod(command, 0o755);
   const folder = join(directory, "agent", "extensions", "orka");
   await mkdir(folder, { recursive: true });
-  await copyFile("plugins/orka/pi/index.ts", join(folder, "index.ts"));
+  await copyFile(
+    "plugins/thencee-desktop/pi/index.ts",
+    join(folder, "index.ts"),
+  );
   if (sidecar !== null)
     await writeFile(
       join(folder, "orka-hook.json"),

@@ -1,0 +1,16 @@
+{
+  "name": "thencee",
+  "version": "0.4.0",
+  "description": "Create handoffs for named sessions with a local npm preview, search Thencee context, manage project knowledge and reviews, install complete skills, and check synchronization.",
+  "author": {
+    "name": "Thencee",
+    "url": "https://www.thencee.com"
+  },
+  "homepage": "https://www.thencee.com",
+  "documentationUrl": "https://www.thencee.com/docs",
+  "privacyPolicyUrl": "https://www.thencee.com/docs/privacy",
+  "termsOfServiceUrl": "https://www.thencee.com/docs/terms",
+  "license": "GPL-3.0-only",
+  "keywords": ["project-context", "memory", "team-sessions", "claude-code"],
+  "icon": "./assets/icon.png"
+}

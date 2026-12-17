@@ -692,7 +692,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             repo = pathlib.Path(__file__).resolve().parents[1]
             archive = root / "orka.zip"
             subprocess.run(
-                ["node", str(repo / "plugins/orka/scripts/package.mjs"), str(archive), str(BINARY)],
+                ["node", str(repo / "plugins/thencee-desktop/scripts/package.mjs"), str(archive), str(BINARY)],
                 check=True, timeout=30,
             )
             subprocess.run(

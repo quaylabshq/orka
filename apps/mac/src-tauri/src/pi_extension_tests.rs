@@ -358,26 +358,29 @@ fn the_pi_orka_finds_must_be_1_6_or_later() {
 #[test]
 fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     let s = setup();
-    let theirs = s.agent.join("skills/orka-operate/SKILL.md");
+    let theirs = s.agent.join("skills/thencee-operate/SKILL.md");
     fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     fs::write(&theirs, "someone else's skill").unwrap();
     let pi = s.pi(ORKA);
     let installed = pi.install(None);
     assert_eq!(installed.status, Status::Installed);
-    let kept = vec![shown(&s.agent.join("skills/orka-operate"))];
+    let kept = vec![shown(&s.agent.join("skills/thencee-operate"))];
     assert_eq!(installed.kept, kept);
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "someone else's skill");
     assert!(s.agent.join("extensions/orka/index.ts").is_file());
-    assert!(s.agent.join("skills/orka-team-sessions/SKILL.md").is_file());
+    assert!(s
+        .agent
+        .join("skills/thencee-team-sessions/SKILL.md")
+        .is_file());
     let sidecar = s.sidecar();
     assert!(sidecar["files"]
-        .get("skills/orka-operate/SKILL.md")
+        .get("skills/thencee-operate/SKILL.md")
         .is_none());
     assert_eq!(sidecar["files"].as_object().unwrap().len(), SKILLS.len());
     assert_eq!(pi.check_or_update(true, None).status, Status::UpToDate);
 
     // A skill the person edits after Orka installed it is theirs from then on.
-    let edited = s.agent.join("skills/orka-team-sessions/SKILL.md");
+    let edited = s.agent.join("skills/thencee-team-sessions/SKILL.md");
     fs::write(&edited, "edited").unwrap();
     assert_eq!(pi.check_or_update(true, None).status, Status::UpToDate);
     assert_eq!(fs::read_to_string(&edited).unwrap(), "edited");
@@ -387,8 +390,8 @@ fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     assert_eq!(
         removed.kept,
         [
-            shown(&s.agent.join("skills/orka-operate")),
-            shown(&s.agent.join("skills/orka-team-sessions")),
+            shown(&s.agent.join("skills/thencee-operate")),
+            shown(&s.agent.join("skills/thencee-team-sessions")),
         ]
     );
     let again = pi.install(None);
@@ -404,7 +407,7 @@ fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     assert_eq!(updated.kept, kept);
     assert_eq!(
         fs::read(&edited).unwrap(),
-        bundled("orka/skills/orka-team-sessions/SKILL.md")
+        bundled("orka/skills/thencee-team-sessions/SKILL.md")
     );
 }
 
@@ -452,7 +455,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
 
     // Nor is a linked file.
     let s = setup();
-    let skill = s.agent.join("skills/orka-operate/SKILL.md");
+    let skill = s.agent.join("skills/thencee-operate/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap()).unwrap();
     fs::write(s.agent.join("mine.md"), "mine").unwrap();
     symlink(s.agent.join("mine.md"), &skill).unwrap();
@@ -490,7 +493,7 @@ fn linked_skills_and_extensions_folders_are_followed_only_to_the_persons_folders
         fs::read(dotfiles.join("extensions/orka/index.ts")).unwrap(),
         bundled("orka/pi/index.ts")
     );
-    assert!(dotfiles.join("skills/orka-operate/SKILL.md").is_file());
+    assert!(dotfiles.join("skills/thencee-operate/SKILL.md").is_file());
     assert_eq!(pi.inspect(None).status, Status::UpToDate);
     assert_eq!(pi.remove().unwrap().status, Status::NotInstalled);
     assert_eq!(fs::read_dir(dotfiles.join("skills")).unwrap().count(), 0);
@@ -600,9 +603,9 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
     let s = setup();
     let pi = s.pi(ORKA);
     pi.install(None);
-    let notes = s.agent.join("skills/orka-operate/notes.md");
+    let notes = s.agent.join("skills/thencee-operate/notes.md");
     fs::write(&notes, "mine").unwrap();
-    let edited = s.agent.join("skills/orka-team-sessions/SKILL.md");
+    let edited = s.agent.join("skills/thencee-team-sessions/SKILL.md");
     fs::write(&edited, "edited").unwrap();
     let mine = s.agent.join("skills/mine/SKILL.md");
     fs::create_dir_all(mine.parent().unwrap()).unwrap();
@@ -618,11 +621,11 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
     assert!(removed.connector_removed);
     assert_eq!(
         removed.kept,
-        [shown(&s.agent.join("skills/orka-team-sessions"))]
+        [shown(&s.agent.join("skills/thencee-team-sessions"))]
     );
     assert!(!s.agent.join("extensions/orka").exists());
-    assert!(!s.agent.join("skills/orka-project-context").exists());
-    assert!(!s.agent.join("skills/orka-operate/SKILL.md").exists());
+    assert!(!s.agent.join("skills/thencee-project-context").exists());
+    assert!(!s.agent.join("skills/thencee-operate/SKILL.md").exists());
     for kept in [&notes, &edited, &mine, &other] {
         assert!(kept.is_file(), "{}", kept.display());
     }
@@ -713,7 +716,7 @@ fn remove_fails_with_its_reason_when_the_extension_folder_became_a_link() {
         .join(Path::new(SIDECAR).file_name().unwrap())
         .is_file());
     assert!(pi.inspect(None).removable);
-    assert!(!s.agent.join("skills/orka-operate").exists());
+    assert!(!s.agent.join("skills/thencee-operate").exists());
 
     // Once the link is moved away, nothing of Orka's is left in Pi.
     fs::remove_file(s.agent.join("extensions/orka")).unwrap();
@@ -729,7 +732,7 @@ fn an_update_after_a_failed_remove_registers_the_connector_again() {
     let s = setup();
     let pi = s.pi(ORKA);
     pi.install(None);
-    let locked = s.agent.join("skills/orka-team-sessions");
+    let locked = s.agent.join("skills/thencee-team-sessions");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
     let removed = pi.remove();
     let between = pi.inspect(None);
@@ -901,7 +904,7 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         assert_eq!(written, 0, "{folder}");
     }
     assert_eq!(own.status, Status::Installed, "{:?}", own.message);
-    assert!(dotfiles.join("orka-operate/SKILL.md").is_file());
+    assert!(dotfiles.join("thencee-operate/SKILL.md").is_file());
 }
 
 #[test]

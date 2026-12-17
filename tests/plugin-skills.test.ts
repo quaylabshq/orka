@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 
-const folder = "plugins/orka/skills";
+const folder = "plugins/thencee/skills";
 const skills = await Promise.all(
   (await readdir(folder, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())

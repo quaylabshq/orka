@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "thencee": {
+      "type": "http",
+      "url": "https://mcp.thencee.com/mcp"
+    }
+  }
+}

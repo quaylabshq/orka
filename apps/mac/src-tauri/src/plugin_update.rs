@@ -34,7 +34,7 @@ mod pi;
 
 use global::Assistant as _;
 
-const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/orka-plugin.zip"));
+const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/thencee-plugin.zip"));
 const MARKETPLACE: &str = "orka-production";
 const PLUGIN_ID: &str = "orka@orka-production";
 const PLUGIN_PATH: &str = "plugins/orka";
@@ -50,7 +50,9 @@ const CATALOGS: [&str; 2] = [
 const LEGACY_BRIDGE: &str = env!("ORKA_LINUX_PLUGIN_BRIDGE");
 #[cfg(not(target_os = "linux"))]
 const LEGACY_BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
-const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp";
+// The resolver the package runs, and the name it had up to plugin 0.3.8, which
+// an installed package may still hold.
+const RESOLVERS: [&str; 2] = ["thencee-mcp", "orka-mcp"];
 const CLAUDE_MCP: &str = ".mcp.json";
 const CODEX_MCP: &str = "./.codex-plugin/mcp.json";
 
@@ -848,15 +850,22 @@ fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
     let Some(codex) = json_file(&source.join(CODEX_MCP)) else {
         return false;
     };
-    let mut local_codex = server("./libexec/orka-mcp");
-    local_codex["mcpServers"]["orka"]["cwd"] = ".".into();
-    local_codex["mcpServers"]["orka"]["env_vars"] =
-        serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
+    let local_claude =
+        |resolver: &&str| claude == server(&format!("${{CLAUDE_PLUGIN_ROOT}}/libexec/{resolver}"));
+    let local_codex = |resolver: &&str| {
+        let mut local = server(&format!("./libexec/{resolver}"));
+        local["mcpServers"]["orka"]["cwd"] = ".".into();
+        local["mcpServers"]["orka"]["env_vars"] =
+            serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
+        codex == local
+    };
     let (claude_url, codex_url) = (hosted(&claude, true), hosted(&codex, false));
     // Each host's manifest runs the local connector, which Linux packages at a
     // fixed path, or names the service's one Hosted MCP endpoint.
-    (claude == server(CLAUDE_BRIDGE) || claude_url.is_some())
-        && (codex == local_codex || codex == server(LEGACY_BRIDGE) || codex_url.is_some())
+    (RESOLVERS.iter().any(local_claude) || claude_url.is_some())
+        && (RESOLVERS.iter().any(local_codex)
+            || codex == server(LEGACY_BRIDGE)
+            || codex_url.is_some())
         && (claude_url.is_none() || codex_url.is_none() || claude_url == codex_url)
         && codex_manifest["mcpServers"] == CODEX_MCP
 }
@@ -870,7 +879,7 @@ fn bridge_record(home: &Path, profile: &str) -> PathBuf {
     }
 }
 
-/// Writes the bridge executable path that `libexec/orka-mcp` reads first, so
+/// Writes the bridge executable path that `libexec/thencee-mcp` reads first, so
 /// the plugin finds this app wherever it is installed. Best effort, and only
 /// for a packaged app the plugin can keep using.
 pub fn record_bridge() {
@@ -1162,7 +1171,7 @@ fn ensure_legacy_catalog(root: &Path) -> Result<()> {
         &mut staged,
         &serde_json::json!({
             "name": MARKETPLACE,
-            "owner": {"name": "Orka"},
+            "owner": {"name": "Thencee"},
             "plugins": [{"name": "orka", "source": "./plugins/orka"}]
         }),
     )

@@ -11,10 +11,14 @@ fn main() {
     // do not need Node.js or archive tools.
     if cfg!(feature = "desktop") && target_os.as_deref() != Ok("windows") {
         let repository = manifest_dir.join("../../..");
-        let plugin = repository.join("plugins/orka");
+        // The plugin's skills, icon and manifest, and what only the desktop
+        // install adds to them.
+        let plugin = repository.join("plugins/thencee");
+        let desktop = repository.join("plugins/thencee-desktop");
         let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
         for input in [
-            plugin.clone(),
+            plugin,
+            desktop.clone(),
             repository.join("LICENSE"),
             repository.join("licenses/Orka-MIT.txt"),
         ] {
@@ -22,15 +26,15 @@ fn main() {
         }
         let mut package = Command::new("node");
         package
-            .arg(plugin.join("scripts/package.mjs"))
-            .arg(out_dir.join("orka-plugin.zip"));
+            .arg(desktop.join("scripts/package.mjs"))
+            .arg(out_dir.join("thencee-plugin.zip"));
         if target_os.as_deref() == Ok("linux") {
             package.arg(bridge);
         }
         let status = package
             .status()
-            .expect("Node.js is required to build the bundled Orka plugin");
-        assert!(status.success(), "Bundled Orka plugin packaging failed");
+            .expect("Node.js is required to build the bundled Thencee plugin");
+        assert!(status.success(), "Bundled Thencee plugin packaging failed");
     }
 
     #[cfg(feature = "desktop")]

@@ -312,23 +312,23 @@ fn install_reports_why_it_cannot_run_without_writing() {
 #[test]
 fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     let s = setup();
-    let theirs = s.config.join("skills/orka-operate/SKILL.md");
+    let theirs = s.config.join("skills/thencee-operate/SKILL.md");
     fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     fs::write(&theirs, "someone else's skill").unwrap();
     let opencode = s.opencode(ORKA);
     let installed = opencode.install(None);
     assert_eq!(installed.status, Status::Installed);
-    let kept = vec![shown(&s.config.join("skills/orka-operate"))];
+    let kept = vec![shown(&s.config.join("skills/thencee-operate"))];
     assert_eq!(installed.kept, kept);
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "someone else's skill");
     assert!(s.config.join("plugins/orka/index.ts").is_file());
     assert!(s
         .config
-        .join("skills/orka-team-sessions/SKILL.md")
+        .join("skills/thencee-team-sessions/SKILL.md")
         .is_file());
     let sidecar = s.sidecar();
     assert!(sidecar["files"]
-        .get("skills/orka-operate/SKILL.md")
+        .get("skills/thencee-operate/SKILL.md")
         .is_none());
     assert_eq!(sidecar["files"].as_object().unwrap().len(), SKILLS.len());
     assert_eq!(
@@ -337,7 +337,7 @@ fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     );
 
     // A skill the person edits after Orka installed it is theirs from then on.
-    let edited = s.config.join("skills/orka-team-sessions/SKILL.md");
+    let edited = s.config.join("skills/thencee-team-sessions/SKILL.md");
     fs::write(&edited, "edited").unwrap();
     assert_eq!(
         opencode.check_or_update(true, None).status,
@@ -350,8 +350,8 @@ fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     assert_eq!(
         removed.kept,
         [
-            shown(&s.config.join("skills/orka-operate")),
-            shown(&s.config.join("skills/orka-team-sessions")),
+            shown(&s.config.join("skills/thencee-operate")),
+            shown(&s.config.join("skills/thencee-team-sessions")),
         ]
     );
     let again = opencode.install(None);
@@ -367,7 +367,7 @@ fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     assert_eq!(updated.kept, kept);
     assert_eq!(
         fs::read(&edited).unwrap(),
-        bundled("orka/skills/orka-team-sessions/SKILL.md")
+        bundled("orka/skills/thencee-team-sessions/SKILL.md")
     );
     assert_eq!(s.calls().len(), 1);
 }
@@ -416,7 +416,7 @@ fn install_explains_what_stops_it_and_writes_nothing() {
 
     // Nor is a linked file.
     let s = setup();
-    let skill = s.config.join("skills/orka-operate/SKILL.md");
+    let skill = s.config.join("skills/thencee-operate/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap()).unwrap();
     fs::write(s.config.join("mine.md"), "mine").unwrap();
     symlink(s.config.join("mine.md"), &skill).unwrap();
@@ -454,7 +454,7 @@ fn linked_skills_and_plugins_folders_are_followed_only_to_the_persons_folders() 
         fs::read(dotfiles.join("plugins/orka/index.ts")).unwrap(),
         bundled("orka/opencode/index.ts")
     );
-    assert!(dotfiles.join("skills/orka-operate/SKILL.md").is_file());
+    assert!(dotfiles.join("skills/thencee-operate/SKILL.md").is_file());
     assert!(fs::symlink_metadata(s.config.join("skills"))
         .unwrap()
         .file_type()
@@ -541,9 +541,9 @@ fn remove_deletes_only_unchanged_files_orka_wrote() {
     let opencode = s.opencode(ORKA);
     opencode.install(None);
     let config = fs::read(s.config.join("opencode.json")).unwrap();
-    let notes = s.config.join("skills/orka-operate/notes.md");
+    let notes = s.config.join("skills/thencee-operate/notes.md");
     fs::write(&notes, "mine").unwrap();
-    let edited = s.config.join("skills/orka-team-sessions/SKILL.md");
+    let edited = s.config.join("skills/thencee-team-sessions/SKILL.md");
     fs::write(&edited, "edited").unwrap();
     let mine = s.config.join("skills/mine/SKILL.md");
     fs::create_dir_all(mine.parent().unwrap()).unwrap();
@@ -572,11 +572,11 @@ fn remove_deletes_only_unchanged_files_orka_wrote() {
     assert_eq!(removed.installed_version, None);
     assert_eq!(
         removed.kept,
-        [shown(&s.config.join("skills/orka-team-sessions"))]
+        [shown(&s.config.join("skills/thencee-team-sessions"))]
     );
     assert!(!s.config.join("plugins/orka").exists());
-    assert!(!s.config.join("skills/orka-project-context").exists());
-    assert!(!s.config.join("skills/orka-operate/SKILL.md").exists());
+    assert!(!s.config.join("skills/thencee-project-context").exists());
+    assert!(!s.config.join("skills/thencee-operate/SKILL.md").exists());
     for kept in [&notes, &edited, &mine, &other] {
         assert!(kept.is_file(), "{}", kept.display());
     }
@@ -617,7 +617,7 @@ fn remove_fails_with_its_reason_when_the_plugin_folder_became_a_link() {
         .join(Path::new(SIDECAR).file_name().unwrap())
         .is_file());
     assert!(opencode.inspect(None).removable);
-    assert!(!s.config.join("skills/orka-operate").exists());
+    assert!(!s.config.join("skills/thencee-operate").exists());
 
     // Once the link is moved away, nothing of Orka's is left in OpenCode.
     fs::remove_file(s.config.join("plugins/orka")).unwrap();
@@ -693,8 +693,8 @@ fn a_failed_update_records_the_files_it_already_wrote() {
     sidecar["version"] = json!("0.3.0");
     let older = [
         "plugins/orka/index.ts",
-        "skills/orka-claude-handoff/SKILL.md",
-        "skills/orka-operate/SKILL.md",
+        "skills/thencee-claude-handoff/SKILL.md",
+        "skills/thencee-operate/SKILL.md",
     ];
     for path in older {
         fs::write(s.config.join(path), "older").unwrap();
@@ -703,7 +703,7 @@ fn a_failed_update_records_the_files_it_already_wrote() {
     fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
 
     // The update writes the plugin and the first skill, then can't write the next.
-    let locked = s.config.join("skills/orka-operate");
+    let locked = s.config.join("skills/thencee-operate");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
     let failed = opencode.check_or_update(true, None);
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
@@ -720,14 +720,14 @@ fn a_failed_update_records_the_files_it_already_wrote() {
     for (path, bundled_path) in [
         ("plugins/orka/index.ts", "orka/opencode/index.ts"),
         (
-            "skills/orka-claude-handoff/SKILL.md",
-            "orka/skills/orka-claude-handoff/SKILL.md",
+            "skills/thencee-claude-handoff/SKILL.md",
+            "orka/skills/thencee-claude-handoff/SKILL.md",
         ),
     ] {
         assert_eq!(recorded["files"][path], db::digest(&bundled(bundled_path)));
     }
     assert_eq!(
-        recorded["files"]["skills/orka-operate/SKILL.md"],
+        recorded["files"]["skills/thencee-operate/SKILL.md"],
         db::digest(b"older")
     );
     // The setup isn't this version yet, for this Orka or an older one.
@@ -843,7 +843,7 @@ fn a_linked_skills_folder_never_leads_into_pis_but_may_be_opencodes_own() {
     );
     assert_eq!(fs::read_dir(&pi_skills).unwrap().count(), 0);
     assert_eq!(own.status, Status::Installed, "{:?}", own.message);
-    assert!(dotfiles.join("orka-operate/SKILL.md").is_file());
+    assert!(dotfiles.join("thencee-operate/SKILL.md").is_file());
 }
 
 #[test]

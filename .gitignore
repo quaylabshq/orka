@@ -22,6 +22,8 @@ credentials.json
 secrets.json
 .npmrc
 .mcp.json
+# The plugin's own server entry: a public address, no account details.
+!/plugins/thencee/.mcp.json
 .claude/settings.local.json
 .codex/config.toml
 .codex/hooks.json

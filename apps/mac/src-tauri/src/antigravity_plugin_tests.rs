@@ -147,10 +147,13 @@ fn install_writes_one_plugin_with_its_hooks_connector_skills_and_sidecar() {
     let manifest = s.json("plugin.json");
     // Antigravity names a plugin, and its MCP servers, after its folder.
     assert_eq!(manifest["name"], "orka");
-    assert_eq!(manifest["displayName"], "Orka");
+    assert_eq!(manifest["displayName"], "Thencee");
     assert_eq!(manifest["version"], version());
     assert_eq!(manifest["logo"], "assets/icon.png");
-    assert!(manifest["description"].as_str().unwrap().contains("Orka"));
+    assert!(manifest["description"]
+        .as_str()
+        .unwrap()
+        .contains("Thencee"));
     assert_eq!(
         fs::read(s.plugin("assets/icon.png")).unwrap(),
         bundled("orka/assets/icon.png")
@@ -371,14 +374,14 @@ fn update_moves_the_hooks_and_connector_to_a_moved_app() {
 fn update_keeps_a_skill_the_person_changed_and_replaces_orkas_other_files() {
     let s = setup();
     s.antigravity(ORKA).install(None);
-    let changed = s.plugin("skills/orka-operate/SKILL.md");
+    let changed = s.plugin("skills/thencee-operate/SKILL.md");
     fs::write(&changed, "My own notes").unwrap();
     fs::write(s.plugin("hooks.json"), "{}").unwrap();
     let moved = "/Users/someone/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
     let antigravity = s.antigravity(moved);
     assert_eq!(antigravity.inspect(None).status, Status::UpdateAvailable);
     let updated = antigravity.check_or_update(true, None);
-    let kept = [s.plugin("skills/orka-operate").display().to_string()];
+    let kept = [s.plugin("skills/thencee-operate").display().to_string()];
     assert_eq!(updated.status, Status::Updated);
     assert_eq!(updated.kept, kept);
     assert_eq!(fs::read_to_string(&changed).unwrap(), "My own notes");
@@ -400,12 +403,12 @@ fn only_another_plugin_in_orkas_folder_stops_the_install() {
     // Orka's package for Claude Code, as `agy plugin install` copies it.
     let s = setup();
     let folder = s.config.join(PLUGIN);
-    fs::create_dir_all(folder.join("skills/orka-operate")).unwrap();
+    fs::create_dir_all(folder.join("skills/thencee-operate")).unwrap();
     let converted = r#"{"author":"Orka","name":"orka","version":"0.3.4"}"#;
     fs::write(folder.join("plugin.json"), converted).unwrap();
     fs::write(
-        folder.join("skills/orka-operate/SKILL.md"),
-        bundled("orka/skills/orka-operate/SKILL.md"),
+        folder.join("skills/thencee-operate/SKILL.md"),
+        bundled("orka/skills/thencee-operate/SKILL.md"),
     )
     .unwrap();
     let antigravity = s.antigravity(ORKA);
@@ -450,6 +453,23 @@ fn only_another_plugin_in_orkas_folder_stops_the_install() {
         fs::read(s.plugin("plugin.json")).unwrap(),
         antigravity.setup.files[MANIFEST]
     );
+
+    // So is the `plugin.json` that plugins up to 0.3.8 wrote, which named
+    // Orka, and the `orka-*` skill folders they left without one.
+    let s = setup();
+    s.antigravity(ORKA).install(None);
+    let mut manifest = s.json("plugin.json");
+    manifest["displayName"] = json!("Orka");
+    manifest["author"]["name"] = json!("Orka");
+    fs::write(s.plugin("plugin.json"), manifest.to_string()).unwrap();
+    let antigravity = s.antigravity(ORKA);
+    antigravity.remove().unwrap();
+    assert!(s.plugin("plugin.json").is_file());
+    assert_eq!(antigravity.install(None).status, Status::Installed);
+    assert_eq!(s.json("plugin.json")["displayName"], "Thencee");
+    let s = setup();
+    fs::create_dir_all(s.plugin("skills/orka-operate")).unwrap();
+    assert_eq!(s.antigravity(ORKA).install(None).status, Status::Installed);
 }
 
 #[test]
@@ -470,7 +490,7 @@ fn finders_ds_store_alone_doesnt_stop_the_install() {
 fn install_after_a_remove_that_kept_an_edited_skill_keeps_it() {
     let s = setup();
     s.antigravity(ORKA).install(None);
-    let changed = s.plugin("skills/orka-operate/SKILL.md");
+    let changed = s.plugin("skills/thencee-operate/SKILL.md");
     fs::write(&changed, "My own notes").unwrap();
     let antigravity = s.antigravity(ORKA);
     antigravity.remove().unwrap();
@@ -484,7 +504,7 @@ fn install_after_a_remove_that_kept_an_edited_skill_keeps_it() {
     );
     assert_eq!(
         installed.kept,
-        [s.plugin("skills/orka-operate").display().to_string()]
+        [s.plugin("skills/thencee-operate").display().to_string()]
     );
     assert_eq!(fs::read_to_string(&changed).unwrap(), "My own notes");
     assert_eq!(antigravity.inspect(None).status, Status::UpToDate);
@@ -524,7 +544,7 @@ fn remove_deletes_only_unchanged_files_and_then_the_folder() {
     fs::write(&settings, "{\"plugins\":{}}\n").unwrap();
     let antigravity = s.antigravity(ORKA);
     antigravity.install(None);
-    let changed = s.plugin("skills/orka-operate/SKILL.md");
+    let changed = s.plugin("skills/thencee-operate/SKILL.md");
     fs::write(&changed, "My own notes").unwrap();
     let removed = antigravity.remove().unwrap();
     assert_eq!(removed.status, Status::NotInstalled);
@@ -532,7 +552,7 @@ fn remove_deletes_only_unchanged_files_and_then_the_folder() {
     assert_eq!(removed.message, None);
     assert_eq!(
         removed.kept,
-        [s.plugin("skills/orka-operate").display().to_string()]
+        [s.plugin("skills/thencee-operate").display().to_string()]
     );
     let left: Vec<_> = walkdir::WalkDir::new(s.config.join(PLUGIN))
         .into_iter()

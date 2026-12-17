@@ -1019,7 +1019,7 @@ const states: Record<string, State> = {
     kind: "error",
     open: async (page) => {
       const message =
-        "Couldn’t create the folder ~/.config/opencode/skills/orka-share-selected. Check that you can change ~/.config/opencode/skills, then try again.";
+        "Couldn’t create the folder ~/.config/opencode/skills/thencee-share-selected. Check that you can change ~/.config/opencode/skills, then try again.";
       const settings = await settingsFixture(page, {
         pluginUpdates: {
           status: {

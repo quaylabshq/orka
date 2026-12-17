@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const resolver = resolve("plugins/orka/libexec/orka-mcp");
+const resolver = resolve("plugins/thencee-desktop/libexec/thencee-mcp");
 // Bundle id checks read Info.plist with macOS tools.
 const macOnly = { skip: process.platform !== "darwin" };
 
