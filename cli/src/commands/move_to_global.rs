@@ -269,17 +269,20 @@ pub(super) struct Automatic<'a> {
 #[derive(Default)]
 pub(super) struct Moves {
     names: Vec<String>,
-    interrupted: bool,
+    warning: Option<&'static str>,
 }
 
-pub(super) fn moved_names(report: &Value) -> Vec<String> {
+pub(super) fn moved_names(report: &Value) -> Vec<&str> {
     report["movedToGlobal"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .map(one_line)
+        .filter(|name| {
+            !name.starts_with('.')
+                && !name.contains('/')
+                && orka_core::paths::safe_relative(name).is_ok()
+        })
         .collect()
 }
 
@@ -290,7 +293,7 @@ pub(super) fn summary(report: &Value) -> String {
     }
     format!(
         "Moved to global: {}. Review the unstaged removals with git diff and commit them for your team.\n",
-        names.join(", ")
+        names.into_iter().map(one_line).collect::<Vec<_>>().join(", ")
     )
 }
 
@@ -308,12 +311,11 @@ impl Moves {
             output.json["movedToGlobal"] = json!(self.names);
             output.text.push_str(&summary(&output.json));
         }
-        if self.interrupted {
-            let warning =
-                "Couldn't finish moving tracked skills to global. Run thencee pull to retry.";
+        if let Some(warning) = self.warning {
             output.text.push_str(&format!("Note: {warning}\n"));
-            if let Some(list) = output.json["warnings"].as_array_mut() {
-                list.push(json!(warning));
+            match output.json["warnings"].as_array_mut() {
+                Some(list) => list.push(json!(warning)),
+                None => output.json["warnings"] = json!([warning]),
             }
         }
     }
@@ -330,7 +332,13 @@ impl Automatic<'_> {
         let result = self.migrate(candidates, feed, before_apply, &mut moved);
         Moves {
             names: moved,
-            interrupted: result.is_err(),
+            warning: result.err().map(|error| {
+                if error.message == skill_move::RECOVERY_NEEDED {
+                    skill_move::RECOVERY_NEEDED
+                } else {
+                    "Couldn't finish moving tracked skills to global. Run thencee pull to retry."
+                }
+            }),
         }
     }
 

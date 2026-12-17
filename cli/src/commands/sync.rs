@@ -503,9 +503,10 @@ mod tests {
 
     #[test]
     fn moved_skills_appear_in_desktop_and_engine_summaries() {
-        let row = json!({"id":ITEM,"movedToGlobal":["lint\nNext",null,42," ","review"]});
+        let row =
+            json!({"id":ITEM,"movedToGlobal":["lint\u{a0}Next",null,42,"bad\npath","review"]});
         let report = project_report(&row);
-        assert_eq!(report["movedToGlobal"], json!(["lint Next", "review"]));
+        assert_eq!(report["movedToGlobal"], json!(["lint\u{a0}Next", "review"]));
         for project in [&row, &report] {
             assert_eq!(
                 move_to_global::summary(project),

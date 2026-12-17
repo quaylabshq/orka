@@ -3889,13 +3889,16 @@ impl<'a> SyncPass<'a> {
             crate::host::get().check_checkout()?;
             // An edited, busy or unavailable copy can wait for the next
             // sync or explicit review without failing unrelated sync work.
-            if let Ok(Some(name)) =
-                crate::resource_commands::move_to_global::automatic(self.db, self.owner, p, &id)
-                    .await
+            match crate::resource_commands::move_to_global::automatic(self.db, self.owner, p, &id)
+                .await
             {
-                count(&mut self.moved, project, |moved| {
+                Ok(Some(name)) => count(&mut self.moved, project, |moved| {
                     moved.moved_to_global.insert(name);
-                });
+                }),
+                Err(error) if error == orka_sync::skill_move::RECOVERY_NEEDED => {
+                    record_result(self.db, &id, Err(error))?;
+                }
+                _ => {}
             }
         }
         Ok(Continue(()))

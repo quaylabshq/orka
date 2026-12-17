@@ -13,6 +13,8 @@ use std::{
 const FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 pub const MULTIPLE_SOURCES: &str =
     "Another shared skill uses this global folder. Resolve which skill owns it before removing the project copy.";
+pub const RECOVERY_NEEDED: &str =
+    "Git couldn’t restore every project file. Check git status and folder permissions, then restore missing files from Git. The global skill is unchanged.";
 const DIRTY: &str = "Review the skill’s staged, uncommitted or untracked files before moving it.";
 const MISMATCH: &str =
     "The project, global and published skills must match. Review the files and sync again.";
@@ -380,10 +382,11 @@ fn move_files(
         Ok(())
     });
     if result.is_err() {
-        restore_missing(root, &checked);
+        let restored = restore_missing(root, &checked);
         if created {
             let _ = fs::remove_dir(&marker);
         }
+        restored?;
     }
     result
 }
@@ -392,7 +395,7 @@ fn missing(root: &Path, file: &str) -> bool {
     fs::symlink_metadata(root.join(file)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
-fn restore_missing(root: &Path, reviewed: &Review) {
+fn restore_missing(root: &Path, reviewed: &Review) -> Result<()> {
     // No --force and no index update. Preserve edits that arrived after
     // the check, even if a missing file reappears while Git starts.
     let paths: Vec<_> = reviewed
@@ -402,11 +405,15 @@ fn restore_missing(root: &Path, reviewed: &Review) {
         .map(String::as_str)
         .collect();
     if paths.is_empty() {
-        return;
+        return Ok(());
     }
     let mut command = git(root, &["checkout-index", "--quiet", "-z", "--stdin"]);
     command.stdin(Stdio::piped());
     let _ = run(command, &paths);
+    if paths.iter().any(|file| !root.join(file).is_file()) {
+        return Err(RECOVERY_NEEDED.into());
+    }
+    Ok(())
 }
 
 fn remove(root: &Path, reviewed: &Review, temporary: &Path) -> Result<()> {
