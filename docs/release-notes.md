@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.3.45
+
+- Skills now lists identical copies from multiple repositories in one row.
+  Choose a repository from the row’s actions menu to open or manage its copy.
+  Versions with different files or executable permissions stay separate.
+- Home and the sidebar count each distinct skill version once.
+
 ## 0.3.44
 
 - Create a handoff link, fork a session, or share with your team while the
