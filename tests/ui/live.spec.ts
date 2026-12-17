@@ -104,7 +104,8 @@ test("the owner reviews a specific revision before offering it in a draft", asyn
   await dialog.getByText("Allow project writers to prompt").click();
   await dialog.getByText("Mira", { exact: true }).click();
   await dialog.getByRole("button", { name: "Share live" }).click();
-  await page.getByRole("button", { name: /Cancel steer/ }).click();
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(page.getByLabel("Pending directions")).toHaveCount(0);
   await page.getByRole("button", { name: "2 files", exact: true }).click();
   await dialog.getByRole("button", { name: "Preview lines" }).first().click();
   await expect(dialog.getByText("release.prepare()")).toBeVisible();

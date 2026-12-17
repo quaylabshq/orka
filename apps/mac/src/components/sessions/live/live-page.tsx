@@ -66,9 +66,11 @@ export function LiveAlerts({ account }: { account: Account }) {
     account.accountId,
   );
   const [now, tick] = useState(Date.now);
+  const [dismissed, dismiss] = useState<string[]>([]);
+  const alertKey = (a: Alert) => JSON.stringify([a.roomId, a.id, a.revision]);
   const pending = Array.isArray(alerts.value)
     ? alerts.value
-        .filter((a) => a.expires > now)
+        .filter((a) => a.expires > now && !dismissed.includes(alertKey(a)))
         .map((a) => ({
           ...a,
           seconds: Math.min(8, Math.ceil((a.expires - now) / 1000)),
@@ -98,14 +100,24 @@ export function LiveAlerts({ account }: { account: Account }) {
   return (
     <aside className="live-alerts" aria-label="Pending directions">
       {pending.map((a) => (
-        <section key={a.id}>
+        <section key={alertKey(a)}>
           <strong role="alert">
             {a.authorName} wants to steer {a.title}
           </strong>
           <p>{a.text}</p>
-          <Button variant="primary" onClick={() => void veto(a)}>
-            Cancel steer · {a.seconds}s
-          </Button>
+          <div className="live-toolbar">
+            <Button variant="primary" onClick={() => void veto(a)}>
+              Cancel steer · {a.seconds}s
+            </Button>
+            <Button
+              variant="tertiary"
+              onClick={() =>
+                dismiss((previous) => [...previous.slice(-63), alertKey(a)])
+              }
+            >
+              Dismiss
+            </Button>
+          </div>
         </section>
       ))}
       {error && <p role="alert">{error}</p>}

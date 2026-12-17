@@ -128,6 +128,7 @@ export async function openLive(
                   ...local,
                   ownerId: "user",
                   ownerName: "Alex",
+                  roomId: "ours",
                   canPrompt: true,
                   collaborate: true,
                   blocked: [],

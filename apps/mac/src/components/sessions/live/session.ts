@@ -252,3 +252,25 @@ export function extend(previous: Snapshot | undefined, delta: Snapshot) {
     throw new Error("Refreshing the shared conversation…");
   return { ...delta, messages };
 }
+
+export async function readConversation(
+  scope: Scope,
+  roomId: string,
+  last?: Snapshot,
+): Promise<Snapshot> {
+  const read = (cursor: number) =>
+    live<Snapshot>(scope, "read", { roomId, cursor });
+  if (last?.cursor && last.room.roomId === roomId) {
+    const delta = await read(last.cursor).catch(() => undefined);
+    if (
+      delta &&
+      delta.room.roomId === roomId &&
+      delta.messages.length + last.cursor === delta.cursor
+    )
+      return extend(last, delta);
+  }
+  const checkpoint = await read(0);
+  if (checkpoint.room.roomId !== roomId)
+    throw new Error("The shared session changed. Reopen Live.");
+  return extend(undefined, checkpoint);
+}

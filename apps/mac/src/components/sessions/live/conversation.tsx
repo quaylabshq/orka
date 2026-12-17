@@ -10,7 +10,7 @@ import { Textarea } from "../../ui/textarea.js";
 import { sourceName } from "../../projects/source-label.js";
 import {
   live,
-  extend,
+  readConversation,
   useFeed,
   type Message,
   type Command,
@@ -62,14 +62,7 @@ export function Conversation({
   const host = local.value;
   const roomId = host?.roomId ?? selected.roomId;
   const team = useFeed(
-    async (previous?: Snapshot) =>
-      extend(
-        previous,
-        await live<Snapshot>(scope, "read", {
-          roomId,
-          cursor: previous?.cursor ?? 0,
-        }),
-      ),
+    (previous?: Snapshot) => readConversation(scope, roomId!, previous),
     "team",
     roomId,
     scope.projectId,
@@ -787,7 +780,10 @@ export function Conversation({
               {
                 <Button
                   variant="primary"
-                  disabled={busy}
+                  disabled={
+                    busy ||
+                    (panel === "move" && host?.review !== preview.review)
+                  }
                   onClick={() =>
                     void run(panel === "access" ? "configure" : panel, {
                       blocked,
@@ -845,17 +841,34 @@ export function Conversation({
               </>
             )}
             {panel === "move" && (
-              <p>
-                {preview.roomId &&
-                  "We’ll keep Live open for two minutes while you move control. "}
-                Close the original session first. This Mac will reopen it in its
-                original folder. Leave the original app disconnected while you
-                work here.
-                {preview.folder && <code>{preview.folder}</code>}
-                {preview.permissionMode && (
-                  <strong>{preview.permissionMode}</strong>
+              <>
+                <p>
+                  {preview.roomId &&
+                    "We’ll keep Live open for two minutes while you move control. "}
+                  Finish the current turn and close the original session. This
+                  Mac will reopen it in its original folder. Leave the original
+                  app disconnected while you work here.
+                  {preview.folder && <code>{preview.folder}</code>}
+                  {preview.permissionMode && (
+                    <strong>{preview.permissionMode}</strong>
+                  )}
+                </p>
+                <p>
+                  Unsaved provider state may be lost. Files in your checkout
+                  stay in place.
+                </p>
+                {preview.messages.length > 0 && (
+                  <div className="live-review">
+                    <strong>Last recorded message</strong>
+                    <p>{preview.messages[preview.messages.length - 1].text}</p>
+                  </div>
                 )}
-              </p>
+                {host && host.review !== preview.review && (
+                  <Button onClick={() => freeze(host)}>
+                    Review latest message
+                  </Button>
+                )}
+              </>
             )}
             {panel === "end" && (
               <>
