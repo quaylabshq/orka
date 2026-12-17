@@ -1,0 +1,133 @@
+package server
+
+const liveCommandFields = `id,author_id as "authorId",author_name as "authorName",prompt as text,revision,status,
+	due_at as "dueAt",turn_id as "turnId"`
+
+func (r *liveRoom) snapshot(includeMembers bool) Object {
+	// Keep in-flight work and recent outcomes. The saved transcript contains
+	// delivered turns, never pending drafts, withdrawn prompts or partials.
+	commands := r.q.Rows(`select `+liveCommandFields+` from orka.live_commands c
+		where project_id=$1 and room_id=$2 and (status in ('queued','steering','claimed','unknown')
+		or id in (select id from orka.live_commands where project_id=$1 and room_id=$2
+			and status not in ('queued','steering','claimed','unknown') order by position desc limit 32))
+		order by position`, r.project, r.id)
+	return Object{"room": r.view(includeMembers), "commands": commands, "cursor": r.row["cursor"],
+		"serverTime": r.q.One("select clock_timestamp() as t")["t"]}
+}
+
+// A healthy host can keep an owner-away veto running. Once continuity breaks,
+// a steer never becomes an ordinary prompt and a claim is never redelivered.
+func (r *liveRoom) expireCommands() {
+	q := r.q
+	if !r.online() {
+		q.Exec(`update orka.live_commands set status='unknown',revision=revision+1
+			where project_id=$1 and room_id=$2 and status='claimed'`, r.project, r.id)
+	}
+	q.Exec(`update orka.live_commands set status='expired',revision=revision+1
+		where project_id=$1 and room_id=$2 and status='steering' and
+			(not $3 or turn_id is distinct from $4)`, r.project, r.id,
+		r.online() && r.row["state"] == "working", r.row["turn_id"])
+	for _, row := range q.Rows("select distinct author_id from orka.live_commands where project_id=$1 and room_id=$2 and status in ('queued','steering')", r.project, r.id) {
+		if r.ended() || !r.hostReady() || r.row["control"] == "watch" || !r.writer(text(row["author_id"])) {
+			q.Exec(`update orka.live_commands set status='expired',revision=revision+1
+				where project_id=$1 and room_id=$2 and author_id=$3 and status in ('queued','steering')`, r.project, r.id, row["author_id"])
+		}
+	}
+}
+
+func (r *liveRoom) command(action string, in Object) Object {
+	q := r.q
+	id := text(in["id"])
+	current := q.One(`select `+liveCommandFields+`,initial_hash from orka.live_commands where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id)
+	ok := Object{"ok": true}
+	owner := r.row["owner_id"] == r.user
+	if action == "receipt" {
+		if !q.Require(current != nil, 404, "No such live prompt") {
+			return nil
+		}
+		if current["status"] == in["status"] {
+			return ok
+		}
+		if !q.Require(current["status"] == "claimed" || current["status"] == "unknown", 409, "Prompt is no longer in flight") {
+			return nil
+		}
+		q.Exec("update orka.live_commands set status=$4,revision=revision+1 where project_id=$1 and room_id=$2 and id=$3", r.project, r.id, id, in["status"])
+		// Wait for an observed idle heartbeat before sending a second input.
+		if current["turnId"] == nil && in["status"] == "sent" {
+			q.Exec("update orka.live_rooms set state='working',turn_id=null where project_id=$1 and room_id=$2 and state='idle'", r.project, r.id)
+		}
+		return ok
+	}
+	if action != "cancel" && !q.Require(r.canPrompt(r.user), 403, "Live input unavailable") {
+		return nil
+	}
+	if action == "queue" {
+		if current != nil {
+			q.Require(current["authorId"] == r.user && current["initial_hash"] == Hash(in), 409, "Prompt ID is already in use")
+			return ok
+		}
+		counts := q.One(`select count(*) as total,count(*) filter(where status in ('queued','steering')) as pending
+			from orka.live_commands where project_id=$1 and room_id=$2`, r.project, r.id)
+		if !q.Require(number(counts["pending"]) < 64 && number(counts["total"]) < 50000, 429, "Live queue is full") {
+			return nil
+		}
+		q.Exec(`insert into orka.live_commands(project_id,room_id,id,author_id,author_name,prompt,initial_hash)
+			values($1,$2,$3,$4,coalesce((select display_name from orka.profiles where user_id=$4),'Member '||left($4::uuid::text,8)),$5,$6)`,
+			r.project, r.id, id, r.user, in["text"], Hash(in))
+		return ok
+	}
+	if !q.Require(current != nil, 404, "No such live prompt") ||
+		!q.Require(current["authorId"] == r.user || (owner && action != "edit"), 403, "Only the author can change this prompt") ||
+		!q.Require(number(current["revision"]) == number(in["revision"]) && (current["status"] == "queued" || current["status"] == "steering"), 409, "Prompt changed or already sent") {
+		return nil
+	}
+	switch action {
+	case "edit":
+		q.Exec(`update orka.live_commands set prompt=$4,status='queued',turn_id=null,due_at=null,revision=revision+1
+			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["text"])
+	case "cancel":
+		q.Exec(`update orka.live_commands set status='canceled',revision=revision+1
+			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id)
+	case "steer":
+		if !q.Require(r.row["state"] == "working" && r.row["turn_id"] == in["turnId"], 409, "Turn has changed") ||
+			!q.Require(q.One(`select 1 from orka.live_commands where project_id=$1 and room_id=$2
+				and status in ('steering','claimed','unknown')`, r.project, r.id) == nil, 409, "Resolve the current prompt first") {
+			return nil
+		}
+		q.Exec(`update orka.live_commands set status='steering',turn_id=$4,revision=revision+1,
+			due_at=clock_timestamp()+case when $5 then interval '0 seconds' else interval '8 seconds' end
+			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["turnId"], owner)
+	case "claim":
+		return r.claim(in, current)
+	}
+	return ok
+}
+
+// The room row is still locked. Mark the winner before returning the one
+// dispatchable copy, including when two hosts race or a reply goes missing.
+func (r *liveRoom) claim(in, current Object) Object {
+	q := r.q
+	if !q.Require(r.canPrompt(text(current["authorId"])), 403, "Author can no longer send prompts") {
+		return nil
+	}
+	if current["status"] == "steering" {
+		if !q.Require(in["turnId"] == current["turnId"] && in["turnId"] == r.row["turn_id"] && r.row["state"] == "working", 409, "Turn has changed") {
+			return nil
+		}
+	} else {
+		head := q.One("select id from orka.live_commands where project_id=$1 and room_id=$2 and status='queued' order by position limit 1", r.project, r.id)
+		if !q.Require(r.row["state"] == "idle" && in["turnId"] == nil && head["id"] == in["id"], 409, "Wait for the next eligible turn") {
+			return nil
+		}
+	}
+	claimed := q.One(`update orka.live_commands set status='claimed',revision=revision+1 where project_id=$1 and room_id=$2 and id=$3
+		and (due_at is null or due_at<=clock_timestamp())
+		and not exists(select 1 from orka.live_commands where project_id=$1 and room_id=$2 and status in ('claimed','unknown'))
+		and exists(select 1 from orka.live_rooms where project_id=$1 and room_id=$2
+			and ended_at is null and updated_at>clock_timestamp()-interval '10 seconds')
+		returning `+liveCommandFields, r.project, r.id, in["id"])
+	if !q.Require(claimed != nil, 409, "Prompt is not ready for delivery") {
+		return nil
+	}
+	return Object{"command": claimed}
+}

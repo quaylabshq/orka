@@ -195,6 +195,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		}
 		if a.Settings.teamCompactSessions {
 			instance["teamCompactSessions"] = 1
+			if a.Settings.liveSessions {
+				instance["liveSessions"] = 1
+			}
 		}
 		if a.Settings.hostedMCP != nil {
 			origin, err := canonicalOrigin(a.Settings.PublicURL)
@@ -351,6 +354,13 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	if !validUUID(user) {
 		return nil, false, bad("Invalid request")
+	}
+	if strings.HasPrefix(path, livePrefix) {
+		if cli != nil || !a.Settings.liveSessions || method != http.MethodPost {
+			return nil, false, &HTTPError{Status: 404, Message: "Not found"}
+		}
+		result, err := a.liveRequest(w, r, user, strings.TrimPrefix(path, livePrefix))
+		return result, false, err
 	}
 	if path == cliCredentialPath {
 		result, err := a.cliCredentialRoute(r, cli)
@@ -530,6 +540,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			}
 			if a.Settings.teamCompactSessions {
 				capabilities["teamCompactSessions"] = 1
+				if a.Settings.liveSessions {
+					capabilities["liveSessions"] = 1
+				}
 				capabilities["sessionFiles"] = 1
 			}
 			capabilities[oneSpaceCapability] = 1

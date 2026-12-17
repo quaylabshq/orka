@@ -32,7 +32,7 @@ type AuthSettings struct {
 	desktopUpdateKey                                     []byte
 	desktopUpdateActionsToken                            string
 	hostedMCP                                            *hostedMCPSettings
-	teamCompactSessions                                  bool
+	teamCompactSessions, liveSessions                    bool
 	assistantPlans                                       bool
 	metricsExcludeDomains                                []string
 	blobLinkKey                                          []byte
@@ -61,6 +61,7 @@ func SettingsFromEnv(env map[string]string, managed bool) (AuthSettings, error) 
 	settings := AuthSettings{Mode: get("DEPLOYMENT_MODE", "self-hosted"), Password: get("PASSWORD_ENABLED", "") != "false", GitHub: get("GITHUB_ENABLED", "") == "true", MagicLink: get("MAGIC_LINK_ENABLED", "") == "true", TrustProxy: get("TRUST_PROXY", "") == "true", EmailProvider: get("EMAIL_PROVIDER", "smtp"), PublicURL: strings.TrimSuffix(get("PUBLIC_URL", ""), "/")}
 	// Team sessions are shared without tool calls unless the operator turns that off.
 	settings.teamCompactSessions = !settingOff(get("ORKA_TEAM_COMPACT_SESSIONS", ""))
+	settings.liveSessions = settings.teamCompactSessions && get("ORKA_LIVE_SESSIONS", "") == "1"
 	settings.assistantPlans = get("ORKA_ASSISTANT_PLANS", "") == "true"
 	settings.metricsExcludeDomains = parseMetricsExcludeDomains(get("ORKA_METRICS_EXCLUDE_DOMAINS", ""))
 	if !includes([]string{"cloud", "self-hosted"}, settings.Mode) || !includes([]string{"smtp", "resend"}, settings.EmailProvider) {

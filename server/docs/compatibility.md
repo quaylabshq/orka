@@ -2307,3 +2307,25 @@ address only when `/v2/instance` advertises `invites.pending: 1`, and sends
 and keep working unchanged; a profile save without them leaves the stored
 values as they are. An invite created before this migration has no recorded
 sender, so it is listed without a sender name.
+
+## Live sessions
+
+Migration `062_live_sessions.sql` adds the room, finalized messages and prompt queue. Run the migration before enabling Live. Both server editions default to disabled. Setting `ORKA_LIVE_SESSIONS=1` with compact team sessions enabled advertises `liveSessions: 1` in the instance and project capabilities. Older clients still read saved conversations as ordinary compact team sessions. Disabling the setting hides the routes and leaves those saved records readable.
+
+The [shared protocol](../packages/protocol/src/live.ts) defines authenticated JSON requests under `POST /v2/live/`. Every operation checks current project access. Registered devices use the owner's account and the same device ID throughout the room. The dashboard bridge permits only the participant routes. A device ID identifies a registration and is not a second authentication factor.
+
+| Action | Behavior |
+| --- | --- |
+| `create` | Start a new generation with a fresh room UUID and at least one reviewed redacted message. A published source must belong to the owner. Its access restrictions and the declared context apply to the new saved record. |
+| `list`, `read` | List accessible rooms or fetch finalized messages from a zero-based cursor. The response includes pending commands, the last 32 outcomes and server time. The optional assistant preview replaces the previous one. |
+| `queue`, `edit`, `cancel`, `steer` | Writers can submit when the host has enabled collaboration and verified control. The author can edit a pending item. The author or owner can cancel or promote one. Edits keep queue position and withdraw steering. |
+| `publish` | The host sends an empty batch for a heartbeat or appends finalized messages. On a lost response, retry the same cursor and exact batch. A gap, divergent tail or new context requires review. |
+| `configure` | Change collaboration and the list of watch-only members. Dropping to watch mode turns collaboration off. |
+| `claim`, `receipt` | The host claims one eligible item, then reports sent, failed or unknown. An ambiguous delivery pauses dispatch until the owner verifies the outcome and submits a final receipt. |
+| `end` | Fence the generation. Ending Live never deletes the saved team session. |
+
+The server orders claims against edits, cancellation and revocation. A normal prompt waits for idle and the head of the queue. Steering requires the same working turn. A teammate's promotion starts an eight-second veto at server acceptance, independent of owner presence. The owner may promote immediately. The host must verify the target again before delivery. A claim is never automatically retried.
+
+After ten seconds without a heartbeat the service disables input, expires pending steering and marks unacknowledged claims unknown. After sixty seconds it closes the generation. An ended session leaves the directory four hours later. Applying the existing session history cleanup removes expired room rows. Deleting the saved record removes the live rows immediately.
+
+Only finalized readable turns with relative file paths enter the archive. The host must sanitize text before uploading it, including partials. The service also applies its credential checks. The room has a limit of 50,000 messages and 32 MB for the transcript and message data. A queue holds up to 64 pending items of at most 16,384 UTF-16 code units each. The service never needs local tools, agent credentials, or a connection into the host network.

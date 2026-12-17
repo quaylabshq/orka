@@ -38,6 +38,7 @@ func TestFeatureMigrationsEmbedded(t *testing.T) {
 		"052_sync_request_delivery.sql",
 		"053_hosted_mcp_refresh_retry.sql",
 		"061_archive_environment_records.sql",
+		"062_live_sessions.sql",
 	} {
 		if _, err := Files.ReadFile(name); err != nil {
 			t.Fatal(err)

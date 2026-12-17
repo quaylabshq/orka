@@ -38,7 +38,7 @@ func (s AuthSettings) dashboardRequest(r *http.Request, path string) *http.Reque
 	case http.MethodPost:
 		allowed = includes([]string{"/auth/otp", "/auth/token", "/auth/logout", "/mcp/connect", dashboardAccessPath, desktopUpdatesAdminPath, healthAdminPath, artifactLinksPath, dashboardUsagePath, lifecyclePath, productFeedbackPath, "/v2/hosted-mcp/authorization", "/v2/hosted-mcp/connections", connectionRevertPath, "/v2/join"}, path)
 	}
-	if !allowed && !privateCloudDashboardRoute(r.Method, path) && !inboxDashboardRoute(r.Method, path) {
+	if !allowed && !liveDashboardRoute(r.Method, path) && !privateCloudDashboardRoute(r.Method, path) && !inboxDashboardRoute(r.Method, path) {
 		return nil
 	}
 

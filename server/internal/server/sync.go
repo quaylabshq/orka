@@ -152,6 +152,9 @@ func (s *Store) saveChange(q *Queries, user string, input Object, revision int64
 		return nil
 	}
 	if flag(resource["deleted"]) && previous != nil {
+		if previous["kind"] == "session" {
+			q.Exec("delete from orka.live_rooms where project_id=$1 and room_id=$2", project, id)
+		}
 		if !flag(previous["deleted"]) {
 			s.retainResource(q, project, user, previous)
 		}

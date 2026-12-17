@@ -119,6 +119,8 @@ func (s *Store) pruneSessionHistoryBatch(ctx context.Context, apply bool, after 
 				part.PendingFiles = number(q.One("select count(*) as count from orka.blob_file_cleanup where project_id=$1", project)["count"])
 				return nil
 			}
+			// The shared compact session outlives the short-lived queue and stream.
+			q.Exec("delete from orka.live_rooms l where project_id=$1 and "+liveExpired, project)
 			// Remember hashes before the last old manifest disappears; the migration
 			// trigger also captures rows pruned directly by session publication.
 			part.PrunedSnapshots = q.Exec("delete from orka.snapshots s using ("+supersededSessionSnapshots+" order by s.resource_id,s.revision limit $2) old where s.project_id=old.project_id and s.resource_id=old.resource_id and s.revision=old.revision", project, sessionRetentionSnapshots)

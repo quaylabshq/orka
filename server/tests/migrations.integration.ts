@@ -66,6 +66,7 @@ const expectedMigrations = [
   "052_sync_request_delivery.sql",
   "053_hosted_mcp_refresh_retry.sql",
   "061_archive_environment_records.sql",
+  "062_live_sessions.sql",
 ];
 
 async function database(run: (pool: Pool) => Promise<void>) {
@@ -180,7 +181,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
           "select count(*) from pg_tables where schemaname='orka'",
         )
       ).rows[0].count,
-      "83",
+      "86",
     );
     const project = randomUUID(),
       owner = randomUUID();

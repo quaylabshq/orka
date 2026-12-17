@@ -260,10 +260,10 @@ func (s *Store) artifactForMember(q *Queries, user, project, id string, write bo
 	return resource
 }
 
-func (s *Store) artifactContent(q *Queries, resource Object) Object {
+func (s *Store) artifactContent(q *Queries, resource Object, member bool) Object {
 	content := Object{"kind": resource["kind"], "title": resource["title"]}
 	if text(resource["kind"]) == "session" {
-		content["messages"] = s.artifactSessionMessages(q, resource)
+		content["messages"] = s.artifactSessionMessages(q, resource, member)
 		if q.err != nil {
 			return nil
 		}
@@ -281,13 +281,19 @@ func (s *Store) artifactContent(q *Queries, resource Object) Object {
 	return content
 }
 
-func (s *Store) artifactSessionMessages(q *Queries, resource Object) []SessionMessage {
+func (s *Store) artifactSessionMessages(q *Queries, resource Object, member bool) []SessionMessage {
 	messages := s.readSession(q, resource)
 	size := 0
 	for _, message := range messages {
 		size += len(message.Text)
 	}
-	if !q.Require(size <= artifactSessionSize && len(messages) <= 10_000, 413, "Session is too large to read in the Dashboard") {
+	// A saved compact session must remain readable at its accepted size.
+	// Keep the narrower limit for raw transcripts and public links.
+	byteLimit, messageLimit := artifactSessionSize, 10_000
+	if member && resource["sessionFormat"] == cloudTranscriptFormat {
+		byteLimit, messageLimit = privateCloudMaxBytes, 50_000
+	}
+	if !q.Require(size <= byteLimit && len(messages) <= messageLimit, 413, "Session is too large to read in the Dashboard") {
 		return nil
 	}
 	if messages == nil {
@@ -304,7 +310,7 @@ func (s *Store) artifactDetail(ctx context.Context, user, project, id string) (a
 		}
 		metadata := q.One(`select `+artifactMetadataColumns+` from orka.resources r`+artifactMetadataJoins+`
 			where r.project_id=$1 and r.id=$2`, project, id)
-		result := merge(artifactSummary(resource, metadata), s.artifactContent(q, resource))
+		result := merge(artifactSummary(resource, metadata), s.artifactContent(q, resource, true))
 		result["canManageLink"] = s.artifactLinkAllowed(q, user, resource)
 		linkVersion := s.artifactLinkVersion(q, resource)
 		result["linkActive"] = linkVersion != nil
@@ -391,7 +397,7 @@ func (s *Store) artifactLink(ctx context.Context, user, project, id string, revi
 			changed = linkVersion != nil && deleted != 0
 			return Object{"active": false, "linkVersion": nil}
 		}
-		s.artifactContent(q, resource)
+		s.artifactContent(q, resource, false)
 		if q.err != nil {
 			return nil
 		}
@@ -431,7 +437,7 @@ func (s *Store) publicArtifact(ctx context.Context, token string) (any, error) {
 		if !s.artifactLinkUsable(q, link, resource) {
 			return nil
 		}
-		return s.artifactContent(q, resource)
+		return s.artifactContent(q, resource, false)
 	})
 	if err != nil {
 		if failure, ok := err.(*HTTPError); ok && (failure.Status == 413 || failure.Status == 422) {
