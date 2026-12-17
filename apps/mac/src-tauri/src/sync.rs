@@ -1501,7 +1501,7 @@ fn automatic_skill_binding(
     Ok(Some(binding))
 }
 
-fn guard_unbound_destinations(
+pub(crate) fn guard_unbound_destinations(
     binding: &Value,
     resource: &Value,
     root: &Path,
@@ -1896,11 +1896,6 @@ fn materialize_install(
     } else {
         let files = resource["files"].as_array().ok_or("Missing files")?;
         let paths = if kind == "skill" {
-            if b["globalSkillPath"].is_null() {
-                let legacy = crate::shared_skills::project_paths(&root, resource)?;
-                crate::private_cloud::delivery::yield_to_team(db, &legacy)?;
-                guard_unbound_destinations(&b, resource, &root, &legacy)?;
-            }
             crate::shared_skills::install(db, &root, resource, &mut b, &original_binding, reviewed)?
         } else if kind == "plan" {
             let path = b["paths"][0]

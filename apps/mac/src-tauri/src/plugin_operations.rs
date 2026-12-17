@@ -12,12 +12,28 @@ fn metadata(resource: &Value, origin: &str) -> Value {
 
 pub(crate) fn skills(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     let mut items = Vec::new();
-    for item in indexer::discover(db, project, "skill")? {
-        items.push(metadata(&item["resource"], "local"));
-    }
     let id = project["id"].as_str().ok_or("Missing project")?;
-    for resource in db::rows(db, "SELECT value FROM resources WHERE project=? AND json_extract(value,'$.kind')='skill' AND json_extract(value,'$.deleted') IS NOT 1", &[&id])? {
-        items.push(metadata(&resource, "shared"));
+    let mut installed = HashSet::new();
+    let mut shared_ids = HashSet::new();
+    for row in db::rows(db,
+        "SELECT json_object('resource',json(r.value),'path',json_extract(b.value,'$.globalSkillPath'))
+         FROM resources r LEFT JOIN bindings b ON b.id=r.id
+         WHERE r.project=? AND json_extract(r.value,'$.kind')='skill' AND json_extract(r.value,'$.deleted') IS NOT 1",
+        &[&id])? {
+        let resource = &row["resource"];
+        if let Some(path) = row["path"].as_str() {
+            installed.insert(path.to_owned());
+            shared_ids.insert(resource["resourceId"].as_str().ok_or("Missing skill")?.to_owned());
+        }
+        items.push(metadata(resource, "shared"));
+    }
+    for item in indexer::discover(db, project, "skill")? {
+        if !item["resource"]["resourceId"]
+            .as_str()
+            .is_some_and(|id| shared_ids.contains(id))
+        {
+            items.push(metadata(&item["resource"], "local"));
+        }
     }
     let selected = sources::views(project).into_iter().find(|source| {
         source["path"].is_string()
@@ -29,6 +45,12 @@ pub(crate) fn skills(db: &Connection, project: &Value, input: &Value) -> Result<
             serde_json::to_value(global_skills::scan(db, &source)?).map_err(|e| e.to_string())?;
         errors = scan["errors"].as_array().cloned().unwrap_or_default();
         for item in scan["skills"].as_array().into_iter().flatten() {
+            if item["path"]
+                .as_str()
+                .is_some_and(|path| installed.contains(path))
+            {
+                continue;
+            }
             let files = match packages::directory(&PathBuf::from(
                 item["path"].as_str().ok_or("Missing skill path")?,
             )) {
@@ -224,7 +246,9 @@ pub(crate) fn install(
         let id = resource["resourceId"]
             .as_str()
             .ok_or("Missing shared skill")?;
-        sync::materialize(db, project, resource)?;
+        // This explicit install is authorized for the reviewed snapshot
+        // and revision only. Background sync still checks script approval.
+        sync::materialize_reviewed(db, project, resource)?;
         let binding = indexer::binding(db, id)?;
         if binding["base"]["revision"] != resource["revision"]
             || !crate::shared_skills::current(&binding, resource)
@@ -233,9 +257,27 @@ pub(crate) fn install(
                 "Review this shared skill in Thencee before installing it globally.".into(),
             );
         }
+        let path =
+            crate::shared_skills::selected(&binding, resource)?.ok_or("Missing global skill")?;
+        if crate::shared_skills::manifest(&path)?
+            != indexer::local_manifest_hash("skill", &resource["files"])
+        {
+            return Err(
+                "The global skill has local changes. Existing files were preserved.".into(),
+            );
+        }
         return Ok(
             json!({"status":"installed","target":target,"paths":binding["paths"],"files":files.len(),"snapshotHash":input["snapshotHash"],"automaticSharingChanged":false,"note":"Shared skills use one global installation, available from every project folder."}),
         );
+    }
+    if matches!(input["origin"].as_str(), Some("local" | "global")) {
+        let already_shared:bool = db.query_row("SELECT EXISTS(SELECT 1 FROM bindings WHERE json_extract(value,'$.globalSkillName')=? AND json_extract(value,'$.globalSkillInstalled')=1)", [resource["logicalPath"].as_str()], |row|row.get(0)).map_err(|e|e.to_string())?;
+        if already_shared {
+            return Err(
+                "This skill is already installed globally. Review the shared entry to update it."
+                    .into(),
+            );
+        }
     }
     let (base, paths) = match target {
         "project" => {

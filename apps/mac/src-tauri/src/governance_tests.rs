@@ -1581,6 +1581,24 @@ fn shared_skill_migrates_clean_mirrors_at_the_same_revision_and_preserves_tracke
     let [file, link] = global_skill_files(&f, "existing");
     assert_eq!(fs::read_to_string(&file).unwrap(), "Team skill\n");
     assert_eq!(file.canonicalize().unwrap(), link.canonicalize().unwrap());
+    fs::write(
+        f.root.join(".agents/skills/existing/SKILL.md"),
+        "Stored in Git",
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(
+        db::rows(
+            &f.db,
+            "SELECT json_object('message',error) FROM errors WHERE error LIKE '%project skill%'",
+            &[]
+        )
+        .unwrap()
+        .len()
+            == 1
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "Team skill\n");
+    assert!(f.outbox().is_empty());
 }
 
 #[test]
@@ -1618,18 +1636,19 @@ fn shared_skill_across_projects_only_uninstalls_after_the_last_reference() {
     other["path"] = json!(f.root.join("other"));
     fs::create_dir(f.root.join("other")).unwrap();
     second["projectId"] = other["id"].clone();
-    for (project, resource) in [(&f.project, &first), (&other, &second)] {
+    let second_db = db::open_at(&f._home.path().join("second-engine")).unwrap();
+    for (db, project, resource) in [(&f.db, &f.project, &first), (&second_db, &other, &second)] {
         let project_id = project["id"].as_str().unwrap();
-        db::upsert(&f.db, "projects", project_id, "", project).unwrap();
+        db::upsert(db, "projects", project_id, "", project).unwrap();
         db::upsert(
-            &f.db,
+            db,
             "resources",
             resource["resourceId"].as_str().unwrap(),
             project_id,
             resource,
         )
         .unwrap();
-        sync::materialize(&f.db, project, resource).unwrap();
+        sync::materialize(db, project, resource).unwrap();
     }
     let [file, link] = global_skill_files(&f, "common");
     let mut update = first.clone();
@@ -1641,7 +1660,8 @@ fn shared_skill_across_projects_only_uninstalls_after_the_last_reference() {
         resource["revision"] = json!(2);
         resource["deleted"] = json!(true);
         resource["files"] = json!([]);
-        sync::materialize(&f.db, project, &resource).unwrap();
+        let db = if remains { &f.db } else { &second_db };
+        sync::materialize(db, project, &resource).unwrap();
         assert_eq!(file.exists(), remains);
         assert_eq!(
             fs::symlink_metadata(link.parent().unwrap()).is_ok(),
@@ -1673,4 +1693,81 @@ fn shared_skill_explicit_install_reuses_the_synced_global_directory() {
     assert_eq!(result["paths"].as_array().unwrap().len(), 1);
     assert!(!f.root.join(".agents/skills/explicit").exists());
     assert!(!f.root.join(".claude/skills/explicit").exists());
+    let listing =
+        crate::plugin_operations::skills(&f.db, &f.project, &json!({"query":"explicit"})).unwrap();
+    assert_eq!(listing["items"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["items"][0]["origin"], "shared");
+    let [file, _] = global_skill_files(&f, "explicit");
+    fs::write(&file, "Local edits").unwrap();
+    assert!(crate::plugin_operations::install(&f.db, &f.project, &r, &input).is_err());
+    assert_eq!(fs::read_to_string(file).unwrap(), "Local edits");
+}
+
+#[test]
+fn shared_skill_retry_after_binding_failure_keeps_the_package_managed() {
+    let f = governed_fixture();
+    let mut r = shared(&f, "skill", "retry", "First\n");
+    persist(&f, &r);
+    let [file, _] = global_skill_files(&f, "retry");
+    f.db.execute_batch("CREATE TEMP TRIGGER reject_binding BEFORE INSERT ON bindings WHEN json_extract(NEW.value,'$.globalSkillInstalled')=1 BEGIN SELECT RAISE(FAIL,'failed save'); END;").unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &r).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "First\n");
+    f.db.execute_batch("DROP TRIGGER reject_binding").unwrap();
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    r["revision"] = json!(2);
+    r["files"] = shared(&f, "skill", "retry", "Second\n")["files"].clone();
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "Second\n");
+}
+
+#[test]
+fn shared_skill_publishing_a_matching_project_copy_does_not_enroll_a_personal_original() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "publish", "Same\n");
+    let [file, _] = global_skill_files(&f, "publish");
+    let local = f.root.join(".agents/skills/publish");
+    for dir in [&local, file.parent().unwrap()] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "Same\n").unwrap();
+    }
+    persist(&f, &r);
+    let id = r["resourceId"].as_str().unwrap();
+    let hash = indexer::local_manifest_hash("skill", &r["files"]);
+    db::upsert(
+        &f.db,
+        "bindings",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &json!({"managed":false,"base":r,"paths":[local],"guards":[hash],"reviewedRevision":1}),
+    )
+    .unwrap();
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert!(!local.exists());
+    assert_eq!(
+        indexer::binding(&f.db, id).unwrap()["globalSkillReadOnly"],
+        true
+    );
+    fs::write(&file, "Private\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+
+#[test]
+fn shared_skill_reconnect_recognizes_the_managed_directory_across_revisions() {
+    let f = governed_fixture();
+    let mut r = shared(&f, "skill", "reconnect", "Before\n");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    f.db.execute(
+        "DELETE FROM bindings WHERE id=?",
+        [r["resourceId"].as_str()],
+    )
+    .unwrap();
+    r["revision"] = json!(2);
+    r["files"] = shared(&f, "skill", "reconnect", "After\n")["files"].clone();
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let [file, _] = global_skill_files(&f, "reconnect");
+    assert_eq!(fs::read_to_string(file).unwrap(), "After\n");
 }

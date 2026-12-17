@@ -689,8 +689,8 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
                     }
                     binding["guards"] = json!([hash]);
                 }
-                crate::shared_skills::remove(db, &r, &mut binding)?;
             }
+            crate::shared_skills::remove(db, &r, &mut binding)?;
         } else if let Some(paths) = b["paths"].as_array().filter(|_| available) {
             for raw in paths {
                 let path = Path::new(raw.as_str().ok_or("Invalid binding")?);

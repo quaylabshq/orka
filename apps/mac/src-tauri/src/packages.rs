@@ -235,6 +235,15 @@ pub fn write_file(base: &Path, path: &Path, file: &Value) -> Result<()> {
 /// Installs a skill at `destination` with `files`, but no operating-system
 /// metadata that its revision still holds.
 pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
+    install_staged(base, destination, files, |_| Ok(()))
+}
+
+pub(crate) fn install_staged(
+    base: &Path,
+    destination: &Path,
+    files: &[Value],
+    before_publish: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     reject_env_files(files)?;
     let files = without_os_metadata(files);
     #[cfg(windows)]
@@ -259,6 +268,7 @@ pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
         )?);
         write_file(staged.path(), &target, f)?;
     }
+    before_publish(staged.path())?;
     #[cfg(windows)]
     {
         crate::windows_platform::publish_new_directory(staged, destination)

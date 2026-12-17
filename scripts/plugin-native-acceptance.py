@@ -1428,6 +1428,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             snapshotHash=expected,
             expectedRevision=3,
         )
+        (home / ".claude").mkdir(exist_ok=True)
         installed = call(
             {"action": "plugin", "tool": "install_skill", "input": install}
         )["value"]
@@ -1436,7 +1437,10 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             ".agents/skills/installed-example",
             ".claude/skills/installed-example",
         ]:
-            directory = project / folder
+            assert not (project / folder).exists()
+            directory = home / folder
+            assert directory.resolve() == (home / ".agents/skills/installed-example").resolve()
+            assert installed["paths"] == [str(directory.resolve())]
             for file in files:
                 target = directory / file["path"]
                 assert target.read_bytes() == blobs[file["hash"]]

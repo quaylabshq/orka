@@ -2683,7 +2683,20 @@ fn scan_source(
             let path = PathBuf::from(path);
             let id = scoped_resource_id(db, project, "skill", name)?;
             if entry["id"] != id { continue; }
-            skills.remove(name);
+            if let Some(locals) = skills.remove(name) {
+                let base = binding(db, &id)?;
+                let expected = local_manifest_hash("skill", &base["base"]["files"]);
+                let changed = locals.iter().any(|local| {
+                    scan_cache::skill_directory(db, &blobs, local)
+                        .map_or(true, |files| manifest_hash(&json!(files)) != expected)
+                });
+                if changed {
+                    seen.insert(id);
+                    crate::sync::record_result(db, &format!("{scan_id}:scan:skills/{name}"),
+                        Err("A project skill differs from the global installation. Review both folders before sharing changes.".into()))?;
+                    continue;
+                }
+            }
             if entry["readOnly"] == 1 || crate::shared_skills::used_elsewhere(db, &id, &path)? {
                 seen.insert(id);
                 continue;

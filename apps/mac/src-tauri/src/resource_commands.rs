@@ -359,7 +359,7 @@ pub(crate) fn preview_delete(db: &Connection, project: &Value, input: &Value) ->
     let state = deletion_state(db, project, &resource)?;
     let note = match resource["kind"].as_str() {
         Some("memory") => "Removes this memory from shared project context and its installed shared copies. Personal learned memory is kept. Previously exported copies are not recalled.",
-        Some("skill") => "Removes this skill from the project and uninstalls unchanged global copies that Thencee manages. Your original skill stays in place. Local edits need review before removal.",
+        Some("skill") => "Removes this skill from the project. The global skill stays if you added it yourself or another project uses it. Otherwise, sync uninstalls it after any local edits are reviewed.",
         Some("plan") => "Removes this plan from shared project context and materialized plan files on Macs that sync plans. An extracted plan's original session remains intact.",
         Some("session") if resource["source"] == "pi" => "Removes this snapshot from shared history. The original Pi session stays on its Mac.",
         Some("session") if resource["source"] == "opencode" => "Removes this snapshot from shared history. The original OpenCode session stays on its Mac.",

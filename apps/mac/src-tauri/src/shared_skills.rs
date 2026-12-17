@@ -5,8 +5,10 @@ use crate::{
     global_skills, indexer, native, packages,
 };
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -169,6 +171,9 @@ pub(crate) fn current(binding: &Value, resource: &Value) -> bool {
 }
 
 fn require_untracked(path: &Path) -> Result<()> {
+    if fs::symlink_metadata(path.join(".git")).is_ok() {
+        return Err("This skill is a Git checkout. Existing files were preserved.".into());
+    }
     let parent = path.parent().ok_or("Missing skill folder")?;
     if indexer::has_git_repository(parent) {
         crate::git_artifacts::untracked(
@@ -180,11 +185,72 @@ fn require_untracked(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn manifest(path: &Path) -> Result<String> {
+pub(crate) fn manifest(path: &Path) -> Result<String> {
     Ok(indexer::manifest_hash(&json!(packages::directory(path)?)))
 }
 
+// Each native engine checkout has a separate database. Keep the references
+// next to their shared lock, keyed by the destination, across reconnects.
+// Store only digests for the service, account and resource identities.
+#[derive(Default, Serialize, Deserialize)]
+struct Installation {
+    directory: String,
+    hash: String,
+    managed: bool,
+    sources: BTreeSet<String>,
+}
+
+impl Installation {
+    fn source(db: &Connection, id: &str) -> Result<String> {
+        Ok(db::digest(
+            json!([db::get(db, "config")?["apiUrl"], db::get(db, "user")?, id])
+                .to_string()
+                .as_bytes(),
+        ))
+    }
+
+    fn file(path: &Path) -> Result<PathBuf> {
+        let home = home()?;
+        let directory = home.join(".thencee");
+        if directory.exists() {
+            packages::check_existing_directory(&home, &directory)?;
+        }
+        let key = db::digest(path.to_str().ok_or("Invalid skill path")?.as_bytes());
+        Ok(directory.join(format!("installation-{key}.json")))
+    }
+
+    fn read(path: &Path) -> Result<Self> {
+        let file = Self::file(path)?;
+        match fs::symlink_metadata(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.to_string()),
+            Ok(m) if !m.is_file() => Err("Unsafe global installation record".into()),
+            Ok(_) => serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+                .map_err(|e| format!("Unreadable global installation record. {e}")),
+        }
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        let file = Self::file(path)?;
+        if self.sources.is_empty() {
+            if file.exists() {
+                fs::remove_file(file).map_err(|e| e.to_string())?;
+            }
+            return Ok(());
+        }
+        db::atomic(&file, &serde_json::to_vec(self).map_err(|e| e.to_string())?)
+    }
+}
+
 pub(crate) fn used_elsewhere(db: &Connection, id: &str, path: &Path) -> Result<bool> {
+    let source = Installation::source(db, id)?;
+    if Installation::read(path)?
+        .sources
+        .iter()
+        .any(|id| id != &source)
+    {
+        return Ok(true);
+    }
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM bindings WHERE id<>? AND json_extract(value,'$.globalSkillPath')=?)",
         (id, path.to_str().ok_or("Invalid skill path")?), |row| row.get(0)
@@ -227,13 +293,7 @@ fn retire_mirrors(
             continue;
         }
         packages::check_existing_directory(root, &path)?;
-        if indexer::has_git_repository(root)
-            && crate::git_artifacts::untracked(
-                root,
-                path.strip_prefix(root).map_err(|e| e.to_string())?,
-            )
-            .is_err()
-        {
+        if require_untracked(&path).is_err() {
             continue;
         }
         let hash = manifest(&path)?;
@@ -285,6 +345,9 @@ pub(crate) fn install(
         }
     }
     let missing = missing_aliases(&path, name)?;
+    for alias in &missing {
+        require_untracked(alias)?;
+    }
     let exists = path.try_exists().map_err(|e| e.to_string())?;
     let live = if exists {
         validate_path(&path)?;
@@ -292,7 +355,18 @@ pub(crate) fn install(
     } else {
         None
     };
-    if live.as_ref() != Some(&incoming) {
+    // A crash between the atomic rename and the binding commit must not
+    // turn our own installation into a protected personal directory. Only
+    // the precise staged directory can complete an interrupted creation.
+    let mut installation = Installation::read(&path)?;
+    let source = Installation::source(db, id)?;
+    let same_package = exists
+        && installation.managed
+        && indexer::folder_identity_matches(&path, &installation.directory)?
+        && live.as_ref() == Some(&installation.hash);
+    let recovering = same_package && installation.sources.contains(&source);
+    let write = live.as_ref() != Some(&incoming);
+    if write {
         if used_elsewhere(db, id, &path)? {
             return Err(
                 "Another shared skill uses this global folder. Existing files were preserved."
@@ -300,24 +374,45 @@ pub(crate) fn install(
             );
         }
         if let Some(hash) = live {
-            if selected.is_none()
-                || binding["globalSkillReadOnly"] == true
-                || (binding["guards"][0] != hash
-                    && indexer::local_manifest_hash("skill", &binding["base"]["files"]) != hash)
+            if !recovering
+                && (selected.is_none()
+                    || binding["globalSkillReadOnly"] == true
+                    || (binding["guards"][0] != hash
+                        && indexer::local_manifest_hash("skill", &binding["base"]["files"])
+                            != hash))
             {
                 return Err("A different global skill already uses this name. Existing files were preserved.".into());
             }
         }
+        require_untracked(&path)?;
+    }
+    if selected.is_none() {
+        let legacy = project_paths(root, resource)?;
+        crate::private_cloud::delivery::yield_to_team(db, &legacy)?;
+        crate::sync::guard_unbound_destinations(binding, resource, root, &legacy)?;
+    }
+    installation.sources.insert(source);
+    installation.hash = incoming;
+    installation.managed = if selected.is_some() {
+        binding["globalSkillOwned"] == true
+    } else {
+        !exists || same_package
+    };
+    if write {
         let base = if path.starts_with(shared_root()?) {
             home()?
         } else {
             path.parent().ok_or("Missing skills folder")?.to_owned()
         };
-        require_untracked(&path)?;
-        packages::install(&base, &path, files)?;
+        packages::install_staged(&base, &path, files, |stage| {
+            installation.directory = indexer::folder_identity(stage)?;
+            installation.save(&path)
+        })?;
+    } else {
+        installation.directory = indexer::folder_identity(&path)?;
+        installation.save(&path)?;
     }
     for alias in missing {
-        require_untracked(&alias)?;
         #[cfg(unix)]
         std::os::unix::fs::symlink(&path, &alias).map_err(|e| e.to_string())?;
         #[cfg(windows)]
@@ -326,14 +421,14 @@ pub(crate) fn install(
     if selected.is_none() {
         let promoted =
             !path.starts_with(root) && retire_mirrors(db, root, resource, previous, reviewed)?;
-        let managed: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bindings WHERE json_extract(value,'$.globalSkillPath')=? AND json_extract(value,'$.globalSkillOwned')=1)",
-            [path.to_str()], |row| row.get(0)
-        ).map_err(|e|e.to_string())?;
-        binding["globalSkillOwned"] = json!(managed || (!exists && !promoted));
-        // A content match (including a cached global-origin badge) does not
-        // grant permission to edit or upload a personal installation.
-        binding["globalSkillReadOnly"] = json!(exists && !managed && !promoted);
+        if promoted && !exists {
+            installation.managed = false;
+            installation.save(&path)?;
+        }
+        binding["globalSkillOwned"] = json!(installation.managed);
+        // A content match does not grant permission to edit or upload an
+        // unrelated personal installation, even when retiring a local copy.
+        binding["globalSkillReadOnly"] = json!(exists && !same_package);
     }
     binding["globalSkillName"] = json!(name);
     binding["globalSkillPath"] = json!(path);
@@ -345,7 +440,11 @@ pub(crate) fn install(
 
 pub(crate) fn remove(db: &Connection, resource: &Value, binding: &mut Value) -> Result<()> {
     let path = selected(binding, resource)?.ok_or("Missing global skill")?;
+    let mut installation = Installation::read(&path)?;
+    let id = resource["resourceId"].as_str().ok_or("Missing skill")?;
+    installation.sources.remove(&Installation::source(db, id)?);
     if binding["globalSkillOwned"] == true
+        && installation.managed
         && !used_elsewhere(
             db,
             resource["resourceId"].as_str().ok_or("Missing skill")?,
@@ -379,6 +478,7 @@ pub(crate) fn remove(db: &Connection, resource: &Value, binding: &mut Value) -> 
             }
         }
     }
+    installation.save(&path)?;
     for key in [
         "globalSkillName",
         "globalSkillPath",
