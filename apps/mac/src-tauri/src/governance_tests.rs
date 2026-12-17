@@ -2107,6 +2107,56 @@ fn automatic_move_leaves_the_index_intact_and_respects_a_restored_checkout() {
 }
 
 #[test]
+fn a_partial_skill_removal_restores_missing_files_and_can_retry() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let global = db::home().unwrap().join(".agents/skills/review");
+    let skill = f.root.join(".agents/skills/review");
+    for folder in [&global, &skill] {
+        fs::create_dir_all(folder.join("references")).unwrap();
+        fs::write(folder.join("SKILL.md"), "Review").unwrap();
+        fs::write(folder.join("references/notes"), "Notes").unwrap();
+    }
+    let files = json!(packages::directory(&global).unwrap());
+    git(&f.root, &["init", "-q", "--template="]);
+    git(&f.root, &["add", "-f", ".agents/skills/review"]);
+    git(&f.root, &["commit", "-qm", "Track review"]);
+    let review = || skill_move::review(&f.root, &global, "review", &files);
+    let key = review().unwrap().fingerprint;
+    let index = f.root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let folder = skill.join("references");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let blocked = review();
+    // Group write makes the directory look writable, but its owner still
+    // cannot unlink notes. Git can remove SKILL.md and report success.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o575)).unwrap();
+    let denied = fs::write(folder.join("probe"), "").is_err();
+    let failed = denied.then(|| skill_move::automatic(&f.root, &global, "review", &files, &key));
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    if !denied {
+        fs::remove_file(folder.join("probe")).unwrap();
+    }
+    assert!(blocked.is_err());
+    assert!(failed.is_none_or(|result| result.is_err()));
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+        "Review"
+    );
+    assert_eq!(fs::read_to_string(folder.join("notes")).unwrap(), "Notes");
+    assert!(skill_move::automatic(&f.root, &global, "review", &files, &key).unwrap());
+    assert!(!skill.exists());
+    assert_eq!(
+        fs::read_to_string(global.join("references/notes")).unwrap(),
+        "Notes"
+    );
+}
+
+#[test]
 fn a_clean_checkout_cannot_hide_a_tracked_link_or_executable_from_migration() {
     use super::worktree_tests::git;
     use orka_sync::skill_move;
