@@ -156,7 +156,7 @@ impl Store {
 
     /// Only a live installation recorded for this project can replace its
     /// tracked copy. A matching personal folder or incoming version cannot.
-    pub fn installed_skill(&self, unit: &Unit) -> Result<PathBuf> {
+    pub fn installed_skill(&self, unit: &Unit, server: &str, account: &str) -> Result<PathBuf> {
         let id = unit.resource_id.as_deref().ok_or("Missing skill ID")?;
         let mut places = SKILL_FOLDERS
             .iter()
@@ -181,6 +181,32 @@ impl Store {
         }
         let target = self.home.join(&path);
         files::check_existing_directory(&self.home, &target)?;
+        if self.previous.skill_users[&path]
+            .iter()
+            .any(|other| other != id)
+        {
+            return Err(orka_sync::skill_move::MULTIPLE_SOURCES.into());
+        }
+        // Another linked checkout can use the native engine. Its receipt can
+        // veto the move but never replaces the local proof of installation.
+        let home = self.home.canonicalize().map_err(|e| e.to_string())?;
+        let record = orka_sync::skill_installation::native_record(&home, &home.join(&path));
+        match fs::symlink_metadata(&record) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(meta) if meta.is_file() => {
+                let source = orka_sync::skill_installation::source(
+                    &serde_json::json!(server),
+                    &serde_json::json!(account),
+                    id,
+                );
+                let native = paths::read_json::<serde_json::Value>(&record)?
+                    .ok_or("Cannot verify the native skill record.")?;
+                if native["sources"] != serde_json::json!([source]) {
+                    return Err(orka_sync::skill_move::MULTIPLE_SOURCES.into());
+                }
+            }
+            _ => return Err("Cannot verify the native skill record.".into()),
+        }
         link(&self.home, &path, Link::Require)?;
         Ok(target)
     }

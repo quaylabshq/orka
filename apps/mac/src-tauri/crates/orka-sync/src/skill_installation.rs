@@ -2,6 +2,14 @@
 //! can prevent a write or removal, but can never authorize one.
 use std::path::{Path, PathBuf};
 
+pub fn source(server: &serde_json::Value, account: &serde_json::Value, id: &str) -> String {
+    orka_core::digest(
+        serde_json::json!([server, account, id])
+            .to_string()
+            .as_bytes(),
+    )
+}
+
 pub fn native_record(home: &Path, package: &Path) -> PathBuf {
     let key = orka_core::digest(package.to_string_lossy().as_bytes());
     home.join(".thencee")

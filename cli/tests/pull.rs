@@ -6261,3 +6261,35 @@ fn move_to_global_requires_an_installed_shared_skill_from_the_linked_source() {
         ""
     );
 }
+
+#[test]
+fn move_to_global_refuses_a_package_another_skill_also_uses() {
+    let project = Project::start(true);
+    project.with_other(true);
+    let (home, checkout) = tracked_review(&project);
+    project.add_other_review_skill(true);
+    pull(&home, &checkout);
+    let preview = || home.run(&checkout.root, &["move-to-global", "review"]);
+    let root = home.path.canonicalize().unwrap();
+    let record =
+        orka_sync::skill_installation::native_record(&root, &root.join(".agents/skills/review"));
+    fs::write(&record, br#"{"sources":["other"]}"#).unwrap();
+    assert!(preview().stderr.contains("Another shared skill"));
+    fs::remove_file(record).unwrap();
+    for project in [OTHER, PROJECT] {
+        let run = home.run(&checkout.root, &["link", "--project", project]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        pull(&home, &checkout);
+    }
+    let blocked = preview();
+    assert!(
+        blocked.stderr.contains("Another shared skill"),
+        "{}",
+        blocked.stderr
+    );
+    assert!(checkout
+        .root
+        .join(".agents/skills/review/SKILL.md")
+        .is_file());
+    assert!(git(&checkout.root, &["diff", "--cached", "--name-only"]).is_empty());
+}

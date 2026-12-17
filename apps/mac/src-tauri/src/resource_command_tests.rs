@@ -1450,6 +1450,15 @@ async fn move_to_global_skips_private_conflicted_and_uninstalled_skills() {
     }
     db::upsert(&f.db, "bindings", id, project, &binding).unwrap();
     review().await.unwrap();
+    // Another shared resource can read these same files, but the scanner
+    // cannot infer which team should receive an edit to a shared directory.
+    db::upsert(&f.db, "bindings", "second", project, &binding).unwrap();
+    assert_eq!(
+        review().await.unwrap_err(),
+        orka_sync::skill_move::MULTIPLE_SOURCES
+    );
+    f.db.execute("DELETE FROM bindings WHERE id='second'", [])
+        .unwrap();
     db::upsert(
         &f.db,
         "conflicts",

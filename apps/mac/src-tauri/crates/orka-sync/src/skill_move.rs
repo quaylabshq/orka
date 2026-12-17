@@ -5,11 +5,14 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
+pub const MULTIPLE_SOURCES: &str =
+    "Another shared skill uses this global folder. Resolve which skill owns it before removing the project copy.";
 const DIRTY: &str = "Review the skill’s staged, uncommitted or untracked files before moving it.";
 const MISMATCH: &str =
     "The project, global and published skills must match. Review the files and sync again.";
@@ -242,11 +245,29 @@ pub fn apply(
     }
     // Never force, recurse, or stage unrelated changes. Git checks for edits
     // again under its own index lock and leaves the staged diff for review.
-    let output = git(root, &["rm", "--quiet", "--"])
-        .args(&reviewed.tracked)
-        .output()
+    let mut command = git(root, &["rm", "--quiet"]);
+    // Keep short commands compatible with older Git. An entire package with
+    // long names can exceed the Windows command-line limit. Pass those paths
+    // together on stdin so Git still takes a single index lock.
+    let long = reviewed.tracked.iter().map(|s| s.len() + 3).sum::<usize>() > 24_000;
+    if long {
+        command
+            .args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+            .stdin(Stdio::piped());
+    } else {
+        command.arg("--").args(&reviewed.tracked);
+    }
+    let mut child = command
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|e| format!("Couldn’t stage the removal in Git. {e}"))?;
-    if !output.status.success() || reviewed.tracked.iter().any(|file| {
+    let sent = child.stdin.take().map(|mut input| {
+        let mut paths = reviewed.tracked.join("\0");
+        paths.push('\0');
+        input.write_all(paths.as_bytes())
+    });
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if !status.success() || sent.is_some_and(|result| result.is_err()) || reviewed.tracked.iter().any(|file| {
         !matches!(
             fs::symlink_metadata(root.join(file)), Err(e) if e.kind()==std::io::ErrorKind::NotFound
         )

@@ -267,10 +267,10 @@ struct Installation {
 
 impl Installation {
     fn source(db: &Connection, id: &str) -> Result<String> {
-        Ok(db::digest(
-            json!([db::get(db, "config")?["apiUrl"], db::get(db, "user")?, id])
-                .to_string()
-                .as_bytes(),
+        Ok(orka_sync::skill_installation::source(
+            &db::get(db, "config")?["apiUrl"],
+            &db::get(db, "user")?,
+            id,
         ))
     }
 

@@ -54,6 +54,9 @@ fn installed(db: &Connection, project: &Value, input: &Value) -> Result<Installe
         return Err(SYNC_FIRST.into());
     }
     let global = shared_skills::selected(&binding, &resource)?.ok_or(SYNC_FIRST)?;
+    if shared_skills::used_elsewhere(db, id, &global)? {
+        return Err(orka_sync::skill_move::MULTIPLE_SOURCES.into());
+    }
     if binding["paths"] != json!([global]) {
         return Err(SYNC_FIRST.into());
     }

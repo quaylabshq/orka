@@ -72,7 +72,7 @@ pub fn move_to_global(skill: &str, confirm: Option<&str>) -> Result<Output> {
             "Review this skill's scripts with thencee approve and pull it before moving it.".into(),
         );
     }
-    let global = store.installed_skill(&unit)?;
+    let global = store.installed_skill(&unit, &signed.api.server, account)?;
     let review = skill_move::review(&root, &global, skill, &resource["files"])?;
     desktop::refuse_writes()?;
     if config::link_for(&root)?.as_ref() != Some(&link) || !checkout_matches(&link, &root, row) {

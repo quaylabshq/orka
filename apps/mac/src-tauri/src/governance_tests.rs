@@ -2008,3 +2008,40 @@ fn moving_a_tracked_skill_checks_both_directories_and_the_reviewed_branch() {
         .all(|dir| dir.join("SKILL.md").is_file()));
     assert!(git(&f.root, &["diff", "--cached", "--name-status"]).is_empty());
 }
+
+#[test]
+fn moving_a_large_tracked_skill_stages_literal_paths_in_both_folders() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+    let f = Fixture::new();
+    let global = db::home().unwrap().join(".agents/skills/docs");
+    let dirs = [
+        f.root.join(".agents/skills/docs"),
+        f.root.join(".claude/skills/docs"),
+    ];
+    for directory in dirs.iter().chain([&global]) {
+        fs::create_dir_all(directory).unwrap();
+        fs::write(directory.join("SKILL.md"), "Docs").unwrap();
+        for i in 0..170 {
+            let name = format!("reference [{i}] {}.md", "long".repeat(16));
+            fs::write(directory.join(name), "Document").unwrap();
+        }
+    }
+    let files = json!(packages::directory(&global).unwrap());
+    git(&f.root, &["init", "-q", "--template="]);
+    git(
+        &f.root,
+        &["add", "-f", ".agents/skills/docs", ".claude/skills/docs"],
+    );
+    git(&f.root, &["commit", "-qm", "Add documents"]);
+    let planned = skill_move::review(&f.root, &global, "docs", &files).unwrap();
+    skill_move::apply(&f.root, &global, "docs", &files, &planned.fingerprint).unwrap();
+    assert!(dirs.iter().all(|dir| !dir.exists()));
+    assert_eq!(
+        git(&f.root, &["diff", "--cached", "--name-only"])
+            .lines()
+            .count(),
+        342
+    );
+    assert_eq!(json!(packages::directory(&global).unwrap()), files);
+}
