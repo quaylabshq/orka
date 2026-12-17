@@ -1,5 +1,5 @@
 //! Review the shared installation before intentionally retiring its Git copies.
-//! Only this command may stage their removal. Pull and share leave them alone.
+//! Automatic moves leave an unstaged diff. An explicit move stages the deletion.
 
 use super::{
     current_checkout, daemon::checkout_matches, engine, one_line, projects, pull, Output, Signed,
@@ -10,7 +10,10 @@ use crate::{
 use chrono::Utc;
 use orka_sync::skill_move;
 use serde_json::{json, Value};
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 const STALE: &str =
@@ -37,14 +40,7 @@ pub fn move_to_global(skill: &str, confirm: Option<&str>) -> Result<Output> {
         .ok_or("Sign in again to verify your account.")?;
     pull::check_link(&link, &signed, account)?;
     let grant = &live["grant"];
-    if grant["write"] != true
-        || !grant["projectIds"]
-            .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id == project))
-        || grant["kinds"]
-            .as_array()
-            .is_some_and(|kinds| !kinds.iter().any(|kind| kind == "skill"))
-    {
+    if !can_write(grant, project) {
         return Err("This sign-in needs permission to write skills in the linked project.".into());
     }
 
@@ -56,38 +52,15 @@ pub fn move_to_global(skill: &str, confirm: Option<&str>) -> Result<Output> {
         .iter()
         .find(|row| row["id"] == project)
         .ok_or("The linked project is no longer available.")?;
-    let resource = published_skill(&signed, &link, row, skill, confirm.is_some())?;
-    let unit = layout::skill_unit(&resource)?;
+    let snapshot = snapshot::fetch(&signed.api, project, signed.saved_session())?;
+    let resource = published_skill(&link, row, skill, &snapshot.resources)?;
+    if confirm.is_some() && !can_publish(&signed, resource)? {
+        return Err("You no longer have permission to publish this skill.".into());
+    }
     let store = global_skills::Store::open(&signed.api.server, account, project)?;
-    if approvals::hold(
-        &signed.api.server,
-        account,
-        project,
-        std::slice::from_ref(&unit),
-        true,
-    )?
-    .contains(&unit)
-    {
-        return Err(
-            "Review this skill's scripts with thencee approve and pull it before moving it.".into(),
-        );
-    }
-    let global = store.installed_skill(&unit, &signed.api.server, account)?;
+    let global = installed(&store, &signed.api.server, account, project, resource)?;
     let review = skill_move::review(&root, &global, skill, &resource["files"])?;
-    desktop::refuse_writes()?;
-    if config::link_for(&root)?.as_ref() != Some(&link) || !checkout_matches(&link, &root, row) {
-        return Err("This checkout no longer matches its link. Run thencee link again.".into());
-    }
-    if let Some(saved) = signed.saved_session() {
-        if !saved.matches_confirmation(&live)
-            || !config::load()?
-                .session
-                .as_ref()
-                .is_some_and(|current| current.same_sign_in(saved))
-        {
-            return Err("The current sign-in changed. Review the skill again.".into());
-        }
-    }
+    check_checkout(&root, &link, &signed, row, &live)?;
 
     // One active preview per checkout and skill. Bind it to the exact
     // publication, sign-in and Git review, without storing any skill content.
@@ -167,17 +140,68 @@ pub fn move_to_global(skill: &str, confirm: Option<&str>) -> Result<Output> {
     Ok(Output::new(text, output))
 }
 
-fn published_skill(
+fn can_write(grant: &Value, project: &str) -> bool {
+    grant["write"] == true
+        && grant["projectIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == project))
+        && (grant["kinds"].is_null()
+            || grant["kinds"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "skill")))
+}
+
+fn installed(
+    store: &global_skills::Store,
+    server: &str,
+    account: &str,
+    project: &str,
+    resource: &Value,
+) -> Result<PathBuf> {
+    let unit = layout::skill_unit(resource)?;
+    if approvals::hold(server, account, project, std::slice::from_ref(&unit), true)?.contains(&unit)
+    {
+        return Err(
+            "Review this skill's scripts with thencee approve and pull it before moving it.".into(),
+        );
+    }
+    store.installed_skill(&unit, server, account)
+}
+
+fn check_checkout(
+    root: &Path,
+    link: &config::Link,
     signed: &Signed,
+    row: &Value,
+    live: &Value,
+) -> Result<()> {
+    desktop::refuse_writes()?;
+    if config::link_for(root)?.as_ref() != Some(link) || !checkout_matches(link, root, row) {
+        return Err("This checkout no longer matches its link. Run thencee link again.".into());
+    }
+    if let Some(saved) = signed.saved_session() {
+        if !saved.matches_confirmation(live)
+            || !config::load()?
+                .session
+                .as_ref()
+                .is_some_and(|current| current.same_sign_in(saved))
+        {
+            return Err("The current sign-in changed. Review the skill again.".into());
+        }
+    }
+
+    Ok(())
+}
+
+fn published_skill<'a>(
     link: &config::Link,
     row: &Value,
     skill: &str,
-    confirming: bool,
-) -> Result<Value> {
+    resources: &'a [Value],
+) -> Result<&'a Value> {
     let project = link.project_id.as_str();
-    let snapshot = snapshot::fetch(&signed.api, project, signed.saved_session())?;
     let source = json!(link.source_id);
-    let mut matches = snapshot.resources.into_iter().filter(|item| {
+    let mut matches = resources.iter().filter(|item| {
         item["kind"] == "skill"
             && item["projectId"] == project
             && item["logicalPath"] == skill
@@ -199,34 +223,186 @@ fn published_skill(
     {
         return Err("You need permission to publish this skill before moving it.".into());
     }
-    if confirming {
-        // The selected item may have changed while paging through the feed.
-        let checked = signed.api.post(
-            "/v2/governance/action",
-            &json!({"action":"installation", "input":{
-                "projectId":project, "resourceId":resource["resourceId"],
-                "expectedRevision":resource["revision"]
-            }}),
-        )?;
-        if checked["access"]["mode"] != "publish" {
-            return Err("You no longer have permission to publish this skill.".into());
+    Ok(resource)
+}
+
+fn can_publish(signed: &Signed, resource: &Value) -> Result<bool> {
+    // The selected item may have changed while paging through the feed.
+    let checked = signed.api.post(
+        "/v2/governance/action",
+        &json!({"action":"installation", "input":{
+            "projectId":resource["projectId"], "resourceId":resource["resourceId"],
+            "expectedRevision":resource["revision"]
+        }}),
+    )?;
+    if checked["access"]["mode"] != "publish" {
+        return Ok(false);
+    }
+    if [
+        "projectId",
+        "sourceId",
+        "resourceId",
+        "kind",
+        "source",
+        "logicalPath",
+        "revision",
+        "deleted",
+        "files",
+    ]
+    .iter()
+    .any(|field| checked["resource"][field] != resource[field])
+    {
+        return Err(STALE.into());
+    }
+    Ok(true)
+}
+
+// The caller holds the checkout and project feed locks and has saved the
+// successful global install. Never wait for the service under the skills lock.
+pub(super) struct Automatic<'a> {
+    pub root: &'a Path,
+    pub link: &'a config::Link,
+    pub signed: &'a Signed,
+    pub account: &'a str,
+}
+
+#[derive(Default)]
+pub(super) struct Moves {
+    names: Vec<String>,
+    interrupted: bool,
+}
+
+impl Moves {
+    pub fn includes(&self, path: &str) -> bool {
+        self.names.iter().any(|name| {
+            layout::SKILL_FOLDERS
+                .iter()
+                .any(|base| path == format!("{base}/{name}/"))
+        })
+    }
+
+    pub fn append_to(self, output: &mut Output) {
+        let moved = self.names;
+        if !moved.is_empty() {
+            output.text.push_str(&format!(
+                "Moved to global: {}. Review the unstaged removals with git diff and commit them for your team.\n",
+                moved.iter().map(|name| one_line(name)).collect::<Vec<_>>().join(", ")
+            ));
+            output.json["movedToGlobal"] = json!(moved);
         }
-        if [
-            "projectId",
-            "sourceId",
-            "resourceId",
-            "kind",
-            "source",
-            "logicalPath",
-            "revision",
-            "deleted",
-            "files",
-        ]
-        .iter()
-        .any(|field| checked["resource"][field] != resource[field])
-        {
-            return Err(STALE.into());
+        if self.interrupted {
+            let warning =
+                "Couldn't finish moving tracked skills to global. Run thencee pull to retry.";
+            output.text.push_str(&format!("Note: {warning}\n"));
+            if let Some(list) = output.json["warnings"].as_array_mut() {
+                list.push(json!(warning));
+            }
         }
     }
-    Ok(resource)
+}
+impl Automatic<'_> {
+    pub fn run<'a>(
+        &self,
+        candidates: impl Iterator<Item = &'a Value>,
+        feed: Option<&[Value]>,
+        before_apply: impl Fn() -> Result<()>,
+    ) -> Moves {
+        let mut moved = Vec::new();
+        let result = self.migrate(candidates, feed, before_apply, &mut moved);
+        Moves {
+            names: moved,
+            interrupted: result.is_err(),
+        }
+    }
+
+    fn migrate<'a>(
+        &self,
+        candidates: impl Iterator<Item = &'a Value>,
+        feed: Option<&[Value]>,
+        before_apply: impl Fn() -> Result<()>,
+        moved: &mut Vec<String>,
+    ) -> Result<()> {
+        let Self {
+            root,
+            link,
+            signed,
+            account,
+        } = *self;
+        let server = &signed.api.server;
+        let project = &link.project_id;
+        let mut pending = candidates
+            .filter_map(|item| {
+                let name = item["logicalPath"].as_str()?;
+                skill_move::pending(root, name).then_some((name, item))
+            })
+            .peekable();
+        if pending.peek().is_none()
+            || link.account_id.as_deref() != Some(account)
+            || link.checkout_binding.is_none()
+            || engine::has_claim(root)?
+        {
+            return Ok(());
+        }
+        pull::check_link(link, signed, account)?;
+        let store = global_skills::Store::open(server, account, project)?;
+        let mut reviews = Vec::new();
+        for (name, item) in pending {
+            let Ok(global) = installed(&store, server, account, project, item) else {
+                continue;
+            };
+            if let Ok(review) = skill_move::review(root, &global, name, &item["files"]) {
+                reviews.push((name, item, review.fingerprint));
+            }
+        }
+        drop(store);
+        if reviews.is_empty() {
+            return Ok(());
+        }
+
+        let live = signed.live_credential()?;
+        if live["accountId"] != account || !can_write(&live["grant"], project) {
+            return Ok(());
+        }
+        let catalog = projects(&signed.api)?;
+        let row = catalog
+            .iter()
+            .find(|row| row["id"] == *project)
+            .ok_or("The linked project is no longer available.")?;
+        // A share needs the published resource, including its new revision.
+        let snapshot;
+        let resources = match feed {
+            Some(resources) => resources,
+            None => {
+                snapshot = snapshot::fetch(&signed.api, project, signed.saved_session())?;
+                &snapshot.resources
+            }
+        };
+        // Finish all network checks before removing even the first skill.
+        let mut authorized = Vec::new();
+        for (name, item, fingerprint) in reviews {
+            let Ok(resource) = published_skill(link, row, name, resources) else {
+                continue;
+            };
+            if resource["resourceId"] == item["resourceId"]
+                && resource["files"] == item["files"]
+                && can_publish(signed, resource)?
+            {
+                authorized.push((name, resource, fingerprint));
+            }
+        }
+        if authorized.is_empty() {
+            return Ok(());
+        }
+        let store = global_skills::Store::open(server, account, project)?;
+        for (name, resource, fingerprint) in authorized {
+            before_apply()?;
+            check_checkout(root, link, signed, row, &live)?;
+            engine::check_basic_owner(root)?;
+            let global = installed(&store, server, account, project, resource)?;
+            if skill_move::automatic(root, &global, name, &resource["files"], &fingerprint)? {
+                moved.push(name.to_owned());
+            }
+        }
+        Ok(())
+    }
 }

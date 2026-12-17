@@ -15,7 +15,10 @@ use std::{
     fs,
     path::Path,
     process::Stdio,
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -38,6 +41,7 @@ const OTHER_SKILL: &str = "4d000000-0000-4000-8000-000000000003";
 /// A fake service for one project, serving the scenario's items in two pages.
 struct Project {
     server: Server,
+    reject_installations: Arc<AtomicBool>,
     resources: Arc<Mutex<Vec<Value>>>,
     blobs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     /// Whether `OTHER` is governed, once the sign-in can share to it.
@@ -75,6 +79,8 @@ impl Project {
         let other_items = Arc::new(Mutex::new(Vec::new()));
         let (feed, stored, other_feed) = (resources.clone(), blobs.clone(), other.clone());
         let other_resources = other_items.clone();
+        let reject_installations = Arc::new(AtomicBool::new(false));
+        let unavailable = reject_installations.clone();
         let server = Server::start(move |request| {
             let path = request.path();
             let other: Option<bool> = *other_feed.lock().unwrap();
@@ -140,6 +146,9 @@ impl Project {
                 };
             }
             if path == "/v2/governance/action" && request.json()["action"] == "installation" {
+                if unavailable.load(Ordering::SeqCst) {
+                    return reply(503, json!({"error":"Unavailable"}));
+                }
                 let resources = feed.lock().unwrap();
                 return installation(&request.json()["input"], resources.iter());
             }
@@ -202,6 +211,7 @@ impl Project {
         });
         Self {
             server,
+            reject_installations,
             resources,
             blobs,
             other,
@@ -6128,12 +6138,120 @@ fn tracked_review(project: &Project) -> (Home, Checkout) {
     (home, checkout)
 }
 
+fn restore_review(checkout: &Checkout) {
+    let folder = ".agents/skills/review";
+    assert!(!checkout.root.join(folder).exists());
+    git(&checkout.root, &["checkout", "--", folder]);
+}
+
+#[test]
+fn move_to_global_automatically_handles_all_clean_skills_once_without_staging() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let first = ".agents/skills/review/SKILL.md";
+    let second = ".claude/skills/document/SKILL.md";
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "document",
+        &[("SKILL.md", "Document changes.\n")],
+    );
+    checkout.write(second, "Document changes.\n");
+    git(&checkout.root, &["add", "-f", second]);
+    git(&checkout.root, &["commit", "-qm", "Track document skill"]);
+    checkout.write("other.txt", "unrelated\n");
+    git(&checkout.root, &["add", "other.txt"]);
+    checkout.write("other.txt", "also unstaged\n");
+
+    let result = pull(&home, &checkout);
+    let moved = result["movedToGlobal"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{result}"));
+    assert_eq!(moved.len(), 2);
+    assert!(moved.contains(&json!("review")) && moved.contains(&json!("document")));
+    assert_eq!(home.read(first), project.text(SKILL));
+    assert_eq!(
+        home.read(".agents/skills/document/SKILL.md"),
+        project.text(NEW_SKILL)
+    );
+    assert_eq!(
+        git(&checkout.root, &["diff", "--cached", "--name-status"]),
+        "A\tother.txt\n"
+    );
+    assert_eq!(
+        git(&checkout.root, &["diff", "--name-status"]),
+        format!("D\t{first}\nD\t{second}\nM\tother.txt\n")
+    );
+    assert_eq!(checkout.read("other.txt"), "also unstaged\n");
+    restore_review(&checkout);
+    assert!(pull(&home, &checkout)["movedToGlobal"].is_null());
+    assert_eq!(checkout.read(first), project.text(SKILL));
+    assert!(!checkout.root.join(second).exists());
+}
+
+#[test]
+fn move_to_global_retries_only_after_approval_and_live_verification() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let script = ".agents/skills/review/scripts/check.sh";
+    let content = "echo checking\n";
+    project.update(SKILL, &[("scripts/check.sh", content)]);
+    checkout.write(script, content);
+    git(&checkout.root, &["add", "-f", script]);
+    git(&checkout.root, &["commit", "-qm", "Track check script"]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(script), content);
+    assert!(!home.path.join(script).exists());
+    approve_fixture(&home, &project, PROJECT, SKILL);
+    project.reject_installations.store(true, Ordering::SeqCst);
+    let offline = pull(&home, &checkout);
+    assert!(
+        offline["warnings"]
+            .to_string()
+            .contains("thencee pull to retry"),
+        "{offline}"
+    );
+    assert_eq!(checkout.read(script), content);
+    assert_eq!(home.read(script), content);
+    project.reject_installations.store(false, Ordering::SeqCst);
+    assert_eq!(pull(&home, &checkout)["movedToGlobal"], json!(["review"]));
+    assert!(!checkout.root.join(script).exists());
+    assert_eq!(home.read(script), content);
+}
+
+#[test]
+fn move_to_global_waits_for_write_access_and_a_clean_skill_before_sync() {
+    let project = Project::start(true);
+    let (home, checkout) = tracked_review(&project);
+    let file = ".agents/skills/review/SKILL.md";
+    project.edit(SKILL, |item| item["access"]["mode"] = json!("read"));
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(file), project.text(SKILL));
+    let mut legacy = pull_state(&checkout);
+    legacy["items"][".agents/skills/review"] = json!(SKILL);
+    legacy["files"][file] = json!(digest(project.text(SKILL).as_bytes()));
+    fs::write(record(&checkout), legacy.to_string()).unwrap();
+    project.edit(SKILL, |item| item["access"]["mode"] = json!("publish"));
+    checkout.write(file, "Local edit.\n");
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(file), "Local edit.\n");
+    git(&checkout.root, &["checkout", "--", file]);
+    let run = home.run(&checkout.root, &["sync"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("unstaged removals"), "{}", run.stdout);
+    assert!(!run.stdout.contains("Kept the old files"), "{}", run.stdout);
+    assert!(!checkout.root.join(file).exists());
+    assert_eq!(home.read(file), project.text(SKILL));
+    assert!(git(&checkout.root, &["diff", "--cached", "--name-status"]).is_empty());
+}
+
 #[test]
 fn move_to_global_stages_only_the_reviewed_skill_and_future_pulls_use_the_global_folder() {
     let project = Project::start(true);
     let (home, checkout) = tracked_review(&project);
     let file = ".agents/skills/review/SKILL.md";
     pull(&home, &checkout);
+    restore_review(&checkout);
     checkout.write("other.txt", "unrelated\n");
     git(&checkout.root, &["add", "other.txt"]);
     let staged = || git(&checkout.root, &["diff", "--cached", "--name-status"]);
@@ -6173,6 +6291,7 @@ fn move_to_global_rechecks_the_publication_and_consumes_only_the_latest_preview_
     let project = Project::start(true);
     let (home, checkout) = tracked_review(&project);
     pull(&home, &checkout);
+    restore_review(&checkout);
     let preview = || {
         let run = home.run(&checkout.root, &["move-to-global", "review", "--json"]);
         assert_eq!(run.code, 0, "{}", run.stdout);
@@ -6226,6 +6345,7 @@ fn move_to_global_requires_an_installed_shared_skill_from_the_linked_source() {
     );
     fs::remove_dir_all(home.path.join(".agents/skills/review")).unwrap();
     pull(&home, &checkout);
+    restore_review(&checkout);
     let run = preview();
     assert_eq!(run.code, 0, "{}", run.stdout);
     let token = run.json()["previewToken"].as_str().unwrap().to_owned();
@@ -6269,6 +6389,7 @@ fn move_to_global_refuses_a_package_another_skill_also_uses() {
     let (home, checkout) = tracked_review(&project);
     project.add_other_review_skill(true);
     pull(&home, &checkout);
+    restore_review(&checkout);
     let preview = || home.run(&checkout.root, &["move-to-global", "review"]);
     let root = home.path.canonicalize().unwrap();
     let record =

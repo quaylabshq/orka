@@ -975,16 +975,53 @@ fn unrelated_shares_without_global_sources_need_no_skill_locks() {
 }
 
 #[test]
+fn move_to_global_skips_consumers_and_retries_a_confirmed_share() {
+    let service = Service::start(true, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let folder = ".agents/skills/review";
+    let file = format!("{folder}/SKILL.md");
+    git(&checkout.root, &["config", "core.autocrlf", "false"]);
+    checkout.write(&file, "Review a change.\n");
+    git(&checkout.root, &["add", "-f", folder]);
+    let share = || home.run(&checkout.root, &["share", folder, "--json"]);
+    assert_eq!(share().json()["status"], "published");
+    git(&checkout.root, &["commit", "-qm", "Track review skill"]);
+    service.projects.lock().unwrap()[0]["knowledgeRole"] = json!("consumer");
+    assert_eq!(share().json()["status"], "already_shared");
+    assert_eq!(checkout.read(&file), "Review a change.\n");
+    service.projects.lock().unwrap()[0]["knowledgeRole"] = json!("contributor");
+    let retry = share();
+    assert_eq!(
+        retry.json()["movedToGlobal"],
+        json!(["review"]),
+        "{}",
+        retry.stdout
+    );
+    assert!(!checkout.root.join(&file).exists());
+    assert!(git(&checkout.root, &["diff", "--cached", "--name-status"]).is_empty());
+}
+
+#[test]
 fn move_to_global_checks_the_publishers_live_grant_after_sharing() {
     let service = Service::start(true, "member", Answer::Publish);
     let (home, checkout) = setup(&service, true);
     let folder = ".agents/skills/review";
     let file = format!("{folder}/SKILL.md");
+    git(&checkout.root, &["config", "core.autocrlf", "false"]);
     checkout.write(&file, "Review a change.\n");
     git(&checkout.root, &["add", "-f", folder]);
     git(&checkout.root, &["commit", "-qm", "Track review skill"]);
     let run = home.run(&checkout.root, &["share", folder, "--json"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(
+        run.json()["movedToGlobal"],
+        json!(["review"]),
+        "{}",
+        run.stdout
+    );
+    assert!(!checkout.root.join(&file).exists());
+    assert!(git(&checkout.root, &["diff", "--cached", "--name-status"]).is_empty());
+    git(&checkout.root, &["checkout", "--", folder]);
     let preview = home.run(&checkout.root, &["move-to-global", "review", "--json"]);
     assert_eq!(preview.code, 0, "{}", preview.stdout);
     let token = preview.json()["previewToken"].as_str().unwrap().to_owned();

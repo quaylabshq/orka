@@ -90,7 +90,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     } else {
         checkout_of(&start)?
     };
-    let _checkout = crate::apply::hold(&root)?;
+    let checkout = crate::apply::hold(&root)?;
     let link = config::link_for(&root)?;
     let mut signed = Signed::load(link.as_ref().map(|link| link.server.as_str()))?;
     // The stored grant may be older than the connection's, and
@@ -193,12 +193,12 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             }),
         );
         return Ok(install_shared(
-            server,
+            &signed,
             &account,
             &project_id,
             &local,
             &resource,
-            (&root, &target),
+            (&root, &target, linked.filter(|_| checkout.is_some())),
             output,
         ));
     }
@@ -331,12 +331,12 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     );
     Ok(if status == "published" {
         install_shared(
-            &signed.api.server,
+            &signed,
             &account,
             &project_id,
             &local,
             &resource,
-            (&root, &target),
+            (&root, &target, linked.filter(|_| checkout.is_some())),
             output,
         )
     } else {
@@ -347,25 +347,27 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
 // The server has confirmed the share. A local install failure is retryable
 // on the next pull and must not report the publication itself as failed.
 fn install_shared(
-    server: &str,
+    signed: &Signed,
     account: &str,
     project: &str,
     local: &Local,
     resource: &Value,
-    authored: (&Path, &Path),
+    authored: (&Path, &Path, Option<&config::Link>),
     mut output: Output,
 ) -> Output {
     if local.kind != "skill" || crate::desktop::installed().is_some() {
         return output;
     }
+    let server = &signed.api.server;
+    let (root, target, link) = authored;
     let mut warnings = Vec::new();
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Option<String>> {
         let mut unit = layout::skill_unit(resource)?;
         let units = std::slice::from_ref(&unit);
         if crate::approvals::hold(server, account, project, units, true)?.contains(&unit) {
             let id = unit.resource_id.as_deref().ok_or("Missing resource ID")?;
             warnings.push(format!("Approve the scripts with `thencee approve {id}` before installing this skill globally."));
-            return Ok(());
+            return Ok(None);
         }
         let content = local
             .files
@@ -378,7 +380,7 @@ fn install_shared(
             std::slice::from_mut(&mut unit),
             &content,
             &BTreeSet::new(),
-            Some(authored),
+            Some((root, target)),
             &mut warnings,
         )?;
         store.save(&report)?;
@@ -388,21 +390,32 @@ fn install_shared(
                 "Kept your global skill. The shared version is at ~/{}.",
                 unit.incoming()
             )),
-            _ => {
-                let path = unit.shown(&unit.path);
-                output
-                    .text
-                    .push_str(&format!("Global skill at {}.\n", one_line(&path)));
-                output.json["globalSkillPath"] = json!(path);
-            }
+            _ => return Ok(Some(unit.shown(&unit.path))),
         }
-        Ok(())
+        Ok(None)
     })();
-    if let Err(error) = result {
-        warnings.push(format!(
+    match result {
+        Err(error) => warnings.push(format!(
             "Couldn't install the shared skill globally. {} Run `thencee pull` to retry.",
             error.message
-        ));
+        )),
+        Ok(Some(path)) => {
+            output
+                .text
+                .push_str(&format!("Global skill at {}.\n", one_line(&path)));
+            output.json["globalSkillPath"] = json!(path);
+            if let Some(link) = link {
+                super::move_to_global::Automatic {
+                    root,
+                    link,
+                    signed,
+                    account,
+                }
+                .run(std::iter::once(resource), None, || Ok(()))
+                .append_to(&mut output);
+            }
+        }
+        Ok(None) => (),
     }
     for warning in warnings {
         let _ = writeln!(io::stderr(), "Note: {}", one_line(&warning));

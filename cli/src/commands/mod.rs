@@ -255,6 +255,17 @@ impl Signed {
     /// Asks the server for the live grant; fills in the account and grant for
     /// `THENCEE_TOKEN`.
     pub fn refresh(&mut self) -> Result<Value> {
+        let live = self.live_credential()?;
+        if let Some(account) = live["accountId"].as_str() {
+            self.account = Some(account.to_owned());
+        }
+        if !live["grant"].is_null() {
+            self.grant = live["grant"].clone();
+        }
+        Ok(live)
+    }
+
+    fn live_credential(&self) -> Result<Value> {
         let reply = self
             .api
             .send(reqwest::Method::GET, "/v2/cli/credential", None)
@@ -265,14 +276,7 @@ impl Signed {
         if !(200..300).contains(&reply.status) {
             return Err(crate::api::failure(reply.status, &reply.body));
         }
-        let live = reply.body;
-        if let Some(account) = live["accountId"].as_str() {
-            self.account = Some(account.to_owned());
-        }
-        if !live["grant"].is_null() {
-            self.grant = live["grant"].clone();
-        }
-        Ok(live)
+        Ok(reply.body)
     }
 
     pub(super) fn saved_session(&self) -> Option<&config::Session> {

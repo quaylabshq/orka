@@ -74,7 +74,7 @@ pub(super) fn receive(
     check_git_folder(root)?;
     // Lock before reading the feed. Otherwise a slow request for an older
     // snapshot could finish after a newer pull and put old files back.
-    let _pulling = apply::hold(root)?;
+    let pulling = apply::hold(root)?;
     if config::link_for(root)?.as_ref() != Some(link) {
         return Err(Error::failed(
             "The checkout link changed. Run thencee pull again.",
@@ -439,6 +439,34 @@ pub(super) fn receive(
     exclusion.visible.extend(early);
     exclusion.visible.sort();
     exclusion.visible.dedup();
+    let moves = if pulling.is_some()
+        && unusable.is_empty()
+        && !report
+            .outcomes
+            .iter()
+            .any(|outcome| matches!(outcome, Outcome::Failed(_)))
+    {
+        let candidates = resources.iter().filter(|item| {
+            item["kind"] == "skill"
+                && item["deleted"] == false
+                && item["resourceId"]
+                    .as_str()
+                    .is_some_and(|id| retired.contains(id))
+        });
+        super::move_to_global::Automatic {
+            root,
+            link,
+            signed,
+            account,
+        }
+        .run(candidates, Some(&resources), before_apply)
+    } else {
+        Default::default()
+    };
+    // The earlier cleanup left Git-tracked legacy mirrors for this move.
+    report
+        .kept
+        .retain(|kept| !kept.paths.iter().all(|path| moves.includes(path)));
     let mut output = summary(
         link,
         root,
@@ -448,6 +476,7 @@ pub(super) fn receive(
         exclusion,
         warnings,
     );
+    moves.append_to(&mut output);
     held.append_to(&mut output);
     Ok(output)
 }
