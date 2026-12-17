@@ -1793,6 +1793,15 @@ fn materialize_install(
     let _skill_lock = (kind == "skill")
         .then(crate::shared_skills::lock)
         .transpose()?;
+    if kind == "skill"
+        && resource["deleted"] == true
+        && b["globalSkillOwned"] == false
+        && b["globalSkillPath"]
+            .as_str()
+            .is_some_and(|path| Path::new(path).try_exists().is_ok_and(|exists| !exists))
+    {
+        b["paths"] = json!([]);
+    }
     if b["paths"].is_array() && !(kind == "memory" && resource["source"] == "codex") {
         let expected = b["writeGuard"].as_str().unwrap_or("");
         let base = indexer::local_manifest_hash(kind, &b["base"]["files"]);

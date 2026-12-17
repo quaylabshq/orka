@@ -5828,16 +5828,112 @@ fn a_governed_share_stops_if_only_the_global_record_is_lost() {
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
     fs::remove_file(home.skill_record()).unwrap();
-    for _ in 0..2 {
+    let blocked = || {
         let run = share_plan(&home, &checkout, None);
         assert_eq!(run.code, 1, "{}", run.stdout);
         assert!(run.stdout.contains("global skill record"), "{}", run.stdout);
-        pull(&home, &checkout);
+        assert!(project
+            .server
+            .find("POST", "/v2/sharing/selected")
+            .is_empty());
+    };
+    blocked();
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "deploy",
+        &[("SKILL.md", "Separate skill.\n")],
+    );
+    pull(&home, &checkout);
+    assert!(home.path.join(".agents/skills/deploy/SKILL.md").exists());
+    blocked();
+    // Staging a fresh version of the missing source still leaves its old
+    // installed version unaccounted for.
+    project.update(SKILL, &[("SKILL.md", "Team update.\n")]);
+    pull(&home, &checkout);
+    assert!(home
+        .path
+        .join(".thencee/incoming/skills/review/SKILL.md")
+        .exists());
+    blocked();
+    fs::rename(
+        home.path.join(".agents/skills/review"),
+        home.path.join("aside"),
+    )
+    .unwrap();
+    pull(&home, &checkout);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for id in [SKILL, NEW_SKILL] {
+        assert!(last_sources(&project)
+            .as_array()
+            .unwrap()
+            .contains(&json!(id)));
     }
-    assert!(project
-        .server
-        .find("POST", "/v2/sharing/selected")
-        .is_empty());
+}
+
+#[test]
+fn a_missing_shared_skill_is_restored_only_by_its_recorded_version() {
+    let project = Project::start(false);
+    project.with_other(false);
+    project.add_other_review_skill(true);
+    let (home, checkout) = linked(&project);
+    approve_fixture(&home, &project, OTHER, OTHER_SKILL);
+    pull(&home, &checkout);
+    let package = ".agents/skills/review";
+    let file = format!("{package}/SKILL.md");
+    let original = home.read(&file);
+    let relink = |id: &str| {
+        let run = home.run(&checkout.root, &["link", "--project", id]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        pull(&home, &checkout)
+    };
+    relink(OTHER);
+    fs::remove_dir_all(home.path.join(package)).unwrap();
+    project.update(SKILL, &[("SKILL.md", "Diverged.\n")]);
+    let conflict = relink(PROJECT);
+    assert_eq!(conflict["staged"][0]["reason"], "other_project");
+    assert!(!home.path.join(package).exists());
+    let repair = relink(OTHER);
+    assert_eq!(repair["kinds"]["skills"], counts(1, 0, 0, 0));
+    assert_eq!(home.read(&file), original);
+    assert_eq!(
+        home.skill_state()["skillUsers"][package],
+        json!([SKILL, OTHER_SKILL])
+    );
+    relink(PROJECT);
+    assert_eq!(home.read(&file), original);
+}
+
+#[test]
+fn nested_repositories_protect_legacy_checkout_mirrors_during_migration() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let mut state = pull_state(&checkout);
+    for folder in [".agents", ".claude"] {
+        let package = format!("{folder}/skills/review");
+        state["items"][&package] = json!(SKILL);
+        for (file, text) in project.texts(SKILL) {
+            let path = format!("{package}/{file}");
+            checkout.write(&path, &text);
+            state["files"][&path] = json!(digest(text.as_bytes()));
+        }
+        let repo = checkout.root.join(folder);
+        git(&repo, &["init", "--quiet"]);
+        git(&repo, &["add", "skills/review/SKILL.md"]);
+    }
+    fs::write(record(&checkout), state.to_string()).unwrap();
+    let result = pull(&home, &checkout);
+    assert_eq!(result["kept"][0]["reason"], "tracked");
+    for folder in [".agents", ".claude"] {
+        for (file, text) in project.texts(SKILL) {
+            assert_eq!(
+                checkout.read(&format!("{folder}/skills/review/{file}")),
+                text
+            );
+        }
+    }
 }
 
 #[test]
@@ -5930,4 +6026,41 @@ fn a_conflicting_skill_from_another_source_does_not_block_its_siblings() {
         home.read(".thencee/incoming/skills/review/SKILL.md"),
         "Other source.\n"
     );
+}
+
+#[test]
+fn a_native_checkout_keeps_using_the_skill_when_the_receiver_drops_its_share() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let root = home.path.canonicalize().unwrap();
+    let package = root.join(".agents/skills/review");
+    let record = orka_sync::skill_installation::native_record(&root, &package);
+    fs::write(record, br#"{"sources":["other"],"managed":false}"#).unwrap();
+    project.delete(SKILL);
+    pull(&home, &checkout);
+    assert!(package.join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_governed_share_counts_a_taken_skill_over_another_projects_installation() {
+    let project = Project::start(true);
+    project.with_other(true);
+    project.add_other_review_skill(false);
+    let (home, checkout) = linked(&project);
+    approve_fixture(&home, &project, OTHER, OTHER_SKILL);
+    pull(&home, &checkout);
+    let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    pull(&home, &checkout);
+    let place = home.path.join(".agents/skills/review");
+    fs::remove_dir_all(&place).unwrap();
+    copy_folder(&home.path.join(".thencee/incoming/skills/review"), &place);
+    project.other_items.lock().unwrap().clear();
+    let run = share_plan(&home, &checkout, Some(OTHER));
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(project
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
 }

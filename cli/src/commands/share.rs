@@ -567,8 +567,12 @@ fn context_sources(
     // Every pull writes the memory index and gives the checkout an ID.
     let missing_global = record
         .as_ref()
-        .is_some_and(|state| state.skill_projects.contains(project))
-        && global.is_none_or(|store| !store.previous.skill_projects.contains(project));
+        .and_then(|state| state.skill_sources.get(project))
+        .is_some_and(|expected| {
+            global
+                .and_then(|store| store.previous.skill_sources.get(project))
+                .is_none_or(|known| !known.covers(expected))
+        });
     if governed && missing_global {
         return Err(Error::failed("The global skill record is missing, so thencee cannot verify this project's sources. Restore the record or move the affected global skills aside and pull again before sharing."));
     }
@@ -751,6 +755,7 @@ fn taken(
 ) -> BTreeMap<String, String> {
     let ours = |id: &str| pulled.project_of(id) == project;
     let mut places = apply::taken(root, pulled, ours);
+    let exact = places.keys().cloned().collect::<BTreeSet<_>>();
     if governed {
         for (path, id) in &pulled.staged_items {
             let Some(hash) = pulled.staged.get(path) else {
@@ -767,10 +772,13 @@ fn taken(
         }
     }
     places.retain(|place, _| {
-        pulled
-            .items
-            .get(place)
-            .is_none_or(|id| pulled.project_of(id) == project)
+        // A package taken from this project's staging area counts even
+        // when it replaces another project's installation.
+        (governed && exact.contains(place) && pulled.skill_users.contains_key(place))
+            || pulled
+                .items
+                .get(place)
+                .is_none_or(|id| pulled.project_of(id) == project)
     });
     places
 }

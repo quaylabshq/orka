@@ -70,7 +70,9 @@ pub(crate) fn selected(binding: &Value, resource: &Value) -> Result<Option<PathB
     }
     if path.try_exists().map_err(|e| e.to_string())? {
         validate_path(&path)?;
-    } else if path != shared_root()?.join(name(resource)?) || binding["globalSkillOwned"] != true {
+    } else if resource["deleted"] != true
+        && (path != shared_root()?.join(name(resource)?) || binding["globalSkillOwned"] != true)
+    {
         return Err("The selected global skill is unavailable".into());
     }
     Ok(Some(path))
@@ -215,8 +217,7 @@ impl Installation {
         if directory.exists() {
             packages::check_existing_directory(&home, &directory)?;
         }
-        let key = db::digest(path.to_str().ok_or("Invalid skill path")?.as_bytes());
-        Ok(directory.join(format!("installation-{key}.json")))
+        Ok(orka_sync::skill_installation::native_record(&home, path))
     }
 
     fn read(path: &Path) -> Result<Self> {
@@ -242,12 +243,39 @@ impl Installation {
     }
 }
 
+fn receiver_uses(db: &Connection, id: &str, path: &Path) -> Result<bool> {
+    let (config, user) = (db::get(db, "config")?, db::get(db, "user")?);
+    let Some((server, account)) = config["apiUrl"].as_str().zip(user.as_str()) else {
+        return Ok(false);
+    };
+    let home = home()?;
+    let Ok(relative) = path.strip_prefix(&home) else {
+        return Ok(false);
+    };
+    let file = orka_sync::skill_installation::receiver_record(&home, server, account);
+    match fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Ok(m) if m.is_file() => (),
+        _ => return Err("Cannot verify the global skills record".into()),
+    }
+    let state: Value = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let key = packages::portable_relative(relative)?;
+    Ok(state["items"][&key]
+        .as_str()
+        .is_some_and(|owner| owner != id)
+        || state["skillUsers"][&key]
+            .as_array()
+            .is_some_and(|owners| owners.iter().any(|owner| owner != id)))
+}
+
 pub(crate) fn used_elsewhere(db: &Connection, id: &str, path: &Path) -> Result<bool> {
     let source = Installation::source(db, id)?;
     if Installation::read(path)?
         .sources
         .iter()
         .any(|id| id != &source)
+        || receiver_uses(db, id, path)?
     {
         return Ok(true);
     }
@@ -330,17 +358,36 @@ pub(crate) fn install(
     } else {
         // Reuse an earlier import's original, including a provider-specific
         // global folder, instead of making a second installation on upgrade.
-        for (_, folder) in global_skills::roots()? {
-            let candidate = folder.join(name);
-            if !fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_dir()) {
+        'roots: for (_, folder) in global_skills::roots()? {
+            if !folder.is_dir() {
                 continue;
             }
-            packages::check_existing_directory(folder.parent().ok_or("Missing home")?, &candidate)?;
-            let candidate = candidate.canonicalize().map_err(|e| e.to_string())?;
-            validate_path(&candidate)?;
-            if manifest(&candidate)? == incoming {
-                path = candidate;
-                break;
+            // Match the picker’s nested packages without traversing links,
+            // reading unrelated package files or indexing global skills.
+            let mut entries = walkdir::WalkDir::new(&folder)
+                .follow_root_links(false)
+                .into_iter();
+            while let Some(entry) = entries.next() {
+                let Ok(entry) = entry else {
+                    continue;
+                };
+                if !entry.file_type().is_dir() || !entry.path().join("SKILL.md").is_file() {
+                    continue;
+                }
+                entries.skip_current_dir();
+                if entry.file_name() != name {
+                    continue;
+                }
+                packages::check_existing_directory(
+                    folder.parent().ok_or("Missing home")?,
+                    entry.path(),
+                )?;
+                let candidate = entry.path().canonicalize().map_err(|e| e.to_string())?;
+                validate_path(&candidate)?;
+                if manifest(&candidate)? == incoming {
+                    path = candidate;
+                    break 'roots;
+                }
             }
         }
     }
@@ -421,7 +468,7 @@ pub(crate) fn install(
     if selected.is_none() {
         let promoted =
             !path.starts_with(root) && retire_mirrors(db, root, resource, previous, reviewed)?;
-        if promoted && !exists {
+        if promoted && (!exists || recovering) {
             installation.managed = false;
             installation.save(&path)?;
         }
@@ -438,8 +485,43 @@ pub(crate) fn install(
     Ok(vec![path])
 }
 
+/// Permanent project/source removal leaves user files alone. A temporary
+/// disconnect keeps its reference so reconnect can resume clean updates.
+pub(crate) fn release(db: &Connection, project: &str, source: Option<&str>) -> Result<()> {
+    let entries = db::rows(
+        db,
+        "SELECT json_object('id',id,'path',json_extract(value,'$.globalSkillPath'))
+         FROM bindings WHERE project=?1 AND json_type(value,'$.globalSkillPath')='text'
+         AND (?2 IS NULL OR json_extract(value,'$.globalSkillSourceId')=?2)",
+        &[&project, &source],
+    )?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let _lock = lock()?;
+    for entry in entries {
+        let path = Path::new(entry["path"].as_str().ok_or("Missing global path")?);
+        let id = entry["id"].as_str().ok_or("Missing skill")?;
+        let mut installation = Installation::read(path)?;
+        if installation.sources.remove(&Installation::source(db, id)?) {
+            installation.save(path)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn remove(db: &Connection, resource: &Value, binding: &mut Value) -> Result<()> {
-    let path = selected(binding, resource)?.ok_or("Missing global skill")?;
+    // Revocation can detach a personal selection even after its owner
+    // moved the folder. No filesystem operation targets a personal path.
+    let path = if binding["globalSkillOwned"] == true {
+        selected(binding, resource)?.ok_or("Missing global skill")?
+    } else {
+        PathBuf::from(
+            binding["globalSkillPath"]
+                .as_str()
+                .ok_or("Missing global skill")?,
+        )
+    };
     let mut installation = Installation::read(&path)?;
     let id = resource["resourceId"].as_str().ok_or("Missing skill")?;
     installation.sources.remove(&Installation::source(db, id)?);

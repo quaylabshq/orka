@@ -571,6 +571,8 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                 }
                 if !source["removedAt"].is_null() {
                     crate::sources::preserve_removed_queue(&tx, id, source)?;
+                    let source_id = source["id"].as_str().ok_or("Missing source")?;
+                    crate::shared_skills::release(&tx, id, Some(source_id))?;
                     source["path"] = Value::Null;
                     source["folderIdentity"] = Value::Null;
                     tx.execute(&format!("DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}", crate::pi_sessions::KEEP_COPY_BINDINGS), [id, source["id"].as_str().ok_or("Missing source")?]).map_err(|e| e.to_string())?;
@@ -719,6 +721,7 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
         .next()
         .ok_or("Project not found")?;
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    crate::shared_skills::release(&tx, id, None)?;
     project["hidden"] = json!(true);
     project["path"] = Value::Null;
     project["folderIdentity"] = Value::Null;
@@ -947,6 +950,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             {
                 let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
                 db::upsert(&tx, "projects", id, id, &project)?;
+                crate::shared_skills::release(&tx, id, Some(source_id))?;
                 tx.execute(
                     &format!(
                         "DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}",

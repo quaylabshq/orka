@@ -642,7 +642,11 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
     )?;
     for r in db::rows(
         db,
-        "SELECT value FROM resources WHERE project=?",
+        // An explicitly authorized installation can precede its first feed event.
+        "SELECT value FROM resources WHERE project=?1
+         UNION ALL SELECT json_extract(b.value,'$.base') FROM bindings b
+         WHERE b.project=?1 AND json_extract(b.value,'$.globalSkillInstalled')=1
+         AND NOT EXISTS(SELECT 1 FROM resources r WHERE r.id=b.id)",
         &[&project_id],
     )? {
         if !crate::sources::matches(p, &r) {

@@ -1771,3 +1771,92 @@ fn shared_skill_reconnect_recognizes_the_managed_directory_across_revisions() {
     let [file, _] = global_skill_files(&f, "reconnect");
     assert_eq!(fs::read_to_string(file).unwrap(), "After\n");
 }
+
+#[test]
+fn shared_skill_moved_original_can_be_detached_on_deletion_or_revocation() {
+    for revoked in [true, false] {
+        let f = governed_fixture();
+        let mut r = shared(&f, "skill", "moved", "Personal\n");
+        let [file, _] = global_skill_files(&f, "moved");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "Personal\n").unwrap();
+        persist(&f, &r);
+        sync::materialize(&f.db, &f.project, &r).unwrap();
+        let moved = f._home.path().join("kept");
+        fs::rename(file.parent().unwrap(), &moved).unwrap();
+        if revoked {
+            governance::reset(&f.db, f.project["id"].as_str().unwrap(), &json!([])).unwrap();
+            assert!(f.resources().is_empty());
+        } else {
+            r["deleted"] = json!(true);
+            r["revision"] = json!(2);
+            r["files"] = json!([]);
+            sync::materialize(&f.db, &f.project, &r).unwrap();
+        }
+        assert!(
+            indexer::binding(&f.db, r["resourceId"].as_str().unwrap()).unwrap()["globalSkillPath"]
+                .is_null()
+        );
+        assert_eq!(
+            fs::read_to_string(moved.join("SKILL.md")).unwrap(),
+            "Personal\n"
+        );
+    }
+}
+
+#[test]
+fn shared_skill_reuses_a_matching_nested_original_without_claiming_it() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "nested", "Personal\n");
+    let original = f._home.path().join(".agents/skills/group/nested");
+    fs::create_dir_all(&original).unwrap();
+    fs::write(original.join("SKILL.md"), "Personal\n").unwrap();
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let binding = indexer::binding(&f.db, r["resourceId"].as_str().unwrap()).unwrap();
+    assert_eq!(binding["globalSkillReadOnly"], true);
+    assert_eq!(binding["paths"], json!([original.canonicalize().unwrap()]));
+    assert!(!f._home.path().join(".agents/skills/nested").exists());
+}
+
+#[test]
+fn shared_skill_installed_before_first_pull_is_revoked_with_its_binding() {
+    let f = governed_fixture();
+    let r = shared(&f, "skill", "early", "Team skill\n");
+    let input = json!({"origin":"shared","target":"project","snapshotHash":indexer::manifest_hash(&r["files"])});
+    crate::plugin_operations::install(&f.db, &f.project, &r, &input).unwrap();
+    let [file, _] = global_skill_files(&f, "early");
+    assert!(file.exists());
+    governance::reset(&f.db, f.project["id"].as_str().unwrap(), &json!([])).unwrap();
+    assert!(!file.exists());
+}
+
+#[test]
+fn shared_skill_used_by_a_standalone_checkout_survives_a_native_removal() {
+    let f = governed_fixture();
+    let server = "https://service.example";
+    db::set(&f.db, "config", &json!({"apiUrl":server})).unwrap();
+    let account = db::get(&f.db, "user").unwrap();
+    let mut r = shared(&f, "skill", "mixed", "Shared\n");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let file = orka_sync::skill_installation::receiver_record(
+        f._home.path(),
+        server,
+        account.as_str().unwrap(),
+    );
+    fs::write(
+        file,
+        json!({"skillUsers":{".agents/skills/mixed":["another-resource"]}}).to_string(),
+    )
+    .unwrap();
+    r["deleted"] = json!(true);
+    r["revision"] = json!(2);
+    r["files"] = json!([]);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert!(f
+        ._home
+        .path()
+        .join(".agents/skills/mixed/SKILL.md")
+        .is_file());
+}

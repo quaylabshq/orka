@@ -216,7 +216,8 @@ pub(super) fn receive(
     places.extend(previous.items.keys().cloned());
     places.extend(previous.files.keys().cloned());
     places.extend(previous.staged.keys().cloned());
-    let tracked = git::tracked(root, &pathspecs(&places))?;
+    let mut tracked = git::tracked(root, &pathspecs(&places))?;
+    tracked.extend(global_skills::tracked_mirrors(root, &previous)?);
     let decisions = apply::decide(root, &plan.units, &content, &previous, &tracked);
     // The record names the checkout's ID, so it stays the checkout's when the
     // checkout moves.
@@ -302,7 +303,7 @@ pub(super) fn receive(
     let installed = global.apply(&mut skills, &content, &deleted, None, &mut warnings)?;
     global.save(&installed)?;
     drop(global);
-    let mut retired = deleted;
+    let mut retired = deleted.clone();
     // Treat successfully migrated packages as moved. The normal cleanup
     // checks keep edited, unrecorded and Git-tracked checkout files intact.
     for (unit, outcome) in skills.iter().zip(&installed.outcomes) {
@@ -329,8 +330,21 @@ pub(super) fn receive(
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();
-    if installed.state.skill_projects.contains(&link.project_id) {
-        report.state.skill_projects.insert(link.project_id.clone());
+    if let Some(sources) = installed.state.skill_sources.get(&link.project_id) {
+        let expected = report
+            .state
+            .skill_sources
+            .entry(link.project_id.clone())
+            .or_default();
+        expected.installed.extend(sources.installed.iter().cloned());
+        expected.staged.extend(sources.staged.iter().cloned());
+    }
+    if let Some(expected) = report.state.skill_sources.get_mut(&link.project_id) {
+        expected.installed.retain(|id| !deleted.contains(id));
+        expected.staged.retain(|id| !deleted.contains(id));
+        if expected.installed.is_empty() && expected.staged.is_empty() {
+            report.state.skill_sources.remove(&link.project_id);
+        }
     }
     stop_for_tests();
     global_skills::append(&mut report, installed);

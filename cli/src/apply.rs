@@ -79,9 +79,26 @@ pub struct State {
     /// In the private global record, all resources using one installed skill.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_users: BTreeMap<String, BTreeSet<String>>,
-    /// Projects whose pull also recorded global sources outside this checkout.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub skill_projects: BTreeSet<String>,
+    /// Each checkout remembers the individual skills its pulls relied on.
+    /// A new staged copy cannot stand in for a lost record of an install.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_sources: BTreeMap<String, SkillSources>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SkillSources {
+    pub installed: BTreeSet<String>,
+    pub staged: BTreeSet<String>,
+}
+
+impl SkillSources {
+    pub fn covers(&self, expected: &Self) -> bool {
+        expected.installed.is_subset(&self.installed)
+            && expected
+                .staged
+                .iter()
+                .all(|id| self.installed.contains(id) || self.staged.contains(id))
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -1049,7 +1066,7 @@ pub fn apply(
             unmarked: previous.unmarked,
             projects,
             skill_users: previous.skill_users.clone(),
-            skill_projects: previous.skill_projects.clone(),
+            skill_sources: previous.skill_sources.clone(),
         },
         outcomes,
         removed,
@@ -1217,12 +1234,14 @@ fn decide_unit(
         if unit.review {
             return staged(Reason::Review, false);
         }
-        if previous
-            .skill_users
-            .get(&unit.path)
-            .is_some_and(|users| users.len() > 1)
-            && previous.in_use_elsewhere(unit)
-        {
+        if previous.skill_users.get(&unit.path).is_some_and(|users| {
+            users.len() > 1
+                && (!unit
+                    .resource_id
+                    .as_ref()
+                    .is_some_and(|id| users.contains(id))
+                    || *recorded != targets(&unit.files))
+        }) {
             return staged(Reason::OtherProject, false);
         }
         // Git still has a file you deleted without `git rm`, though nothing

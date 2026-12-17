@@ -10,7 +10,6 @@ use crate::{
     layout::{self, Unit, SKILL_FOLDERS},
     paths,
 };
-use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
@@ -37,8 +36,11 @@ pub fn hold_skills() -> Result<Lock> {
 }
 
 fn record(server: &str, account: &str) -> Result<PathBuf> {
-    let key = files::digest(json!([server, account]).to_string().as_bytes());
-    Ok(paths::state_root()?.join(format!("skills-{key}.json")))
+    Ok(orka_sync::skill_installation::receiver_record(
+        &paths::home()?,
+        server,
+        account,
+    ))
 }
 
 fn lock(name: &str) -> Result<Lock> {
@@ -164,6 +166,31 @@ impl Store {
         let mut previous = self.previous.clone();
         for unit in units.iter_mut() {
             select(home, unit)?;
+        }
+        let canonical = home.canonicalize().map_err(|e| e.to_string())?;
+        let mut native = BTreeSet::new();
+        for path in previous
+            .items
+            .keys()
+            .chain(units.iter().map(|unit| &unit.path))
+        {
+            let record =
+                orka_sync::skill_installation::native_record(&canonical, &canonical.join(path));
+            match fs::symlink_metadata(record) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Ok(m) if m.is_file() => {
+                    native.insert(path.clone());
+                }
+                _ => return Err("Cannot verify the native skill record.".into()),
+            }
+        }
+        // A native installation in a separate checkout can still use these
+        // files. Relinquish write authority while retaining their provenance.
+        previous
+            .files
+            .retain(|file, _| !native.iter().any(|path| Path::new(file).starts_with(path)));
+        for unit in units.iter_mut() {
+            unit.review |= native.contains(&unit.path);
             if let Err(error) = link(home, &unit.path, Link::Check) {
                 unit.review = true;
                 warnings.push(error.message);
@@ -215,6 +242,13 @@ impl Store {
                 Outcome::Added | Outcome::Updated | Outcome::Unchanged
             ) {
                 if let Some(id) = &unit.resource_id {
+                    if native.contains(&unit.path) {
+                        report
+                            .state
+                            .items
+                            .entry(unit.path.clone())
+                            .or_insert_with(|| id.clone());
+                    }
                     if report.state.items.contains_key(&unit.path) {
                         report
                             .state
@@ -240,18 +274,31 @@ impl Store {
                 }
             }
         }
-        if report
+        // Keep receipts when another checkout legitimately removes a skill.
+        // They prove the global record survived, without granting write access.
+        let mut sources = report
             .state
-            .skill_users
-            .values()
-            .flatten()
-            .chain(report.state.staged_items.values())
-            .any(|id| report.state.project_of(id) == report.state.project_id)
-        {
+            .skill_sources
+            .remove(&previous.project_id)
+            .unwrap_or_default();
+        let ours = |id: &&String| report.state.project_of(id) == previous.project_id;
+        sources.installed.extend(
             report
                 .state
-                .skill_projects
-                .insert(report.state.project_id.clone());
+                .skill_users
+                .values()
+                .flatten()
+                .filter(ours)
+                .cloned(),
+        );
+        sources
+            .staged
+            .extend(report.state.staged_items.values().filter(ours).cloned());
+        if !sources.installed.is_empty() || !sources.staged.is_empty() {
+            report
+                .state
+                .skill_sources
+                .insert(previous.project_id.clone(), sources);
         }
         Ok(report)
     }
@@ -348,9 +395,30 @@ fn tracked_files(home: &Path, units: &[Unit], previous: &State) -> Result<BTreeS
         .chain(previous.items.keys().cloned())
         .chain(previous.staged.keys().cloned())
         .collect();
+    tracked_packages(home, places)
+}
+
+pub fn tracked_mirrors(root: &Path, previous: &State) -> Result<BTreeSet<String>> {
+    let places = previous
+        .items
+        .keys()
+        .filter(|path| {
+            SKILL_FOLDERS
+                .iter()
+                .any(|folder| Path::new(path).parent() == Some(Path::new(folder)))
+        })
+        .cloned();
+    tracked_packages(root, places)
+}
+
+fn tracked_packages(
+    home: &Path,
+    places: impl IntoIterator<Item = String>,
+) -> Result<BTreeSet<String>> {
     let mut tracked = BTreeSet::new();
     for place in places {
-        for file in tracked_at(home, &home.join(place))? {
+        let package = files::safe_relative(&place)?;
+        for file in tracked_at(home, &home.join(package))? {
             tracked.insert(files::portable_relative(
                 file.strip_prefix(home).map_err(|e| e.to_string())?,
             )?);
