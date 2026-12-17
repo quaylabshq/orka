@@ -13,6 +13,7 @@ import {
   FolderIcon,
   GitCompareIcon,
   GitForkIcon,
+  GlobeIcon,
   LinkIcon,
   RefreshCwIcon,
   Share2Icon,
@@ -83,6 +84,7 @@ export { fileSize };
 type ResourceRequest =
   | "share"
   | "delete"
+  | "move-to-global"
   | "launch"
   | "retry-upload"
   | "public-link"
@@ -473,7 +475,7 @@ export function ResourceMenuProvider({
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
-              restoreHandoffFocus(
+              restoreResourceFocus(
                 event,
                 request.resource.resourceId,
                 request.returnFocus,
@@ -511,6 +513,8 @@ export function ResourceMenuProvider({
         ) : (
           <ResourceCommandDialog
             key={`${props.scope}:${request.kind}:${identity(request.resource)}`}
+            action={request.kind}
+            returnFocus={request.returnFocus}
             resource={request.resource}
             context={context}
             onClose={() => setRequest(null)}
@@ -867,6 +871,21 @@ function ResourceMenuTarget({
           "resource_path_copied",
         ),
     });
+    if (
+      shared &&
+      resource.kind === "skill" &&
+      resource.canMoveToGlobal === true &&
+      !resource.deleted &&
+      !resource.localChanges
+    )
+      secondary.push({
+        id: "move-to-global",
+        icon: GlobeIcon,
+        label: "Move to global…",
+        disabled: context.busy,
+        onSelect: () =>
+          context.request("move-to-global", resource, { returnFocus }),
+      });
   }
   if (queuedUpload)
     items.push({
@@ -964,6 +983,7 @@ function ResourceMenuTarget({
       "browser-handoff",
       "public-link",
       "delete",
+      "move-to-global",
       "review-incoming",
       "review-upload",
       "review-outgoing",
@@ -1086,7 +1106,7 @@ export function ResourceMenuButton({
   );
 }
 
-function restoreHandoffFocus(
+function restoreResourceFocus(
   event: Event,
   resourceId: string,
   returnFocus?: () => HTMLElement | null,
@@ -1097,10 +1117,6 @@ function restoreHandoffFocus(
     opener.focus();
     return;
   }
-  restoreResourceFocus(event, resourceId);
-}
-
-function restoreResourceFocus(event: Event, resourceId: string) {
   if (typeof globalThis.CSS?.escape !== "function") return;
   const target = document.querySelector<HTMLElement>(
     `button[data-resource-id="${globalThis.CSS.escape(resourceId)}"]`,
@@ -1185,17 +1201,36 @@ interface CommandPreview {
   files?: { path: string; size: number }[];
   totalBytes?: number;
   paths?: string[];
+  globalPath?: string;
+}
+
+function CommandPaths({ label, paths }: { label: string; paths: string[] }) {
+  return (
+    <section className="resource-command-paths" aria-label={label}>
+      <h3>{label}</h3>
+      <ul tabIndex={0}>
+        {paths.map((path) => (
+          <li key={path}>{path}</li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function ResourceCommandDialog({
+  action,
+  returnFocus,
   resource,
   context,
   onClose,
 }: {
+  action: "delete" | "move-to-global";
+  returnFocus?: () => HTMLElement | null;
   resource: ProjectResource;
   context: ResourceMenuContextValue;
   onClose: () => void;
 }) {
+  const moving = action === "move-to-global";
   const project = context.state.projects.find(
     (item) => item.id === resource.projectId,
   );
@@ -1207,7 +1242,17 @@ function ResourceCommandDialog({
   const [attempt, setAttempt] = useState(0);
   const active = useRef(true);
   const workspace = useRef<HTMLDivElement>(null);
-  const stale = !context.isCurrent(resource) || !project;
+  const stale =
+    !context.isCurrent(resource) ||
+    !project ||
+    (moving &&
+      (!sourcePath(project, resource.sourceId) ||
+        !context.state.resources.some(
+          (item) =>
+            item.projectId === resource.projectId &&
+            item.resourceId === resource.resourceId &&
+            item.canMoveToGlobal,
+        )));
   const current = useRef(true);
   current.current = !stale;
   const input = {
@@ -1234,12 +1279,16 @@ function ResourceCommandDialog({
     setLoading(true);
     setError("");
     setPreview(null);
-    setProgress({ label: "Preparing deletion for review…" });
+    setProgress({
+      label: moving
+        ? "Checking skill files…"
+        : "Preparing deletion for review…",
+    });
     const onProgress = new Channel<SyncProgress>((value) => {
       if (!canceled && active.current && current.current) setProgress(value);
     });
     void invoke<CommandPreview>("resource_command", {
-      action: "preview-delete",
+      action: moving ? "preview-move-to-global" : "preview-delete",
       input: { accountId, serviceOrigin, projectId, resourceId },
       onProgress,
     })
@@ -1258,49 +1307,63 @@ function ResourceCommandDialog({
     return () => {
       canceled = true;
     };
-  }, [attempt, accountId, serviceOrigin, projectId, resourceId]);
+  }, [attempt, moving, accountId, serviceOrigin, projectId, resourceId]);
   const submit = async () => {
     if (busy || !preview || stale) return;
     const record = productAction();
     setBusy(true);
     setError("");
-    setProgress({ label: "Confirming shared deletion…" });
+    setProgress({
+      label: moving
+        ? "Staging removals in Git…"
+        : "Confirming shared deletion…",
+    });
     let finished = false;
     const onProgress = new Channel<SyncProgress>((value) => {
       if (!finished && active.current && current.current) setProgress(value);
     });
     try {
       const result = await invoke<{ status: string }>("resource_command", {
-        action: "delete",
+        action,
         input: { ...input, previewToken: preview.previewToken },
         onProgress,
       });
-      if (result.status === "deleted") record("resource_deleted");
+      if (!moving && result.status === "deleted") record("resource_deleted");
       if (!active.current) return;
-      if (result.status !== "deleted") {
+      if (result.status !== (moving ? "moved" : "deleted")) {
+        if (moving) setPreview(null);
         setError(
-          "The item changed before it could be deleted. Review the latest version and try again.",
+          moving
+            ? "The skill changed. Review the latest version and try again."
+            : "The item changed before it could be deleted. Review the latest version and try again.",
         );
         return;
       }
       context.onNotice(
-        isSnapshotSession(resource)
-          ? `Snapshot removed from shared history. The ${sourceName(resource.source)} ${resource.source === "antigravity" ? "conversation" : "session"} on its Mac is unchanged.`
-          : "Shared item deleted. Local copies follow sync and review rules.",
+        moving
+          ? "Using the global skill. Review and commit the staged removals in Git."
+          : isSnapshotSession(resource)
+            ? `Snapshot removed from shared history. The ${sourceName(resource.source)} ${resource.source === "antigravity" ? "conversation" : "session"} on its Mac is unchanged.`
+            : "Shared item deleted. Local copies follow sync and review rules.",
       );
       finished = true;
       setProgress({ label: "Refreshing project…" });
       await context.onRefresh();
       if (active.current) onClose();
     } catch (failure) {
-      if (active.current) setError(String(failure));
+      if (active.current) {
+        if (moving) setPreview(null);
+        setError(String(failure));
+      }
     } finally {
       finished = true;
       if (active.current) setBusy(false);
     }
   };
-  const title =
-    resource.kind === "session"
+  const confirmLabel = moving ? "Move to global" : "Confirm deletion";
+  const title = moving
+    ? "Move to global"
+    : resource.kind === "session"
       ? "Remove from history"
       : `Delete shared ${resource.kind}`;
   const total = progress?.total;
@@ -1326,7 +1389,7 @@ function ResourceCommandDialog({
       }}
       className="resource-command-dialog"
       onCloseAutoFocus={(event) =>
-        restoreResourceFocus(event, resource.resourceId)
+        restoreResourceFocus(event, resource.resourceId, returnFocus)
       }
       footer={
         <>
@@ -1350,14 +1413,19 @@ function ResourceCommandDialog({
           </Button>
           <Button
             size="sm"
-            className="resource-command-confirm management-danger"
+            variant={moving ? "primary" : "secondary"}
+            className={
+              moving
+                ? "resource-command-confirm"
+                : "resource-command-confirm management-danger"
+            }
             disabled={busy || context.busy || loading || !preview || stale}
             onClick={() => void submit()}
           >
             <span className="resource-command-button-size" aria-hidden="true">
-              Confirm deletion
+              {confirmLabel}
             </span>
-            <span>{busy ? "Working…" : "Confirm deletion"}</span>
+            <span>{busy ? "Working…" : confirmLabel}</span>
           </Button>
         </>
       }
@@ -1480,17 +1548,18 @@ function ResourceCommandDialog({
               </section>
             )}
             {!!preview?.paths?.length && (
-              <section
-                className="resource-command-paths"
-                aria-label="Local copies affected"
-              >
-                <h3>Local copies affected</h3>
-                <ul tabIndex={0}>
-                  {preview.paths.map((path) => (
-                    <li key={path}>{path}</li>
-                  ))}
-                </ul>
-              </section>
+              <CommandPaths
+                label={
+                  moving ? "Project folders to remove" : "Local copies affected"
+                }
+                paths={preview.paths}
+              />
+            )}
+            {moving && preview?.globalPath && (
+              <CommandPaths
+                label="Global folder to keep"
+                paths={[preview.globalPath]}
+              />
             )}
           </>
         )}

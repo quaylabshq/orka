@@ -1,0 +1,205 @@
+//! Only a freshly authorized, already installed revision can replace the
+//! tracked project package. Neither the paths nor the manifest come from UI.
+use super::{context, has_pending_work, reading_resource, report_progress, scope_identity, source};
+use crate::{
+    db::{self, Result},
+    governance,
+    host::Progress,
+    indexer, projects, shared_skills, sync,
+};
+use orka_sync::skill_move;
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+const STALE: &str = "The skill or its repository changed. Review the move again.";
+const SYNC_FIRST: &str = "Sync this skill and review any changes before moving it to global.";
+
+struct Installed {
+    source: Value,
+    resource: Value,
+    root: PathBuf,
+    global: PathBuf,
+    name: String,
+    guard: String,
+}
+
+fn installed(db: &Connection, project: &Value, input: &Value) -> Result<Installed> {
+    let id = input["resourceId"].as_str().ok_or("Choose a skill")?;
+    let resource = governance::resource(db, id)?;
+    if resource["resourceId"] != id || !shared_skills::move_candidate(project, &resource) {
+        return Err("You need write access to move a shared skill to global.".into());
+    }
+    let source = source(project, &resource)?;
+    if !source["mergedIntoSourceId"].is_null() || source["firstSyncWaiting"] == true {
+        return Err(SYNC_FIRST.into());
+    }
+    let root = PathBuf::from(
+        source["path"]
+            .as_str()
+            .ok_or("Connect this repository first.")?,
+    );
+    let binding = indexer::binding(db, id)?;
+    let base = &binding["base"];
+    if resource["localChanges"] == true
+        || reading_resource(db, project, input)?["localChanges"] == true
+        || has_pending_work(db, project, id, &binding)?
+        || binding["installationState"] != "current"
+        || !binding["pendingSkillScripts"].is_null()
+        || binding["globalSkillReadOnly"] == true
+        || !same_revision(base, &resource)
+        || !shared_skills::current(&binding, &resource)
+    {
+        return Err(SYNC_FIRST.into());
+    }
+    let global = shared_skills::selected(&binding, &resource)?.ok_or(SYNC_FIRST)?;
+    if binding["paths"] != json!([global]) {
+        return Err(SYNC_FIRST.into());
+    }
+    let name = resource["logicalPath"]
+        .as_str()
+        .ok_or("Missing skill name")?
+        .to_owned();
+    let guard = db::digest(
+        json!([
+            scope_identity(&source),
+            indexer::folder_identity(&root)?,
+            indexer::folder_identity(&global)?,
+            resource,
+            binding,
+        ])
+        .to_string()
+        .as_bytes(),
+    );
+    Ok(Installed {
+        source,
+        resource,
+        root,
+        global,
+        name,
+        guard,
+    })
+}
+
+fn same_revision(other: &Value, resource: &Value) -> bool {
+    other["deleted"] == false
+        && [
+            "projectId",
+            "sourceId",
+            "resourceId",
+            "kind",
+            "source",
+            "logicalPath",
+            "revision",
+            "files",
+        ]
+        .iter()
+        .all(|key| other[key] == resource[key])
+}
+
+fn key(input: &Value) -> Result<String> {
+    let id = input["resourceId"].as_str().ok_or("Choose a skill")?;
+    Ok(format!("move-skill:{id}"))
+}
+
+pub(super) fn preview(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
+    let _skills = shared_skills::lock()?;
+    let skill = installed(db, project, input)?;
+    let review = skill_move::review(
+        &skill.root,
+        &skill.global,
+        &skill.name,
+        &skill.resource["files"],
+    )?;
+    let token = Uuid::new_v4().to_string();
+    db::set(
+        db,
+        &key(input)?,
+        &json!({
+            "accountId":input["accountId"], "serviceOrigin":input["serviceOrigin"],
+            "projectId":project["id"], "resourceId":input["resourceId"],
+            "revision":skill.resource["revision"], "guard":skill.guard, "fingerprint":review.fingerprint,
+            "previewToken":token, "expires":chrono::Utc::now().timestamp()+600,
+        }),
+    )?;
+    Ok(json!({
+        "title":skill.resource["title"], "kind":"skill", "previewToken":token,
+        "paths":review.paths, "globalPath":skill.global,
+        "note":"The shared skill is already installed globally. This stages the project files for removal in Git. Review and commit the change to finish the move for your team."
+    }))
+}
+
+fn saved(db: &Connection, input: &Value) -> Result<Value> {
+    let review = db::get(db, &key(input)?)?;
+    if !input["previewToken"].is_string()
+        || [
+            "accountId",
+            "serviceOrigin",
+            "projectId",
+            "resourceId",
+            "previewToken",
+        ]
+        .iter()
+        .any(|key| review[key] != input[key])
+        || review["expires"].as_i64().unwrap_or_default() <= chrono::Utc::now().timestamp()
+    {
+        return Err("This preview is no longer valid. Review the move again.".into());
+    }
+    Ok(review)
+}
+
+pub(super) async fn confirm(input: &Value, progress: Option<&dyn Progress>) -> Result<Value> {
+    // Wait for the service without blocking sync. Recheck the scope and
+    // preview under both locks after the request finishes.
+    let review = {
+        let db = db::open()?;
+        context(&db, input)?;
+        saved(&db, input)?
+    };
+    let authorization = sync::api_at(
+        input["accountId"].as_str().ok_or("Sign in required")?,
+        input["serviceOrigin"].as_str().ok_or("Choose a service")?,
+        "POST",
+        "/v2/governance/action",
+        Some(&json!({"action":"installation","input":{
+            "projectId":input["projectId"], "resourceId":input["resourceId"],
+            "expectedRevision":review["revision"]
+        }})),
+    )
+    .await?;
+    if authorization["access"]["mode"] != "publish" {
+        return Err("You need write access to move a shared skill to global.".into());
+    }
+    report_progress(progress, json!({"label":"Checking the reviewed files"}));
+    let _workspace = projects::lock()?;
+    let db = db::open()?;
+    let project = context(&db, input)?;
+    if saved(&db, input)? != review {
+        return Err(STALE.into());
+    }
+    let skills_lock = shared_skills::lock()?;
+    let skill = installed(&db, &project, input)?;
+    if review["guard"] != skill.guard || !same_revision(&authorization["resource"], &skill.resource)
+    {
+        return Err(STALE.into());
+    }
+    let project_id = project["id"].as_str().ok_or("Choose a project")?;
+    let fingerprint = review["fingerprint"].as_str().ok_or(STALE)?;
+    // Consume before staging so even a restored checkout cannot replay the move.
+    db::set(&db, &key(input)?, &Value::Null)?;
+    skill_move::apply(
+        &skill.root,
+        &skill.global,
+        &skill.name,
+        &skill.resource["files"],
+        fingerprint,
+    )?;
+    drop(skills_lock);
+    crate::codex_skills::queue(&db, &skill.source, true)
+        .and_then(|()| crate::codex_skills::retry_project(&db, project_id))
+        .map_err(|error| {
+            format!("Git staged the removals. Sync again to refresh the skill list. {error}")
+        })?;
+    Ok(json!({"status":"moved"}))
+}

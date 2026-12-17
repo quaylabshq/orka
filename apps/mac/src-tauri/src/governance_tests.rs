@@ -1860,3 +1860,151 @@ fn shared_skill_used_by_a_standalone_checkout_survives_a_native_removal() {
         .join(".agents/skills/mixed/SKILL.md")
         .is_file());
 }
+
+#[test]
+fn moving_tracked_skills_leaves_one_editable_global_source_after_sync() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+
+    let mut f = Fixture::new();
+    f.project["role"] = json!("owner");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    fs::create_dir_all(native::claude_home().unwrap()).unwrap();
+    let name = "review";
+    let project = f.root.join(".agents/skills/review");
+    fs::create_dir_all(project.join("references")).unwrap();
+    fs::write(project.join("SKILL.md"), "Check the notes").unwrap();
+    fs::write(project.join("references/notes.md"), "Notes").unwrap();
+    git(&f.root, &["init", "-q", "--template="]);
+    git(&f.root, &["add", "-f", ".agents/skills/review"]);
+    git(&f.root, &["commit", "-qm", "Add review"]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    let resource = f.accept(&f.resources()[0]);
+    let global = db::home().unwrap().join(".agents/skills/review");
+    let visible = || {
+        let state = crate::commands::snapshot().unwrap();
+        let item = state["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["resourceId"] == resource["resourceId"])
+            .unwrap();
+        item["canMoveToGlobal"] == true
+    };
+    assert!(visible());
+    let before = git(&f.root, &["rev-parse", "HEAD"]);
+    fs::write(f.root.join("unrelated"), "staged").unwrap();
+    git(&f.root, &["add", "unrelated"]);
+    let review = skill_move::review(&f.root, &global, name, &resource["files"]).unwrap();
+    assert_eq!(review.paths, std::slice::from_ref(&project));
+    skill_move::apply(
+        &f.root,
+        &global,
+        name,
+        &resource["files"],
+        &review.fingerprint,
+    )
+    .unwrap();
+    assert_eq!(git(&f.root, &["rev-parse", "HEAD"]), before);
+    assert_eq!(git(&f.root, &["diff", "--cached", "--name-status"]),
+        "D\t.agents/skills/review/SKILL.md\nD\t.agents/skills/review/references/notes.md\nA\tunrelated\n");
+    assert!(!visible());
+    for _ in 0..2 {
+        indexer::scan(&f.db, &f.project).unwrap();
+        sync::materialize(&f.db, &f.project, &resource).unwrap();
+        assert!(!project.exists());
+        assert!(f.outbox().is_empty());
+    }
+    assert_eq!(
+        fs::read_to_string(global.join("references/notes.md")).unwrap(),
+        "Notes"
+    );
+    assert_eq!(
+        global.canonicalize().unwrap(),
+        native::claude_home()
+            .unwrap()
+            .join("skills/review")
+            .canonicalize()
+            .unwrap()
+    );
+    fs::write(global.join("SKILL.md"), "Edited once").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(f.outbox().len(), 1);
+    assert_eq!(
+        f.outbox()[0]["resource"]["resourceId"],
+        resource["resourceId"]
+    );
+    assert_eq!(f.outbox()[0]["resource"]["deleted"], false);
+}
+
+#[test]
+fn moving_a_tracked_skill_checks_both_directories_and_the_reviewed_branch() {
+    use super::worktree_tests::git;
+    use orka_sync::skill_move;
+    let f = governed_fixture();
+    let r = f.legacy_skill(&shared(&f, "skill", "review", "notes\n"));
+    git(&f.root, &["init", "-q", "--template="]);
+    git(
+        &f.root,
+        &[
+            "add",
+            "-f",
+            ".agents/skills/review",
+            ".claude/skills/review",
+        ],
+    );
+    git(&f.root, &["commit", "-qm", "Add both skills"]);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let global = db::home().unwrap().join(".agents/skills/review");
+    let review = || skill_move::review(&f.root, &global, "review", &r["files"]);
+    let apply = |key: &str| skill_move::apply(&f.root, &global, "review", &r["files"], key);
+    let first = review().unwrap();
+    assert_eq!(first.paths.len(), 2);
+    git(&f.root, &["checkout", "-qb", "other"]);
+    assert!(apply(&first.fingerprint).is_err());
+    let second = review().unwrap();
+    let folder = &second.paths[1];
+    let file = folder.join("SKILL.md");
+    fs::write(folder.join("extra"), "Personal file").unwrap();
+    assert!(apply(&second.fingerprint).is_err());
+    fs::remove_file(folder.join("extra")).unwrap();
+    fs::write(&file, "new\n").unwrap();
+    git(&f.root, &["add", ".claude/skills/review/SKILL.md"]);
+    fs::write(&file, "notes\n").unwrap();
+    assert!(apply(&second.fingerprint).is_err());
+    assert_eq!(
+        git(&f.root, &["show", ":.claude/skills/review/SKILL.md"]),
+        "new\n"
+    );
+    git(
+        &f.root,
+        &[
+            "restore",
+            "--staged",
+            "--worktree",
+            ".claude/skills/review/SKILL.md",
+        ],
+    );
+    let target = folder.join("SKILL.md");
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink(global.join("SKILL.md"), &target).unwrap();
+    assert!(review().is_err());
+    git(
+        &f.root,
+        &["restore", "--worktree", ".claude/skills/review/SKILL.md"],
+    );
+    git(folder, &["init", "-q", "--template="]);
+    assert!(review().is_err());
+    assert!(second
+        .paths
+        .iter()
+        .all(|dir| dir.join("SKILL.md").is_file()));
+    assert!(git(&f.root, &["diff", "--cached", "--name-status"]).is_empty());
+}

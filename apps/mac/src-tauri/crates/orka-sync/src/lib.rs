@@ -7,6 +7,7 @@ pub mod session_lines;
 pub mod session_redaction;
 pub mod session_titles;
 pub mod skill_installation;
+pub mod skill_move;
 pub mod skill_scripts;
 
 pub const BLOB_VERIFICATION_ERROR: &str = "Downloaded blob failed verification";

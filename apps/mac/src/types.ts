@@ -27,6 +27,7 @@ export type ProjectResource = WorkspaceResource & {
   oversizedLocalSession?: { sizeBytes: number };
   sharedRevision?: number;
   global?: boolean;
+  canMoveToGlobal?: boolean;
   sharing?: "queued" | "approval" | "paused" | "blocked";
   onlyMe?: true;
   fork?: {

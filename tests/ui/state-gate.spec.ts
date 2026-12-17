@@ -1851,7 +1851,48 @@ async function openOnboardingPrompt(page: Page, expired = false) {
   return status;
 }
 
+function moveSkillState(mode: "ok" | "error" | "hold"): State {
+  return {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.locator('button.index-table-open[title="code-review"]'),
+    open: async (page) => {
+      await skills(page, { moveToGlobal: mode });
+      await actions(page, "code-review").click();
+      await page.getByRole("menuitem", { name: "Move to global…" }).click();
+      const dialog = page.getByRole("dialog", { name: "Move to global" });
+      if (mode === "error") {
+        await expect(dialog.getByRole("alert")).toContainText("uncommitted");
+        await dialog
+          .getByRole("button", { name: "Try again" })
+          .click({ trial: true });
+      } else if (mode === "hold") {
+        await expect(dialog.getByRole("progressbar")).toBeVisible();
+      } else {
+        await expect(dialog.getByText("Global folder to keep")).toBeVisible();
+      }
+      return dialog;
+    },
+  };
+}
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "move skill to global: confirm",
+    states["delete shared skill: confirm"].open,
+    moveSkillState("ok"),
+  ],
+  [
+    "move skill to global: preview failed",
+    states["delete shared skill: confirm"].open,
+    moveSkillState("error"),
+  ],
+  [
+    "move skill to global: loading",
+    states["delete shared skill: confirm"].open,
+    moveSkillState("hold"),
+  ],
   [
     "onboarding: unavailable join invite",
     (page) =>

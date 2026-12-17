@@ -101,6 +101,17 @@ Other installations normally use `~/.agents/skills/<name>`, with links for
 readers that need a separate path. Sync migrates clean managed project copies,
 leaves Git-tracked files alone and keeps script approvals in force. Removing
 a share preserves personal originals and installations another project uses.
+
+**Move to global** is a separate, one-time action for owners and publishers
+with a Git-tracked project copy. Sync first, review the paths, then confirm.
+The app verifies current publishing access and checks the shared revision,
+the installed package and each tracked folder again. Resolve any differences,
+pending changes or untracked files in those folders before retrying.
+Git stages the removal of the matching project files. Review and commit the
+diff to finish the migration for the repository. The shared skill keeps its
+history and future edits come from the global folder. Other branches retain
+their files until they incorporate the removal.
+
 Clean updates and shared removals apply during sync. Local edits, conflicting copies, unsafe
 destinations, and interrupted installations stay protected and appear as sync
 issues for resolution.

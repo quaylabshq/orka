@@ -85,6 +85,69 @@ pub(crate) fn project_paths(root: &Path, resource: &Value) -> Result<Vec<PathBuf
         .to_vec())
 }
 
+pub(crate) fn move_candidate(project: &Value, resource: &Value) -> bool {
+    resource["kind"] == "skill"
+        && resource["projectId"] == project["id"]
+        && resource["revision"].as_u64().is_some_and(|n| n > 0)
+        && resource["deleted"] != true
+        && resource["local"] != true
+        && project["knowledgeRole"] != "consumer"
+        && resource["access"]["mode"] != "hidden"
+        && (project["role"] == "owner" || resource["access"]["mode"] == "publish")
+}
+
+/// Menu visibility is local. A sync response cannot opt files into a move.
+/// Only ask Git when the global installation still has a project counterpart.
+#[cfg(feature = "desktop")]
+pub(crate) fn annotate_moves(projects: &[Value], bindings: &[Value], resources: &mut [Value]) {
+    use std::collections::HashMap;
+
+    let installed: BTreeSet<_> = bindings
+        .iter()
+        .filter(|b| b["globalSkillInstalled"] == true && b["globalSkillReadOnly"] != true)
+        .filter_map(|b| Some((b["projectId"].as_str()?, b["resourceId"].as_str()?)))
+        .collect();
+    let mut tracked = HashMap::new();
+    for resource in resources.iter_mut().filter(|r| r["kind"] == "skill") {
+        resource["canMoveToGlobal"] = json!(false);
+        let (Some(project_id), Some(id)) = (
+            resource["projectId"].as_str(),
+            resource["resourceId"].as_str(),
+        ) else {
+            continue;
+        };
+        if !installed.contains(&(project_id, id)) {
+            continue;
+        }
+        let Some(project) = projects.iter().find(|p| p["id"] == project_id) else {
+            continue;
+        };
+        if !move_candidate(project, resource) {
+            continue;
+        }
+        let Some(source) = crate::sources::for_resource(project, resource) else {
+            continue;
+        };
+        let Some(root) = source["path"].as_str().map(Path::new) else {
+            continue;
+        };
+        let Ok(paths) = project_paths(root, resource) else {
+            continue;
+        };
+        if !source["mergedIntoSourceId"].is_null()
+            || !paths.iter().any(|path| path.join("SKILL.md").is_file())
+            || !root.join(".git").exists()
+        {
+            continue;
+        }
+        let names = tracked
+            .entry(root.to_owned())
+            .or_insert_with(|| orka_sync::skill_move::tracked_skills(root).unwrap_or_default());
+        resource["canMoveToGlobal"] =
+            json!(names.contains(resource["logicalPath"].as_str().unwrap_or_default()));
+    }
+}
+
 /// Sync locks are per project. Different projects and the standalone receiver
 /// can reach the same global folder, so serialize the final check and write.
 pub(crate) fn lock() -> Result<fs::File> {

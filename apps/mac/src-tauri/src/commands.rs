@@ -120,6 +120,8 @@ pub fn snapshot() -> Result<Value> {
         }
     }
     let mut resources = scoped("resources")?;
+    let bindings = scoped("bindings")?;
+    crate::shared_skills::annotate_moves(&projects, &bindings, &mut resources);
     let onboarding = crate::onboarding::snapshot(&db)?;
     let background = db::get(&db, "background")?
         .as_bool()
@@ -146,7 +148,7 @@ pub fn snapshot() -> Result<Value> {
         "onlyMeHeld":crate::private_cloud::delivery::held(&db)?,
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
         "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[])?,
-        "resources":resources, "bindings":scoped("bindings")?, "conflicts":scoped("conflicts")?,
+        "resources":resources, "bindings":bindings, "conflicts":scoped("conflicts")?,
         "drafts":scoped("drafts")?,
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,
         "reviewRequests":db::rows(&db,&format!("SELECT json_each.value FROM meta,json_each(meta.value) WHERE meta.key LIKE 'requests:%' AND json_each.type='object' AND substr(meta.key,10) IN ({visible})"),&[])?,

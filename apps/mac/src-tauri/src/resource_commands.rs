@@ -13,6 +13,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod move_to_global;
+
 pub(crate) fn context(db: &Connection, input: &Value) -> Result<Value> {
     let user = db::get(db, "user")?;
     let config = db::get(db, "config")?;
@@ -264,6 +266,22 @@ fn require_delete(db: &Connection, project: &Value, resource: &Value) -> Result<
     Ok(())
 }
 
+fn has_pending_work(db: &Connection, project: &Value, id: &str, binding: &Value) -> Result<bool> {
+    let pending: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM outbox WHERE project=?1
+            AND (json_extract(value,'$.resource.resourceId')=?2 OR json_extract(value,'$.resourceId')=?2))
+          OR EXISTS(SELECT 1 FROM conflicts WHERE project=?1 AND json_extract(value,'$.resourceId')=?2)
+          OR EXISTS(SELECT 1 FROM drafts WHERE project=?1 AND json_extract(value,'$.status') IN ('local','proposed')
+            AND (json_extract(value,'$.resource.resourceId')=?2 OR json_extract(value,'$.submission.resource.resourceId')=?2))",
+        rusqlite::params![project["id"].as_str(), id],
+        |row| row.get(0),
+    ).map_err(|e| e.to_string())?;
+    Ok(pending
+        || binding["needsCopy"] == true
+        || binding["mirrorReview"] == true
+        || !db::get(db, &format!("installation:{id}"))?.is_null())
+}
+
 fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<Value> {
     require_delete(db, project, resource)?;
     let reading = reading_resource(db, project, &json!({"resourceId":resource["resourceId"]}))?;
@@ -282,12 +300,7 @@ fn deletion_state(db: &Connection, project: &Value, resource: &Value) -> Result<
             binding = native;
         }
     }
-    let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE project=?1 AND (json_extract(value,'$.resource.resourceId')=?2 OR json_extract(value,'$.resourceId')=?2)) OR EXISTS(SELECT 1 FROM conflicts WHERE project=?1 AND json_extract(value,'$.resourceId')=?2) OR EXISTS(SELECT 1 FROM drafts WHERE project=?1 AND json_extract(value,'$.status') IN ('local','proposed') AND (json_extract(value,'$.resource.resourceId')=?2 OR json_extract(value,'$.submission.resource.resourceId')=?2))",rusqlite::params![project["id"].as_str(),id],|row|row.get(0)).map_err(|e|e.to_string())?;
-    if pending
-        || binding["needsCopy"] == true
-        || binding["mirrorReview"] == true
-        || !db::get(db, &format!("installation:{id}"))?.is_null()
-    {
+    if has_pending_work(db, project, id, &binding)? {
         return Err("Review this item's pending changes or conflicts before deleting it.".into());
     }
     let paths = if agent_snapshot {
@@ -542,6 +555,9 @@ async fn run(action: &str, input: &Value, progress: Option<&dyn Progress>) -> Re
     ) {
         return artifact_link(action, input).await;
     }
+    if action == "move-to-global" {
+        return move_to_global::confirm(input, progress).await;
+    }
     if action == "share" {
         {
             let _lock = projects::lock()?;
@@ -649,6 +665,7 @@ async fn run(action: &str, input: &Value, progress: Option<&dyn Progress>) -> Re
             );
             Ok(preview)
         }
+        "preview-move-to-global" => move_to_global::preview(&db, &project, input),
         "preview-delete" => {
             report_progress(progress, json!({"label":"Checking service permissions"}));
             require_delete_service(&db, &project, input).await?;
@@ -683,6 +700,8 @@ pub(crate) async fn run_command(
         "preview-share" => Some("Preparing snapshot review"),
         "preview-upload" => Some("Preparing upload review"),
         "retry-upload" => Some("Queuing reviewed upload"),
+        "preview-move-to-global" => Some("Checking Git and the global skill"),
+        "move-to-global" => Some("Verifying the shared skill"),
         "preview-delete" => Some("Preparing deletion review"),
         "share" => Some("Preparing to share snapshot"),
         "delete" => Some("Preparing reviewed deletion"),
