@@ -402,6 +402,12 @@ impl SyncQueue {
         Ok(Self::hold_end(db, project, every)?.is_some_and(|end| now < end))
     }
 
+    pub(crate) fn service_unavailable(db: &Connection, now: i64) -> Result<bool> {
+        Ok(db::get(db, OUTAGE)?["notBefore"]
+            .as_i64()
+            .is_some_and(|until| now < until))
+    }
+
     pub(crate) fn cancelled(db: &Connection, project: &str) -> Result<bool> {
         let claimed = db::get(db, &claim_key(project))?;
         Ok(claimed.is_string() && claimed == db::get(db, &cancel_key(project))?)

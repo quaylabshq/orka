@@ -39,7 +39,7 @@ pub(super) fn assistant_cli(f: &Fixture, executable: &str) -> PathBuf {
     path
 }
 
-fn mock_skill_refresh(f: &Fixture) {
+pub(crate) fn mock_skill_refresh(f: &Fixture) {
     use std::os::unix::fs::PermissionsExt;
     let bin = f._home.path().join(".local/bin");
     fs::create_dir_all(&bin).unwrap();

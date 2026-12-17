@@ -376,7 +376,7 @@ mod doctor_tests {
     }
 }
 #[path = "global_skill_tests.rs"]
-mod global_skill_tests;
+pub(crate) mod global_skill_tests;
 #[path = "governance_tests.rs"]
 mod governance_tests;
 #[path = "handoff_tests.rs"]

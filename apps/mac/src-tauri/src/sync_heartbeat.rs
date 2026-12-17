@@ -33,10 +33,6 @@ const SPACING: Duration = Duration::from_secs(60);
 const EARLY: Duration = Duration::from_secs(10);
 /// How long to believe a service without heartbeats or intake before checking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
-/// How long a stopping worker waits for a heartbeat that is out: past the 15
-/// seconds a session refresh may take, and well within the 30 seconds the
-/// app's installer gives Orka to quit before it gives up on an update.
-const STOP_WAIT: Duration = Duration::from_secs(20);
 /// How long a heartbeat waits for another process's writes. Each connection
 /// it opens waits only for what is left, not counting the time the
 /// heartbeat waits for the service, so one that finds the database held
@@ -63,63 +59,16 @@ const ERROR_LIMIT: usize = 500;
 const STOPPED: &str = "Sync was stopped on this Mac.";
 const FULL: &str = "The Thencee app syncs what its settings choose; it doesn't run full syncs.";
 
-/// The heartbeats of one background worker, on a thread of their own, so a
-/// long sync, or another profile holding the sync slot, doesn't hold them
-/// up. Dropping it stops them between beats: one that is out makes no new
-/// request and finishes the one it has out, so a session refresh that
-/// request started saves the rotated token. The worker waits for that up to
-/// `STOP_WAIT`, then leaves the beat to finish on its own.
-pub(crate) struct Heartbeats {
-    stop: tokio::sync::watch::Sender<bool>,
-    /// Disconnects as the thread ends.
-    ended: std::sync::mpsc::Receiver<()>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Heartbeats {
-    pub(crate) fn start() -> Self {
-        let (stop, mut stopped) = tokio::sync::watch::channel(false);
-        let (ending, ended) = std::sync::mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("sync heartbeat".into())
-            .spawn(move || {
-                let _ending = ending;
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return;
-                };
-                runtime.block_on(async {
-                    let mut heartbeat = Heartbeat {
-                        stopped: stopped.clone(),
-                        ..Heartbeat::new()
-                    };
-                    while !heartbeat.stopping() {
-                        heartbeat.beat().await;
-                        let wake = stopped.changed();
-                        let _ = tokio::time::timeout(Duration::from_secs(1), wake).await;
-                    }
-                });
-            })
-            .ok();
-        Self {
-            stop,
-            ended,
-            thread,
-        }
-    }
-}
-
-impl Drop for Heartbeats {
-    fn drop(&mut self) {
-        self.stop.send_replace(true);
-        if let Some(thread) = self.thread.take() {
-            let waited = self.ended.recv_timeout(STOP_WAIT);
-            if waited == Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
-                let _ = thread.join();
-            }
-        }
+/// Finish an outstanding request on shutdown so a rotated token is saved.
+pub(crate) async fn run(mut stopped: tokio::sync::watch::Receiver<bool>) {
+    let mut heartbeat = Heartbeat {
+        stopped: stopped.clone(),
+        ..Heartbeat::new()
+    };
+    while !heartbeat.stopping() {
+        heartbeat.beat().await;
+        let wake = stopped.changed();
+        let _ = tokio::time::timeout(Duration::from_secs(1), wake).await;
     }
 }
 

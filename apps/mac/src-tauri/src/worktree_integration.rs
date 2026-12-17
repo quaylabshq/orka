@@ -1,6 +1,7 @@
 use crate::{
     db::{self, Result},
     git_artifacts::{self, Excludes},
+    git_watch as watch,
     native::Hooks,
     onboarding::discovery::{registered_checkout, worktree_admin_dirs},
     worktrees,
@@ -14,8 +15,6 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-
-mod watch;
 
 const LEDGER: &str = "worktreeIntegration";
 const MAX_FILE: u64 = 1_000_000;

@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod workers;
+
 #[cfg(test)]
 thread_local! {
     static PULL_APPLIED_RESOURCES: std::cell::RefCell<std::collections::BTreeMap<String, usize>> = Default::default();
@@ -3887,18 +3889,18 @@ impl<'a> SyncPass<'a> {
                 return Ok(Break(()));
             }
             crate::host::get().check_checkout()?;
-            // An edited, busy or unavailable copy can wait for the next
-            // sync or explicit review without failing unrelated sync work.
-            match crate::resource_commands::move_to_global::automatic(self.db, self.owner, p, &id)
-                .await
+            if let Some(name) = crate::resource_commands::move_to_global::reconcile(
+                self.db,
+                self.owner,
+                p,
+                &id,
+                |db| SyncQueue::cancelled(db, project),
+            )
+            .await?
             {
-                Ok(Some(name)) => count(&mut self.moved, project, |moved| {
+                count(&mut self.moved, project, |moved| {
                     moved.moved_to_global.insert(name);
-                }),
-                Err(error) if error == orka_sync::skill_move::RECOVERY_NEEDED => {
-                    record_result(self.db, &id, Err(error))?;
-                }
-                _ => {}
+                });
             }
         }
         Ok(Continue(()))
@@ -5107,7 +5109,7 @@ pub(crate) async fn run_mode(foreground: bool) {
     let executable_identity = db::executable_identity().unwrap_or_default();
     let mut queue = SyncQueue::new(SyncQueue::now());
     let mut beat = Instant::now();
-    let _heartbeats = crate::sync_heartbeat::Heartbeats::start();
+    let _workers = workers::Workers::start();
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
     let _private_capture = crate::private_cloud::capture::Worker::start();

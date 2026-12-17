@@ -6,7 +6,6 @@ use crate::{
     governance,
     host::Progress,
     indexer, projects, shared_skills, sources, sync,
-    sync_queue::SyncQueue,
 };
 use orka_sync::skill_move;
 use rusqlite::Connection;
@@ -248,13 +247,33 @@ pub(crate) fn pending(project: &Value, resource: &Value) -> Option<String> {
     skill_move::pending(&root, resource["logicalPath"].as_str()?).then(|| id.to_owned())
 }
 
-/// The sync pass owns the project. Never hold the shared installation lock
-/// across a network call or use an earlier check to authorize later edits.
-pub(crate) async fn automatic(
+/// The caller owns the project. An edited, busy or unavailable copy can
+/// wait for the next sync without failing unrelated work.
+pub(crate) async fn reconcile(
     db: &mut Connection,
     owner: &str,
     project: &Value,
     id: &str,
+    cancelled: impl Fn(&Connection) -> Result<bool>,
+) -> Result<Option<String>> {
+    match automatic(db, owner, project, id, cancelled).await {
+        Ok(moved) => Ok(moved),
+        Err(error) if error == skill_move::RECOVERY_NEEDED => {
+            sync::record_result(db, id, Err(error))?;
+            Ok(None)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// Never hold the shared installation lock across a network call or use an
+/// earlier check to authorize later edits.
+async fn automatic(
+    db: &mut Connection,
+    owner: &str,
+    project: &Value,
+    id: &str,
+    cancelled: impl Fn(&Connection) -> Result<bool>,
 ) -> Result<Option<String>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let input = json!({
@@ -277,7 +296,7 @@ pub(crate) async fn automatic(
         )
     };
     let authorization = authorize(&input, &revision).await?;
-    if projects::foreground_waiting()? || SyncQueue::cancelled(db, project_id)? {
+    if projects::foreground_waiting()? || cancelled(db)? {
         return Ok(None);
     }
     let skills_lock = shared_skills::lock()?;

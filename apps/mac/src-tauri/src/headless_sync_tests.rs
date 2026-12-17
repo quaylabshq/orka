@@ -1164,6 +1164,218 @@ fn tracked_skills_move_after_publication_and_again_when_a_branch_restores_them()
     });
 }
 
+#[tokio::test]
+async fn skill_watcher_reconciles_switch_and_fast_forward_without_a_sync() {
+    let (f, service, _) = governed_fixture();
+    let project = f.project["id"].as_str().unwrap();
+    for name in ["lint", "release"] {
+        checkout_skill(&f, name, name);
+        service.team_has(&team_skill(project, name, name));
+    }
+    track_skills(&f);
+    add_branch_without_skills(&f);
+    let original = skill_git(&f, &["branch", "--show-current"]);
+    let without = "refactor/use-global-skills";
+    let restore = "feat/restore-shared-skills";
+    skill_git(&f, &["switch", "-qc", restore, without]);
+    skill_git(&f, &["checkout", original.trim(), "--", ".agents/skills"]);
+    skill_git(&f, &["commit", "-qm", "Restore skills"]);
+    skill_git(&f, &["switch", "-q", original.trim()]);
+    crate::sync::once().await.unwrap();
+    let lint = f.root.join(".agents/skills/lint/SKILL.md");
+    let release = f.root.join(".agents/skills/release/SKILL.md");
+    let index = f.root.join(".git/index");
+    assert!(!lint.exists() && !release.exists());
+    assert_eq!(move_checks(&service), 2);
+    service.received.lock().unwrap().clear();
+    crate::tests::global_skill_tests::mock_skill_refresh(&f);
+    let reader = crate::native::codex_home().unwrap();
+    fs::create_dir_all(&reader).unwrap();
+
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let mut watches = crate::git_watch::Watches::checkouts();
+    crate::skill_watch::check(&mut watches, &mut Default::default(), &stopped)
+        .await
+        .unwrap();
+    assert_eq!(watches.counts(), (1, 1));
+    let deadline = || tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut initial = watches
+        .changes_until(deadline())
+        .await
+        .expect("registration");
+    crate::skill_watch::check(&mut watches, &mut initial, &stopped)
+        .await
+        .unwrap();
+    assert_eq!(move_checks(&service), 0);
+    skill_git(&f, &["switch", "-q", without]);
+    skill_git(&f, &["switch", "-q", "-"]);
+    assert!(lint.exists() && release.exists());
+    fs::write(&release, "My edits").unwrap();
+    let before = fs::read(&index).unwrap();
+    let mut changed = watches
+        .changes_until(deadline())
+        .await
+        .expect("switch event");
+    crate::skill_watch::check(&mut watches, &mut changed, &stopped)
+        .await
+        .unwrap();
+    assert!(!lint.exists());
+    assert_eq!(fs::read_to_string(&release).unwrap(), "My edits");
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(move_checks(&service), 1);
+
+    fs::write(&release, "release").unwrap();
+    skill_git(&f, &["switch", "-q", without]);
+    let mut changed = watches
+        .changes_until(deadline())
+        .await
+        .expect("switch away");
+    crate::skill_watch::check(&mut watches, &mut changed, &stopped)
+        .await
+        .unwrap();
+    let head = fs::read(f.root.join(".git/HEAD")).unwrap();
+    skill_git(&f, &["pull", "-q", "--ff-only", ".", restore]);
+    assert_eq!(fs::read(f.root.join(".git/HEAD")).unwrap(), head);
+    assert!(lint.exists() && release.exists());
+    let before = fs::read(&index).unwrap();
+    let mut changed = watches.changes_until(deadline()).await.expect("pull event");
+    let lock = f.root.join(".git/index.lock");
+    fs::write(&lock, "busy").unwrap();
+    crate::skill_watch::check(&mut watches, &mut changed, &stopped)
+        .await
+        .unwrap();
+    assert!(lint.exists() && release.exists());
+    assert_eq!(move_checks(&service), 1);
+    fs::remove_file(lock).unwrap();
+    crate::skill_watch::check(&mut watches, &mut changed, &stopped)
+        .await
+        .unwrap();
+    assert!(!lint.exists() && !release.exists());
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(move_checks(&service), 3);
+    assert_eq!(service.received.lock().unwrap().len(), 3);
+    let log = reader.join("skill-refresh.jsonl");
+    assert_eq!(
+        fs::read_to_string(log).unwrap().lines().count(),
+        2,
+        "one reader refresh per batch"
+    );
+    for name in ["lint", "release"] {
+        let global = db::home()
+            .unwrap()
+            .join(format!(".agents/skills/{name}/SKILL.md"));
+        assert_eq!(fs::read_to_string(global).unwrap(), name);
+    }
+}
+
+#[tokio::test]
+async fn skill_watcher_catches_a_restore_before_registration_and_keeps_listening() {
+    let (f, service, _) = governed_fixture();
+    let project = f.project["id"].as_str().unwrap();
+    checkout_skill(&f, "lint", "lint");
+    track_skills(&f);
+    add_branch_without_skills(&f);
+    service.team_has(&team_skill(project, "lint", "lint"));
+    crate::sync::once().await.unwrap();
+    let path = ".agents/skills/lint/SKILL.md";
+    skill_git(&f, &["restore", "--", path]);
+    let wait_for_removal = || async {
+        assert!(f.root.join(path).exists());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while f.root.join(path).exists() || f.root.join(".git/index.lock").exists() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("cleanup without another sync");
+    };
+    let workers = crate::sync::workers::Workers::start();
+    wait_for_removal().await;
+    skill_git(&f, &["switch", "-q", "refactor/use-global-skills"]);
+    skill_git(&f, &["switch", "-q", "-"]);
+    wait_for_removal().await;
+    assert_eq!(move_checks(&service), 3);
+
+    // A handoff during the next authorization must leave the copy alone.
+    let stop = workers.stop.clone();
+    service.before("POST /v2/governance/action", move || {
+        stop.send_replace(true);
+    });
+    skill_git(&f, &["switch", "-q", "refactor/use-global-skills"]);
+    skill_git(&f, &["switch", "-q", "-"]);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !*workers.stop.borrow() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(workers);
+    assert_eq!(move_checks(&service), 4);
+    assert_eq!(fs::read_to_string(f.root.join(path)).unwrap(), "lint");
+    assert!(uploaded_skills(&service).is_empty());
+}
+
+#[tokio::test]
+async fn skill_watcher_respects_access_cancellation_and_disconnection() {
+    use crate::sync_queue::{Priority, SyncQueue};
+    let (f, service, _) = governed_fixture();
+    let project = f.project["id"].as_str().unwrap();
+    checkout_skill(&f, "lint", "lint");
+    track_skills(&f);
+    service.team_has(&team_skill(project, "lint", "lint"));
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    let mut watches = crate::git_watch::Watches::checkouts();
+    crate::skill_watch::check(&mut watches, &mut Default::default(), &stopped)
+        .await
+        .unwrap();
+    assert_eq!(watches.counts(), (0, 0));
+    crate::sync::once().await.unwrap();
+    let path = ".agents/skills/lint/SKILL.md";
+    assert!(!f.root.join(path).exists());
+    let event = || {
+        [f.root.join(".git").canonicalize().unwrap()]
+            .into_iter()
+            .collect()
+    };
+    skill_git(&f, &["restore", "--", path]);
+    service.team.lock().unwrap()[0]["access"]["mode"] = json!("read");
+    crate::skill_watch::check(&mut watches, &mut event(), &stopped)
+        .await
+        .unwrap();
+    assert_eq!(watches.counts(), (1, 1));
+    assert_eq!(move_checks(&service), 2);
+    assert!(f.root.join(path).exists());
+
+    service.team.lock().unwrap()[0]["access"]["mode"] = json!("publish");
+    let target = project.to_owned();
+    service.before("POST /v2/governance/action", move || {
+        let db = db::open().unwrap();
+        SyncQueue::request(&db, &target, Priority::Local, "test").unwrap();
+        SyncQueue::cancel(&db, &target).unwrap();
+    });
+    crate::skill_watch::check(&mut watches, &mut event(), &stopped)
+        .await
+        .unwrap();
+    assert_eq!(move_checks(&service), 3);
+    assert!(f.root.join(path).exists());
+    crate::skill_watch::check(&mut watches, &mut event(), &stopped)
+        .await
+        .unwrap();
+    assert_eq!(move_checks(&service), 3);
+    assert!(f.root.join(path).exists());
+
+    let mut disconnected = f.project.clone();
+    disconnected["path"] = Value::Null;
+    db::upsert(&f.db, "projects", project, "", &disconnected).unwrap();
+    crate::skill_watch::check(&mut watches, &mut event(), &stopped)
+        .await
+        .unwrap();
+    assert_eq!(watches.counts(), (0, 0));
+    assert_eq!(move_checks(&service), 3);
+    assert_eq!(fs::read_to_string(f.root.join(path)).unwrap(), "lint");
+}
+
 #[test]
 fn tracked_skills_preserve_divergent_branch_files_and_local_edits_after_a_switch() {
     governed_passes(|f, service, request| {
