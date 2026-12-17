@@ -478,11 +478,6 @@ fn materialize(project: &Value, resource: &Value) -> Result<Vec<(PathBuf, Value)
     if resource["access"]["mode"] == "hidden" {
         return Err("Resource access denied; local files preserved".into());
     }
-    // A governed instruction file or skill waits for review (skills install
-    // automatically through automatic_skill_binding when no local copy exists).
-    if project["governed"] == true && protected(resource) && kind != "skill" {
-        return Ok(vec![]);
-    }
     if resource["deleted"] == true || kind == "session" {
         return Ok(vec![]);
     }

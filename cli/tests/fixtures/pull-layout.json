@@ -13,7 +13,9 @@
       ".orka/memory/resources/2b000000-0000-4000-8000-000000000001/content.md": "91bcf9c1843e3f26e6e7b76bc082d42853e02013a5eb40bed2f4043229d3a523",
       ".orka/memory/resources/2b000000-0000-4000-8000-000000000002/content.md": "5d505a165c36b11d9814a3f569234e061ecf5e01eb386d03ed8ed91452d52e55",
       ".orka/plans/opencode/files/plans/migration.md": "6d5a2c6cd7d3ee7fb6da77a465107e767416124a3a0652dc637f6729f0aab378",
-      ".orka/plans/pi/plans/release.md": "6e0fd7c7c0bb43c5a453c050e68267ca31be6532ad3a6af83b25fead85027530"
+      ".orka/plans/pi/plans/release.md": "6e0fd7c7c0bb43c5a453c050e68267ca31be6532ad3a6af83b25fead85027530",
+      "AGENTS.md": "5167ea364c65876bb51bf1f9a9226f6b043548b1c70c546c4ccbca921de374a2",
+      "docs/CLAUDE.md": "d4f22e45400cf7f3c6b4fa1bfcc828595d74b30da0a64bc011410c4408514f9c"
     },
     "governed": true,
     "index": "# Shared project knowledge\n\nUse these as scoped reference facts. Keep personal learning in your native memory. Submit changes through Orka; local drafts are private.\n\n## Package manager [claude]\nScope: project | Author: Ada | Resource: 1a000000-0000-4000-8000-000000000001\nFile: /checkout/.orka/memory/resources/1a000000-0000-4000-8000-000000000001/content.md\nUse pnpm, not npm.\n\n## topics/web.md [claude]\nScope: project | Author: Grace | Resource: 2b000000-0000-4000-8000-000000000002\nFile: /checkout/.orka/memory/resources/2b000000-0000-4000-8000-000000000002/content.md\nThe  API listens on PORT 8080.\n\n",

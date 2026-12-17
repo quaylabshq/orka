@@ -66,8 +66,7 @@ pub struct Unit {
     pub path: String,
     pub folder: bool,
     pub files: Vec<Target>,
-    /// Stage the incoming version and never write the destination, as the app
-    /// does for instruction files in a governed project until someone reviews them.
+    /// Stage the incoming version instead of writing the destination directly.
     pub review: bool,
 }
 
@@ -179,7 +178,7 @@ pub fn plan(root: &Path, resources: &[Value], source_id: &Value, governed: bool)
     for resource in current {
         let result = match resource["kind"].as_str() {
             Some("memory") if is_instruction(resource) => {
-                instruction_unit(resource, governed).map(|unit| vec![unit])
+                instruction_unit(resource).map(|unit| vec![unit])
             }
             Some("skill") => skill_units(resource),
             // Mirrors `sync::materialize_install`, which leaves such a plan
@@ -238,8 +237,8 @@ fn is_instruction(resource: &Value) -> bool {
 }
 
 /// Mirrors the `shared` branch of `sync::project_memory`: an instruction file
-/// goes to its place in the checkout. A governed project reviews it first.
-fn instruction_unit(resource: &Value, governed: bool) -> Result<Unit> {
+/// goes to its place in the checkout and applies automatically when clean.
+fn instruction_unit(resource: &Value) -> Result<Unit> {
     let relative = resource["logicalPath"]
         .as_str()
         .and_then(|path| path.strip_prefix("instructions/"))
@@ -260,7 +259,7 @@ fn instruction_unit(resource: &Value, governed: bool) -> Result<Unit> {
         files: vec![target(relative.to_owned(), single(resource)?)?],
         path: relative.to_owned(),
         folder: false,
-        review: governed,
+        review: false,
     })
 }
 

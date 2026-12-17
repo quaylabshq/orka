@@ -770,7 +770,7 @@ fn governed_skill_clean_deletions_apply_automatically() {
 }
 
 #[test]
-fn governed_skill_auto_install_rejects_symlinked_parents_and_preserves_instruction_review() {
+fn governed_skill_and_instruction_auto_install_reject_symlinks_and_preserve_local_edits() {
     let f = governed_fixture();
     let skill = shared(&f, "skill", "automatic", "Shared skill\n");
     persist(&f, &skill);
@@ -782,6 +782,21 @@ fn governed_skill_auto_install_rejects_symlinked_parents_and_preserves_instructi
         .contains("symlink"));
     assert!(!outside.join("skills").exists());
     assert!(!f.root.join(".claude/skills/automatic").exists());
+
+    let mut nested = shared(
+        &f,
+        "memory",
+        "instructions/docs/CLAUDE.md",
+        "Shared nested instructions\n",
+    );
+    nested["source"] = json!("shared");
+    persist(&f, &nested);
+    std::os::unix::fs::symlink(&outside, f.root.join("docs")).unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &nested)
+        .unwrap_err()
+        .contains("symlink"));
+    assert!(!outside.join("CLAUDE.md").exists());
+
     let mut instructions = shared(
         &f,
         "memory",
@@ -790,12 +805,156 @@ fn governed_skill_auto_install_rejects_symlinked_parents_and_preserves_instructi
     );
     instructions["source"] = json!("shared");
     persist(&f, &instructions);
+    fs::write(f.root.join("AGENTS.md"), "Local unindexed instructions\n").unwrap();
     sync::materialize(&f.db, &f.project, &instructions).unwrap();
-    assert!(!f.root.join("AGENTS.md").exists());
+    assert_eq!(
+        fs::read_to_string(f.root.join("AGENTS.md")).unwrap(),
+        "Local unindexed instructions\n"
+    );
     assert_eq!(
         indexer::binding(&f.db, instructions["resourceId"].as_str().unwrap()).unwrap()
             ["installationState"],
         "review_pending"
+    );
+}
+
+#[test]
+fn governed_instructions_auto_install_clean_creates_updates_and_deletions() {
+    let f = governed_fixture();
+    let mut r = shared(
+        &f,
+        "memory",
+        "instructions/docs/AGENTS.md",
+        "Shared instructions v1\n",
+    );
+    r["source"] = json!("shared");
+    let id = r["resourceId"].as_str().unwrap().to_string();
+    let path = f.root.join("docs/AGENTS.md");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "Shared instructions v1\n"
+    );
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["installationState"],
+        "current"
+    );
+
+    let v2 = "Shared instructions v2\n";
+    r["revision"] = json!(2);
+    r["files"] = json!([{"path":"content.md","hash":db::blob(v2.as_bytes()).unwrap(),"size":v2.len(),"executable":false}]);
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), v2);
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["reviewedRevision"],
+        json!(2)
+    );
+
+    r["revision"] = json!(3);
+    r["files"] = json!([]);
+    r["deleted"] = json!(true);
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert!(!path.exists());
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["installationState"],
+        "current"
+    );
+}
+
+#[test]
+fn governed_instruction_deletion_preserves_local_edits_for_review() {
+    let f = governed_fixture();
+    let mut r = shared(&f, "memory", "instructions/CLAUDE.md", "Shared v1\n");
+    r["source"] = json!("shared");
+    let id = r["resourceId"].as_str().unwrap().to_string();
+    let path = f.root.join("CLAUDE.md");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    fs::write(&path, "My local edits\n").unwrap();
+
+    r["revision"] = json!(2);
+    r["files"] = json!([]);
+    r["deleted"] = json!(true);
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "My local edits\n");
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["installationState"],
+        "update_available"
+    );
+}
+
+#[test]
+fn governed_instruction_auto_install_enforces_allowlist_non_executable_and_blocked_review() {
+    let f = governed_fixture();
+    let project_id = f.project["id"].as_str().unwrap();
+
+    for (logical, source, executable) in [
+        ("instructions/.git/hooks/post-checkout", "shared", true),
+        ("instructions/README.md", "shared", false),
+        ("instructions/AGENTS.md", "codex", false),
+        ("instructions/AGENTS.md", "shared", true),
+    ] {
+        let mut bad = shared(&f, "memory", logical, "Untrusted content\n");
+        bad["source"] = json!(source);
+        bad["files"][0]["executable"] = json!(executable);
+        persist(&f, &bad);
+        sync::materialize(&f.db, &f.project, &bad).unwrap();
+        let relative = logical.strip_prefix("instructions/").unwrap();
+        assert!(
+            !f.root.join(relative).exists(),
+            "{logical} ({source}, exec={executable}) must not auto-install"
+        );
+        assert_eq!(
+            indexer::binding(&f.db, bad["resourceId"].as_str().unwrap()).unwrap()
+                ["installationState"],
+            "review_pending"
+        );
+    }
+
+    let mut r = shared(&f, "memory", "instructions/AGENTS.md", "Shared v1\n");
+    r["source"] = json!("shared");
+    let id = r["resourceId"].as_str().unwrap().to_string();
+    let path = f.root.join("AGENTS.md");
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Shared v1\n");
+
+    // Local edits on a subsequent update are preserved and held for review.
+    fs::write(&path, "Edited locally\n").unwrap();
+    let v2 = "Shared v2\n";
+    r["revision"] = json!(2);
+    r["files"] = json!([{"path":"content.md","hash":db::blob(v2.as_bytes()).unwrap(),"size":v2.len(),"executable":false}]);
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Edited locally\n");
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["installationState"],
+        "update_available"
+    );
+
+    // Restoring base with a proposed draft in flight still holds rev 3 for review.
+    fs::write(&path, "Shared v1\n").unwrap();
+    db::upsert(
+        &f.db,
+        "drafts",
+        "proposed-draft",
+        project_id,
+        &json!({"id":"proposed-draft","status":"proposed","resource":r}),
+    )
+    .unwrap();
+    let v3 = "Shared v3\n";
+    r["revision"] = json!(3);
+    r["files"] = json!([{"path":"content.md","hash":db::blob(v3.as_bytes()).unwrap(),"size":v3.len(),"executable":false}]);
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Shared v1\n");
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["installationState"],
+        "update_available"
     );
 }
 
