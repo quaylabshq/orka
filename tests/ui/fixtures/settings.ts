@@ -1470,14 +1470,12 @@ export async function settingsFixture(
                 return {
                   userId: member.id,
                   role: member.role,
-                  access: {
-                    ...Object.fromEntries(
-                      categories.map((category) => [
-                        category,
-                        reasons[category] === "publish" ? publishes : reads,
-                      ]),
-                    ),
-                  },
+                  access: Object.fromEntries(
+                    categories.map((category) => [
+                      category,
+                      reasons[category] === "publish" ? publishes : reads,
+                    ]),
+                  ),
                   reasons,
                   classified,
                   proposed: classified,
