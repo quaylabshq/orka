@@ -494,6 +494,9 @@ fn summary(
                     "conflicts": conflicts,
                     "errors": errors,
             });
+            if !moved.moved_to_global.is_empty() {
+                summary["movedToGlobal"] = json!(moved.moved_to_global);
+            }
             if !held.is_empty() {
                 summary["held"] = json!(held);
             }

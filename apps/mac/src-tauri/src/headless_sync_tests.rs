@@ -1121,6 +1121,10 @@ fn tracked_skills_move_automatically_after_publication_and_stay_when_restored() 
         let (code, output) = exit(&request.execute(proceed));
         assert_eq!(code, 0, "{output}");
         assert_eq!(uploaded_kinds(service), ["skill", "skill"]);
+        assert_eq!(
+            output["projects"][0]["movedToGlobal"],
+            json!(["lint", "release"])
+        );
         assert_eq!(fs::read(&index).unwrap(), before);
         assert_eq!(move_checks(service), 2, "{output}");
         assert_eq!(
@@ -1138,6 +1142,7 @@ fn tracked_skills_move_automatically_after_publication_and_stay_when_restored() 
         skill_git(f, &["restore", "--", ".agents/skills"]);
         let (code, output) = exit(&request.execute(proceed));
         assert_eq!(code, 0, "{output}");
+        assert!(output["projects"][0].get("movedToGlobal").is_none());
         assert!(skill_git(f, &["status", "--porcelain", "--", ".agents/skills"]).is_empty());
         assert_eq!(move_checks(service), 2);
         assert_eq!(uploaded_kinds(service), ["skill", "skill"]);

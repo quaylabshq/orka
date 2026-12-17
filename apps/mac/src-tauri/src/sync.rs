@@ -9,7 +9,7 @@ use fs2::FileExt;
 use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     ops::ControlFlow::{self, Break, Continue},
     path::{Path, PathBuf},
@@ -2250,12 +2250,13 @@ pub(crate) async fn onboarding_once(scope: Option<(&str, &str)>) -> Result<()> {
 /// The error of a pass whose account or service is no longer the selected one.
 pub(crate) const SCOPE_CHANGED: &str = "Account or service changed. Reopen onboarding.";
 
-/// What one project moved in a headless pass: updates the pull brought and
-/// this machine applied, and uploads the service accepted.
+/// Updates applied, uploads accepted and tracked skills moved to global
+/// for one project during a headless pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Moved {
     pub(crate) pulled: usize,
     pub(crate) pushed: usize,
+    pub(crate) moved_to_global: BTreeSet<String>,
 }
 
 /// The error of a headless pass that other syncs or project operations kept
@@ -3888,9 +3889,14 @@ impl<'a> SyncPass<'a> {
             crate::host::get().check_checkout()?;
             // An edited, busy or unavailable copy can wait for the next
             // sync or explicit review without failing unrelated sync work.
-            let _ =
+            if let Ok(Some(name)) =
                 crate::resource_commands::move_to_global::automatic(self.db, self.owner, p, &id)
-                    .await;
+                    .await
+            {
+                count(&mut self.moved, project, |moved| {
+                    moved.moved_to_global.insert(name);
+                });
+            }
         }
         Ok(Continue(()))
     }

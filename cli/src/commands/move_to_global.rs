@@ -272,6 +272,28 @@ pub(super) struct Moves {
     interrupted: bool,
 }
 
+pub(super) fn moved_names(report: &Value) -> Vec<String> {
+    report["movedToGlobal"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .map(one_line)
+        .collect()
+}
+
+pub(super) fn summary(report: &Value) -> String {
+    let names = moved_names(report);
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Moved to global: {}. Review the unstaged removals with git diff and commit them for your team.\n",
+        names.join(", ")
+    )
+}
+
 impl Moves {
     pub fn includes(&self, path: &str) -> bool {
         self.names.iter().any(|name| {
@@ -282,13 +304,9 @@ impl Moves {
     }
 
     pub fn append_to(self, output: &mut Output) {
-        let moved = self.names;
-        if !moved.is_empty() {
-            output.text.push_str(&format!(
-                "Moved to global: {}. Review the unstaged removals with git diff and commit them for your team.\n",
-                moved.iter().map(|name| one_line(name)).collect::<Vec<_>>().join(", ")
-            ));
-            output.json["movedToGlobal"] = json!(moved);
+        if !self.names.is_empty() {
+            output.json["movedToGlobal"] = json!(self.names);
+            output.text.push_str(&summary(&output.json));
         }
         if self.interrupted {
             let warning =
@@ -300,6 +318,7 @@ impl Moves {
         }
     }
 }
+
 impl Automatic<'_> {
     pub fn run<'a>(
         &self,

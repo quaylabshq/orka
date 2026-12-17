@@ -255,7 +255,7 @@ pub(crate) async fn automatic(
     owner: &str,
     project: &Value,
     id: &str,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let input = json!({
         "accountId": owner, "serviceOrigin": db::get(db, "config")?["apiUrl"],
@@ -278,7 +278,7 @@ pub(crate) async fn automatic(
     };
     let authorization = authorize(&input, &revision).await?;
     if projects::foreground_waiting()? || SyncQueue::cancelled(db, project_id)? {
-        return Ok(());
+        return Ok(None);
     }
     let skills_lock = shared_skills::lock()?;
     crate::host::get().check_checkout()?;
@@ -295,8 +295,10 @@ pub(crate) async fn automatic(
         &fingerprint,
     )?;
     drop(skills_lock);
-    if moved {
-        crate::codex_skills::queue(db, &skill.source, true)?;
+    if !moved {
+        return Ok(None);
     }
-    Ok(())
+    // The checkout changed even if the skill list refresh cannot be queued.
+    let _ = crate::codex_skills::queue(db, &skill.source, true);
+    Ok(Some(skill.name))
 }
