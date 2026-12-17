@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.3.44
+
+- Create a handoff link, fork a session, or share with your team while the
+  original session keeps running. Handoffs and team shares use the reviewed
+  snapshot, and later messages stay outside that copy.
+- The Mac reports new Cloud setup only after you explicitly enable usage
+  analytics.
+
 ## 0.3.43
 
 - Signed-in onboarding offers MCP setup with explicit consent. The project
