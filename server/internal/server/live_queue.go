@@ -94,8 +94,10 @@ func (r *liveRoom) command(action string, in Object) Object {
 				and status in ('steering','claimed','unknown')`, r.project, r.id) == nil, 409, "Resolve the current prompt first") {
 			return nil
 		}
+		// A null deadline on a steer records an owner promotion. Preserve
+		// the prompt author for attribution even when the owner promoted it.
 		q.Exec(`update orka.live_commands set status='steering',turn_id=$4,revision=revision+1,
-			due_at=clock_timestamp()+case when $5 then interval '0 seconds' else interval '8 seconds' end
+			due_at=case when $5 then null else clock_timestamp()+interval '8 seconds' end
 			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["turnId"], owner)
 	case "claim":
 		return r.claim(in, current)

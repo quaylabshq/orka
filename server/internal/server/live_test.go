@@ -204,6 +204,9 @@ func TestLiveSessionCommands(t *testing.T) {
 	// Owner promotion has no veto and retains the writer's attribution.
 	third := f.queue(f.writer, "Third")
 	f.call(f.owner, "steer", merge(third, Object{"turnId": "turn-B"}), 200)
+	if promoted := f.command(third["id"]); promoted["status"] != "steering" || promoted["authorId"] != f.writer || promoted["dueAt"] != nil {
+		t.Fatal("Owner promotion must keep the writer and skip the owner's veto")
+	}
 	claim := merge(third, Object{"turnId": "turn-B", "deviceId": f.device, "revision": 2})
 	f.call(f.owner, "claim", merge(claim, Object{"turnId": "turn-A"}), 409)
 	f.call(f.owner, "claim", claim, 200)
