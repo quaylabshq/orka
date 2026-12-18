@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { PlusIcon, RadioIcon, RefreshCwIcon } from "lucide-react";
+import {
+  SquarePenIcon,
+  SearchIcon,
+  RadioIcon,
+  RefreshCwIcon,
+} from "lucide-react";
 import type { Project, ProjectMember } from "../../../types.js";
 import { Button } from "../../ui/button.js";
 import { Modal } from "../../ui/modal.js";
@@ -134,7 +139,7 @@ function Start({
 }: {
   project: Project;
   onClose: () => void;
-  onStart: (input: Record<string, string>) => void;
+  onStart: (input: Record<string, string | boolean>) => void;
   busy: boolean;
   error: string;
 }) {
@@ -144,6 +149,7 @@ function Start({
     ) ?? [];
   const [source, setSource] = useState<Provider>("codex");
   const [folder, setFolder] = useState(folders[0]?.id);
+  const [integrations, include] = useState(false);
   const [title, setTitle] = useState("");
   return (
     <Modal
@@ -162,6 +168,7 @@ function Start({
             onClick={() =>
               onStart({
                 title: title.trim(),
+                integrations,
                 source,
                 ...(folder ? { sourceId: folder } : {}),
               })
@@ -189,6 +196,21 @@ function Start({
             label: <SourceLabel source={value} />,
           }))}
         />
+        <label>
+          <input
+            type="checkbox"
+            checked={integrations}
+            onChange={(e) => include(e.target.checked)}
+          />{" "}
+          Enable trusted local skills and MCP tools
+        </label>
+        {integrations && (
+          <p>
+            Local integrations can run commands and access your accounts. If
+            shared, teammates’ prompts can use them too. Enable only for a
+            trusted workspace.
+          </p>
+        )}
         {folders.length > 1 && (
           <div
             className="live-folders"
@@ -221,11 +243,15 @@ function Start({
 const providers: Provider[] = ["codex", "claude"];
 
 export function LivePage({
+  startRequest,
+  consumed,
   scope,
   project,
   members,
 }: {
   members: ProjectMember[];
+  startRequest?: string;
+  consumed: () => void;
   scope: Scope;
   project: Project;
 }) {
@@ -233,10 +259,34 @@ export function LivePage({
   const [creating, create] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const find = React.useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k" &&
+        find.current?.offsetWidth
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        find.current.focus();
+        find.current.select();
+      }
+    }
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, []);
   const [query, setQuery] = useState("");
   const connected = Boolean(
     project.path || project.sources?.some((s) => s.path && !s.removedAt),
   );
+  useEffect(() => {
+    if (startRequest === scope.projectId) {
+      if (connected) create(true);
+      else setError("Connect a project folder before starting a chat.");
+      consumed();
+    }
+  }, [scope.projectId, startRequest, consumed, connected]);
   const connection = useSubscription(scope);
   const local = useFeed(
     () => live<Directory>(scope, "discover", { refresh: true }),
@@ -254,7 +304,10 @@ export function LivePage({
     local.refresh();
     shared.refresh();
   }
-  async function open(action: "start" | "open", input: Record<string, string>) {
+  async function open(
+    action: "start" | "open",
+    input: Record<string, string | boolean>,
+  ) {
     setBusy(true);
     setError("");
     try {
@@ -321,7 +374,7 @@ export function LivePage({
   for (const room of shared.value?.rooms ?? []) {
     if (opened.some((e) => e.roomId === room.roomId)) continue;
     item(
-      room.state === "ended" ? "Recently ended" : "Team",
+      room.state === "ended" ? "Recently ended" : "Team live",
       room.roomId,
       room.title,
       room.source,
@@ -336,7 +389,7 @@ export function LivePage({
       (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
   )) {
     item(
-      e.observed ? "Active here" : "Recent on this Mac",
+      e.observed ? "On this Mac" : "Recent on this Mac",
       e.resourceId,
       e.title,
       e.source,
@@ -367,18 +420,27 @@ export function LivePage({
           >
             <Icon icon={RefreshCwIcon} size="sm" />
           </Button>
-          <Button size="sm" disabled={!connected || busy} onClick={newSession}>
-            <Icon icon={PlusIcon} size="sm" /> New
-          </Button>
         </div>
-        <TextField
-          aria-label="Find a session"
-          type="search"
-          placeholder="Find a session"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <small>Experimental · Invited accounts only</small>
+        <label className="live-find">
+          <SearchIcon size={15} />
+          <input
+            ref={find}
+            aria-label="Find a session"
+            type="search"
+            placeholder="Search sessions"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <kbd>⌘ K</kbd>
+        </label>
+        <button
+          className="live-create"
+          disabled={!connected || busy}
+          onClick={newSession}
+        >
+          <SquarePenIcon size={16} />
+          New chat
+        </button>
         <div className="live-list">
           {connection && !shared.error && <p role="status">{connection}</p>}
           {local.error && <p role="alert">{local.error}</p>}
@@ -397,16 +459,19 @@ export function LivePage({
           {!shared.value && !shared.error && (
             <p role="status">Checking team sessions…</p>
           )}
-          {Array.from(groups, ([group, rows]) => (
-            <React.Fragment key={group}>
-              <h3>{group}</h3>
-              {rows}
-            </React.Fragment>
-          ))}
+          {["On this Mac", "Team live", "Recent on this Mac", "Recently ended"]
+            .filter((group) => groups.has(group))
+            .map((group) => (
+              <React.Fragment key={group}>
+                <h3>{group}</h3>
+                {groups.get(group)}
+              </React.Fragment>
+            ))}
           {!groups.size && (shared.value || shared.error) && (
             <p>{query ? "No matching sessions." : "No sessions here yet."}</p>
           )}
         </div>
+        <small className="live-project">{project.name} · Experimental</small>
       </aside>
       {selected ? (
         <Conversation

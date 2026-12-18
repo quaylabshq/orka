@@ -1,12 +1,17 @@
 import { Notes, Sources } from "./annotations.js";
 import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, ArrowUpIcon, FilesIcon, UsersIcon } from "lucide-react";
+import { ArrowLeftIcon, FilesIcon, UsersIcon } from "lucide-react";
 import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
 import { Drawer, Modal } from "../../ui/modal.js";
 import { Switch } from "../../ui/switch.js";
-import { Textarea } from "../../ui/textarea.js";
+import {
+  Composer,
+  QueueLine,
+  ToolRows,
+  type Options,
+} from "./live-controls.js";
 import { sourceName } from "../../projects/source-label.js";
 import {
   live,
@@ -83,9 +88,14 @@ export function Conversation({
   useEffect(() => {
     if (updating === accessVersion) changed(undefined);
   }, [updating, accessVersion]);
+  const [catalog, setCatalog] =
+    useState<Pick<Options, "skills" | "connectors">>();
+  const [shareDetails, details] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const saved = useRef("");
   const [text, write] = useState("");
   const [editing, edit] = useState<Command>();
-  const [intent, setIntent] = useState<string>();
+  const [intent, setIntent] = useState<{ id: string; text: string }>();
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [behind, markBehind] = useState(false);
@@ -141,9 +151,10 @@ export function Conversation({
     }
   }
   const messages = team.value?.messages ?? host?.messages ?? [];
+  const timeline = host?.timeline ?? team.value?.timeline;
   const partial = host?.partial ?? team.value?.partial;
   const queue =
-    team.value?.commands.filter(
+    (team.value?.commands ?? host?.commands)?.filter(
       (c) => !["sent", "canceled"].includes(c.status),
     ) ?? [];
   const files = [
@@ -183,6 +194,8 @@ export function Conversation({
       void live(scope, "prepare-move", { localId: host.localId, roomId }).catch(
         (e) => setError(String(e)),
       );
+    details(false);
+    setCatalog(undefined);
     freeze(host);
     show(next);
     enable(next === "access" && Boolean(room?.collaborate));
@@ -194,6 +207,7 @@ export function Conversation({
     if (scroll && follow.current) scroll.scrollTop = scroll.scrollHeight;
   }, [
     messages.length,
+    timeline,
     partial,
     queue.length,
     host?.approval?.id,
@@ -223,20 +237,27 @@ export function Conversation({
       setBusy(false);
     }
   };
-  async function submit() {
-    if (!text.trim() || busy || !canSend) return;
-    const id = intent ?? createRequestId();
-    setIntent(id);
+  async function submit(text: string) {
+    if (!text.trim() || busy || !canSend) return false;
+    const id = intent?.text === text ? intent.id : createRequestId();
+    setIntent({ id, text });
     const ok = editing
-      ? await run("edit", { id: editing.id, revision: editing.revision, text })
+      ? await run(direct ? "local-edit" : "edit", {
+          id: editing.id,
+          revision: editing.revision,
+          text,
+        })
       : direct
-        ? await run("send", { text, turnId: host?.turnId })
+        ? (host?.turnId || queue.length) && !roomId
+          ? await run("local-queue", { id, text })
+          : await run("send", { text, turnId: host?.turnId })
         : await run("queue", { id, text });
     if (ok) {
-      write("");
+      write(editing ? saved.current : "");
       edit(undefined);
       setIntent(undefined);
     }
+    return ok;
   }
   const failure = local.error ?? team.error;
   if (!current)
@@ -256,6 +277,7 @@ export function Conversation({
         <Button onClick={back}>Back to sessions</Button>
       </div>
     );
+  const pendingCommands = queue.filter((c) => c.status === "queued");
   const steering = current.control === "redirect" ? "Redirect" : "Steer";
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
@@ -265,11 +287,14 @@ export function Conversation({
       (room.control !== "watch" && host?.shareable)),
   );
   const canReview = Boolean(
-    sharing && host?.messages.length && host.state !== "offline",
+    sharing &&
+    host?.messages.length &&
+    host.state !== "offline" &&
+    !host.commands?.length,
   );
   const ownerTools = host && (
     <>
-      {controlled && host.turnId && (
+      {controlled && host.turnId && (!canSend || text.trim()) && (
         <Button size="sm" disabled={busy} onClick={() => void run("interrupt")}>
           Interrupt
         </Button>
@@ -287,9 +312,11 @@ export function Conversation({
           title={
             !sharing
               ? "Team Live is unavailable"
-              : !host.messages.length
-                ? "Send a message first"
-                : undefined
+              : host.commands?.length
+                ? "Finish or remove private drafts before sharing"
+                : !host.messages.length
+                  ? "Send a message first"
+                  : undefined
           }
           onClick={() => inspect("share")}
         >
@@ -337,7 +364,10 @@ export function Conversation({
         </Button>
         <div>
           <strong title={current.title}>{current.title}</strong>
-          <span>
+          <span
+            className="live-byline"
+            data-active={!!roomId && !archived && room?.state !== "offline"}
+          >
             {sourceName(current.source)} · {status[current.state]} ·{" "}
             {roomId
               ? archived
@@ -354,6 +384,15 @@ export function Conversation({
           <Icon icon={FilesIcon} size="sm" /> Sources
           {files.length ? " " + files.length : ""}
         </Button>
+        {team.value?.participants?.length ? (
+          <div className="live-people" aria-label="With access">
+            {team.value.participants.slice(0, 3).map((p) => (
+              <span key={p.userId} title={p.name}>
+                {p.name.charAt(0)}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {ownerTools}
       </header>
       {room && (
@@ -441,6 +480,11 @@ export function Conversation({
               room && m.authorId && m.authorId !== room.ownerId;
             return (
               <div key={position} className="live-turn">
+                <ToolRows
+                  timeline={timeline}
+                  position={position}
+                  ended={archived}
+                />
                 <Bubble
                   message={m}
                   position={position}
@@ -480,6 +524,11 @@ export function Conversation({
               </div>
             );
           })}
+        <ToolRows
+          timeline={timeline}
+          position={messages.length}
+          ended={archived}
+        />
         {partial && (
           <Bubble
             name={sourceName(current.source)}
@@ -502,183 +551,214 @@ export function Conversation({
           </Button>
         </div>
       )}
-      {room && queue.length > 0 && (
-        <div className="live-queue" aria-label="Message queue">
-          {queue.map((c) => {
-            const mine = c.authorId === scope.accountId;
-            const pending = c.status === "queued" || c.status === "steering";
-            const change = (action: string, other = {}) =>
-              void run(action, { id: c.id, revision: c.revision, ...other });
-            return (
-              <div key={c.id} className="live-item">
-                <span>
-                  <strong>
-                    {c.authorName} · {c.status}
-                    {c.authorId !== room.ownerId &&
-                      ` · via ${room.ownerName}’s account`}
-                  </strong>
-                  <span title={c.text}>{c.text}</span>
-                </span>
-                {mine && pending && (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      edit(c);
-                      write(c.text);
-                      setIntent(undefined);
-                    }}
-                  >
-                    Edit
-                  </Button>
-                )}
-                {pending && (mine || room.ownerId === scope.accountId) && (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => change("cancel")}
-                  >
-                    Cancel
-                  </Button>
-                )}
-                {(mine || room.ownerId === scope.accountId) &&
-                  sharing &&
-                  room.canPrompt &&
-                  !queue.some((item) =>
-                    ["steering", "claimed", "unknown"].includes(item.status),
-                  ) &&
-                  room.state === "working" &&
-                  room.turnId &&
-                  c.status === "queued" && (
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => change("steer", { turnId: room.turnId })}
+      <div className="live-dock-wrap">
+        <div className="session-dock">
+          {(room || direct) && queue.length > 0 && (
+            <div className="session-tray">
+              <ol aria-label="Message queue">
+                {queue.map((c) => {
+                  const mine = c.authorId === scope.accountId;
+                  const pending =
+                    c.status === "queued" ||
+                    c.status === "steering" ||
+                    (direct && c.status === "failed");
+                  const manage =
+                    pending && (mine || room?.ownerId === scope.accountId);
+                  const change = (action: string, other = {}) =>
+                    void run(direct ? "local-" + action : action, {
+                      id: c.id,
+                      revision: c.revision,
+                      ...other,
+                    });
+                  const canSteer =
+                    manage &&
+                    (direct || (sharing && room?.canPrompt)) &&
+                    !queue.some((item) =>
+                      ["steering", "claimed", "unknown"].includes(item.status),
+                    ) &&
+                    current.state === "working" &&
+                    current.turnId &&
+                    c.status === "queued";
+                  return (
+                    <QueueLine
+                      key={c.id}
+                      text={c.text}
+                      author={c.authorName}
+                      status={c.status === "queued" ? null : c.status}
+                      busy={busy}
+                      steerLabel={steering}
+                      first={pendingCommands[0] === c}
+                      last={pendingCommands.at(-1) === c}
+                      edit={
+                        mine && pending && !editing
+                          ? () => {
+                              saved.current = text;
+                              edit(c);
+                              write(c.text);
+                              setIntent(undefined);
+                              requestAnimationFrame(() =>
+                                field.current?.focus(),
+                              );
+                            }
+                          : undefined
+                      }
+                      cancel={manage ? () => change("cancel") : undefined}
+                      move={
+                        manage &&
+                        c.status === "queued" &&
+                        (direct || room?.canPrompt)
+                          ? (direction) => change("reorder", { direction })
+                          : undefined
+                      }
+                      steer={
+                        canSteer
+                          ? () => change("steer", { turnId: current.turnId })
+                          : undefined
+                      }
                     >
-                      {steering}
-                    </Button>
-                  )}
-                {mine &&
-                  (c.status === "expired" || c.status === "failed") &&
-                  canSend && (
-                    <Button
-                      size="sm"
-                      disabled={busy || Boolean(text)}
+                      {mine &&
+                        !direct &&
+                        ["expired", "failed"].includes(c.status) &&
+                        canSend && (
+                          <Button
+                            size="sm"
+                            disabled={busy || Boolean(text)}
+                            onClick={() => {
+                              edit(undefined);
+                              write(c.text);
+                              setIntent(undefined);
+                            }}
+                          >
+                            Use as draft
+                          </Button>
+                        )}
+                      {host && c.status === "unknown" && (
+                        <>
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              change("resolve", { status: "sent" })
+                            }
+                          >
+                            Mark sent
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              change("resolve", { status: "failed" })
+                            }
+                          >
+                            Mark failed
+                          </Button>
+                        </>
+                      )}
+                    </QueueLine>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+          {canSend ? (
+            <Composer
+              field={field}
+              text={text}
+              write={(value) => {
+                write(value);
+                setIntent(undefined);
+              }}
+              send={submit}
+              busy={busy}
+              label="Message"
+              placeholder={
+                editing
+                  ? "Edit queued message"
+                  : "Work with " + sourceName(current.source)
+              }
+              action={
+                editing
+                  ? "Save edit"
+                  : direct
+                    ? host?.turnId || queue.length
+                      ? roomId
+                        ? steering
+                        : "Queue"
+                      : "Send"
+                    : room?.state === "idle"
+                      ? "Send"
+                      : "Queue"
+              }
+              stop={
+                controlled && host.turnId
+                  ? () => void run("interrupt")
+                  : undefined
+              }
+              permission={current.permissionMode}
+              timeline={timeline}
+              files={files}
+              options={
+                controlled
+                  ? () => live<Options>(scope, "options", selected)
+                  : undefined
+              }
+              configure={
+                controlled && host.state === "idle"
+                  ? (setting, value) =>
+                      run("setting", {
+                        setting,
+                        value,
+                        confirmed: setting === "permission",
+                      })
+                  : undefined
+              }
+              edit={
+                editing && (
+                  <>
+                    Editing queued prompt
+                    <button
+                      type="button"
                       onClick={() => {
                         edit(undefined);
-                        write(c.text);
+                        write(saved.current);
                         setIntent(undefined);
                       }}
                     >
-                      Use as draft
-                    </Button>
-                  )}
-                {host && c.status === "unknown" && (
-                  <>
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => change("resolve", { status: "sent" })}
-                    >
-                      Mark sent
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => change("resolve", { status: "failed" })}
-                    >
-                      Mark failed
-                    </Button>
+                      Discard edit
+                    </button>
                   </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {canSend ? (
-        <form
-          className="live-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <Textarea
-            rows={2}
-            maxLength={16384}
-            aria-label="Message"
-            placeholder={
-              editing
-                ? "Edit queued message"
-                : direct
-                  ? "Message the local agent"
-                  : room?.state === "idle"
-                    ? "Message the shared agent"
-                    : "Queue a message for the team"
-            }
-            value={text}
-            disabled={busy}
-            onChange={(e) => {
-              write(e.target.value);
-              setIntent(undefined);
-            }}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                void submit();
+                )
               }
-            }}
-          />
-          <div>
-            {editing && (
-              <Button
-                size="sm"
-                variant="tertiary"
-                onClick={() => {
-                  edit(undefined);
-                  write("");
-                }}
-              >
-                Discard edit
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              size="sm"
-              type="submit"
-              disabled={busy || !text.trim()}
-            >
-              <Icon icon={ArrowUpIcon} size="sm" />
-              {editing
-                ? "Save edit"
-                : direct
-                  ? host?.turnId
-                    ? steering
-                    : "Send"
-                  : room?.state === "idle"
-                    ? "Send"
-                    : "Queue"}
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <p className="live-notice">
-          {archived
-            ? "Live has ended. The conversation remains in shared Sessions."
-            : room?.state === "offline"
-              ? "Waiting for the host Mac to reconnect."
-              : host?.control === "watch"
-                ? "Watching the original session. Move control here to send messages."
-                : room?.state === "approval"
-                  ? "Waiting for local approval."
-                  : "Watch only"}
-        </p>
-      )}
+              foot={
+                <>
+                  <span>
+                    {host?.folder?.split("/").at(-1) ??
+                      sourceName(current.source)}
+                  </span>
+                  <span>
+                    {room
+                      ? room.ownerName + "’s account"
+                      : (current.accountMode ?? "Local agent")}{" "}
+                    · {status[current.state]}
+                  </span>
+                </>
+              }
+            />
+          ) : (
+            <p className="live-notice">
+              {archived
+                ? "Live has ended. The conversation remains in shared Sessions."
+                : room?.state === "offline"
+                  ? "Waiting for the host Mac to reconnect."
+                  : host?.control === "watch"
+                    ? "Watching the original session. Move control here to send messages."
+                    : room?.state === "approval"
+                      ? "Waiting for local approval."
+                      : "Watch only"}
+            </p>
+          )}
+        </div>
+      </div>
       {panel === "files" && (
         <Drawer
           title="Conversation sources"
@@ -788,6 +868,7 @@ export function Conversation({
                     void run(panel === "access" ? "configure" : panel, {
                       blocked,
                       review: preview.review,
+                      ...(panel === "share" ? { shareDetails, catalog } : {}),
                       collaborate,
                       ...(panel === "approve"
                         ? { id: preview.approval?.id, allow: true }
@@ -811,6 +892,9 @@ export function Conversation({
           }
         >
           <div className="live-form">
+            {panel === "close" && !!preview.commands?.length && (
+              <p>Closing also discards unsent local prompts.</p>
+            )}
             {panel === "approve" && <pre>{preview.approval?.description}</pre>}
             {panel === "share" && (
               <>
@@ -819,7 +903,59 @@ export function Conversation({
                   replies. Review it for private details. A copy stays in
                   Sessions until removed.
                 </p>
+                {preview.control !== "watch" &&
+                  (catalog ? (
+                    <div>
+                      <p>Shared skills and MCP tools</p>
+                      <p>
+                        {[...catalog.skills, ...catalog.connectors].join(
+                          ", ",
+                        ) || "No available integrations."}
+                      </p>
+                      <Button size="sm" onClick={() => setCatalog(undefined)}>
+                        Remove list
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const { skills, connectors } = await live<Options>(
+                            scope,
+                            "options",
+                            selected,
+                          );
+                          setCatalog({ skills, connectors });
+                        } catch (e) {
+                          setError(String(e));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Include skill and MCP tool names
+                    </Button>
+                  ))}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={shareDetails}
+                    onChange={(e) => details(e.target.checked)}
+                  />{" "}
+                  Include redacted tool inputs and output previews. These may
+                  contain private code and file contents.
+                </label>
+                <p>
+                  Tool names and status are visible to everyone with access.
+                  {preview.integrations
+                    ? " Local integrations are enabled for all prompts."
+                    : ""}
+                </p>
                 <div className="live-review">
+                  {shareDetails && <ToolRows timeline={preview.timeline} />}
                   {turns(preview.messages).map(({ message: m, position }) => (
                     <p key={position}>
                       <strong>

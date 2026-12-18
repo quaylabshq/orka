@@ -433,10 +433,12 @@ function WorkspaceApp({
     state.projects,
     workspaceScope,
   );
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [standardCollapsed, setStandardCollapsed] = useState(false);
+  const [liveCollapsed, setLiveCollapsed] = useState(true);
   const reducedMotion = useReducedMotion();
   const [sidebarInstant, setSidebarInstant] = useState(false);
   const [requestedTab, setTab] = useState<ProjectPage>("home");
+  const [liveStart, requestLiveStart] = useState<string>();
   const liveEnabled = state.liveEnabled === true && !!inboxAccount;
   const tab = requestedTab === "live" && !liveEnabled ? "home" : requestedTab;
   useEffect(() => {
@@ -450,6 +452,10 @@ function WorkspaceApp({
   const [returnFocus, setReturnFocus] = useState("");
   const clearReturnFocus = useCallback(() => setReturnFocus(""), []);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] =
+    tab === "live" && !settings
+      ? ([liveCollapsed, setLiveCollapsed] as const)
+      : ([standardCollapsed, setStandardCollapsed] as const);
   const [connectorRequest, setConnectorRequest] = useState<{
     requestId: string;
     scope: string;
@@ -888,7 +894,16 @@ function WorkspaceApp({
         const [id, resourceId] = link.pathname.split("/").filter(Boolean);
         setInboxScope(null);
         setProject(id);
-        if (resourceId) setResource(resourceId);
+        if (
+          resourceId === "new-live-chat" &&
+          liveEnabled &&
+          state.projects.some((p) => p.id === id)
+        ) {
+          setResource("");
+          view.setPreview("");
+          setTab("live");
+          requestLiveStart(id);
+        } else if (resourceId) setResource(resourceId);
         else {
           setResource("");
           view.setPreview("");
@@ -1701,6 +1716,8 @@ function WorkspaceApp({
                 {tab === "live" ? (
                   inboxAccount && (
                     <LivePage
+                      startRequest={liveStart}
+                      consumed={() => requestLiveStart(undefined)}
                       members={
                         state.governance?.find((g) => g.projectId === project)
                           ?.catalog.members ?? []

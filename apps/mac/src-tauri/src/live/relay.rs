@@ -520,6 +520,9 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
         if state.room.is_some() {
             return Err("This session is already live.".into());
         }
+        if state.outbox.pending() {
+            return Err("Finish or remove private drafts before sharing.".into());
+        }
         state.share_details = input["shareDetails"] == true;
         state.catalog = input["catalog"].clone();
         state.room = Some(room.id.clone());

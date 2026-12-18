@@ -140,6 +140,28 @@ export async function openLive(
               : room,
             messages: messages.slice(Number(input.cursor)),
             cursor: messages.length,
+            timeline: {
+              model: "Project default",
+              effort: "high",
+              tools: [
+                {
+                  id: "read",
+                  position: 1,
+                  name: "Read",
+                  input: "scripts/release.ts",
+                  output: "Starting point is the latest tag",
+                  status: "completed",
+                },
+                {
+                  id: "test",
+                  position: 3,
+                  name: "Shell",
+                  input: "git log --oneline -3",
+                  output: "Update the migration guide",
+                  status: "running",
+                },
+              ],
+            },
             partial:
               "I found two changes in the migration guide. I’m checking the rollback instructions now.",
             commands: prompts,
@@ -183,6 +205,9 @@ export async function openLive(
             authorName: "Alex",
             authorId: "user",
           });
+          return {};
+        case "reorder":
+          prompts.reverse();
           return {};
         case "edit":
           prompts[0].text = input.text;

@@ -2,6 +2,7 @@
 //! on its redacted output and queue, independent of the renderer's lifetime.
 pub(crate) mod events;
 mod evidence;
+mod local_queue;
 mod relay;
 pub(crate) mod transcript;
 
@@ -107,6 +108,7 @@ struct Host {
 
 struct State {
     runtime: Option<Arc<Runtime>>,
+    outbox: local_queue::Queue,
     share_details: bool,
     catalog: Value,
     history: transcript::Transcript,
@@ -200,6 +202,7 @@ impl Host {
             state: Mutex::new(State {
                 runtime: runtime.map(Arc::new),
                 watcher: None,
+                outbox: Default::default(),
                 share_details: false,
                 catalog: Value::Null,
                 history: transcript::Transcript {
@@ -254,6 +257,7 @@ impl Host {
     fn view(&self) -> Result<Value> {
         self.refresh(false)?;
         let mut view = self.lock()?.preview(&self.title)?;
+        view["commands"] = json!(self.lock()?.outbox.rows(&self.scope.account));
         view["folder"] = self.source["path"].clone();
         view.as_object_mut()
             .unwrap()
@@ -309,6 +313,9 @@ impl Host {
             return self.view();
         }
         self.checked()?;
+        if action.starts_with("local-") {
+            return self.queued(action, input);
+        }
         if action == "move" {
             self.takeover(field(input, "review")?)?;
             return self.view();
@@ -320,6 +327,9 @@ impl Host {
             .ok_or("Move control to this Mac first.")?;
         match action {
             "send" => {
+                if state.outbox.pending() {
+                    return Err("Send through the local queue.".into());
+                }
                 if state.ending || (state.room.is_some() && runtime.shareable()) {
                     return Err("Send through the shared queue.".into());
                 }
@@ -332,8 +342,8 @@ impl Host {
             }
             "options" => return runtime.options(),
             "setting" => {
-                if state.ending || (state.room.is_some() && input["setting"] == "permission") {
-                    return Err("End Live before changing the owner’s local permissions.".into());
+                if state.ending || state.moving.is_some() {
+                    return Err("The live session is changing. Try again.".into());
                 }
                 runtime.configure(input)?;
             }

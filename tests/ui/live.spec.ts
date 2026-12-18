@@ -8,7 +8,9 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   await page.getByRole("button", { name: /Fix the release checklist/ }).click();
   await expect(page.getByText(/The release job/)).toBeVisible();
   await page.getByRole("button", { name: "Sources 2" }).click();
-  await expect(page.getByText("scripts/release.ts")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "scripts/release.ts" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "scripts/release.ts" }).click();
   await expect(
     page.getByRole("article").filter({ hasText: "The release job" }),
@@ -16,7 +18,7 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await message.fill("Check the fallback.");
   await page.getByRole("button", { name: "Queue", exact: true }).click();
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Edit Check the fallback." }).click();
   await message.fill("Check the rollback command in the release script.");
   await page.getByRole("button", { name: "Save edit" }).click();
   await expect(
@@ -115,4 +117,39 @@ test("the owner reviews a specific revision before offering it in a draft", asyn
     page.getByRole("textbox", { name: "Message", exact: true }),
   ).toHaveValue(/scripts\/release.ts.*aaaaaaaaaaaa\nrelease.prepare/);
   await expect(page.getByLabel("Message queue")).toHaveCount(0);
+});
+
+test("live tools, queue order and attached context stay in the conversation", async ({
+  page,
+}) => {
+  await openLive(page);
+  await expect(page.getByRole("searchbox")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  await page.locator(".session-call summary").last().click();
+  await expect(page.locator(".session-call pre").last()).toBeVisible();
+  const prompt = page.getByRole("textbox", { name: "Message", exact: true });
+  await page
+    .getByRole("button", { name: "Attach files, skills or MCP tools" })
+    .click();
+  await page.getByRole("button", { name: /Project files/ }).click();
+  await page.getByRole("button", { name: "docs/releases.md" }).click();
+  await prompt.fill("Review the changes");
+  await prompt.press("Enter");
+  const queue = page.getByLabel("Message queue");
+  await expect(queue).toContainText("@docs/releases.md");
+  await page
+    .locator(".session-editor input[type=file]")
+    .setInputFiles({
+      name: "sample.md",
+      mimeType: "text/plain",
+      buffer: Buffer.from("A release checklist"),
+    });
+  await page.getByRole("button", { name: "Queue", exact: true }).click();
+  await expect(queue).toContainText("A release checklist");
+  await queue.getByRole("button", { name: "Prompt options" }).last().click();
+  await queue.getByRole("button", { name: "Move up" }).click();
+  await expect(queue.getByRole("listitem").first()).toContainText(
+    "A release checklist",
+  );
 });

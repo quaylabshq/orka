@@ -19,6 +19,9 @@ fn clipped(value: &str, n: usize) -> String {
     if value.len() <= n {
         return value.into();
     }
+    if n < 3 {
+        return String::new();
+    }
     let mut end = n - 3;
     while !value.is_char_boundary(end) {
         end -= 1;
@@ -111,7 +114,7 @@ impl Tools {
             .iter_mut()
             .find(|c| c.id == key && c.status == "running")
         {
-            if call.output.len() < 8192 {
+            if call.output.len() <= 8189 {
                 call.output.push_str(&clipped(
                     first(p, &["delta", "message"]),
                     8192 - call.output.len(),
@@ -138,7 +141,8 @@ impl Tools {
             "webSearch" => "Web search",
             "imageView" => "View image",
             "imageGeneration" => "Generate image",
-            "collabAgentToolCall" => "Agent",
+            "collabAgentToolCall" | "subAgentActivity" => "Agent",
+            "sleep" => "Wait",
             _ => first(item, &["tool", "name", "type"]),
         };
         let paths = item["changes"]
@@ -160,6 +164,9 @@ impl Tools {
         if done {
             let mut text = first(item, &["aggregatedOutput", "output", "result"]).to_owned();
             if text.is_empty() {
+                text = content(&item["output"])
+            }
+            if text.is_empty() {
                 text = content(&item["result"]["content"])
             }
             if text.is_empty() {
@@ -172,7 +179,25 @@ impl Tools {
                 item["status"].as_str(),
                 Some("failed" | "declined" | "error" | "cancelled")
             ) || item["exitCode"].as_i64().is_some_and(|n| n != 0)
+                || item["success"] == false
                 || item["result"]["isError"] == true;
+            if kind == "fileChange" && !failed && text.is_empty() {
+                let mut added = 0;
+                let mut removed = 0;
+                for change in item["changes"].as_array().into_iter().flatten() {
+                    for line in first(change, &["diff"]).lines() {
+                        if line.starts_with('+') && !line.starts_with("+++") {
+                            added += 1
+                        }
+                        if line.starts_with('-') && !line.starts_with("---") {
+                            removed += 1
+                        }
+                    }
+                }
+                if added + removed > 0 {
+                    text = format!("+{added} −{removed}")
+                }
+            }
             self.result(&item["id"], &text, failed)
         }
     }

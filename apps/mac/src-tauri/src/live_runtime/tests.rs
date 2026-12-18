@@ -285,6 +285,19 @@ fn exercise_local_adapters() {
     let options = r.options().expect("load native models");
     assert!(!options["models"].as_array().unwrap().is_empty());
     assert_eq!(options["connectors"], json!([]));
+    let model = options["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|m| m["efforts"].as_array().unwrap().iter().any(|e| e == "high"))
+        .expect("one supported reasoning model");
+    let model = &model["id"];
+    r.configure(&json!({"setting":"model","value":model}))
+        .expect("choose a supported model");
+    r.configure(&json!({"setting":"effort","value":"high"}))
+        .expect("select supported reasoning");
+    assert_eq!(r.snapshot()["effort"], "high");
     if !bypass {
         let value = if tool == "claude" {
             "Accept edits"
@@ -296,6 +309,17 @@ fn exercise_local_adapters() {
             .is_err());
         r.configure(&json!({"setting":"permission","value":value,"confirmed":true}))
             .expect("switch permissions");
+        let full = if tool == "claude" {
+            "Bypass permissions"
+        } else {
+            "Full access"
+        };
+        r.configure(&json!({"setting":"permission","value":full,"confirmed":true}))
+            .expect("explicit full access");
+        assert!(r.snapshot()["permissionMode"]
+            .as_str()
+            .unwrap()
+            .starts_with(full));
         r.configure(&json!({"setting":"permission","value":if tool=="claude"{"Default"}else{"Read only"},"confirmed":true})).expect("restore permissions");
     }
     let id = || Uuid::new_v4().to_string();

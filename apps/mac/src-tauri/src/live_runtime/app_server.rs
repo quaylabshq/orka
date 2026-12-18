@@ -265,6 +265,7 @@ fn tool(s: &mut Session, item: &Value, completed: bool) {
                 }
             }
         }
+        Some("functionCallOutput" | "subAgentActivity" | "sleep") => s.activity = "Using a tool",
         Some("webSearch") => s.activity = "Searching the web",
         Some("imageView") => s.activity = "Viewing an image",
         Some("mcpToolCall" | "dynamicToolCall" | "collabAgentToolCall" | "imageGeneration") => {

@@ -226,7 +226,15 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
                 let Some(provider) = runtime.upgrade() else {
                     break;
                 };
-                let _ = tokio::task::spawn_blocking(move || provider.drain()).await;
+                let pending = weak.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    provider.drain()?;
+                    if let Some(host) = pending.upgrade() {
+                        host.advance()?
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
                 if let Some(current) = weak.upgrade() {
                     current.signal();
                 } else {

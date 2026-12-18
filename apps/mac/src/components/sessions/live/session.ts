@@ -64,6 +64,7 @@ export type Evidence = {
   line: number;
 };
 export type Snapshot = {
+  timeline?: import("./live-controls.js").Timeline;
   participants?: { userId: string; name: string }[];
   canNote?: boolean;
   notes?: { id: string; position: number; text: string; authorName: string }[];
@@ -75,6 +76,9 @@ export type Snapshot = {
   cursor: number;
 };
 export type Local = Connection & {
+  timeline?: import("./live-controls.js").Timeline;
+  integrations?: boolean;
+  commands?: Command[];
   localId: string;
   folder?: string;
   awaitingMove?: boolean;

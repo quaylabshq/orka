@@ -146,6 +146,9 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
             "--strict-mcp-config",
             "--setting-sources",
             "user",
+            // Permit an explicit owner switch later. This flag leaves the
+            // initial policy unchanged. Plan-mode tools cannot switch it.
+            "--allow-dangerously-skip-permissions",
             "--disallowed-tools",
             "EnterPlanMode,ExitPlanMode",
             "--verbose",
