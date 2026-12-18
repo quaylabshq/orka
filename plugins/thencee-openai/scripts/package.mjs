@@ -1,13 +1,8 @@
-// Builds the ZIP that is uploaded to OpenAI's plugin directory, which serves
-// ChatGPT and Codex: a root plugin.json in the Agent Plugins format, mcp.json
-// with the Hosted MCP address, the skills and the plugin's icon. The skills
-// are the full set in plugins/thencee-desktop/skills, which includes the local
-// handoff. The Claude directory's folder carries a set without it.
+// Builds the ZIP for OpenAI's plugin directory, which serves ChatGPT and
+// Codex. It uploads nothing. The skills are the full set in
+// plugins/thencee-desktop/skills, which includes the local handoff.
 //
 // Usage: node plugins/thencee-openai/scripts/package.mjs [output.zip]
-//
-// It uploads nothing. It ends by printing what the directory still needs
-// before the package can be submitted for review.
 import {
   cp,
   lstat,

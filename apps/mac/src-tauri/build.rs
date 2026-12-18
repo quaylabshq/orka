@@ -11,8 +11,6 @@ fn main() {
     // do not need Node.js or archive tools.
     if cfg!(feature = "desktop") && target_os.as_deref() != Ok("windows") {
         let repository = manifest_dir.join("../../..");
-        // The plugin's skills, icon and manifest, and what only the desktop
-        // install adds to them.
         let plugin = repository.join("plugins/thencee");
         let desktop = repository.join("plugins/thencee-desktop");
         let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());

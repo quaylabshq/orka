@@ -15,10 +15,9 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// The plugin as the Claude directory lists it. The desktop package takes its
-// manifest and icon from there. This folder holds what Thencee desktop
-// installs: its own skills, which include the local handoff, the package's
-// README, the local connector and the files for the other assistants.
+// The folder the Claude directory lists. The desktop package takes its manifest
+// and icon from it. Everything else comes from this folder, whose skills
+// include the local handoff.
 const plugin = resolve(root, "../thencee");
 // The name assistants have registered the desktop package and its server
 // under. Thencee desktop finds, updates and signs out its installs by it, so it
@@ -92,8 +91,6 @@ const directory = await mkdtemp(join(tmpdir(), "thencee-plugin-package-"));
 try {
   const staged = join(directory, INSTALLED_NAME);
   await mkdir(staged);
-  // opencode/ and pi/ hold the context plugins Thencee desktop installs for
-  // OpenCode and Pi.
   for (const [source, name] of [
     ["PACKAGE_README.md", "README.md"],
     ["skills", "skills"],
