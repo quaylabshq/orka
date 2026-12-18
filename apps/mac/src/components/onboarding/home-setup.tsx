@@ -382,13 +382,16 @@ function HomeSetupBody({
           ),
         ]),
     teammateSkill
-      ? {
-          id: "skill",
-          title: "Try a teammate’s skill",
-          state: "todo",
-          label: "View",
-          onAction: view(() => actions.open(teammateSkill)),
-        }
+      ? step(
+          "skill",
+          "Try a teammate’s skill",
+          Boolean(home.skillTried),
+          {
+            label: "View",
+            onAction: view(() => actions.open(teammateSkill)),
+          },
+          () => actions.open(teammateSkill),
+        )
       : {
           id: "skill",
           title: "Try a teammate’s skill",

@@ -376,7 +376,7 @@ fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
         change["perProject"] = input["perProject"].clone();
         shared = true;
     }
-    for key in ["agentsSkipped", "backgroundAsked"] {
+    for key in ["agentsSkipped", "backgroundAsked", "skillTried"] {
         if input[key].is_boolean() {
             change[key] = input[key].clone();
         }
@@ -1702,11 +1702,12 @@ mod tests {
 
         adjust(
             ("u1", service),
-            &json!({"backgroundAsked":true,"agentsSkipped":true,"completedAt":null}),
+            &json!({"backgroundAsked":true,"agentsSkipped":true,"skillTried":true,"completedAt":null}),
         )
         .unwrap();
         let shown = snapshot(&db).unwrap();
         assert_eq!(shown["home"]["backgroundAsked"], true);
+        assert_eq!(shown["home"]["skillTried"], true);
         assert_eq!(shown["home"]["agentsSkipped"], true);
         assert_eq!(shown["home"]["completedAt"], finished["completedAt"]);
         assert!(adjust(("u2", service), &json!({"backgroundAsked":true})).is_err());

@@ -120,6 +120,7 @@ export interface OnboardingDraft {
   joinedProjectId?: string;
   agentsSkipped?: boolean;
   backgroundAsked?: boolean;
+  skillTried?: boolean;
 }
 /** Unknown activity sorts last. External history can exceed the JavaScript Date range. */
 export function activityTime(value?: number): number {
