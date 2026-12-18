@@ -1,0 +1,83 @@
+.live-markdown.markdown-content {
+  max-width: 100%;
+  font-size: var(--body-md-font-size);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
+}
+
+.live-markdown-plain {
+  white-space: pre-wrap;
+}
+
+.live-markdown.markdown-content :is(h3, h4, h5, h6, strong) {
+  font-weight: var(--font-weight-semibold);
+}
+
+.live-markdown.markdown-content h3 {
+  font-size: var(--body-lg-font-size);
+  line-height: var(--body-lg-line-height);
+}
+
+.live-markdown.markdown-content h4 {
+  font-size: var(--body-md-font-size);
+  line-height: var(--body-md-line-height);
+}
+
+.live-markdown.markdown-content
+  :is(p, ul, ol, blockquote, .markdown-table, .markdown-code-block) {
+  margin-block: 12px;
+}
+
+.live-markdown.markdown-content :is(li, blockquote) > :is(ul, ol, p) {
+  margin-block: 4px;
+}
+
+.live-markdown.markdown-content > :first-child {
+  margin-top: 0;
+}
+
+.live-markdown.markdown-content > :last-child {
+  margin-bottom: 0;
+}
+
+.live-markdown.markdown-content :not(pre) > code {
+  background: var(--state-hover);
+  border-color: var(--state-hover);
+  padding-inline: 5px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.live-markdown .markdown-table,
+.live-markdown .markdown-code-block {
+  border-color: var(--live-edge);
+  border-radius: var(--radius-control);
+}
+
+.live-markdown .markdown-table :is(th, td) {
+  font-size: var(--body-sm-font-size);
+  line-height: var(--body-sm-line-height);
+  border-color: var(--live-edge);
+}
+
+.live-markdown .markdown-table thead th,
+.live-markdown .markdown-code-header {
+  background: var(--live-inset);
+  border-color: var(--live-edge);
+}
+
+.live-markdown .markdown-code-header > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-markdown .markdown-table,
+.live-markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}

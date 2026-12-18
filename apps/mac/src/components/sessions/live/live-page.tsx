@@ -4,15 +4,16 @@ import {
   SearchIcon,
   RadioIcon,
   RefreshCwIcon,
+  FolderIcon,
 } from "lucide-react";
 import type { Project, ProjectMember } from "../../../types.js";
 import { Button } from "../../ui/button.js";
 import { Modal } from "../../ui/modal.js";
 import { Icon } from "../../ui/icon.js";
-import { SegmentedControl } from "../../ui/segmented-control.js";
+import { PermissionSelect } from "../../access/permission-select.js";
 import { TextField } from "../../ui/text-field.js";
 import { SourceLabel, sourceName } from "../../projects/source-label.js";
-import { ModePicker } from "./session-settings.js";
+import { ModePicker, modeDescription } from "./session-settings.js";
 import { Conversation } from "./conversation.js";
 import {
   live,
@@ -29,6 +30,7 @@ import {
   type Local,
 } from "./session.js";
 import "./live.css";
+import "./live-dialog.css";
 
 export function LiveIndicator({ scope }: { scope: Scope }) {
   useSubscription(scope, false);
@@ -153,13 +155,17 @@ function Start({
     ) ?? [];
   const [source, setSource] = useState<Provider>("codex");
   const [folder, setFolder] = useState(folders[0]?.id);
-  const [mode, changeMode] = useState("");
-  const [integrations, include] = useState(false);
+  const [mode, changeMode] = useState(fullAccess(source));
   const [title, setTitle] = useState("");
+  const folderName = folders.find((f) => f.id === folder)?.name ?? project.name;
   return (
     <Modal
+      className="live-dialog live-cover"
       title="New local session"
-      onClose={onClose}
+      fullWidthError
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       closeDisabled={busy}
       error={error}
       footer={
@@ -168,93 +174,98 @@ function Start({
             Cancel
           </Button>
           <Button
+            type="submit"
+            form="live-start"
             variant="primary"
             disabled={busy || !title.trim()}
-            onClick={() =>
-              onStart({
-                title: title.trim(),
-                integrations,
-                ...(mode ? { mode, confirmed: true } : {}),
-                source,
-                ...(folder ? { sourceId: folder } : {}),
-              })
-            }
           >
             {busy ? "Starting…" : "Start session"}
           </Button>
         </>
       }
     >
-      <div className="live-form">
+      <form
+        className="live-form"
+        id="live-start"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (busy || !title.trim()) return;
+          onStart({
+            title: title.trim(),
+            source,
+            integrations: true,
+            ...(mode ? { mode, confirmed: true } : {}),
+            ...(folder ? { sourceId: folder } : {}),
+          });
+        }}
+      >
         <TextField
           label="Session name"
           maxLength={120}
           value={title}
+          disabled={busy}
           placeholder="What are you working on?"
           onChange={(e) => setTitle(e.target.value)}
         />
-        <SegmentedControl
-          label="Local agent"
-          value={source}
-          onChange={(value) => {
-            setSource(value);
-            changeMode("");
-          }}
-          options={providers.map((value) => ({
-            value,
-            label: <SourceLabel source={value} />,
-          }))}
-        />
-        <strong>Session mode</strong>
-        <ModePicker
-          source={source}
-          value={mode}
-          onChange={changeMode}
-          disabled={busy}
-        />
-        <label>
-          <input
-            type="checkbox"
-            checked={integrations}
-            onChange={(e) => include(e.target.checked)}
-          />{" "}
-          Enable trusted local skills and MCP tools
-        </label>
-        {integrations && (
-          <p>
-            Local integrations can run commands and access your accounts. If
-            shared, teammates’ prompts can use them too. Enable only for a
-            trusted workspace.
-          </p>
-        )}
-        {folders.length > 1 && (
-          <div
-            className="live-folders"
-            role="group"
-            aria-label="Working folder"
-          >
-            {folders.map((f) => (
-              <Button
-                key={f.id}
-                aria-pressed={folder === f.id}
-                variant={folder === f.id ? "primary" : "secondary"}
-                onClick={() => setFolder(f.id)}
-              >
-                {f.name}
-              </Button>
-            ))}
+        <div className="live-setting">
+          <span>Folder</span>
+          {folders.length > 1 && folder ? (
+            <PermissionSelect
+              label="Working folder"
+              value={folder}
+              onChange={setFolder}
+              disabled={busy}
+              options={folders.map((f) => ({ value: f.id, label: f.name }))}
+            />
+          ) : (
+            <span className="live-folder" title={folderName}>
+              <FolderIcon size={14} />
+              <span>{folderName}</span>
+            </span>
+          )}
+        </div>
+        <div className="live-setting">
+          <span>Agent</span>
+          <div className="live-provider">
+            <img
+              alt=""
+              src={import.meta.env.BASE_URL + "source-icons/" + source + ".svg"}
+            />
+            <PermissionSelect
+              label="Local agent"
+              value={source}
+              disabled={busy}
+              onChange={(value) => {
+                setSource(value);
+                changeMode(fullAccess(value));
+              }}
+              options={providers.map((value) => ({
+                value,
+                label: sourceName(value),
+              }))}
+            />
           </div>
+        </div>
+        <div className="live-setting">
+          <span>Mode</span>
+          <ModePicker
+            source={source}
+            value={mode}
+            onChange={changeMode}
+            disabled={busy}
+          />
+        </div>
+        {mode && <p>{modeDescription(mode, source)}</p>}
+        {project.sharing?.session && (
+          <p>Project settings also share sessions automatically.</p>
         )}
-        <p>
-          Runs on this Mac in{" "}
-          {folders.find((f) => f.id === folder)?.name ?? project.name}.{" "}
-          {project.sharing?.session
-            ? "Project settings also share sessions automatically."
-            : "You decide when to share live."}
-        </p>
-      </div>
+      </form>
     </Modal>
   );
+}
+
+function fullAccess(source: Provider): string {
+  return source === "claude" ? "Bypass permissions" : "Full access";
 }
 const providers: Provider[] = ["codex", "claude"];
 
@@ -428,7 +439,7 @@ export function LivePage({
     >
       <aside className="live-directory">
         <div className="live-toolbar">
-          <strong>Live</strong>
+          <strong>Sessions</strong>
           <Button
             size="sm"
             variant="tertiary"
@@ -462,9 +473,6 @@ export function LivePage({
         <div className="live-list">
           {connection && !shared.error && <p role="status">{connection}</p>}
           {local.error && <p role="alert">{local.error}</p>}
-          {local.value?.errors.length ? (
-            <p>Some local sessions couldn’t be read. Refresh to try again.</p>
-          ) : null}
           {shared.error && (
             <p title={shared.error}>
               Team Live is unavailable. You can still work locally.
@@ -489,7 +497,7 @@ export function LivePage({
             <p>{query ? "No matching sessions." : "No running sessions."}</p>
           )}
         </div>
-        <small className="live-project">{project.name} · Experimental</small>
+        <small className="live-project">{project.name}</small>
       </aside>
       {selected ? (
         <Conversation
@@ -520,7 +528,7 @@ export function LivePage({
           <h2>{groups.size ? "Choose a session" : "Start a live session"}</h2>
           <p>
             {connected
-              ? "Join a team conversation or open one on this Mac. You choose when to go live."
+              ? "Open a running session or start one on this Mac."
               : "Join a team session or connect a project folder to run your own."}
           </p>
           {connected && (

@@ -3,7 +3,14 @@ import { resourceLibraryFixture } from "./resource-library.js";
 
 export async function openLive(
   page: Page,
-  mode: "team" | "owner" | "disabled" | "questions" = "team",
+  mode:
+    | "team"
+    | "owner"
+    | "disabled"
+    | "questions"
+    | "formatted"
+    | "shared"
+    | "approval" = "team",
 ) {
   await resourceLibraryFixture(page, {
     team: true,
@@ -55,6 +62,9 @@ export async function openLive(
         text: "Include the migration notes and check the rollback steps.",
       },
     ];
+    if (mode === "formatted") {
+      messages[1].text = "There are **two sessions** in `Checkout`.";
+    }
     const local = {
       title: "Review the migration",
       source: "claude",
@@ -68,6 +78,13 @@ export async function openLive(
       roomId: "",
       messages,
     };
+    if (mode === "shared") {
+      local.shareable = true;
+      local.control = "redirect";
+      local.roomId = "ours";
+      local.state = "working";
+    }
+    let writerAccess = true;
     let prompts: {
       id: string;
       images?: string[];
@@ -141,7 +158,18 @@ export async function openLive(
         : [];
     let failedOnce = false;
     const notes: Record<string, string>[] = [];
-    const evidence: Record<string, string>[] = [];
+    const evidence: Record<string, string | number>[] = [];
+    if (mode === "formatted") {
+      evidence.push({
+        id: "sample",
+        position: 1,
+        kind: "diff",
+        path: "scripts/release.ts",
+        revision: "a".repeat(64),
+        line: 1,
+        text: "--- a/scripts/release.ts\n+++ b/scripts/release.ts\n@@ -1 +1,2 @@\n-release()\n+release(checks)\n+verify()",
+      });
+    }
     bridge.invoke = async (cmd, params) => {
       if (cmd !== "live_command") return invoke(cmd, params);
       const input = params?.input as Record<string, string>;
@@ -154,7 +182,7 @@ export async function openLive(
           if (mode === "disabled") throw new Error("Unavailable");
           return {
             rooms:
-              mode === "team"
+              mode === "team" || mode === "formatted"
                 ? [
                     room,
                     {
@@ -190,7 +218,7 @@ export async function openLive(
                 observed: true,
               },
             ],
-            errors: [],
+            errors: ["Archive file unavailable"],
           };
         case "note":
           notes.push({ ...input, authorName: "Alex" });
@@ -221,7 +249,7 @@ export async function openLive(
                   ownerName: "Alex",
                   roomId: "ours",
                   canPrompt: true,
-                  collaborate: true,
+                  collaborate: writerAccess,
                   blocked: [],
                   members: [
                     { userId: "teammate", name: "Morgan", canPrompt: true },
@@ -253,7 +281,21 @@ export async function openLive(
               ],
             },
             partial:
-              "I found two changes in the migration guide. I’m checking the rollback instructions now.",
+              mode === "formatted"
+                ? [
+                    "## Running sessions",
+                    "",
+                    "| Session | Opened from | Process ID |",
+                    "| --- | --- | ---: |",
+                    "| **Review checkout** | This Mac | `29923` |",
+                    "| **Test billing** | Terminal | `48700` |",
+                    "",
+                    "Both processes are running.",
+                    "",
+                    "```sh",
+                    "echo ready",
+                  ].join("\n")
+                : "I found two changes in the migration guide. I’m checking the rollback instructions now.",
             commands: prompts,
             canNote: true,
             notes,
@@ -263,7 +305,11 @@ export async function openLive(
               { name: "Avery", userId: "avery" },
             ],
           };
+        case "configure":
+          writerAccess = Boolean(input.collaborate);
+          return {};
         case "start":
+          if (!input.integrations) throw new Error("Local tools missing");
           local.title = input.title;
           local.source = input.source;
           local.shareable = true;
@@ -291,6 +337,16 @@ export async function openLive(
           return {};
         case "open":
         case "local":
+          if (mode === "approval")
+            return {
+              ...local,
+              control: "redirect",
+              state: "approval",
+              approval: {
+                id: "last",
+                description: "Run the release checks once",
+              },
+            };
           if (mode === "questions")
             return {
               ...local,
@@ -402,3 +458,12 @@ export async function openLive(
   }, mode);
   await page.getByRole("button", { name: "Live", exact: true }).click();
 }
+
+export const photo = {
+  name: "example.png",
+  mimeType: "image/png",
+  buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  ),
+};

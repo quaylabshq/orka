@@ -37,6 +37,8 @@ export function PlanQuestions({
   return (
     <Modal
       title="Plan questions"
+      className="live-dialog live-questions"
+      fullWidthError
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -59,7 +61,8 @@ export function PlanQuestions({
     >
       <div className="live-form">
         <p>
-          Answers go to the agent on this Mac. Its replies may include them.
+          Only the local agent receives your answers. It may repeat them in a
+          reply.
         </p>
         {questions.map(
           ({

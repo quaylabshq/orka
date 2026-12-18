@@ -1,5 +1,5 @@
 import { expect, test } from "./support/test.js";
-import { openLive } from "./fixtures/live.js";
+import { openLive, photo } from "./fixtures/live.js";
 
 test("a project writer can inspect sources, edit, steer and withdraw a queued prompt", async ({
   page,
@@ -55,11 +55,18 @@ test("an owner reviews history, hands over control, and can veto outside Live", 
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Move control" }).click();
   await page.getByRole("button", { name: "Share live" }).click();
+  await expect(dialog.getByText(/release notes are missing/)).toHaveCount(0);
+  await dialog.getByText("Preview conversation").click();
   await expect(dialog.getByText(/release notes are missing/)).toBeVisible();
-  await dialog.getByText("Allow project writers to prompt").click();
+  await expect(
+    dialog.getByRole("switch", { name: "Allow project writers to prompt" }),
+  ).toBeChecked();
+  await dialog.getByText("Watch-only exceptions").click();
   await dialog.getByText("Mira", { exact: true }).click();
   await dialog.getByRole("button", { name: "Share live" }).click();
-  await expect(page.getByRole("button", { name: "End Live" })).toBeVisible();
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await expect(page.getByRole("menuitem", { name: "End Live" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page
     .locator(".project-section")
     .filter({ hasText: "Sessions" })
@@ -91,7 +98,20 @@ test("writer attribution and notes stay separate from agent drafts", async ({
   await openLive(page);
   await page.getByRole("button", { name: /Fix the release checklist/ }).click();
   await expect(page.getByText("Avery via Morgan’s account")).toBeVisible();
-  await page.getByRole("button", { name: "Add note" }).first().click();
+  const add = page.getByRole("button", { name: "Add note" }).first();
+  await page.mouse.move(0, 0);
+  await expect(add).toHaveCSS("opacity", "0");
+  const turn = page.getByRole("article").first();
+  await turn.hover();
+  await expect(add).toHaveCSS("opacity", "1");
+  const paragraph = turn.locator("p").first();
+  await paragraph.selectText();
+  await paragraph.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Add note" })).toHaveCount(0);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await turn.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Add note" }).click();
+  await expect(page.getByRole("textbox", { name: "Team note" })).toBeFocused();
   await page
     .getByRole("textbox", { name: "Team note" })
     .fill("Pending team sign-off");
@@ -116,13 +136,21 @@ test("the owner reviews a specific revision before offering it in a draft", asyn
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Move control" }).click();
   await page.getByRole("button", { name: "Share live" }).click();
-  await expect(dialog.getByText(/Bypass permissions/)).toBeVisible();
-  await dialog.getByText("Allow project writers to prompt").click();
+  await expect(dialog.getByText(/without approval/)).toBeVisible();
+  await expect(
+    dialog.getByRole("switch", { name: "Allow project writers to prompt" }),
+  ).toBeChecked();
+  await dialog.getByText("Watch-only exceptions").click();
   await dialog.getByText("Mira", { exact: true }).click();
   await dialog.getByRole("button", { name: "Share live" }).click();
   await page.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(page.getByLabel("Pending directions")).toHaveCount(0);
   await page.getByRole("button", { name: "2 files", exact: true }).click();
+  await dialog
+    .getByRole("button", {
+      name: "Review and share code for scripts/release.ts",
+    })
+    .click();
   await dialog.getByRole("button", { name: "Preview lines" }).first().click();
   await expect(dialog.getByText("release.prepare()")).toBeVisible();
   await dialog.getByRole("button", { name: "Share excerpt" }).click();
@@ -199,7 +227,16 @@ test("the owner can change mode and rename a running session when the model list
   await page.getByRole("button", { name: "New chat" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Session name").fill("Review test results");
-  await dialog.getByRole("button", { name: "Full access" }).click();
+  const agent = dialog.getByRole("combobox", { name: "Local agent" });
+  const access = dialog.getByRole("combobox", { name: "Session mode" });
+  await expect(access).toHaveText("Full access");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await agent.click();
+  await page.getByRole("option", { name: "Claude" }).click();
+  await expect(access).toHaveText("Bypass permissions");
+  await agent.click();
+  await page.getByRole("option", { name: "Codex" }).click();
+  await expect(access).toHaveText("Full access");
   await expect(dialog.getByText(/outside the project/)).toBeVisible();
   await dialog.getByRole("button", { name: "Start session" }).click();
   const mode = page.locator(".session-permission");
@@ -212,9 +249,11 @@ test("the owner can change mode and rename a running session when the model list
   await page.getByRole("button", { name: "Auto mode" }).click();
   await page.getByRole("button", { name: "Confirm change" }).click();
   await expect(mode).toContainText("Auto mode");
-  await page.getByRole("button", { name: "Edit session" }).click();
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await page.getByRole("menuitem", { name: "Edit session" }).click();
   await dialog.getByLabel("Session name").fill("Fix release results");
-  await dialog.getByRole("button", { name: "Plan mode" }).click();
+  await dialog.getByRole("combobox", { name: "Session mode" }).click();
+  await page.getByRole("option", { name: "Plan mode" }).click();
   await dialog.getByRole("button", { name: "Confirm change" }).click();
   await expect(page.locator(".live-heading")).toContainText(
     "Fix release results",
@@ -252,14 +291,6 @@ test("an image can be previewed, edited out of a queue entry and steered", async
     0,
   );
   const editor = page.locator(".session-editor");
-  const photo = {
-    name: "example.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    ),
-  };
   await editor.locator("input[type=file]").setInputFiles([photo, photo]);
   await editor.getByRole("button", { name: "Preview image 1" }).click();
   await expect(page.getByRole("dialog").getByRole("img")).toBeVisible();
@@ -273,7 +304,10 @@ test("an image can be previewed, edited out of a queue entry and steered", async
   await editor.getByRole("button", { name: "Save edit" }).click();
   await expect(queue.locator("img")).toHaveCount(1);
   await editor.locator("input[type=file]").setInputFiles(photo);
-  await editor.getByRole("button", { name: "Steer", exact: true }).click();
+  await expect(
+    editor.getByRole("button", { name: "Steer", exact: true }),
+  ).toHaveCount(0);
+  await editor.getByRole("textbox").press("Meta+Enter");
   await expect(queue.getByText(/Alex · steering/)).toBeVisible();
   await expect(queue.locator("img")).toHaveCount(2);
 });
@@ -281,8 +315,8 @@ test("an image can be previewed, edited out of a queue entry and steered", async
 test("slow image preparation stays with the original draft", async ({
   page,
 }) => {
-  await openLive(page);
-  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  await openLive(page, "shared");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
   const editor = page.locator(".session-editor");
   const message = editor.getByRole("textbox");
   await message.fill("Earlier message");
@@ -361,4 +395,69 @@ test("the host answers plan questions separately from the shared queue and one-t
   await expect(review).toHaveCount(0);
   await expect(page.getByText("private response")).toHaveCount(0);
   await expect(page.getByLabel("Message queue")).toHaveCount(0);
+});
+
+test("finished and streaming replies format tables and code without interrupting reading", async ({
+  page,
+}) => {
+  await openLive(page, "formatted");
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  await expect(
+    page.locator("article strong").filter({ hasText: "two sessions" }),
+  ).toBeAttached();
+  const table = page.getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveCount(3);
+  await expect(table.locator("code").first()).toHaveText("29923");
+  await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
+  await page.setViewportSize({ width: 880, height: 660 });
+  const transcript = page.locator(".live-transcript");
+  await expect
+    .poll(() =>
+      transcript.evaluate(
+        (view) => view.scrollHeight - view.clientHeight - view.scrollTop,
+      ),
+    )
+    .toBeLessThan(2);
+  await transcript.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect(page.getByText("Jump to live")).toHaveCount(0);
+  await expect(page.getByText(/Some local sessions/)).toHaveCount(0);
+  await expect(page.locator(".session-editor .session-permission")).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Session details" }),
+  ).toContainText("Morgan");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Sources 2" }).click();
+  const inspector = page.getByRole("dialog", { name: "Conversation sources" });
+  await expect(inspector.getByText("+2")).toBeVisible();
+  await expect(inspector.getByText("−1")).toBeVisible();
+  await inspector
+    .getByRole("button", { name: "Shared code for scripts/release.ts" })
+    .click();
+  await expect(inspector.getByText("+release(checks)")).toBeVisible();
+});
+
+test("reopening access respects an owner's watch-only choice", async ({
+  page,
+}) => {
+  await openLive(page, "shared");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  const inspect = async () => {
+    await page.getByRole("button", { name: "Session menu" }).click();
+    await page.getByRole("menuitem", { name: "Access" }).click();
+  };
+  await inspect();
+  const writers = page.getByRole("switch", {
+    name: "Allow project writers to prompt",
+  });
+  await expect(writers).toBeChecked();
+  await writers.click();
+  await page.getByRole("button", { name: "Save access" }).click();
+  await expect(writers).toHaveCount(0);
+  await inspect();
+  await expect(writers).not.toBeChecked();
 });

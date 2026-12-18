@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "../../ui/button.js";
+import { PermissionSelect } from "../../access/permission-select.js";
 import { Modal } from "../../ui/modal.js";
 import { TextField } from "../../ui/text-field.js";
 import type { Local, Provider } from "./session.js";
@@ -19,7 +20,7 @@ export function modeDescription(mode: string, source: Provider) {
   switch (mode) {
     case "Full access":
     case "Bypass permissions":
-      return "The agent can change files outside the project and run commands without asking. This applies to everyone who can prompt this session.";
+      return "The agent can run commands and edit files outside the project without asking.";
     case "Plan mode":
       return "Explore the project and propose a plan before making changes.";
     case "Auto mode":
@@ -47,25 +48,18 @@ export function ModePicker({
   disabled?: boolean;
 }) {
   return (
-    <>
-      <div className="live-modes" role="group" aria-label="Session mode">
-        {["", ...modes(source).filter((mode) => mode !== current)].map(
-          (mode) => (
-            <Button
-              key={mode}
-              size="sm"
-              disabled={disabled}
-              aria-pressed={value === mode}
-              variant={value === mode ? "primary" : "secondary"}
-              onClick={() => onChange(mode)}
-            >
-              {mode || current || "Use local settings"}
-            </Button>
-          ),
-        )}
-      </div>
-      {value && <p>{modeDescription(value, source)}</p>}
-    </>
+    <PermissionSelect
+      label="Session mode"
+      disabled={disabled}
+      value={value || "inherit"}
+      onChange={(mode) => onChange(mode === "inherit" ? "" : mode)}
+      options={[
+        { value: "inherit", label: current || "Use local settings" },
+        ...modes(source)
+          .filter((mode) => mode !== current)
+          .map((mode) => ({ label: mode, value: mode })),
+      ]}
+    />
   );
 }
 
@@ -97,8 +91,12 @@ export function EditSession({
   return (
     <Modal
       title="Edit session"
+      className="live-dialog"
+      fullWidthError
       closeDisabled={busy}
-      onClose={close}
+      onClose={() => {
+        if (!busy) close();
+      }}
       error={error}
       footer={
         <>
@@ -123,23 +121,27 @@ export function EditSession({
       <div className="live-form">
         <TextField
           label="Session name"
+          disabled={busy}
           value={title}
           maxLength={120}
           onChange={(e) => rename(e.target.value)}
         />
-        <strong>Session mode</strong>
-        <ModePicker
-          source={host.source}
-          value={mode}
-          current={host.permissionMode?.split(" · ")[0]}
-          onChange={select}
-          disabled={busy || !allowed}
-        />
+        <div className="live-setting">
+          <span>Mode</span>
+          <ModePicker
+            source={host.source}
+            value={mode}
+            current={host.permissionMode?.split(" · ")[0]}
+            onChange={select}
+            disabled={busy || !allowed}
+          />
+        </div>
+        {mode && <p>{modeDescription(mode, host.source)}</p>}
         {!allowed && (
           <p>
             {host.control === "watch"
-              ? "Move control to this Mac to change the mode."
-              : "Finish the current turn and review pending requests before changing the mode."}
+              ? "Move control here to change the mode."
+              : "Change the mode once this turn and any reviews finish."}
           </p>
         )}
         {host.roomId && <p>Everyone in this session will see your changes.</p>}

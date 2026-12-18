@@ -153,26 +153,69 @@ impl State {
         }
         tools.drain(..tools.len().saturating_sub(128));
         let timeline = json!({"tools":tools,"model":view["model"].as_str().unwrap_or_default(),"effort":view["effort"].as_str().unwrap_or_default()});
-        let review = db::digest(
-            json!([
-                self.title,
-                messages,
-                timeline,
-                self.history.context,
-                view["control"],
-                permission,
-                view["accountMode"]
-            ])
-            .to_string()
-            .as_bytes(),
-        );
         Ok(
             json!({"integrations":view["integrations"],"timeline":timeline,"messages":messages,"partial":view["partial"],"approval":view["approval"],
             "accountMode":view["accountMode"],"permissionMode":permission,"activity":view["activity"],
             "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
-            "review":review,"shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
+            "shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
             "roomId":self.room,"warning":self.warning,"awaitingMove":self.moving.is_some()}),
         )
+    }
+}
+
+// A handover requires the exact snapshot. A live share also covers new
+// messages and tool activity, provided the reviewed history and access match.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Review {
+    through: usize,
+    prefix: String,
+    tools: String,
+}
+
+impl Review {
+    fn prefix(host: &str, state: &State, view: &Value, messages: &[Value]) -> Result<String> {
+        let timeline = &view["timeline"];
+        let bytes = serde_json::to_vec(&(
+            host,
+            &state.title,
+            &state.history.context,
+            messages,
+            &view["control"],
+            &view["shareable"],
+            &view["integrations"],
+            &view["permissionMode"],
+            &view["accountMode"],
+            &timeline["model"],
+            &timeline["effort"],
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(db::digest(&bytes))
+    }
+
+    fn issue(host: &str, state: &State, view: &Value) -> Result<String> {
+        let messages = view["messages"]
+            .as_array()
+            .ok_or("Conversation unavailable.")?;
+        serde_json::to_string(&Self {
+            through: messages.len(),
+            prefix: Self::prefix(host, state, view, messages)?,
+            tools: db::digest(view["timeline"]["tools"].to_string().as_bytes()),
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn check_share(token: &str, host: &str, state: &State, view: &Value) -> Result<()> {
+        let reopen = "Reopen Share live to check this session and its access.";
+        let review: Self = serde_json::from_str(token).map_err(|_| reopen)?;
+        let messages = view["messages"]
+            .as_array()
+            .and_then(|rows| rows.get(..review.through))
+            .filter(|rows| !rows.is_empty())
+            .ok_or(reopen)?;
+        if Self::prefix(host, state, view, messages)? != review.prefix {
+            return Err(reopen.into());
+        }
+        Ok(())
     }
 }
 
@@ -265,11 +308,14 @@ impl Host {
     }
     fn view(&self) -> Result<Value> {
         self.refresh(false)?;
-        let mut view = self.lock()?.preview()?;
-        if let Some(runtime) = &self.lock()?.runtime {
+        let state = self.lock()?;
+        let mut view = state.preview()?;
+        view["review"] = json!(Review::issue(&self.id, &state, &view)?);
+        if let Some(runtime) = &state.runtime {
             runtime.include_previews(&mut view)?;
         }
-        view["commands"] = json!(self.lock()?.outbox.rows(&self.scope.account));
+        view["commands"] = json!(state.outbox.rows(&self.scope.account));
+        drop(state);
         view["folder"] = self.source["path"].clone();
         view.as_object_mut()
             .unwrap()

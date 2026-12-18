@@ -195,8 +195,8 @@ impl Room {
         }
         let state = self.active()?;
         let view = state.preview()?;
-        if review.is_some_and(|r| view["review"] != r) {
-            return Err("The conversation changed. Review it again before sharing.".into());
+        if let Some(token) = review {
+            Review::check_share(token, &self.host.id, &state, &view)?;
         }
         if view["state"] == "offline" {
             return Err("410: The local agent disconnected.".into());

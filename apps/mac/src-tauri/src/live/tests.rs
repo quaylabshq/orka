@@ -1,5 +1,84 @@
 use super::*;
 
+fn local_host() -> Host {
+    Host::new(
+        Scope {
+            account: "owner".into(),
+            origin: "https://service.example".into(),
+            project: "project".into(),
+            device: "mac".into(),
+            profile: "test".into(),
+        },
+        Value::Null,
+        "agent".into(),
+        "native".into(),
+        "Session".into(),
+        "resource".into(),
+        None,
+        None,
+    )
+}
+
+#[test]
+fn live_share_follows_appends_while_handover_requires_the_exact_preview() -> Result<()> {
+    let host = local_host();
+    let mut state = host.lock()?;
+    state.history.messages = vec![json!({"role":"user","text":"Run the checks"})];
+    state.history.tools = vec![json!({"name":"Shell","status":"running"})];
+    let token = Review::issue(&host.id, &state, &state.preview()?)?;
+    state.history.tools[0]["status"] = json!("completed");
+    let view = state.preview()?;
+    assert_ne!(token, Review::issue(&host.id, &state, &view)?);
+    Review::check_share(&token, &host.id, &state, &view)?;
+
+    state
+        .history
+        .messages
+        .push(json!({"role":"assistant","text":"All passed"}));
+    let view = state.preview()?;
+    assert_ne!(token, Review::issue(&host.id, &state, &view)?);
+    Review::check_share(&token, &host.id, &state, &view)?;
+    Ok(())
+}
+
+#[test]
+fn live_share_rejects_revisions_or_access_changes() -> Result<()> {
+    let host = local_host();
+    let mut state = host.lock()?;
+    let empty = Review::issue(&host.id, &state, &state.preview()?)?;
+    state
+        .history
+        .messages
+        .push(json!({"role":"user","text":"Task"}));
+    let view = state.preview()?;
+    let token = Review::issue(&host.id, &state, &view)?;
+    assert!(Review::check_share(&empty, &host.id, &state, &view).is_err());
+    assert!(Review::check_share("invalid", &host.id, &state, &view).is_err());
+    assert!(Review::check_share(&token, "other", &state, &view).is_err());
+    for field in [
+        "control",
+        "shareable",
+        "integrations",
+        "permissionMode",
+        "accountMode",
+    ] {
+        let mut changed = view.clone();
+        changed[field] = json!("changed");
+        assert!(
+            Review::check_share(&token, &host.id, &state, &changed).is_err(),
+            "{field}"
+        );
+    }
+    let mut changed = view.clone();
+    changed["messages"][0]["text"] = json!("Rewritten");
+    assert!(Review::check_share(&token, &host.id, &state, &changed).is_err());
+    changed["messages"] = json!([]);
+    assert!(Review::check_share(&token, &host.id, &state, &changed).is_err());
+    state.history.context.push(json!("new source"));
+    assert!(Review::check_share(&token, &host.id, &state, &view).is_err());
+    Ok(())
+}
+
 #[test]
 fn timeouts_do_not_retarget_messages() {
     let first = json!({"id":"first","status":"queued"});

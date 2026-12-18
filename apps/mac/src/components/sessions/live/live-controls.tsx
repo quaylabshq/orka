@@ -14,7 +14,7 @@ import {
   Ellipsis,
   FileText,
   ListEnd,
-  LockKeyhole,
+  FolderIcon,
   LoaderCircle,
   Paperclip,
   Pencil,
@@ -205,6 +205,7 @@ export function PromptImages({
       {preview && (
         <Modal
           size="wide"
+          className="live-preview"
           title="Image preview"
           onClose={() => open(undefined)}
         >
@@ -379,7 +380,6 @@ type Props = {
   readFiles: (preparing: boolean) => void;
   setImages: (images: string[]) => void;
   steerReason?: string;
-  redirect?: boolean;
   text: string;
   write: (text: string) => void;
   send: (text: string, immediate?: boolean) => Promise<boolean>;
@@ -387,12 +387,12 @@ type Props = {
   editLast?: () => void;
   discard?: () => void;
   busy: boolean;
-  stale?: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
   label: string;
   action: string;
   placeholder: string;
-  foot: ReactNode;
+  folder?: string;
+  accountName?: string;
   permission?: string;
   timeline?: Timeline;
   files: string[];
@@ -419,7 +419,6 @@ export function Composer({
   readFiles,
   setImages,
   steerReason,
-  redirect,
   text,
   write,
   send,
@@ -428,12 +427,12 @@ export function Composer({
   discard,
   field,
   busy,
-  stale,
   action,
   label,
   placeholder,
   edit,
-  foot,
+  folder,
+  accountName,
   permission,
   timeline,
   stop,
@@ -475,7 +474,7 @@ export function Composer({
     !content.trim() && images.length ? "Review the attached images." : content;
   const full = payload.length > max;
   const disabled = busy || loading || reading;
-  const canStop = !!stop && !payload.trim() && !edit;
+  const canStop = !!stop && !edit;
   function close() {
     generation.current++;
     load(false);
@@ -701,8 +700,7 @@ export function Composer({
             const modifier = e.metaKey || e.ctrlKey;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!stale && !e.repeat)
-                void deliver(modifier && working && !edit);
+              if (!e.repeat) void deliver(modifier && working && !edit);
             }
             if (disabled || menu) return;
             if (e.key === "Escape" && edit) {
@@ -745,47 +743,34 @@ export function Composer({
           >
             <Plus size={20} />
           </button>
-          <button
-            type="button"
-            className="session-permission"
-            data-full={/full access|bypass/i.test(access)}
-            title={permission}
-            aria-expanded={menu === "permission"}
-            onClick={() => void open("permission")}
-          >
-            <span>{access}</span>
-            {!options && <LockKeyhole size={12} />}
-          </button>
-          <button
-            type="button"
-            className="session-model"
-            title="Model and reasoning"
-            aria-expanded={menu === "model"}
-            onClick={() => void open("model")}
-          >
-            <b>{model?.name || timeline?.model || "Default model"}</b>
-            {timeline?.effort && <span>{effortLabel(timeline.effort)}</span>}
-          </button>
-          {working && !edit && (
-            <button
-              type="button"
-              className="session-steer"
-              disabled={
-                disabled || !!steerReason || stale || full || !payload.trim()
-              }
-              onClick={() => void deliver(true)}
-              title={
-                steerReason ||
-                (redirect
-                  ? "Redirect the agent during this reply"
-                  : "Send during this reply")
-              }
-            >
-              <CornerDownRight size={15} />
-              Steer
-            </button>
+          {options && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="session-permission"
+                data-full={/full access|bypass/i.test(access)}
+                title={permission}
+                aria-expanded={menu === "permission"}
+                onClick={() => void open("permission")}
+              >
+                <span>{access}</span>
+              </button>
+              <button
+                type="button"
+                className="session-model"
+                title="Model and reasoning"
+                aria-expanded={menu === "model"}
+                onClick={() => void open("model")}
+              >
+                <b>{model?.name || timeline?.model || "Default model"}</b>
+                {timeline?.effort && (
+                  <span>{effortLabel(timeline.effort)}</span>
+                )}
+              </button>
+            </>
           )}
-          {canStop ? (
+          {canStop && (
             <button
               className="session-send"
               type="button"
@@ -796,7 +781,8 @@ export function Composer({
             >
               <Square size={13} fill="currentColor" />
             </button>
-          ) : (
+          )}
+          {(!canStop || payload.trim()) && (
             <button
               className="session-send"
               type="submit"
@@ -998,12 +984,16 @@ export function Composer({
           </div>
         )}
       </form>
-      <div className="session-foot">{foot}</div>
-      {working && !edit && (steerReason || redirect) && (
-        <small>
-          {steerReason ||
-            "Steering redirects the agent and can end the current reply."}
-        </small>
+      {accountName && (
+        <div className="session-foot session-account">
+          <span>Uses {accountName}’s account</span>
+        </div>
+      )}
+      {folder && (
+        <div className="session-foot">
+          <FolderIcon size={13} />
+          <span>{folder}</span>
+        </div>
       )}
     </>
   );

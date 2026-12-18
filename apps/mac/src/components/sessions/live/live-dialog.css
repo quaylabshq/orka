@@ -1,0 +1,254 @@
+.modal.ui-modal.live-dialog {
+  width: min(410px, calc(100vw - 40px));
+}
+.live-dialog .ui-modal-header {
+  flex-basis: 56px;
+  border: 0;
+}
+.modal.ui-modal.live-dialog .ui-modal-header h2 {
+  font-size: var(--heading-xs-font-size);
+  font-weight: var(--font-weight-semibold);
+}
+.live-dialog .ui-modal-body {
+  padding-top: 4px;
+}
+.live-dialog .ui-modal-footer {
+  gap: 8px;
+  padding-top: 20px;
+}
+.live-dialog.live-cover .ui-modal-header {
+  position: relative;
+  isolation: isolate;
+  margin: 6px 6px 8px;
+  padding: 0 6px 0 14px;
+  flex-basis: 84px;
+  align-items: flex-end;
+  border-radius: var(--radius-surface);
+  background: var(--surface-tertiary) url("/connector-consent/wave-dark.png")
+    center 42% / cover;
+}
+.live-cover .ui-modal-header::before {
+  position: absolute;
+  content: "";
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    100deg,
+    var(--surface-secondary),
+    transparent 75%
+  );
+  z-index: -1;
+}
+.modal.ui-modal.live-cover .ui-modal-header h2 {
+  margin: 0 0 10px;
+}
+.live-cover .ui-modal-header button {
+  align-self: flex-start;
+  margin-top: 6px;
+  background: var(--consent-dark-art-scrim);
+}
+.live-dialog .live-form {
+  flex: none;
+  gap: 10px;
+  font-size: var(--body-sm-font-size);
+}
+.live-dialog .live-form > p,
+.live-dialog .live-form > details p {
+  font-size: var(--body-xs-font-size);
+  line-height: var(--body-xs-line-height);
+}
+.live-setting,
+.live-folder,
+.live-setting .permission-select-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.live-setting {
+  justify-content: space-between;
+  min-height: 32px;
+}
+.live-setting + .live-setting {
+  margin-top: -4px;
+}
+.live-folder,
+.live-setting > .permission-select-trigger {
+  max-width: 70%;
+}
+.live-folder {
+  color: var(--text-secondary);
+}
+.live-setting svg {
+  flex: none;
+}
+.live-folder > span,
+.live-setting .permission-select-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-setting .permission-select-trigger > svg {
+  color: var(--text-secondary);
+}
+
+.live-session-name,
+.live-sharing-option,
+.live-disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.live-session-name strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-session-name .source-label {
+  flex: none;
+  color: var(--text-secondary);
+  padding-right: 10px;
+  border-right: 1px solid var(--border-default);
+}
+.live-form > .live-sharing-option {
+  margin-top: 4px;
+  padding: 11px 12px;
+  border-radius: var(--radius-surface);
+  background: var(--surface-tertiary);
+  gap: 9px;
+  font-weight: var(--font-weight-medium);
+}
+.live-sharing-option > span:first-of-type {
+  flex: 1;
+}
+.live-disclosure summary,
+.live-sharing-option,
+.live-disclosure label {
+  cursor: pointer;
+}
+.live-disclosure summary {
+  min-height: 34px;
+  padding-inline: 4px;
+  list-style: none;
+  border-radius: var(--radius-control);
+}
+.live-disclosure summary::-webkit-details-marker {
+  display: none;
+}
+.live-disclosure summary:hover {
+  background: var(--state-hover);
+}
+.live-disclosure summary > svg,
+.live-sharing-option > svg {
+  color: var(--text-secondary);
+  flex: none;
+}
+.live-disclosure summary > svg:last-child {
+  margin-left: auto;
+}
+.live-disclosure[open] summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.live-disclosure + .live-disclosure {
+  margin-top: -6px;
+}
+.live-disclosure[open] > :not(summary) {
+  margin: 6px 4px 10px;
+}
+.live-disclosure .live-setting {
+  flex-direction: row;
+}
+.live-dialog .live-setting > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-dialog .live-review > div + div {
+  margin-top: 16px;
+}
+.live-review .live-markdown.markdown-content {
+  font-size: var(--body-sm-font-size);
+  margin-block: 4px;
+}
+.live-review .live-markdown.markdown-content code {
+  display: inline;
+}
+.live-review .live-markdown p {
+  white-space: normal;
+}
+
+.modal.ui-modal.live-questions {
+  width: min(470px, calc(100vw - 40px));
+}
+.live-questions .live-question {
+  margin-top: 8px;
+}
+.live-questions .live-question + .live-question {
+  margin-top: 14px;
+}
+.live-questions .live-question > label {
+  border-color: transparent;
+  background: var(--surface-tertiary);
+}
+.live-questions .live-question > label:hover {
+  background: var(--state-pressed);
+}
+.live-questions .live-question > label:has(:checked) {
+  border-color: var(--border-focus);
+}
+.live-preview .ui-modal-header {
+  border: 0;
+}
+.live-preview .ui-modal-body {
+  padding-top: 0;
+}
+
+.live-dialog .live-setting .permission-select-trigger {
+  width: auto;
+  min-height: 32px;
+  padding: 6px 10px;
+  font-size: var(--body-sm-font-size);
+}
+.live-dialog .live-setting .permission-select-trigger:hover:enabled {
+  background: var(--state-pressed);
+}
+.live-dialog .live-setting .permission-select-trigger > span {
+  text-align: left;
+}
+.live-form .live-setting .source-label {
+  min-width: 0;
+}
+.live-setting .live-provider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.live-setting .live-provider img {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.live-dialog .live-setting select[aria-hidden="true"] {
+  display: none;
+}
+.live-dialog .ui-switch-track {
+  box-shadow: none;
+}
+.live-dialog .ui-switch:not(:checked) + .ui-switch-track {
+  background: var(--state-pressed);
+}
+.live-setting small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--body-xs-font-size);
+}
+@media (forced-colors: none) {
+  .live-question input[type="radio"] {
+    appearance: none;
+    border: 1px solid var(--text-secondary);
+    background: transparent;
+  }
+  .live-question input[type="radio"]:checked {
+    border: 5px solid var(--action-solid);
+  }
+}

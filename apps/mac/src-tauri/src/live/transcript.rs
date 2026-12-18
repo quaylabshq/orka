@@ -234,7 +234,8 @@ impl Host {
         let (db, _) = self.checked()?;
         let entry = self.entry.as_ref().ok_or("Already controlled here.")?;
         let mut state = self.lock()?;
-        if state.runtime.is_some() || state.preview()?["review"] != review {
+        if state.runtime.is_some() || Review::issue(&self.id, &state, &state.preview()?)? != review
+        {
             return Err("The session changed. Review it before moving control.".into());
         }
         let paths = state

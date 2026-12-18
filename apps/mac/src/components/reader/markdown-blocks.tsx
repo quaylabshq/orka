@@ -102,7 +102,10 @@ function CodeCopyButton({ source }: { source: string }) {
   );
 }
 
-export function MarkdownPre({ children }: React.ComponentProps<"pre">) {
+export function MarkdownPre({
+  children,
+  diagrams = true,
+}: React.ComponentProps<"pre"> & { diagrams?: boolean }) {
   const code = React.Children.toArray(children)[0];
   if (
     !React.isValidElement<{ className?: string; children?: React.ReactNode }>(
@@ -134,7 +137,7 @@ export function MarkdownPre({ children }: React.ComponentProps<"pre">) {
       </pre>
     </div>
   );
-  return language === "mermaid" ? (
+  return diagrams && language === "mermaid" ? (
     <MermaidDiagram source={source} fallback={block} />
   ) : (
     block

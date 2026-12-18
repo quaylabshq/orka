@@ -1,5 +1,9 @@
 import React, { useState } from "react";
 import { createRequestId } from "../../../lib/request-id.js";
+import { hasNativeTextMenu } from "../../../hooks/use-web-view-menu-policy.js";
+import { ItemContextMenu } from "../../ui/item-menu.js";
+import { IconButton } from "../../ui/icon-button.js";
+import { MessageSquarePlusIcon } from "lucide-react";
 import { Button } from "../../ui/button.js";
 import { Textarea } from "../../ui/textarea.js";
 import { TextField } from "../../ui/text-field.js";
@@ -15,20 +19,33 @@ type Preview = Evidence & { review: string; id: string };
 type Common = { scope: Scope; snapshot: Snapshot; refresh: () => void };
 
 export function Notes({
+  children,
+  files,
   scope,
   snapshot,
   refresh,
   position,
   addToDraft,
-}: Common & { position: number; addToDraft?: (text: string) => void }) {
+}: Omit<Common, "snapshot"> & {
+  snapshot?: Snapshot;
+  position: number;
+  addToDraft?: (text: string) => void;
+  children: React.ReactNode;
+  files: React.ReactNode;
+}) {
   const [draft, edit] = useState<{ text: string; id: string }>();
   const [busy, save] = useState(false);
   const [error, warn] = useState("");
   const notes =
-    snapshot.notes?.filter((note) => note.position === position) ?? [];
-  if (!notes.length && !snapshot.canNote) return null;
+    snapshot?.notes?.filter((note) => note.position === position) ?? [];
+  const contextTarget = React.useRef<EventTarget | null>(null);
+  const input = React.useRef<HTMLTextAreaElement>(null);
+  function startNote() {
+    edit({ text: "", id: createRequestId() });
+    requestAnimationFrame(() => input.current?.focus());
+  }
   async function pin() {
-    if (!draft || busy || !draft.text.trim()) return;
+    if (!snapshot?.canNote || !draft || busy || !draft.text.trim()) return;
     save(true);
     try {
       await live(scope, "note", {
@@ -46,66 +63,113 @@ export function Notes({
     }
   }
   return (
-    <div className="live-notes">
-      {notes.map((note) => (
-        <div key={note.id}>
-          <strong>{note.authorName} · Note</strong> {note.text}
-          {addToDraft && (
-            <Button
+    <ItemContextMenu
+      label="Message actions"
+      actions={
+        snapshot?.canNote && !draft
+          ? [
+              {
+                id: "note",
+                label: "Add note",
+                icon: MessageSquarePlusIcon,
+                onSelect: startNote,
+                restoreFocus: false,
+              },
+            ]
+          : []
+      }
+    >
+      <div
+        className="live-turn"
+        onPointerDownCapture={(event) => {
+          contextTarget.current =
+            (event.button === 2 || event.ctrlKey) &&
+            !hasNativeTextMenu(event.target)
+              ? event.target
+              : null;
+        }}
+        onContextMenuCapture={(event) => {
+          if (
+            snapshot?.canNote &&
+            !draft &&
+            contextTarget.current === event.target
+          ) {
+            window.getSelection()?.removeAllRanges();
+          }
+          contextTarget.current = null;
+        }}
+      >
+        {children}
+        <div className="live-turn-tools">
+          {files}
+          {snapshot?.canNote && !draft && (
+            <IconButton
               size="sm"
+              className="live-add-note"
               variant="tertiary"
-              onClick={() => addToDraft(note.text)}
-            >
-              Add to draft
-            </Button>
+              icon={MessageSquarePlusIcon}
+              aria-label="Add note"
+              title="Add note"
+              onClick={startNote}
+            />
           )}
         </div>
-      ))}
-      {snapshot.canNote &&
-        (draft ? (
-          <div className="live-form">
-            <Textarea
-              aria-label="Team note"
-              placeholder="Team only. The agent won’t see this note."
-              value={draft.text}
-              maxLength={4096}
-              disabled={busy}
-              onChange={(e) =>
-                edit({ id: createRequestId(), text: e.target.value })
-              }
-            />
-            {error && <span role="alert">{error}</span>}
-            <div className="live-toolbar">
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void pin()}
-                disabled={busy || !draft.text.trim()}
-              >
-                Pin note
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  edit(undefined);
-                  warn("");
-                }}
-                disabled={busy}
-              >
-                Discard
-              </Button>
-            </div>
+        {(!!notes.length || draft) && (
+          <div className="live-notes">
+            {notes.map((note) => (
+              <div key={note.id}>
+                <strong>{note.authorName} · Note</strong> {note.text}
+                {addToDraft && (
+                  <Button
+                    size="sm"
+                    variant="tertiary"
+                    onClick={() => addToDraft(note.text)}
+                  >
+                    Add to draft
+                  </Button>
+                )}
+              </div>
+            ))}
+            {snapshot?.canNote && draft && (
+              <div className="live-form">
+                <Textarea
+                  ref={input}
+                  aria-label="Team note"
+                  placeholder="Team only. The agent won’t see this note."
+                  value={draft.text}
+                  maxLength={4096}
+                  disabled={busy}
+                  onChange={(e) =>
+                    edit({ id: createRequestId(), text: e.target.value })
+                  }
+                />
+                {error && <span role="alert">{error}</span>}
+                <div className="live-toolbar">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => void pin()}
+                    disabled={busy || !draft.text.trim()}
+                  >
+                    Pin note
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      edit(undefined);
+                      warn("");
+                    }}
+                    disabled={busy}
+                  >
+                    Discard
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
-        ) : (
-          <Button
-            size="sm"
-            variant="tertiary"
-            onClick={() => edit({ text: "", id: createRequestId() })}
-          >
-            Add note
-          </Button>
-        ))}
-    </div>
+        )}
+      </div>
+    </ItemContextMenu>
   );
 }
 

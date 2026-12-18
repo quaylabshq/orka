@@ -1,15 +1,26 @@
 import { PlanQuestions } from "./plan-questions.js";
 import { EditSession } from "./session-settings.js";
-import { Notes, Sources } from "./annotations.js";
+import { LiveMarkdown } from "./live-markdown.js";
+import { SessionAccess } from "./live-sharing.js";
+import { SessionSources, useFileReferences } from "./session-sources.js";
+import { Notes } from "./annotations.js";
 import { createRequestId } from "../../../lib/request-id.js";
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, FilesIcon, PencilIcon, UsersIcon } from "lucide-react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowLeftIcon,
+  ChevronRightIcon,
+  MenuIcon,
+  PencilIcon,
+  UsersIcon,
+  RadioIcon,
+  XIcon,
+  FileIcon,
+} from "lucide-react";
 import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
 import { ActionPopover } from "../../library/resource-actions.js";
-import { FileCode2, ArrowUpRight, ChevronRight, XIcon } from "lucide-react";
+import { ItemMenuButton, type ItemMenuAction } from "../../ui/item-menu.js";
 import { Modal } from "../../ui/modal.js";
-import { Switch } from "../../ui/switch.js";
 import {
   Composer,
   QueueLine,
@@ -30,6 +41,7 @@ import {
   type Selection,
 } from "./session.js";
 
+const noMessages: Message[] = [];
 const readPositions = new Map<string, number>();
 type Panel =
   "move" | "share" | "access" | "files" | "end" | "close" | "approve";
@@ -98,8 +110,6 @@ export function Conversation({
   const [changing, setBusy] = useState(false);
   const [reading, readFiles] = useState(false);
   const busy = changing || reading;
-  const [collaborate, enable] = useState(false);
-  const [blocked, exclude] = useState<string[]>([]);
   const [updating, changed] = useState<string>();
   const accessVersion = JSON.stringify([
     room?.collaborate,
@@ -108,9 +118,7 @@ export function Conversation({
   useEffect(() => {
     if (updating === accessVersion) changed(undefined);
   }, [updating, accessVersion]);
-  const [catalog, setCatalog] =
-    useState<Pick<Options, "skills" | "connectors">>();
-  const [shareDetails, details] = useState(false);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const [settings, showSettings] = useState(false);
   const [images, setImages] = useState<string[]>([]);
@@ -125,6 +133,7 @@ export function Conversation({
   }>();
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const viewportHeight = useRef(0);
   const [behind, markBehind] = useState(false);
   const [limit, page] = useState(80);
   const [citation, selectCitation] = useState<number>();
@@ -152,17 +161,10 @@ export function Conversation({
       readPositions.delete(readPositions.keys().next().value!);
     readPositions.set(seenKey, cursor);
   }, [cursor, roomId, seenKey, behind]);
-  function jumpToLive() {
-    const scroll = bottom.current;
-    if (scroll) scroll.scrollTop = scroll.scrollHeight;
-    follow.current = true;
-    markBehind(false);
-  }
   const target = useRef<number | undefined>(undefined);
-  function showSource(file: string) {
-    target.current =
-      citation ?? messages.findIndex((m) => m.files?.includes(file));
-    page((n) => Math.max(n, messages.length - target.current!));
+  function showSource(position: number) {
+    target.current = position;
+    page((n) => Math.max(n, messages.length - position));
     closePanel();
   }
   function focusSource(event: Event) {
@@ -177,20 +179,14 @@ export function Conversation({
       turn.scrollIntoView({ block: "center" });
     }
   }
-  const messages = team.value?.messages ?? host?.messages ?? [];
+  const messages = team.value?.messages ?? host?.messages ?? noMessages;
   const timeline = host?.timeline ?? team.value?.timeline;
   const partial = host?.partial ?? team.value?.partial;
   const queue =
     (team.value?.commands ?? host?.commands)?.filter(
       (c) => !["sent", "canceled"].includes(c.status),
     ) ?? [];
-  const files = [
-    ...new Set(
-      (citation === undefined ? messages : [messages[citation]]).flatMap(
-        (m) => m?.files ?? [],
-      ),
-    ),
-  ];
+  const files = useFileReferences(messages, team.value?.evidence);
   const unread =
     lastRead?.key === seenKey ? lastRead.initial - lastRead.cursor : 0;
   const direct = Boolean(
@@ -202,9 +198,7 @@ export function Conversation({
   function addToDraft(value: string) {
     write((old) => (old ? old + "\n" + value : value));
     setIntent(undefined);
-    requestAnimationFrame(() =>
-      bottom.current?.parentElement?.querySelector("textarea")?.focus(),
-    );
+    requestAnimationFrame(() => field.current?.focus());
   }
   const closePanel = () => {
     if (panel === "move" && roomId && host?.localId)
@@ -221,15 +215,23 @@ export function Conversation({
       void live(scope, "prepare-move", { localId: host.localId, roomId }).catch(
         (e) => setError(String(e)),
       );
-    details(false);
-    setCatalog(undefined);
     freeze(host);
     show(next);
-    enable(next === "access" && Boolean(room?.collaborate));
-    exclude(next === "access" ? (room?.blocked ?? []) : []);
     setError("");
   }
-  useEffect(() => {
+  const ready = Boolean(current);
+  useLayoutEffect(() => {
+    const scroll = bottom.current;
+    if (!scroll || !ready) return;
+    viewportHeight.current = scroll.clientHeight;
+    const resize = new ResizeObserver(() => {
+      viewportHeight.current = scroll.clientHeight;
+      if (follow.current) scroll.scrollTop = scroll.scrollHeight;
+    });
+    resize.observe(scroll);
+    return () => resize.disconnect();
+  }, [ready]);
+  useLayoutEffect(() => {
     const scroll = bottom.current;
     if (scroll && follow.current) scroll.scrollTop = scroll.scrollHeight;
   }, [
@@ -246,8 +248,6 @@ export function Conversation({
     setError("");
     try {
       await live(scope, action, { ...selected, roomId, ...extra });
-      if (action === "configure")
-        changed(JSON.stringify([collaborate, [...blocked].sort()]));
       closePanel();
       if (action === "close") {
         back();
@@ -281,20 +281,6 @@ export function Conversation({
         confirmed: true,
       });
       local.refresh();
-    }
-  }
-  async function includeCatalog() {
-    setBusy(true);
-    try {
-      const { skills, connectors } = await live<Options>(scope, "options", {
-        ...selected,
-        section: "integrations",
-      });
-      setCatalog({ skills, connectors });
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
     }
   }
   function startEdit(c: Command) {
@@ -410,64 +396,48 @@ export function Conversation({
   const requestDialog =
     panel !== "approve" ||
     (currentRequest && !currentRequest.questions?.length);
-  const ownerTools = host && (
-    <>
-      {controlled && host.turnId && (!canSend || text.trim()) && (
-        <Button size="sm" disabled={busy} onClick={() => void run("interrupt")}>
-          Interrupt
-        </Button>
-      )}
-      {!controlled && (
-        <Button size="sm" disabled={busy} onClick={() => inspect("move")}>
-          Move control
-        </Button>
-      )}
-      {!roomId ? (
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!canReview || busy}
-          title={
-            !sharing
-              ? "Team Live is unavailable"
-              : host.commands?.length
-                ? "Finish or remove private drafts before sharing"
-                : !host.messages.length
-                  ? "Send a message first"
-                  : undefined
+  function openMenuAction(action: "edit" | "end" | "close" | "access") {
+    menuTrigger.current?.focus();
+    if (action === "edit") showSettings(true);
+    else inspect(action);
+  }
+  const actions: ItemMenuAction[] = [];
+  if (host && !archived) {
+    actions.push({
+      id: "edit",
+      label: "Edit session",
+      icon: PencilIcon,
+      onSelect: () => openMenuAction("edit"),
+    });
+    if (roomId && permissions) {
+      actions.push({
+        id: "access",
+        label: "Access",
+        icon: UsersIcon,
+        disabled: Boolean(updating),
+        onSelect: () => openMenuAction("access"),
+      });
+    }
+    actions.push(
+      roomId
+        ? {
+            id: "end",
+            label: "End Live",
+            icon: RadioIcon,
+            danger: true,
+            separator: true,
+            onSelect: () => openMenuAction("end"),
           }
-          onClick={() => inspect("share")}
-        >
-          Share live
-        </Button>
-      ) : (
-        <>
-          {permissions && (
-            <Button
-              size="sm"
-              disabled={busy || Boolean(updating)}
-              onClick={() => inspect("access")}
-            >
-              <Icon icon={UsersIcon} size="sm" /> Access
-            </Button>
-          )}
-          <Button size="sm" disabled={busy} onClick={() => inspect("end")}>
-            End Live
-          </Button>
-        </>
-      )}
-      {!roomId && (
-        <Button
-          variant="tertiary"
-          size="sm"
-          disabled={busy}
-          onClick={() => inspect("close")}
-        >
-          Close
-        </Button>
-      )}
-    </>
-  );
+        : {
+            id: "close",
+            label: "Close session",
+            icon: XIcon,
+            danger: true,
+            separator: true,
+            onSelect: () => openMenuAction("close"),
+          },
+    );
+  }
   return (
     <section className="live-chat" aria-label={current.title}>
       <header className="live-heading">
@@ -498,146 +468,103 @@ export function Conversation({
                 : "Local"}
           </span>
         </div>
-        {host && !archived && (
-          <Button
-            size="sm"
-            variant="tertiary"
-            aria-label="Edit session"
-            title="Edit session"
-            disabled={busy}
-            onClick={() => showSettings(true)}
-          >
-            <Icon icon={PencilIcon} size="sm" />
+        {host && !controlled && (
+          <Button size="sm" disabled={busy} onClick={() => inspect("move")}>
+            Move control
           </Button>
         )}
-        <ActionPopover
-          label="Conversation sources"
-          className="live-inspector"
+        {host && !roomId && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!canReview || busy}
+            title={
+              !sharing
+                ? "Team Live is unavailable"
+                : host.commands?.length
+                  ? "Finish or remove private drafts before sharing"
+                  : !host.messages.length
+                    ? "Send a message first"
+                    : undefined
+            }
+            onClick={() => inspect("share")}
+          >
+            Share live
+          </Button>
+        )}
+        <SessionSources
           open={panel === "files"}
           onOpenChange={(open) => (open ? inspect("files") : closePanel())}
           onCloseAutoFocus={focusSource}
-          trigger={
-            <Button size="sm" variant="tertiary">
-              <Icon icon={FilesIcon} size="sm" /> Sources
-              {files.length ? " " + files.length : ""}
-            </Button>
+          files={files}
+          messages={messages}
+          citation={citation}
+          scope={scope}
+          snapshot={team.value}
+          host={host}
+          refresh={team.refresh}
+          jump={showSource}
+          ask={
+            canSend && !editing && !busy
+              ? (question) => {
+                  addToDraft(question);
+                  closePanel();
+                }
+              : undefined
           }
-        >
-          {" "}
-          <div className="live-inspector-head">
-            <FilesIcon size={16} />
-            <strong>Sources</strong>
-            <span>{files.length}</span>
-
-            <Button
-              size="sm"
-              variant="tertiary"
-              aria-label="Close sources"
-              onClick={closePanel}
+        />
+        {actions.length ? (
+          <ItemMenuButton
+            triggerRef={menuTrigger}
+            label="Session menu"
+            disabled={busy}
+            actions={actions}
+          >
+            <Icon icon={MenuIcon} size="sm" />
+          </ItemMenuButton>
+        ) : (
+          room && (
+            <ActionPopover
+              label="Session details"
+              trigger={
+                <Button
+                  size="sm"
+                  aria-label="Session menu"
+                  title="Session details"
+                >
+                  <Icon icon={MenuIcon} size="sm" />
+                </Button>
+              }
             >
-              <XIcon size={15} />
-            </Button>
-          </div>
-          <div className="live-inspector-list">
-            {files.length === 0 && <p>No project files referenced yet.</p>}
-            {files.map((file, index) => {
-              const split = file.lastIndexOf("/");
-              const canExpand =
-                !!team.value &&
-                (!!host?.roomId ||
-                  team.value.evidence?.some(
-                    (e) =>
-                      e.path === file &&
-                      e.position ===
-                        (citation ??
-                          messages.findIndex((m) => m.files?.includes(file))),
-                  ));
-              return (
-                <div className="live-file" key={file}>
-                  <div className="live-file-head">
-                    <button
-                      type="button"
-                      className="live-source"
-                      onClick={() => showSource(file)}
-                      title={file}
-                      aria-label={file}
-                    >
-                      <FileCode2 size={16} />
-                      <b>{file.slice(split + 1)}</b>
-                      {split >= 0 && <span>{file.slice(0, split)}</span>}
-                      <ArrowUpRight size={14} />
-                    </button>
-                  </div>
-                  {team.value && canExpand && (
-                    <details open={index === 0}>
-                      <summary>
-                        <ChevronRight size={14} />{" "}
-                        {host?.roomId ? "Review and share code" : "Shared code"}
-                      </summary>
-                      <Sources
-                        scope={scope}
-                        snapshot={team.value}
-                        path={file}
-                        host={host}
-                        refresh={team.refresh}
-                        position={
-                          citation ??
-                          messages.findIndex((m) => m.files?.includes(file))
-                        }
-                        ask={
-                          canSend && !editing && !busy
-                            ? (question) => {
-                                write((old) =>
-                                  old ? old + "\n" + question : question,
-                                );
-                                setIntent(undefined);
-                                closePanel();
-                                requestAnimationFrame(() =>
-                                  bottom.current?.parentElement
-                                    ?.querySelector("textarea")
-                                    ?.focus(),
-                                );
-                              }
-                            : undefined
-                        }
-                      />
-                    </details>
-                  )}
+              <div className="live-roster">
+                <strong>Session details</strong>
+                <div>
+                  {room.canPrompt ? "Can prompt" : "Watch only"} ·{" "}
+                  {room.ownerName}’s account
                 </div>
-              );
-            })}
-          </div>
-        </ActionPopover>
-        {team.value?.participants?.length ? (
-          <div className="live-people" aria-label="With access">
-            {team.value.participants.slice(0, 3).map((p) => (
-              <span key={p.userId} title={p.name}>
-                {p.name.charAt(0)}
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {ownerTools}
+                {room.permissionMode && (
+                  <div>{room.permissionMode.split(" · ")[0]}</div>
+                )}
+                {timeline?.model && (
+                  <div>
+                    {timeline.model}
+                    {timeline.effort && " · " + timeline.effort}
+                  </div>
+                )}
+                {!!team.value?.participants?.length && (
+                  <strong>People with access</strong>
+                )}
+                {team.value?.participants?.map((person) => (
+                  <div key={person.userId}>
+                    {person.name}
+                    {person.userId === room.ownerId ? " · Owner" : ""}
+                  </div>
+                ))}
+              </div>
+            </ActionPopover>
+          )
+        )}
       </header>
-      {room && (
-        <div className="live-notice live-context">
-          <span>
-            {room.activity || (room.canPrompt ? "Can prompt" : "Watching")} ·{" "}
-            {room.ownerName}’s{" "}
-            {room.accountMode?.toLowerCase() || "local account"}
-            {room.permissionMode && ` · ${room.permissionMode}`}
-          </span>
-          {team.value?.participants?.length ? (
-            <details>
-              <summary>{team.value.participants.length} with access</summary>
-              {team.value.participants.map((p) => p.name).join(", ")}
-            </details>
-          ) : null}
-        </div>
-      )}
-      {!room && host?.activity && (
-        <div className="live-notice">{host.activity}</div>
-      )}
       {(failure || host?.warning || host?.error || (!panel && error)) && (
         <p className="live-notice" role="alert">
           {error || failure || host?.warning || host?.error}
@@ -667,6 +594,7 @@ export function Conversation({
         className="live-transcript"
         ref={bottom}
         onScroll={({ currentTarget: t }) => {
+          if (t.clientHeight !== viewportHeight.current) return;
           follow.current = t.scrollHeight - t.clientHeight - t.scrollTop < 48;
           markBehind(!follow.current);
         }}
@@ -697,59 +625,54 @@ export function Conversation({
             </p>
           </div>
         )}
-        {turns(messages)
-          .slice(-limit)
-          .map(({ message: m, position }) => {
-            const byTeammate =
-              room && m.authorId && m.authorId !== room.ownerId;
-            return (
-              <div key={position} className="live-turn">
-                <ToolRows
-                  timeline={timeline}
-                  position={position}
-                  ended={archived}
-                />
-                <Bubble
-                  message={m}
-                  position={position}
-                  name={
-                    m.role === "assistant"
-                      ? sourceName(current.source)
-                      : byTeammate
-                        ? `${m.authorName ?? "Member"} via ${room.ownerName}’s account`
-                        : (m.authorName ?? room?.ownerName ?? "You")
-                  }
-                />
-                <div className="live-turn-tools">
-                  {m.files?.length ? (
-                    <Button
-                      size="sm"
-                      variant="tertiary"
-                      onClick={() => {
-                        selectCitation(position);
-                        inspect("files");
-                      }}
-                    >
-                      {m.files.length === 1
-                        ? "1 file"
-                        : `${m.files.length} files`}
-                    </Button>
-                  ) : null}
-                  {team.value && (
-                    <Notes
-                      scope={scope}
-                      snapshot={team.value}
-                      position={position}
-                      addToDraft={
-                        canSend && !editing && !busy ? addToDraft : undefined
-                      }
-                      refresh={team.refresh}
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        {messages.slice(-limit).map((m, index) => {
+          const position = index + Math.max(0, messages.length - limit);
+          const byTeammate = room && m.authorId && m.authorId !== room.ownerId;
+          return (
+            <Notes
+              key={position}
+              scope={scope}
+              snapshot={team.value}
+              position={position}
+              addToDraft={canSend && !editing && !busy ? addToDraft : undefined}
+              refresh={team.refresh}
+              files={
+                m.files?.length ? (
+                  <Button
+                    size="sm"
+                    variant="tertiary"
+                    onClick={() => {
+                      selectCitation(position);
+                      inspect("files");
+                    }}
+                  >
+                    <FileIcon size={13} />
+                    {m.files.length === 1
+                      ? "1 file"
+                      : m.files.length + " files"}
+                  </Button>
+                ) : null
+              }
+            >
+              <ToolRows
+                timeline={timeline}
+                position={position}
+                ended={archived}
+              />
+              <Bubble
+                message={m}
+                position={position}
+                name={
+                  m.role === "assistant"
+                    ? sourceName(current.source)
+                    : byTeammate
+                      ? `${m.authorName ?? "Member"} via ${room.ownerName}’s account`
+                      : (m.authorName ?? room?.ownerName ?? "You")
+                }
+              />
+            </Notes>
+          );
+        })}
         <ToolRows
           timeline={timeline}
           position={messages.length}
@@ -762,13 +685,6 @@ export function Conversation({
           />
         )}
       </div>
-      {behind && (
-        <div className="live-notice">
-          <Button size="sm" onClick={jumpToLive}>
-            Jump to live
-          </Button>
-        </div>
-      )}
       {approval && (
         <div className="live-notice">
           {approval.questions?.length
@@ -910,7 +826,6 @@ export function Conversation({
               readFiles={readFiles}
               setImages={setImages}
               steerReason={steerReason}
-              redirect={current.control === "redirect"}
               editLast={latestMine ? () => startEdit(latestMine) : undefined}
               discard={discardEdit}
               busy={busy}
@@ -970,20 +885,8 @@ export function Conversation({
                   </>
                 )
               }
-              foot={
-                <>
-                  <span>
-                    {host?.folder?.split("/").pop() ??
-                      sourceName(current.source)}
-                  </span>
-                  <span>
-                    {room
-                      ? room.ownerName + "’s account"
-                      : (current.accountMode ?? "Local agent")}{" "}
-                    · {status[current.state]}
-                  </span>
-                </>
-              }
+              folder={host?.folder?.split("/").pop()}
+              accountName={!host ? room?.ownerName : undefined}
             />
           ) : (
             <p className="live-notice">
@@ -1019,41 +922,76 @@ export function Conversation({
           }
         />
       )}
-      {preview && panel && panel !== "files" && requestDialog && (
-        <Modal
-          size={panel === "share" || panel === "approve" ? "wide" : "default"}
-          title={
-            {
-              share: "Share this session?",
-              access: "Who can send messages?",
-              move: "Move control to this Mac?",
-              close: "Close local session?",
-              end: "End Live?",
-              approve: "Review tool request",
-            }[panel]
-          }
-          onClose={closePanel}
-          closeDisabled={busy}
-          error={error}
-          footer={
-            <>
-              <Button onClick={closePanel} disabled={busy}>
-                Cancel
-              </Button>
-              {panel === "approve" && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    void run("approve", {
-                      id: preview.approval?.id,
-                      allow: false,
-                    })
-                  }
-                >
-                  Deny
-                </Button>
-              )}
+      {host &&
+        preview &&
+        (panel === "share" || (panel === "access" && room)) && (
+          <SessionAccess
+            scope={scope}
+            host={host}
+            review={preview}
+            room={panel === "access" ? room : undefined}
+            members={members}
+            busy={busy}
+            close={closePanel}
+            error={error}
+            save={(settings) => {
+              if (panel === "share") {
+                void run("share", { ...settings, review: preview.review });
+              } else {
+                void run("configure", settings).then((ok) => {
+                  if (ok)
+                    changed(
+                      JSON.stringify([
+                        settings.collaborate,
+                        [...settings.blocked].sort(),
+                      ]),
+                    );
+                });
+              }
+            }}
+            hide={(userId, hidden) => void run("hide", { userId, hidden })}
+          />
+        )}
+      {preview &&
+        panel &&
+        panel !== "files" &&
+        panel !== "access" &&
+        panel !== "share" &&
+        requestDialog && (
+          <Modal
+            className="live-dialog"
+            fullWidthError
+            title={
               {
+                move: "Move control to this Mac?",
+                close: "Close local session?",
+                end: "End Live?",
+                approve: "Review tool request",
+              }[panel]
+            }
+            onClose={() => {
+              if (!busy) closePanel();
+            }}
+            closeDisabled={busy}
+            error={error}
+            footer={
+              <>
+                <Button onClick={closePanel} disabled={busy}>
+                  Cancel
+                </Button>
+                {panel === "approve" && (
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void run("approve", {
+                        id: preview.approval?.id,
+                        allow: false,
+                      })
+                    }
+                  >
+                    Deny
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   disabled={
@@ -1061,11 +999,8 @@ export function Conversation({
                     (panel === "move" && host?.review !== preview.review)
                   }
                   onClick={() =>
-                    void run(panel === "access" ? "configure" : panel, {
-                      blocked,
+                    void run(panel, {
                       review: preview.review,
-                      ...(panel === "share" ? { shareDetails, catalog } : {}),
-                      collaborate,
                       ...(panel === "approve"
                         ? { id: preview.approval?.id, allow: true }
                         : {}),
@@ -1074,8 +1009,6 @@ export function Conversation({
                 >
                   {
                     {
-                      access: "Save access",
-                      share: "Share live",
                       move: "Move control",
                       close: "Close session",
                       end: "End Live",
@@ -1083,235 +1016,77 @@ export function Conversation({
                     }[panel]
                   }
                 </Button>
-              }
-            </>
-          }
-        >
-          <div className="live-form">
-            {panel === "close" && !!preview.commands?.length && (
-              <p>Closing also discards unsent local prompts.</p>
-            )}
-            {panel === "approve" && <pre>{preview.approval?.description}</pre>}
-            {panel === "share" && (
-              <>
-                <p>
-                  The team will see the full redacted conversation and future
-                  replies. Review it for private details. A copy stays in
-                  Sessions until removed.
-                </p>
-                {preview.control !== "watch" &&
-                  (catalog ? (
-                    <div>
-                      <p>Shared skills and MCP tools</p>
-                      <p>
-                        {[...catalog.skills, ...catalog.connectors].join(
-                          ", ",
-                        ) || "No available integrations."}
-                      </p>
-                      <Button size="sm" onClick={() => setCatalog(undefined)}>
-                        Remove list
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => void includeCatalog()}
-                    >
-                      Include skill and MCP tool names
+              </>
+            }
+          >
+            <div className="live-form">
+              {panel !== "approve" && <strong>{preview.title}</strong>}
+              {panel === "approve" && (
+                <pre>{preview.approval?.description}</pre>
+              )}
+              {panel === "move" && (
+                <>
+                  <p>
+                    Finish the current turn and close the original session. This
+                    Mac will reopen it in the same folder. Unsaved changes in
+                    the agent may be lost.
+                  </p>
+                  {preview.roomId && (
+                    <p>Live stays open for two minutes while you switch.</p>
+                  )}
+                  {preview.folder && <code>{preview.folder}</code>}
+                  {preview.messages.length > 0 && (
+                    <details className="live-disclosure">
+                      <summary>
+                        Last recorded message
+                        <ChevronRightIcon size={15} />
+                      </summary>
+                      <div className="live-review">
+                        <LiveMarkdown
+                          text={
+                            preview.messages[preview.messages.length - 1].text
+                          }
+                        />
+                      </div>
+                    </details>
+                  )}
+                  {host && host.review !== preview.review && (
+                    <Button onClick={() => freeze(host)}>
+                      Review latest message
                     </Button>
-                  ))}
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={shareDetails}
-                    onChange={(e) => details(e.target.checked)}
-                  />{" "}
-                  Include redacted tool inputs and output previews. These may
-                  contain private code and file contents.
-                </label>
-                <p>
-                  Tool names and status are visible to everyone with access.
-                  {preview.integrations
-                    ? " Local integrations are enabled for all prompts."
-                    : ""}
-                </p>
-                <div className="live-review">
-                  {shareDetails && <ToolRows timeline={preview.timeline} />}
-                  {turns(preview.messages).map(({ message: m, position }) => (
-                    <p key={position}>
-                      <strong>
-                        {m.role === "user" ? "You" : sourceName(current.source)}
-                      </strong>{" "}
-                      {m.text}
-                      {m.files?.map((file) => (
-                        <code key={file}>{file}</code>
-                      ))}
-                    </p>
-                  ))}
-                </div>
-                {!preview.shareable && (
-                  <p>
-                    Watch only. Move control here to let writers send messages
-                    through your signed-in local agent.
-                  </p>
-                )}
-              </>
-            )}
-            {panel === "move" && (
-              <>
-                <p>
-                  {preview.roomId &&
-                    "We’ll keep Live open for two minutes while you move control. "}
-                  Finish the current turn and close the original session. This
-                  Mac will reopen it in its original folder. Leave the original
-                  app disconnected while you work here.
-                  {preview.folder && <code>{preview.folder}</code>}
-                  {preview.permissionMode && (
-                    <strong>{preview.permissionMode}</strong>
                   )}
-                </p>
-                <p>
-                  Unsaved provider state may be lost. Files in your checkout
-                  stay in place.
-                </p>
-                {preview.messages.length > 0 && (
-                  <div className="live-review">
-                    <strong>Last recorded message</strong>
-                    <p>{preview.messages[preview.messages.length - 1].text}</p>
-                  </div>
-                )}
-                {host && host.review !== preview.review && (
-                  <Button onClick={() => freeze(host)}>
-                    Review latest message
-                  </Button>
-                )}
-              </>
-            )}
-            {panel === "end" && (
-              <>
-                <Recap snapshot={team.value} from={0} />
-                <p>
-                  Stop broadcasting and cancel pending messages. Your local
-                  session stays open. The team will find the saved copy in
-                  Sessions and here for four hours.
-                </p>
-                {controlled && (
+                </>
+              )}
+              {panel === "end" && (
+                <>
                   <p>
-                    To resume in the original app, close the local session here
-                    after ending Live.
+                    Stop sharing and cancel pending messages. Your local session
+                    stays open. The saved copy remains in Sessions.
                   </p>
-                )}
-              </>
-            )}
-            {panel === "close" && (
-              <p>
-                {controlled
-                  ? "This stops the local agent, including any work in progress."
-                  : "The original session will keep running."}
-              </p>
-            )}
-            {panel === "access" && room?.members?.some((m) => m.canHide) && (
-              <>
-                <strong>Live and saved conversation</strong>
-                <p>
-                  Changes apply immediately and also affect the copy in
-                  Sessions. Restoring access follows the project’s permissions.
-                </p>
-                {room.members
-                  .filter((m) => m.canHide)
-                  .map((m) => (
-                    <div className="live-toolbar" key={m.userId}>
-                      <strong>{m.name}</strong>
-                      <Button
-                        disabled={busy}
-                        size="sm"
-                        onClick={() =>
-                          void run("hide", {
-                            userId: m.userId,
-                            hidden: !m.hidden,
-                          })
-                        }
-                      >
-                        {m.hidden ? "Restore project access" : "Remove access"}
-                      </Button>
-                    </div>
-                  ))}
-              </>
-            )}
-            {((panel === "access" && preview.shareable) ||
-              (panel === "share" && preview.shareable)) && (
-              <>
-                <label>
-                  Allow project writers to prompt{" "}
-                  <Switch
-                    checked={collaborate}
-                    disabled={busy}
-                    onChange={(e) => enable(e.target.checked)}
-                  />
-                </label>
-                <p>
-                  Writers use your local account and its usage limits, even when
-                  you’re away. Queued messages run when ready. You have eight
-                  seconds to cancel a direction change. Files and tools follow
-                  your current permissions.
-                </p>
-                <p>
-                  <strong>
-                    {preview.accountMode || "Local account"} ·{" "}
-                    {preview.permissionMode || "Local settings"}
-                  </strong>
-                  {preview.folder && <code>{preview.folder}</code>}
-                  {/bypass|full access|unrestricted|danger/i.test(
-                    preview.permissionMode ?? "",
-                  ) && (
-                    <span className="live-bypass">
-                      Tools may run without asking you first.
-                    </span>
+                  <details className="live-disclosure">
+                    <summary>
+                      Session summary
+                      <ChevronRightIcon size={15} />
+                    </summary>
+                    <Recap snapshot={team.value} from={0} />
+                  </details>
+                </>
+              )}
+              {panel === "close" && (
+                <>
+                  <p>
+                    {controlled
+                      ? "This stops the local agent and any work in progress."
+                      : "The original session will keep running."}
+                  </p>
+                  {!!preview.commands?.length && (
+                    <p>Unsent prompts will be discarded.</p>
                   )}
-                </p>
-                {collaborate && (
-                  <>
-                    <strong>Watch-only exceptions</strong>
-                    <p>
-                      Exclude individual people from prompting. Project
-                      permissions still apply.
-                    </p>
-                    {(room?.members ?? members)
-                      .filter(
-                        (m) =>
-                          m.userId !== scope.accountId &&
-                          !("hidden" in m && m.hidden),
-                      )
-                      .map((m) => (
-                        <label key={m.userId}>
-                          {m.name}
-                          <Switch
-                            disabled={busy}
-                            checked={blocked.includes(m.userId)}
-                            onChange={(e) =>
-                              exclude(
-                                e.target.checked
-                                  ? [...blocked, m.userId]
-                                  : blocked.filter((id) => id !== m.userId),
-                              )
-                            }
-                          />
-                        </label>
-                      ))}
-                    {!room && !members.length && (
-                      <p>
-                        To review individual access first, share in watch mode
-                        and choose Access.
-                      </p>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </Modal>
-      )}
+                </>
+              )}
+            </div>
+          </Modal>
+        )}
     </section>
   );
 }
@@ -1353,10 +1128,6 @@ function Recap({ snapshot, from }: { snapshot?: Snapshot; from: number }) {
   );
 }
 
-function turns(messages: Message[]) {
-  return messages.map((message, position) => ({ message, position }));
-}
-
 function Bubble({
   message,
   name,
@@ -1375,7 +1146,7 @@ function Bubble({
     >
       <strong>{name}</strong>
       <PromptImages images={message.images} />
-      <p>{message.text}</p>
+      <LiveMarkdown text={message.text} streaming={position === undefined} />
     </article>
   );
 }

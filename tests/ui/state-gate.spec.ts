@@ -1,3 +1,4 @@
+import { openLive, photo } from "./fixtures/live.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { settled } from "./fixtures/design-measure.js";
@@ -316,7 +317,70 @@ for (const viewport of [
     await expect(recovery).toHaveCount(0);
   });
 
+function liveDialog(
+  action: string,
+  mode: Parameters<typeof openLive>[1] = "owner",
+  menu = false,
+): State {
+  const trigger = (page: Page) =>
+    page.getByRole("button", {
+      name: menu ? "Session menu" : action,
+      exact: true,
+    });
+  return {
+    kind: "dialog",
+    trapFocus: true,
+    opener: trigger,
+    open: async (page) => {
+      await openLive(page, mode);
+      if (action !== "New chat")
+        await page
+          .getByRole("button", { name: /Review the migration/ })
+          .click();
+      if (action === "Share live") {
+        await page
+          .getByRole("button", { name: "Move control", exact: true })
+          .click();
+        await page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Move control" })
+          .click();
+      }
+      await trigger(page).click();
+      if (menu)
+        await page.getByRole("menuitem", { name: action, exact: true }).click();
+      return page.getByRole("dialog");
+    },
+  };
+}
+
 const states: Record<string, State> = {
+  "live: image preview": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "Preview image 1" }),
+    open: async (page) => {
+      await openLive(page);
+      await page
+        .getByRole("button", { name: /Fix the release checklist/ })
+        .click();
+      await page
+        .locator(".session-editor input[type=file]")
+        .setInputFiles(photo);
+      await page.getByRole("button", { name: "Preview image 1" }).click();
+      return page.getByRole("dialog");
+    },
+  },
+  "live: new session": liveDialog("New chat"),
+  "live: edit session": liveDialog("Edit session", "owner", true),
+  "live: move control": liveDialog("Move control"),
+  "live: share": liveDialog("Share live"),
+  "live: access": liveDialog("Access", "shared", true),
+  "live: end": liveDialog("End Live", "shared", true),
+  "live: close": liveDialog("Close session", "owner", true),
+  "live: plan": liveDialog("Answer questions", "questions"),
+  "live: tool review": liveDialog("Review request", "approval"),
+
   "onboarding: invite clipboard refused": {
     kind: "error",
     open: async (page) => {
