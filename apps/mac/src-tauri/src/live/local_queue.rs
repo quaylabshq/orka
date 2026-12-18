@@ -1,6 +1,7 @@
 //! Unshared follow-ups live with the native host. They are never copied into
 //! the room queue or retried after an ambiguous provider acknowledgement.
 use super::*;
+use live_runtime::images::Images;
 
 #[derive(Default)]
 pub(super) struct Queue(Vec<Prompt>);
@@ -8,16 +9,25 @@ pub(super) struct Queue(Vec<Prompt>);
 struct Prompt {
     id: String,
     text: String,
+    images: Images,
     revision: u64,
     failed: bool,
 }
 
 impl Queue {
     pub(super) fn rows(&self, owner: &str) -> Vec<Value> {
-        self.0.iter().map(|entry|json!({
-            "id":entry.id,"revision":entry.revision,"text":entry.text,
-            "authorId":owner,"authorName":"You","status":if entry.failed{"failed"}else{"queued"}
-        })).collect()
+        self.0
+            .iter()
+            .map(|entry| {
+                let status = if entry.failed { "failed" } else { "queued" };
+                let mut row = json!({
+                    "id":entry.id, "revision":entry.revision, "text":entry.text,
+                    "authorId":owner, "authorName":"You", "status":status
+                });
+                entry.images.include(&mut row);
+                row
+            })
+            .collect()
     }
     pub(super) fn pending(&self) -> bool {
         !self.0.is_empty()
@@ -31,10 +41,28 @@ impl Queue {
             }
             Ok(text.to_owned())
         };
+        let attachments = || -> Result<Images> {
+            let images = Images::parse(input)?;
+            let total = self
+                .0
+                .iter()
+                .filter(|c| c.id != id)
+                .map(|c| c.images.size())
+                .sum::<usize>();
+            if total + images.size() > live_runtime::images::QUEUE_BYTES {
+                return Err("Remove queued images or wait for pending prompts to finish.".into());
+            }
+            Ok(images)
+        };
         if action == "local-queue" {
             let text = body()?;
+            let images = attachments()?;
             Uuid::parse_str(id).map_err(|_| "Invalid prompt ID.")?;
-            if self.0.iter().any(|c| c.id == id && c.text == text) {
+            if self
+                .0
+                .iter()
+                .any(|c| c.id == id && c.text == text && c.images == images)
+            {
                 return Ok(());
             }
             if self.0.len() >= 64 || self.0.iter().any(|c| c.id == id) {
@@ -43,6 +71,7 @@ impl Queue {
             self.0.push(Prompt {
                 id: id.into(),
                 text,
+                images,
                 revision: 1,
                 failed: false,
             });
@@ -59,7 +88,11 @@ impl Queue {
                 self.0.remove(i);
             }
             "local-edit" => {
-                self.0[i].text = body()?;
+                let text = body()?;
+                if input.get("images").is_some() {
+                    self.0[i].images = attachments()?;
+                }
+                self.0[i].text = text;
                 self.0[i].revision += 1;
                 self.0[i].failed = false;
             }
@@ -79,7 +112,7 @@ impl Queue {
     }
     fn dispatch(&mut self, runtime: &Runtime, i: usize, turn: Option<&str>) -> Result<()> {
         let row = &mut self.0[i];
-        if let Err(e) = runtime.send(&row.text, &row.id, turn) {
+        if let Err(e) = runtime.send_with_images(&row.text, &row.id, turn, &row.images) {
             row.failed = true;
             row.revision += 1;
             return Err(e);
@@ -163,4 +196,27 @@ fn private_prompts_are_ordered_and_revision_checked() {
         .change("local-cancel", &json!({"id":b["id"],"revision":3}))
         .unwrap();
     assert_eq!(queue.rows("me")[0]["text"], "first");
+}
+
+#[test]
+fn images_follow_the_revision_and_can_be_removed() {
+    let mut queue = Queue::default();
+    let id = Uuid::new_v4().to_string();
+    let original = json!({"id":id,"text":"review","images":[live_runtime::images::PIXEL]});
+    queue.change("local-queue", &original).unwrap();
+    queue.change("local-queue", &original).unwrap();
+    assert_eq!(queue.rows("me").len(), 1);
+    assert!(queue
+        .change("local-queue", &json!({"id":id,"text":"review"}))
+        .is_err());
+    let edit = json!({"id":id,"revision":1,"text":"updated"});
+    queue.change("local-edit", &edit).unwrap();
+    assert_eq!(queue.rows("me")[0]["images"], original["images"]);
+    let mut clear = json!({"id":id,"revision":2,"text":"replaced","images":["/private/image"]});
+    assert!(queue.change("local-edit", &clear).is_err());
+    assert_eq!(queue.rows("me")[0]["text"], "updated");
+    assert_eq!(queue.rows("me")[0]["images"], original["images"]);
+    clear["images"] = json!([]);
+    queue.change("local-edit", &clear).unwrap();
+    assert!(queue.rows("me")[0].get("images").is_none());
 }

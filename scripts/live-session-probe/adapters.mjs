@@ -61,16 +61,34 @@ function userInputs(entry) {
     .flatMap((message) =>
       typeof message.content === "string"
         ? [message.content]
-        : message.content.map((block) => block.text).filter(Boolean),
+        : message.content
+            .map((block) => block.text)
+            .filter((text) => text && !text.startsWith("[Image: source: ")),
     );
+}
+
+function imageCount(entry) {
+  return entry.input
+    .filter((message) => message.role === "user")
+    .flatMap((message) => message.content)
+    .filter((block) =>
+      block.type === "input_image"
+        ? block.image_url?.startsWith("data:image/jpeg;base64,/9j/")
+        : block.type === "image" &&
+          block.source?.type === "base64" &&
+          block.source.media_type === "image/jpeg" &&
+          block.source.data.startsWith("/9j/"),
+    ).length;
 }
 
 async function exercise(local, streaming) {
   const first = await local.request(0);
   assert(first.tools.includes(streaming ? "Edit" : "exec_command"));
   assert.equal(userInputs(first).at(-1), "probe-one");
+  assert.equal(imageCount(first), 1);
   const second = await local.request(1);
   assert.equal(userInputs(second).at(-1), "probe-two");
+  assert.equal(imageCount(second), 3);
   assert.match(JSON.stringify(second.input), /probe-one.*probe-two/);
   await first.untilClosed();
   second.release();

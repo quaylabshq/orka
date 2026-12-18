@@ -1,6 +1,7 @@
 use super::*;
 use crate::{session_redaction::SessionRedactor, sync};
 use chrono::DateTime;
+use live_runtime::images::Images;
 use std::time::{Duration, Instant};
 
 async fn request(scope: &Scope, action: &str, mut body: Value) -> Result<Value> {
@@ -19,16 +20,23 @@ async fn request(scope: &Scope, action: &str, mut body: Value) -> Result<Value> 
     .await
     .map_err(|_| "Live connection timed out. Check the latest state before retrying.")??;
     scope.open()?;
+    if action == "read" {
+        Images::check_snapshot(&response)?;
+    }
     Ok(response)
 }
 
 pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result<Value> {
+    request(scope, action, client_body(action, input)?).await
+}
+
+fn client_body(action: &str, input: &Value) -> Result<Value> {
     let keys: &[&str] = match action {
         "list" => &[],
         "read" => &["roomId", "cursor"],
-        "queue" => &["roomId", "id", "text", "turnId"],
+        "queue" => &["roomId", "id", "text", "turnId", "images"],
         "note" => &["roomId", "id", "position", "text"],
-        "edit" => &["roomId", "id", "revision", "text"],
+        "edit" => &["roomId", "id", "revision", "text", "images"],
         "cancel" => &["roomId", "id", "revision"],
         "reorder" => &["roomId", "id", "revision", "direction"],
         "steer" => &["roomId", "id", "revision", "turnId"],
@@ -40,10 +48,13 @@ pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result
             body[*key] = value.clone()
         }
     }
+    if body.get("images").is_some() {
+        Images::parse(&body)?;
+    }
     if let Some(text) = body["text"].as_str() {
         SessionRedactor::check_upload(text.as_bytes())?;
     }
-    request(scope, action, body).await
+    Ok(body)
 }
 
 fn for_account(input: &Value) -> Result<Vec<Arc<Host>>> {
@@ -127,6 +138,18 @@ pub(super) fn ready(snapshot: &Value) -> Option<&Value> {
     commands.iter().find(|c| c["status"] == "queued")
 }
 
+fn verify_claim(command: &Value, claimed: &Value, images: &Images) -> Result<()> {
+    if claimed["status"] != "claimed"
+        || ["id", "text", "authorId", "turnId"]
+            .iter()
+            .any(|key| claimed[*key] != command[*key])
+        || Images::parse(claimed)? != *images
+    {
+        return Err("The service did not confirm the queued message.".into());
+    }
+    Ok(())
+}
+
 struct Room {
     host: Arc<Host>,
     id: String,
@@ -166,12 +189,12 @@ impl Room {
     }
 
     fn frame(&self, review: Option<&str>, cursor: usize) -> Result<Value> {
-        let (_, project) = self.host.checked()?;
+        let (db, project) = self.host.checked()?;
         if sources::paused_upload_sources(&project).contains(&self.host.source["sourceId"]) {
             return Err("Uploads for this folder are paused.".into());
         }
         let state = self.active()?;
-        let view = state.preview(&self.host.title)?;
+        let view = state.preview()?;
         if review.is_some_and(|r| view["review"] != r) {
             return Err("The conversation changed. Review it again before sharing.".into());
         }
@@ -196,6 +219,10 @@ impl Room {
             }
         }
         let mut frame = json!({"messages":rows,"state":view["state"],"control":control,"contextSources":state.history.context});
+        let scope = &self.host.scope;
+        if crate::agent_sessions::live_images_enabled(&db, &scope.account, &scope.origin)? {
+            frame["supportsImages"] = json!(true);
+        }
         frame["timeline"] = view["timeline"].clone();
         for key in ["skills", "connectors"] {
             if state.catalog[key].is_array() {
@@ -262,9 +289,12 @@ impl Room {
                 if !remaining.is_zero() {
                     let expires =
                         chrono::Utc::now().timestamp_millis() + remaining.as_millis() as i64;
-                    state.notices.push(json!({"projectId":self.host.scope.project,"roomId":self.id,
-                        "id":id,"revision":revision,"title":self.host.title,"authorName":c["authorName"],
-                        "text":c["text"],"expires":expires}));
+                    let title = state.title.clone();
+                    state.notices.push(
+                        json!({"projectId":self.host.scope.project,"roomId":self.id,
+                        "id":id,"revision":revision,"title":title,"authorName":c["authorName"],
+                        "text":c["text"],"imageCount":c["images"].as_array().map_or(0, Vec::len),"expires":expires}),
+                    );
                 }
             }
         } else {
@@ -303,6 +333,7 @@ impl Room {
         let Some(command) = ready(snapshot) else {
             return Ok(());
         };
+        let images = Images::parse(command)?;
         let mut claim = json!({"id":command["id"],"revision":command["revision"]});
         if command["status"] == "steering" {
             claim["turnId"] = command["turnId"].clone()
@@ -313,13 +344,7 @@ impl Room {
         let id = field(command, "id")?.to_owned();
         let text = field(command, "text")?.to_owned();
         let target = command["turnId"].as_str().map(str::to_owned);
-        if claimed["id"] != id
-            || claimed["text"] != text
-            || claimed["authorId"] != command["authorId"]
-            || claimed["status"] != "claimed"
-        {
-            return Err("The service did not confirm the queued message.".into());
-        }
+        verify_claim(command, claimed, &images)?;
         let room = Room {
             host: self.host.clone(),
             id: self.id.clone(),
@@ -339,11 +364,16 @@ impl Room {
                 return Ok("failed");
             }
             // Never re-submit after a timeout. Only the owner can reconcile an unknown outcome.
-            Ok(if runtime.send(&text, &id, target.as_deref()).is_ok() {
-                "sent"
-            } else {
-                "unknown"
-            })
+            Ok(
+                if runtime
+                    .send_with_images(&text, &id, target.as_deref(), &images)
+                    .is_ok()
+                {
+                    "sent"
+                } else {
+                    "unknown"
+                },
+            )
         })
         .await?;
         self.post("receipt", json!({"id":receipt_id,"status":status}))
@@ -533,7 +563,7 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
         if cursor == 0 {
             return Err("Send a message before sharing this session.".into());
         }
-        frame["title"] = json!(room.host.title);
+        frame["title"] = json!(room.active()?.title);
         frame["source"] = json!(room.host.tool);
         frame["sourceId"] = room.host.source["sourceId"].clone();
         frame["sourceResourceId"] = json!(room.host.resource);
@@ -562,6 +592,39 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
             Err(error)
         }
     }
+}
+
+pub(super) async fn rename(host: Arc<Host>, input: &Value) -> Result<Value> {
+    let title = session_title(&input["title"])?;
+    let _guard = host.heartbeat.lock().await;
+    let room_id = input["roomId"].as_str();
+    {
+        let (db, _) = host.checked()?;
+        let mut state = host.lock()?;
+        if state.room.as_deref() != room_id || state.ending {
+            return Err("Reopen the current session before renaming it.".into());
+        }
+        if room_id.is_none() {
+            state.title.clone_from(&title);
+        } else if !crate::agent_sessions::live_rename_enabled(
+            &db,
+            &host.scope.account,
+            &host.scope.origin,
+        )? {
+            return Err("Update the service to rename a shared session.".into());
+        }
+    }
+    if let Some(id) = room_id {
+        let room = Room {
+            host: host.clone(),
+            id: id.into(),
+        };
+        room.post("rename", json!({"title":title})).await?;
+        room.active()?.title = title;
+    }
+    events::tell(&host.scope, "catalog");
+    host.signal();
+    Ok(json!({"ok":true}))
 }
 
 pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Result<Value> {
@@ -648,4 +711,40 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
         }
         _ => Err("Unknown host action.".into()),
     }
+}
+
+#[test]
+fn only_prompt_actions_forward_inline_media() {
+    let input = json!({"text":"review", "images":[live_runtime::images::PIXEL]});
+    let queued = client_body("queue", &input).unwrap();
+    assert_eq!(queued["images"], input["images"]);
+    assert!(client_body("note", &input).unwrap().get("images").is_none());
+    assert!(client_body("steer", &input)
+        .unwrap()
+        .get("images")
+        .is_none());
+    assert!(client_body("edit", &json!({"text":"revised"}))
+        .unwrap()
+        .get("images")
+        .is_none());
+    assert_eq!(
+        client_body("edit", &json!({"text":"clear","images":[]})).unwrap()["images"],
+        json!([])
+    );
+    assert!(client_body("queue", &json!({"images":["file:///private/image"]})).is_err());
+}
+
+#[test]
+fn delivery_requires_same_images_on_the_same_turn() {
+    let command = json!({"id":"one", "authorId":"me", "text":"hello", "turnId":"current",
+        "images":[live_runtime::images::PIXEL],"status":"steering"});
+    let images = Images::parse(&command).unwrap();
+    let mut claimed = command.clone();
+    claimed["status"] = json!("claimed");
+    verify_claim(&command, &claimed, &images).unwrap();
+    claimed["turnId"] = json!("other");
+    assert!(verify_claim(&command, &claimed, &images).is_err());
+    claimed["turnId"] = command["turnId"].clone();
+    claimed["images"] = json!([]);
+    assert!(verify_claim(&command, &claimed, &images).is_err());
 }

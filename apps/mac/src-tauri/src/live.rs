@@ -98,7 +98,6 @@ struct Host {
     source: Value,
     tool: String,
     native: String,
-    title: String,
     resource: String,
     entry: Option<Value>,
     state: Mutex<State>,
@@ -107,6 +106,7 @@ struct Host {
 }
 
 struct State {
+    title: String,
     runtime: Option<Arc<Runtime>>,
     outbox: local_queue::Queue,
     share_details: bool,
@@ -124,7 +124,7 @@ struct State {
 }
 
 impl State {
-    fn preview(&self, title: &str) -> Result<Value> {
+    fn preview(&self) -> Result<Value> {
         let view = self
             .runtime
             .as_ref()
@@ -155,7 +155,7 @@ impl State {
         let timeline = json!({"tools":tools,"model":view["model"].as_str().unwrap_or_default(),"effort":view["effort"].as_str().unwrap_or_default()});
         let review = db::digest(
             json!([
-                title,
+                self.title,
                 messages,
                 timeline,
                 self.history.context,
@@ -176,6 +176,14 @@ impl State {
     }
 }
 
+fn session_title(value: &Value) -> Result<String> {
+    let title = transcript::redact(value.as_str().unwrap_or_default().trim());
+    if title.is_empty() || title.chars().count() > 120 || title.chars().any(char::is_control) {
+        return Err("Enter a session name up to 120 characters.".into());
+    }
+    Ok(title)
+}
+
 impl Host {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -194,12 +202,12 @@ impl Host {
             source,
             tool,
             native,
-            title,
             resource,
             entry,
             heartbeat: tokio::sync::Mutex::new(()),
             changed: tokio::sync::Notify::new(),
             state: Mutex::new(State {
+                title,
                 runtime: runtime.map(Arc::new),
                 watcher: None,
                 outbox: Default::default(),
@@ -250,13 +258,17 @@ impl Host {
         Ok((db, project))
     }
     fn summary(&self) -> Result<Value> {
+        let state = self.lock()?;
         Ok(
-            json!({"localId":self.id,"title":self.title,"source":self.tool,"roomId":self.lock()?.room}),
+            json!({"localId":self.id,"title":state.title,"source":self.tool,"roomId":state.room,"running": state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())}),
         )
     }
     fn view(&self) -> Result<Value> {
         self.refresh(false)?;
-        let mut view = self.lock()?.preview(&self.title)?;
+        let mut view = self.lock()?.preview()?;
+        if let Some(runtime) = &self.lock()?.runtime {
+            runtime.include_previews(&mut view)?;
+        }
         view["commands"] = json!(self.lock()?.outbox.rows(&self.scope.account));
         view["folder"] = self.source["path"].clone();
         view.as_object_mut()
@@ -269,13 +281,18 @@ impl Host {
         let source = sources::select(&project, input["sourceId"].as_str())?;
         sources::validate(&source)?;
         let tool = transcript::provider(input)?;
+        let title = session_title(&input["title"])?;
         let folder = PathBuf::from(field(&source, "path")?);
         let runtime = if input["integrations"] == true {
             Runtime::start(tool, None, &folder, None, true)?
         } else {
             Runtime::open(tool, None, &folder)?
         };
-        let title = transcript::redact(field(input, "title")?.trim());
+        if let Some(mode) = input.get("mode") {
+            runtime.configure(
+                &json!({"setting":"permission","value":mode,"confirmed":input["confirmed"]}),
+            )?;
+        }
         let resource = crate::indexer::agent_session_id(
             &db,
             &source,
@@ -283,9 +300,7 @@ impl Host {
             runtime.native_id(),
             &format!("{tool}/{}", runtime.native_id()),
         )?;
-        if title.chars().count() > 120 {
-            return Err("Choose a shorter session title.".into());
-        }
+
         Ok(Self::new(
             scope,
             source,
@@ -338,9 +353,16 @@ impl Host {
                     return Err("Shorten the message.".into());
                 }
                 let id = Uuid::new_v4().to_string();
-                runtime.send(text, &id, input["turnId"].as_str())?;
+                runtime.send_with_images(
+                    text,
+                    &id,
+                    input["turnId"].as_str(),
+                    &live_runtime::images::Images::parse(input)?,
+                )?;
             }
-            "options" => return runtime.options(),
+            "options" => {
+                return runtime.options(input["section"].as_str().unwrap_or("integrations"))
+            }
             "setting" => {
                 if state.ending || state.moving.is_some() {
                     return Err("The live session is changing. Try again.".into());
@@ -456,6 +478,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
             host.signal();
             Ok(json!({"ok":true}))
         }
+        "rename" => relay::rename(host, &input).await,
         "share" => relay::share(host, input).await,
         "preview-evidence" => blocking(move || evidence::preview(&host, &input)).await,
         "end" | "configure" | "resolve" | "evidence" | "hide" => {
@@ -466,7 +489,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
                 let value = host.local_action(&action, &input)?;
                 if action == "move" {
                     events::observe(&host)?;
-                } else if action != "local" {
+                } else if !matches!(action.as_str(), "local" | "options") {
                     host.signal();
                 }
                 Ok(value)

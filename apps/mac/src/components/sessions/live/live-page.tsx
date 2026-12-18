@@ -12,6 +12,7 @@ import { Icon } from "../../ui/icon.js";
 import { SegmentedControl } from "../../ui/segmented-control.js";
 import { TextField } from "../../ui/text-field.js";
 import { SourceLabel, sourceName } from "../../projects/source-label.js";
+import { ModePicker } from "./session-settings.js";
 import { Conversation } from "./conversation.js";
 import {
   live,
@@ -109,7 +110,10 @@ export function LiveAlerts({ account }: { account: Account }) {
           <strong role="alert">
             {a.authorName} wants to steer {a.title}
           </strong>
-          <p>{a.text}</p>
+          <p>
+            {a.text}
+            {!!a.imageCount && ` · ${a.imageCount} attached image(s)`}
+          </p>
           <div className="live-toolbar">
             <Button variant="primary" onClick={() => void veto(a)}>
               Cancel steer · {a.seconds}s
@@ -149,6 +153,7 @@ function Start({
     ) ?? [];
   const [source, setSource] = useState<Provider>("codex");
   const [folder, setFolder] = useState(folders[0]?.id);
+  const [mode, changeMode] = useState("");
   const [integrations, include] = useState(false);
   const [title, setTitle] = useState("");
   return (
@@ -169,6 +174,7 @@ function Start({
               onStart({
                 title: title.trim(),
                 integrations,
+                ...(mode ? { mode, confirmed: true } : {}),
                 source,
                 ...(folder ? { sourceId: folder } : {}),
               })
@@ -190,11 +196,21 @@ function Start({
         <SegmentedControl
           label="Local agent"
           value={source}
-          onChange={setSource}
+          onChange={(value) => {
+            setSource(value);
+            changeMode("");
+          }}
           options={providers.map((value) => ({
             value,
             label: <SourceLabel source={value} />,
           }))}
+        />
+        <strong>Session mode</strong>
+        <ModePicker
+          source={source}
+          value={mode}
+          onChange={changeMode}
+          disabled={busy}
         />
         <label>
           <input
@@ -360,7 +376,7 @@ export function LivePage({
     );
     groups.set(group, rows);
   }
-  const opened = local.value?.open ?? [];
+  const opened = local.value?.open.filter((e) => e.running !== false) ?? [];
   for (const entry of opened)
     item(
       "On this Mac",
@@ -372,13 +388,14 @@ export function LivePage({
       () => select({ localId: entry.localId }),
     );
   for (const room of shared.value?.rooms ?? []) {
+    if (["ended", "offline"].includes(room.state)) continue;
     if (opened.some((e) => e.roomId === room.roomId)) continue;
     item(
-      room.state === "ended" ? "Recently ended" : "Team live",
+      "Team live",
       room.roomId,
       room.title,
       room.source,
-      room.state === "offline" ? "Offline" : room.ownerName,
+      room.ownerName,
       selected?.roomId === room.roomId,
       () => select({ roomId: room.roomId }),
     );
@@ -388,12 +405,13 @@ export function LivePage({
       Number(b.observed) - Number(a.observed) ||
       (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
   )) {
+    if (!e.observed) continue;
     item(
-      e.observed ? "On this Mac" : "Recent on this Mac",
+      "On this Mac",
       e.resourceId,
       e.title,
       e.source,
-      e.observed ? "Active" : "Local",
+      "Active",
       false,
       () => void open("open", { resourceId: e.resourceId }),
     );
@@ -459,7 +477,7 @@ export function LivePage({
           {!shared.value && !shared.error && (
             <p role="status">Checking team sessions…</p>
           )}
-          {["On this Mac", "Team live", "Recent on this Mac", "Recently ended"]
+          {["On this Mac", "Team live"]
             .filter((group) => groups.has(group))
             .map((group) => (
               <React.Fragment key={group}>
@@ -468,7 +486,7 @@ export function LivePage({
               </React.Fragment>
             ))}
           {!groups.size && (shared.value || shared.error) && (
-            <p>{query ? "No matching sessions." : "No sessions here yet."}</p>
+            <p>{query ? "No matching sessions." : "No running sessions."}</p>
           )}
         </div>
         <small className="live-project">{project.name} · Experimental</small>

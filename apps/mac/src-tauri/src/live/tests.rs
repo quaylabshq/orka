@@ -89,6 +89,8 @@ pub(crate) fn reopen(
     let preview = host.view().unwrap();
     assert_eq!(preview["control"], "watch");
     assert!(preview["messages"].to_string().contains("probe-one"));
+    assert!(!preview["messages"].to_string().contains("data:image/"));
+    assert!(!preview["messages"].to_string().contains("[Image: source:"));
     assert!(host.takeover(preview["review"].as_str().unwrap()).is_err());
     drop(original);
     assert!(!live_runtime::active(tool, session).unwrap());
@@ -150,6 +152,17 @@ fn live_requires_current_service_and_account_grant() {
     assert!(check("first", origin));
     assert!(!check("second", origin));
     assert!(!check("first", "http://127.0.0.1:10001"));
+    let images = |user: &str, service: &str| {
+        crate::agent_sessions::live_images_enabled(&db, user, service).unwrap()
+    };
+    let rename = || crate::agent_sessions::live_rename_enabled(&db, "first", origin).unwrap();
+    assert!(!images("first", origin) && !rename());
+    remember(json!({"liveSessions":1,"liveSessionPilot":"first","liveSessionImages":1}));
+    assert!(images("first", origin) && !rename());
+    assert!(!images("second", origin));
+    assert!(!images("first", "http://127.0.0.1:10001"));
+    remember(json!({"liveSessions":1,"liveSessionPilot":"first","liveSessionRename":1}));
+    assert!(!images("first", origin) && rename());
     remember(json!({}));
-    assert!(!check("first", origin));
+    assert!(!check("first", origin) && !rename());
 }

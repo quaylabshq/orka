@@ -46,7 +46,7 @@
   flex: none;
 }
 .session-dock :is(button, input):focus-visible,
-.session-call summary:focus-visible {
+.session-group summary:focus-visible {
   outline: 2px solid var(--session-green);
   outline-offset: 1px;
 }
@@ -281,39 +281,63 @@
   padding: 4px 0;
   user-select: text;
 }
-.session-call summary {
+.session-group summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   list-style: none;
-  font-size: var(--live-label-size);
   min-height: 31px;
+  color: var(--session-quiet);
+  font-size: var(--live-label-size);
   cursor: pointer;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
-.session-call b {
-  font-weight: 480;
-  color: var(--text-secondary);
-}
-.session-call summary::-webkit-details-marker {
+.session-group summary::-webkit-details-marker {
   display: none;
 }
-.session-call summary span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--body-xs-font-size);
-  font-family: var(--font-mono);
+.session-group summary:hover {
+  color: var(--session-ink);
 }
-.session-call[open] summary > svg:last-child {
+.session-group summary > svg,
+.session-group summary strong {
+  flex: none;
+}
+.session-group summary strong {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-weight: inherit;
+  color: var(--red-text);
+}
+.session-group[open] > summary > svg:last-child,
+.session-call[open] > summary > svg:last-child {
   transform: rotate(90deg);
 }
-.session-call[data-state="running"] summary {
-  color: var(--session-green);
+.session-steps {
+  margin-left: 7px;
+  padding-left: 15px;
+  border-left: 1px solid var(--session-edge);
 }
-.session-call[data-state="failed"] summary {
-  color: var(--red-text);
+.session-call summary span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-result {
+  color: var(--session-quiet);
+  font-size: var(--live-label-size);
+  overflow-wrap: anywhere;
+  background: var(--surface-secondary);
+  border: 1px solid var(--live-input);
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-surface);
+}
+.session-result > div:last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
 }
 .session-call pre {
   white-space: pre-wrap;
@@ -323,11 +347,8 @@
   font-size: var(--body-xs-font-size);
   font-family: var(--font-mono);
   line-height: 1.65;
-  background: var(--surface-secondary);
-  border: 1px solid var(--live-input);
-  margin: 4px 0 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius-surface);
+  margin: 10px 0;
+  color: var(--session-ink);
 }
 @media (prefers-reduced-motion: no-preference) {
   .session-spin {
@@ -395,4 +416,54 @@
   background: var(--live-active);
   margin-right: 5px;
   vertical-align: middle;
+}
+
+.session-images {
+  display: flex;
+  gap: 5px;
+  flex: none;
+  padding-block: 4px;
+}
+.session-images > div {
+  position: relative;
+}
+.session-images > div > button:first-child,
+.session-dock .session-images > div > button:first-child {
+  display: block;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--live-edge);
+  border-radius: var(--radius-control);
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+.session-images img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.session-dock .session-line .session-images > div > button:first-child {
+  width: 24px;
+  height: 24px;
+}
+.session-dock .session-images > div > button + button {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: var(--live-inset);
+  color: var(--text-primary);
+}
+.session-preview {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+.session-dock .session-buttons .session-steer {
+  flex: none;
+  color: var(--text-primary);
 }

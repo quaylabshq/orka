@@ -1,4 +1,7 @@
-use super::{approvals, json, pipe, Connection, Pipe, Result, Session, Uuid, Value, MISMATCH};
+use super::{
+    approvals, json, pipe, Connection, Images, Pipe, Protocol, Result, Session, Uuid, Value,
+    MISMATCH,
+};
 use crate::native;
 use std::{fs::OpenOptions, io::ErrorKind, path::Path};
 
@@ -73,7 +76,15 @@ fn policy(settings: &Value, sandbox: &Value) -> Value {
 fn mode(settings: &Value) -> Result<String> {
     let access = match settings["sandbox"]["type"].as_str() {
         Some("readOnly") => "Read only",
-        Some("workspaceWrite") => "Workspace write",
+        Some("workspaceWrite")
+            if matches!(
+                settings["approvalsReviewer"].as_str(),
+                Some("auto_review" | "guardian_subagent")
+            ) =>
+        {
+            "Auto mode"
+        }
+        Some("workspaceWrite") => "Default",
         Some("dangerFullAccess") => "Full access",
         Some("externalSandbox") => "External sandbox",
         _ => return Err(MISMATCH.into()),
@@ -214,9 +225,15 @@ pub(super) fn verify(c: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn send(c: &mut Connection, text: &str, id: &str, target: Option<&str>) -> Result<()> {
+pub(super) fn send(
+    c: &mut Connection,
+    text: &str,
+    id: &str,
+    target: Option<&str>,
+    images: &Images,
+) -> Result<()> {
     let mut input = json!({
-        "threadId":c.session.id, "clientUserMessageId":id, "input":[{"type":"text","text":text}]
+        "threadId":c.session.id, "clientUserMessageId":id, "input":images.content(Protocol::Server, text)
     });
     if let Some(turn) = target {
         input["expectedTurnId"] = json!(turn);
@@ -318,14 +335,17 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         }
         "thread/settings/updated" => {
             let settings = &p["threadSettings"];
-            s.awaiting_policy = false;
             if !same_path(&settings["cwd"], &s.root)
+                || (s.awaiting_policy
+                    && settings["collaborationMode"]["mode"]
+                        != if s.plan { "plan" } else { "default" })
                 || policy(settings, &settings["sandboxPolicy"]) != s.policy
             {
                 return Err(MISMATCH.into());
             }
+            s.awaiting_policy = false;
         }
-        "item/agentMessage/delta" if in_turn => {
+        "item/agentMessage/delta" | "item/plan/delta" if in_turn => {
             if let Some(delta) = p["delta"].as_str() {
                 s.activity = "";
                 s.partial.push_str(delta);
@@ -360,11 +380,12 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         "item/completed" if in_turn => {
             let item = &p["item"];
             match item["type"].as_str() {
-                Some("userMessage") => s.record_input(
-                    item["clientId"].as_str().ok_or(MISMATCH)?,
-                    item["content"][0]["text"].as_str().ok_or(MISMATCH)?,
-                )?,
-                Some("agentMessage") => s.assistant(item["text"].as_str().unwrap_or_default()),
+                Some("userMessage") => {
+                    s.record_input(item["clientId"].as_str().ok_or(MISMATCH)?, &item["content"])?
+                }
+                Some("agentMessage" | "plan") => {
+                    s.assistant(item["text"].as_str().unwrap_or_default())
+                }
                 _ => tool(s, item, true),
             }
         }

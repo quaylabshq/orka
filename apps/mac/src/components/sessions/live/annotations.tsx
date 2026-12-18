@@ -123,8 +123,29 @@ function Selection({
   const caption = `${value.path} · ${lines} · ${value.revision.slice(0, 12)}`;
   return (
     <div className="live-form">
-      <strong title={value.revision}>{caption}</strong>
-      <pre>{value.text}</pre>
+      <div className="live-code-caption">
+        <span>{lines}</span>
+        <code title={value.revision}>{value.revision.slice(0, 8)}</code>
+      </div>
+      <pre className="live-code" aria-label={caption}>
+        {value.text.split("\n").map((line, offset) => {
+          const number = value.line + offset;
+          const change =
+            value.kind !== "diff"
+              ? undefined
+              : line.startsWith("+")
+                ? "added"
+                : line.startsWith("-")
+                  ? "removed"
+                  : undefined;
+          return (
+            <span key={number} data-change={change}>
+              <i aria-hidden="true">{value.kind === "excerpt" ? number : ""}</i>
+              <code>{line || " "}</code>
+            </span>
+          );
+        })}
+      </pre>
       {ask && (
         <Button
           size="sm"
@@ -203,7 +224,7 @@ export function Sources({
       {evidence.map((item) => (
         <Selection key={item.id} value={item} ask={ask} />
       ))}
-      {!evidence.length && (
+      {!evidence.length && !host?.roomId && (
         <p>Source unavailable. The owner hasn’t shared code here.</p>
       )}
       {host?.roomId === data.roomId && snapshot.room.state !== "ended" && (

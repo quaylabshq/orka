@@ -99,10 +99,18 @@ pub(super) async fn discover(scope: Scope, refresh: bool) -> Result<Value> {
                 }else{
                     live_runtime::active(provider(r)?,native).unwrap_or(false)
                 };
+            if !observed { continue; }
             sessions.push(json!({"resourceId":id,"source":r["source"],"title":r["title"],
                 "updatedAt":r["updatedAt"],"observed":observed}));
         }
-        let open = local.iter().map(|h| h.summary()).collect::<Result<Vec<_>>>()?;
+        let open = local.iter().map(|h| {
+            let mut entry = h.summary()?;
+            if h.lock()?.runtime.is_none() {
+                let observed = native::active_record(&db,&h.native) || live_runtime::active(&h.tool,&h.native).unwrap_or(false);
+                entry["running"]=json!(observed);
+            }
+            Ok(entry)
+        }).collect::<Result<Vec<_>>>()?;
         Ok(json!({"sessions":sessions,"open":open,"errors":catalog["errors"],"refreshPending":catalog["refreshPending"]}))
     }).await
 }
@@ -226,7 +234,7 @@ impl Host {
         let (db, _) = self.checked()?;
         let entry = self.entry.as_ref().ok_or("Already controlled here.")?;
         let mut state = self.lock()?;
-        if state.runtime.is_some() || state.preview(&self.title)?["review"] != review {
+        if state.runtime.is_some() || state.preview()?["review"] != review {
             return Err("The session changed. Review it before moving control.".into());
         }
         let paths = state

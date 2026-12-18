@@ -157,7 +157,7 @@ pub(super) fn preview(host: &Host, input: &Value) -> Result<Value> {
         let state = host.lock()?;
         if state.ending
             || state.room.as_deref() != Some(field(input, "roomId")?)
-            || !state.preview(&host.title)?["messages"][position]["files"]
+            || !state.preview()?["messages"][position]["files"]
                 .as_array()
                 .is_some_and(|files| files.iter().any(|f| f == path))
         {

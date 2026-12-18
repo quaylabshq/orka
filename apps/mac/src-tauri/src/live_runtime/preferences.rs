@@ -1,4 +1,4 @@
-//! Only the local host can change a native session. The team queue is text-only.
+//! Only the local host can change a native session. Queued prompts cannot change provider settings.
 use super::*;
 
 const IDLE: &str = "Wait for the current turn to finish before changing settings.";
@@ -54,22 +54,24 @@ fn tools(servers: &Value) -> Vec<String> {
 }
 
 impl Runtime {
-    pub(crate) fn options(&self) -> Result<Value> {
+    pub(crate) fn options(&self, section: &str) -> Result<Value> {
         let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
         c.verify_control()?;
         let mut skills = vec![];
         let mut connectors = vec![];
         let integrations = c.session.integrations;
-        match c.session.protocol {
-            Protocol::Server => {
+        let server = c.session.protocol == Protocol::Server;
+        if section == "model" && server {
+            let available = app_server::rpc(&mut c, "model/list", json!({"limit":100}))?;
+            c.session.models = list(&available["data"]).filter_map(|m| {
+                let id = label(&m["model"])?;
+                let efforts = list(&m["supportedReasoningEfforts"]).filter_map(|e|label(&e["reasoningEffort"])).collect::<Vec<_>>();
+                Some(json!({"id":id,"name":label(&m["displayName"]).unwrap_or(id),"efforts":efforts}))
+            }).collect();
+        }
+        if integrations && matches!(section, "skills" | "integrations") {
+            if server {
                 let cwd = c.session.root.clone();
-                let params = json!({"threadId":c.session.id});
-                let available = app_server::rpc(&mut c, "model/list", json!({"limit":100}))?;
-                c.session.models=list(&available["data"]).filter_map(|m|{
-                    let id=label(&m["model"])?;
-                    let efforts=list(&m["supportedReasoningEfforts"]).filter_map(|e|label(&e["reasoningEffort"])).collect::<Vec<_>>();
-                    Some(json!({"id":id,"name":label(&m["displayName"]).unwrap_or(id),"efforts":efforts}))
-                }).collect();
                 let found = app_server::rpc(&mut c, "skills/list", json!({"cwds":[cwd]}))?;
                 skills.extend(
                     list(&found["data"][0]["skills"])
@@ -78,24 +80,20 @@ impl Runtime {
                         .take(128)
                         .map(str::to_owned),
                 );
-                if integrations {
-                    let status = app_server::rpc(&mut c, "mcpServerStatus/list", params)?;
-                    connectors = tools(&status["data"]);
-                }
-            }
-            Protocol::Stream => {
+            } else {
                 skills.clone_from(&c.session.skills);
-                if integrations {
-                    connectors = tools(&stream::control(&mut c, "mcp_status")?["mcpServers"]);
-                }
             }
         }
-        let permissions = match c.session.protocol {
-            Protocol::Server => vec!["Read only", "Workspace write", "Full access"],
-            Protocol::Stream => vec!["Default", "Accept edits", "Plan mode", "Bypass permissions"],
-        };
+        if integrations && matches!(section, "connectors" | "integrations") {
+            connectors = if server {
+                let params = json!({"threadId":c.session.id});
+                tools(&app_server::rpc(&mut c, "mcpServerStatus/list", params)?["data"])
+            } else {
+                tools(&stream::control(&mut c, "mcp_status")?["mcpServers"])
+            };
+        }
         Ok(
-            json!({"models":c.session.models,"skills":skills,"connectors":connectors,"permissions":permissions,"integrations":integrations}),
+            json!({"models":c.session.models,"skills":skills,"connectors":connectors,"integrations":integrations}),
         )
     }
 
@@ -127,32 +125,45 @@ impl Runtime {
             }
             "permission" if input["confirmed"] == true && server => {
                 let (sandbox, approval) = match value {
-                    "Read only" => (
+                    "Plan mode" | "Read only" => (
                         json!({"type":"readOnly","networkAccess":false}),
                         "on-request",
                     ),
-                    "Workspace write" => (
+                    "Default" | "Auto mode" => (
                         json!({"type":"workspaceWrite","networkAccess":false,"writableRoots":[],"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}),
                         "on-request",
                     ),
                     "Full access" => (json!({"type":"dangerFullAccess"}), "never"),
                     _ => return Err(MISMATCH.into()),
                 };
+                let plan = value == "Plan mode";
+                let effort = (!c.session.effort.is_empty()).then_some(&c.session.effort);
+                params["collaborationMode"] = json!({
+                    "mode": if plan {"plan"} else {"default"},
+                    "settings":{"model":c.session.model,"reasoning_effort":effort,"developer_instructions":null}
+                });
                 params["sandboxPolicy"] = sandbox.clone();
                 params["approvalPolicy"] = json!(approval);
-                params["approvalsReviewer"] = json!("user");
+                let reviewer = if value == "Auto mode" {
+                    "auto_review"
+                } else {
+                    "user"
+                };
+                params["approvalsReviewer"] = json!(reviewer);
                 let mut expected = c.session.policy.clone();
                 expected["sandbox"] = sandbox;
                 expected["approval"] = json!(approval);
-                expected["reviewer"] = json!("user");
+                expected["reviewer"] = json!(reviewer);
                 expected["profile"] = Value::Null;
-                c.session.awaiting_policy = c.session.policy != expected;
+                c.session.awaiting_policy = c.session.policy != expected || c.session.plan != plan;
+                c.session.plan = plan;
                 c.session.policy = expected;
                 Value::Null
             }
             "permission" if input["confirmed"] == true => {
                 let mode = match value {
                     "Default" => "default",
+                    "Auto mode" => "auto",
                     "Accept edits" => "acceptEdits",
                     "Plan mode" => "plan",
                     "Bypass permissions" => "bypassPermissions",
@@ -186,7 +197,9 @@ impl Runtime {
                 c.session.permission_mode = if server {
                     format!(
                         "{value} · {}",
-                        if value == "Full access" {
+                        if value == "Auto mode" {
+                            "Automatic review"
+                        } else if value == "Full access" {
                             "Never ask"
                         } else {
                             "Ask when needed"

@@ -49,7 +49,11 @@ fn reports_native_login_without_identity_or_credentials() {
 #[test]
 fn records_only_matching_input_and_visible_messages() {
     let mut s = session(Protocol::Server);
-    s.pending = Some(("expected".into(), "hello".into()));
+    s.pending = Some(Pending {
+        id: "expected".into(),
+        text: "hello".into(),
+        images: Images::default(),
+    });
     let event = |id: &str, role: &str| {
         json!({
             "method":"item/completed", "params":{"threadId":"example","turnId":"active",
@@ -282,7 +286,7 @@ fn exercise_local_adapters() {
         r.snapshot()["accountMode"],
         if tool == "claude" { "API key" } else { "Local" }
     );
-    let options = r.options().expect("load native models");
+    let options = r.options("model").expect("load native models");
     assert!(!options["models"].as_array().unwrap().is_empty());
     assert_eq!(options["connectors"], json!([]));
     let model = options["models"]
@@ -302,7 +306,7 @@ fn exercise_local_adapters() {
         let value = if tool == "claude" {
             "Accept edits"
         } else {
-            "Workspace write"
+            "Default"
         };
         assert!(r
             .configure(&json!({"setting":"permission","value":value}))
@@ -323,13 +327,28 @@ fn exercise_local_adapters() {
         r.configure(&json!({"setting":"permission","value":if tool=="claude"{"Default"}else{"Read only"},"confirmed":true})).expect("restore permissions");
     }
     let id = || Uuid::new_v4().to_string();
-    r.send("probe-one", &id(), None).expect("start");
+    let attachments = Images::parse(&json!({"images":[images::PIXEL]})).unwrap();
+    r.send_with_images("probe-one", &id(), None, &attachments)
+        .expect("start");
     let view = wait(&r, |v| v["partial"].is_string() && v["partial"] != "");
     assert!(r.send("probe-stale", &id(), Some("stale")).is_err());
-    r.send("probe-two", &id(), view["turnId"].as_str())
+    let multiple = Images::parse(&json!({"images":[images::PIXEL,images::PIXEL]})).unwrap();
+    r.send_with_images("probe-two", &id(), view["turnId"].as_str(), &multiple)
         .expect("steer");
     let final_view = wait(&r, |v| v["state"] == "idle");
     assert!(final_view["messages"].to_string().contains("Reply-2"));
+    assert!(!final_view.to_string().contains("data:image/"));
+    let mut local = final_view.clone();
+    r.include_previews(&mut local).unwrap();
+    assert_eq!(
+        local["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["images"][0] == images::PIXEL)
+            .count(),
+        2
+    );
     assert_eq!(
         final_view["messages"]
             .as_array()
@@ -413,6 +432,28 @@ fn subscription_handshake_only() {
         match Runtime::open(tool, None, workspace.path()) {
             Ok(runtime) => {
                 let view = runtime.snapshot();
+                let opts = runtime.options("model").expect("load signed-in models");
+                assert!(!opts["models"].as_array().unwrap().is_empty());
+                let full = if tool == "codex" {
+                    "Full access"
+                } else {
+                    "Bypass permissions"
+                };
+                for mode in ["Plan mode", "Auto mode", full, "Default"] {
+                    runtime
+                        .configure(&json!({"setting":"permission","value":mode,"confirmed":true}))
+                        .expect("apply native session mode");
+                    let confirmed = runtime.snapshot();
+                    assert_eq!(confirmed["state"], "idle");
+                    assert_eq!(
+                        confirmed["permissionMode"]
+                            .as_str()
+                            .unwrap()
+                            .split(" · ")
+                            .next(),
+                        Some(mode)
+                    );
+                }
                 let active = runtime.shareable() && view["state"] == "idle";
                 let label = view["accountMode"].as_str().unwrap_or("Unknown");
                 eprintln!("{tool} account {label}, available {active}");
@@ -482,4 +523,15 @@ fn streaming_and_recorded_tool_blocks_match() {
     assert_eq!(calls[0]["output"], "done");
     assert_eq!(calls, json!(tools::observed(&records)));
     assert!(!calls.to_string().contains("private"));
+}
+
+#[test]
+fn plan_only_turn_replaces_progress_with_final_text() {
+    let mut s = session(Protocol::Server);
+    app_server::event(&mut s, &json!({"method":"item/plan/delta","params":{"threadId":"example","turnId":"active","delta":"Planning"}})).unwrap();
+    assert_eq!(s.partial, "Planning");
+    app_server::event(&mut s,&json!({"method":"item/completed","params":{"threadId":"example","turnId":"active","item":{"type":"plan","text":"Review the draft"}}})).unwrap();
+    assert!(s.partial.is_empty());
+    assert_eq!(s.messages.len(), 1);
+    assert_eq!(s.messages[0]["text"], "Review the draft");
 }

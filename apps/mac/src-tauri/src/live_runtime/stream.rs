@@ -1,5 +1,6 @@
 use super::{
-    approvals, json, pipe, Connection, Pipe, Result, Session, Uuid, Value, MISMATCH, TIMEOUT,
+    approvals, json, pipe, Connection, Images, Pipe, Protocol, Result, Session, Uuid, Value,
+    MISMATCH, TIMEOUT,
 };
 use std::{
     path::Path,
@@ -107,7 +108,7 @@ fn mode(value: &str) -> Result<&'static str> {
         "bypassPermissions" => Ok("Bypass permissions"),
         "plan" => Ok("Plan mode"),
         "dontAsk" => Ok("Never ask"),
-        "auto" => Ok("Automatic"),
+        "auto" => Ok("Auto mode"),
         _ => Err(MISMATCH.into()),
     }
 }
@@ -188,7 +189,8 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
             && key.as_deref() == Some(std::ffi::OsStr::new("local-fixture"))
             && std::env::var_os("ORKA_TEST_HOME").is_some()
         {
-            cmd.env("ANTHROPIC_BASE_URL", origin);
+            cmd.env("ANTHROPIC_BASE_URL", origin)
+                .env("CLAUDE_CODE_TMPDIR", std::env::temp_dir());
         }
     }
     if session.id.is_empty() {
@@ -247,10 +249,16 @@ pub(super) fn request(c: &mut Connection, request: Value) -> Result<Value> {
     Ok(v["response"]["response"].take())
 }
 
-pub(super) fn send(c: &mut Connection, text: &str, id: &str, redirect: bool) -> Result<()> {
+pub(super) fn send(
+    c: &mut Connection,
+    text: &str,
+    id: &str,
+    redirect: bool,
+    images: &Images,
+) -> Result<()> {
     let mut prompt = json!({
         "type":"user","uuid":id,"origin":{"kind":"human"},"session_id":c.session.id,
-        "parent_tool_use_id":null,"message":{"role":"user","content":text}
+        "parent_tool_use_id":null,"message":{"role":"user","content":images.content(Protocol::Stream, text)}
     });
     if redirect {
         prompt["priority"] = json!("now");
@@ -302,7 +310,7 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         }
         Some("user") if v["isReplay"] == true && v["session_id"] == s.id => {
             let id = v["uuid"].as_str().ok_or(MISMATCH)?;
-            s.record_input(id, v["message"]["content"].as_str().ok_or(MISMATCH)?)?;
+            s.record_input(id, &v["message"]["content"])?;
             s.turn = Some(id.into());
         }
         Some("user") if v["tool_use_result"].is_object() && v["parent_tool_use_id"].is_null() => {

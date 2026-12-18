@@ -31,7 +31,10 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
       exact: true,
     }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Steer", exact: true }).click();
+  await page
+    .getByLabel("Message queue")
+    .getByRole("button", { name: "Steer", exact: true })
+    .click();
   await expect(page.getByText(/Alex · steering/)).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText(/Alex · steering/)).toHaveCount(0);
@@ -137,7 +140,17 @@ test("live tools, queue order and attached context stay in the conversation", as
   await expect(page.getByRole("searchbox")).toBeVisible();
   await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
   await page.getByRole("button", { name: /Fix the release checklist/ }).click();
-  await page.locator(".session-call summary").last().click();
+  const group = page.locator(".session-group").last();
+  await expect(group.locator("pre")).toBeHidden();
+  await group.locator(":scope > summary").click();
+  const summary = group.locator(".session-call summary").last();
+  await expect(summary).toContainText("failed");
+  expect(
+    await summary.evaluate(
+      (el) => el.clientHeight < 42 && el.scrollWidth <= el.clientWidth,
+    ),
+  ).toBeTruthy();
+  await summary.click();
   await expect(page.locator(".session-call pre").last()).toBeVisible();
   const prompt = page.getByRole("textbox", { name: "Message", exact: true });
   await prompt.fill("Unsent draft");
@@ -176,4 +189,135 @@ test("live tools, queue order and attached context stay in the conversation", as
   await expect(queue.getByRole("listitem").first()).toContainText(
     "A release checklist",
   );
+});
+
+test("the owner can change mode and rename a running session when the model list fails", async ({
+  page,
+}) => {
+  await openLive(page, "owner");
+  await expect(page.getByText("Old example")).toHaveCount(0);
+  await page.getByRole("button", { name: "New chat" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Session name").fill("Review test results");
+  await dialog.getByRole("button", { name: "Full access" }).click();
+  await expect(dialog.getByText(/outside the project/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Start session" }).click();
+  const mode = page.locator(".session-permission");
+  await expect(mode).toContainText("Full access");
+  await page.locator(".session-model").click();
+  await expect(page.getByText(/Couldn’t load models/)).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("button", { name: "Local model" })).toBeVisible();
+  await mode.click();
+  await page.getByRole("button", { name: "Auto mode" }).click();
+  await page.getByRole("button", { name: "Confirm change" }).click();
+  await expect(mode).toContainText("Auto mode");
+  await page.getByRole("button", { name: "Edit session" }).click();
+  await dialog.getByLabel("Session name").fill("Fix release results");
+  await dialog.getByRole("button", { name: "Plan mode" }).click();
+  await dialog.getByRole("button", { name: "Confirm change" }).click();
+  await expect(page.locator(".live-heading")).toContainText(
+    "Fix release results",
+  );
+  await expect(mode).toContainText("Plan mode");
+});
+
+test("moving control exposes local bypass, plan and auto modes independently of integrations", async ({
+  page,
+}) => {
+  await openLive(page, "owner");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Move control" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Move control" })
+    .click();
+  await page.locator(".session-permission").click();
+  for (const name of ["Bypass permissions", "Plan mode", "Auto mode"])
+    await expect(
+      page.getByRole("button", { name, exact: true }).last(),
+    ).toBeVisible();
+  await expect(page.getByText(/Couldn’t load/)).toHaveCount(0);
+});
+
+test("an image can be previewed, edited out of a queue entry and steered", async ({
+  page,
+}) => {
+  await openLive(page);
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  await expect(
+    page.getByText(/Archived example|Disconnected example|Old example/),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit session" })).toHaveCount(
+    0,
+  );
+  const editor = page.locator(".session-editor");
+  const photo = {
+    name: "example.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  };
+  await editor.locator("input[type=file]").setInputFiles([photo, photo]);
+  await editor.getByRole("button", { name: "Preview image 1" }).click();
+  await expect(page.getByRole("dialog").getByRole("img")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await editor.getByRole("textbox").fill("Review this layout");
+  await editor.getByRole("button", { name: "Queue", exact: true }).click();
+  const queue = page.getByLabel("Message queue");
+  await expect(queue.locator("img")).toHaveCount(2);
+  await queue.getByRole("button", { name: "Edit Review this layout" }).click();
+  await editor.getByRole("button", { name: "Remove image 2" }).click();
+  await editor.getByRole("button", { name: "Save edit" }).click();
+  await expect(queue.locator("img")).toHaveCount(1);
+  await editor.locator("input[type=file]").setInputFiles(photo);
+  await editor.getByRole("button", { name: "Steer", exact: true }).click();
+  await expect(queue.getByText(/Alex · steering/)).toBeVisible();
+  await expect(queue.locator("img")).toHaveCount(2);
+});
+
+test("slow image preparation stays with the original draft", async ({
+  page,
+}) => {
+  await openLive(page);
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  const editor = page.locator(".session-editor");
+  const message = editor.getByRole("textbox");
+  await message.fill("Earlier message");
+  await message.press("Enter");
+  const edit = page.getByRole("button", { name: "Edit Earlier message" });
+  await expect(edit).toBeEnabled();
+  await message.fill("New caption");
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    const ready = new Promise<void>((resolve) =>
+      window.addEventListener("decode-test", () => resolve(), { once: true }),
+    );
+    window.createImageBitmap = async (file: ImageBitmapSource) => {
+      await ready;
+      return decode(file);
+    };
+  });
+  await editor.locator("input[type=file]").setInputFiles({
+    name: "example.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(edit).toBeDisabled();
+  await page.locator(".session-model").click();
+  await expect(
+    editor.getByRole("button", { name: "Queue", exact: true }),
+  ).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("decode-test")));
+  await expect(editor.locator("img")).toHaveCount(1);
+  await expect(message).toHaveValue("New caption");
+  await edit.click();
+  await expect(editor.locator("img")).toHaveCount(0);
+  await message.press("Escape");
+  await expect(editor.locator("img")).toHaveCount(1);
 });

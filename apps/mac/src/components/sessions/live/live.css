@@ -272,12 +272,16 @@
   width: 100%;
 }
 .live-source {
-  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  width: 100%;
   border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
   text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  background: var(--surface-tertiary);
+  cursor: pointer;
 }
 .live-message:focus,
 .live-source:focus-visible {
@@ -514,4 +518,114 @@
 .live-chat > .live-notice {
   max-width: unset;
   padding-inline: clamp(14px, 5%, 60px);
+}
+
+.live-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.live-inspector {
+  z-index: 10;
+  width: min(440px, var(--radix-popover-content-available-width));
+  max-height: min(65vh, var(--radix-popover-content-available-height));
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-overlay);
+  border: 1px solid var(--border-default);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font-size: var(--body-sm-font-size);
+  box-shadow: var(--shadow-workspace);
+  overflow: hidden;
+}
+.live-inspector-head,
+.live-code-caption,
+.live-file summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.live-inspector-head {
+  padding: 7px 8px 7px 14px;
+  border-bottom: 1px solid var(--border-default);
+}
+.live-inspector-head button,
+.live-source svg:last-child,
+.live-code-caption code {
+  margin-left: auto;
+}
+.live-inspector-head span,
+.live-source span,
+.live-code-caption,
+.live-file summary {
+  color: var(--text-secondary);
+  font-size: var(--body-xs-font-size);
+}
+.live-inspector-list {
+  overflow: auto;
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+.live-inspector-list > p {
+  padding: 14px;
+}
+.live-source :is(b, span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-source b {
+  color: var(--text-primary);
+  font-weight: 500;
+  max-width: 70%;
+  flex-shrink: 0;
+}
+.live-source svg {
+  flex: none;
+}
+.live-file summary {
+  cursor: pointer;
+  padding: 3px 10px 8px 28px;
+  list-style: none;
+}
+.live-file summary::-webkit-details-marker {
+  display: none;
+}
+.live-file details[open] summary svg {
+  transform: rotate(90deg);
+}
+.live-file details > .live-form {
+  padding: 4px 8px 12px;
+}
+.live-inspector .live-form pre.live-code {
+  white-space: pre;
+  max-height: 230px;
+  overflow: auto;
+  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: var(--body-xs-font-size);
+  background: var(--surface-primary);
+  padding: 6px 0;
+}
+.live-code > span {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  padding-right: 10px;
+}
+.live-code i {
+  width: 4ch;
+  margin-right: 10px;
+  text-align: right;
+  font-style: normal;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.live-code [data-change="added"] {
+  color: var(--green-text);
+}
+.live-code [data-change="removed"] {
+  color: var(--red-text);
 }

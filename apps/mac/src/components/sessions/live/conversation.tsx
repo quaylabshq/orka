@@ -1,14 +1,18 @@
+import { EditSession } from "./session-settings.js";
 import { Notes, Sources } from "./annotations.js";
 import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, FilesIcon, UsersIcon } from "lucide-react";
+import { ArrowLeftIcon, FilesIcon, PencilIcon, UsersIcon } from "lucide-react";
 import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
-import { Drawer, Modal } from "../../ui/modal.js";
+import { ActionPopover } from "../../library/resource-actions.js";
+import { FileCode2, ArrowUpRight, ChevronRight, XIcon } from "lucide-react";
+import { Modal } from "../../ui/modal.js";
 import { Switch } from "../../ui/switch.js";
 import {
   Composer,
   QueueLine,
+  PromptImages,
   ToolRows,
   type Options,
 } from "./live-controls.js";
@@ -77,7 +81,9 @@ export function Conversation({
   const [panel, show] = useState<Panel>();
   const [preview, freeze] = useState<Local>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [changing, setBusy] = useState(false);
+  const [reading, readFiles] = useState(false);
+  const busy = changing || reading;
   const [collaborate, enable] = useState(false);
   const [blocked, exclude] = useState<string[]>([]);
   const [updating, changed] = useState<string>();
@@ -92,10 +98,17 @@ export function Conversation({
     useState<Pick<Options, "skills" | "connectors">>();
   const [shareDetails, details] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const [settings, showSettings] = useState(false);
+  const [images, setImages] = useState<string[]>([]);
+  const savedImages = useRef<string[]>([]);
   const saved = useRef("");
   const [text, write] = useState("");
   const [editing, edit] = useState<Command>();
-  const [intent, setIntent] = useState<{ id: string; text: string }>();
+  const [intent, setIntent] = useState<{
+    id: string;
+    text: string;
+    images: string[];
+  }>();
   const bottom = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [behind, markBehind] = useState(false);
@@ -237,14 +250,31 @@ export function Conversation({
       setBusy(false);
     }
   };
+  async function saveSession(title: string, mode: string) {
+    if (!host) throw new Error("Reopen the local session.");
+    if (title !== host.title) {
+      await live(scope, "rename", { ...selected, roomId, title });
+      local.refresh();
+      team.refresh();
+      refresh();
+    }
+    if (mode) {
+      await live(scope, "setting", {
+        ...selected,
+        setting: "permission",
+        value: mode,
+        confirmed: true,
+      });
+      local.refresh();
+    }
+  }
   async function includeCatalog() {
     setBusy(true);
     try {
-      const { skills, connectors } = await live<Options>(
-        scope,
-        "options",
-        selected,
-      );
+      const { skills, connectors } = await live<Options>(scope, "options", {
+        ...selected,
+        section: "integrations",
+      });
       setCatalog({ skills, connectors });
     } catch (e) {
       setError(String(e));
@@ -254,6 +284,8 @@ export function Conversation({
   }
   function startEdit(c: Command) {
     saved.current = text;
+    savedImages.current = images;
+    setImages(c.images ?? []);
     edit(c);
     write(c.text);
     setIntent(undefined);
@@ -262,13 +294,15 @@ export function Conversation({
   function discardEdit() {
     edit(undefined);
     write(saved.current);
+    setImages(savedImages.current);
     setIntent(undefined);
   }
   async function submit(text: string, immediate = false) {
     if (!text.trim() || busy || !canSend) return false;
     if (
       immediate &&
-      (!current?.turnId ||
+      (current?.state !== "working" ||
+        !current.turnId ||
         queue.some((c) =>
           ["steering", "claimed", "unknown"].includes(c.status),
         ))
@@ -276,25 +310,36 @@ export function Conversation({
       setError("Wait for the current action to finish before steering.");
       return false;
     }
-    const id = intent?.text === text ? intent.id : createRequestId();
-    setIntent({ id, text });
+    const id =
+      intent?.text === text && intent.images === images
+        ? intent.id
+        : createRequestId();
+    setIntent({ id, text, images });
+    const media = images.length || editing?.images?.length ? { images } : {};
+    if (images.length && !direct && !room?.supportsImages) {
+      setError("The host needs to update before receiving images.");
+      return false;
+    }
     const ok = editing
       ? await run(direct ? "local-edit" : "edit", {
           id: editing.id,
           revision: editing.revision,
           text,
+          ...media,
         })
       : direct
         ? !immediate && (host?.turnId || queue.length) && !roomId
-          ? await run("local-queue", { id, text })
-          : await run("send", { text, turnId: host?.turnId })
+          ? await run("local-queue", { id, text, ...media })
+          : await run("send", { text, ...media, turnId: host?.turnId })
         : await run("queue", {
             id,
             text,
+            ...media,
             ...(immediate ? { turnId: current?.turnId } : {}),
           });
     if (ok) {
       write(editing ? saved.current : "");
+      setImages(editing ? savedImages.current : []);
       edit(undefined);
       setIntent(undefined);
     }
@@ -323,7 +368,17 @@ export function Conversation({
     (last, c) => (c.authorId === scope.accountId ? c : last),
     undefined,
   );
-  const steering = current.control === "redirect" ? "Redirect" : "Steer";
+  const steering = "Steer";
+  const steerReason =
+    current.state === "approval"
+      ? "Steer after the owner reviews the request."
+      : current.state !== "working" || !current.turnId
+        ? "Steer is available while the agent is responding."
+        : queue.some((item) =>
+              ["steering", "claimed", "unknown"].includes(item.status),
+            )
+          ? "Wait for the previous prompt to be delivered before steering."
+          : undefined;
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
   const permissions = Boolean(
@@ -425,10 +480,116 @@ export function Conversation({
                 : "Local"}
           </span>
         </div>
-        <Button size="sm" variant="tertiary" onClick={() => inspect("files")}>
-          <Icon icon={FilesIcon} size="sm" /> Sources
-          {files.length ? " " + files.length : ""}
-        </Button>
+        {host && !archived && (
+          <Button
+            size="sm"
+            variant="tertiary"
+            aria-label="Edit session"
+            title="Edit session"
+            disabled={busy}
+            onClick={() => showSettings(true)}
+          >
+            <Icon icon={PencilIcon} size="sm" />
+          </Button>
+        )}
+        <ActionPopover
+          label="Conversation sources"
+          className="live-inspector"
+          open={panel === "files"}
+          onOpenChange={(open) => (open ? inspect("files") : closePanel())}
+          onCloseAutoFocus={focusSource}
+          trigger={
+            <Button size="sm" variant="tertiary">
+              <Icon icon={FilesIcon} size="sm" /> Sources
+              {files.length ? " " + files.length : ""}
+            </Button>
+          }
+        >
+          {" "}
+          <div className="live-inspector-head">
+            <FilesIcon size={16} />
+            <strong>Sources</strong>
+            <span>{files.length}</span>
+
+            <Button
+              size="sm"
+              variant="tertiary"
+              aria-label="Close sources"
+              onClick={closePanel}
+            >
+              <XIcon size={15} />
+            </Button>
+          </div>
+          <div className="live-inspector-list">
+            {files.length === 0 && <p>No project files referenced yet.</p>}
+            {files.map((file, index) => {
+              const split = file.lastIndexOf("/");
+              const canExpand =
+                !!team.value &&
+                (!!host?.roomId ||
+                  team.value.evidence?.some(
+                    (e) =>
+                      e.path === file &&
+                      e.position ===
+                        (citation ??
+                          messages.findIndex((m) => m.files?.includes(file))),
+                  ));
+              return (
+                <div className="live-file" key={file}>
+                  <div className="live-file-head">
+                    <button
+                      type="button"
+                      className="live-source"
+                      onClick={() => showSource(file)}
+                      title={file}
+                      aria-label={file}
+                    >
+                      <FileCode2 size={16} />
+                      <b>{file.slice(split + 1)}</b>
+                      {split >= 0 && <span>{file.slice(0, split)}</span>}
+                      <ArrowUpRight size={14} />
+                    </button>
+                  </div>
+                  {team.value && canExpand && (
+                    <details open={index === 0}>
+                      <summary>
+                        <ChevronRight size={14} />{" "}
+                        {host?.roomId ? "Review and share code" : "Shared code"}
+                      </summary>
+                      <Sources
+                        scope={scope}
+                        snapshot={team.value}
+                        path={file}
+                        host={host}
+                        refresh={team.refresh}
+                        position={
+                          citation ??
+                          messages.findIndex((m) => m.files?.includes(file))
+                        }
+                        ask={
+                          canSend && !editing && !busy
+                            ? (question) => {
+                                write((old) =>
+                                  old ? old + "\n" + question : question,
+                                );
+                                setIntent(undefined);
+                                closePanel();
+                                requestAnimationFrame(() =>
+                                  bottom.current?.parentElement
+                                    ?.querySelector("textarea")
+                                    ?.focus(),
+                                );
+                              }
+                            : undefined
+                        }
+                      />
+                    </details>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </ActionPopover>
         {team.value?.participants?.length ? (
           <div className="live-people" aria-label="With access">
             {team.value.participants.slice(0, 3).map((p) => (
@@ -561,7 +722,9 @@ export function Conversation({
                       scope={scope}
                       snapshot={team.value}
                       position={position}
-                      addToDraft={canSend && !editing ? addToDraft : undefined}
+                      addToDraft={
+                        canSend && !editing && !busy ? addToDraft : undefined
+                      }
                       refresh={team.refresh}
                     />
                   )}
@@ -616,18 +779,25 @@ export function Conversation({
                       ...other,
                     });
                   const canSteer =
+                    editing?.id !== c.id &&
                     manage &&
                     (direct || (sharing && room?.canPrompt)) &&
-                    !queue.some((item) =>
-                      ["steering", "claimed", "unknown"].includes(item.status),
-                    ) &&
-                    current.state === "working" &&
-                    current.turnId &&
+                    !steerReason &&
                     c.status === "queued";
                   return (
                     <QueueLine
                       key={c.id}
                       text={c.text}
+                      images={c.images}
+                      steerReason={
+                        manage &&
+                        c.status === "queued" &&
+                        (direct || room?.canPrompt)
+                          ? editing?.id === c.id
+                            ? "Save your edit before steering."
+                            : steerReason
+                          : undefined
+                      }
                       author={c.authorName}
                       status={c.status === "queued" ? null : c.status}
                       busy={busy}
@@ -641,6 +811,7 @@ export function Conversation({
                       }
                       cancel={manage ? () => change("cancel") : undefined}
                       move={
+                        editing?.id !== c.id &&
                         manage &&
                         c.status === "queued" &&
                         (direct || room?.canPrompt)
@@ -659,14 +830,17 @@ export function Conversation({
                         canSend && (
                           <Button
                             size="sm"
-                            disabled={busy || Boolean(text)}
+                            disabled={
+                              busy || Boolean(text) || images.length > 0
+                            }
                             onClick={() => {
                               edit(undefined);
                               write(c.text);
+                              setImages(c.images ?? []);
                               setIntent(undefined);
                             }}
                           >
-                            Use as draft
+                            Use text as draft
                           </Button>
                         )}
                       {host && c.status === "unknown" && (
@@ -706,7 +880,17 @@ export function Conversation({
                 setIntent(undefined);
               }}
               send={submit}
-              working={current.state === "working"}
+              working={
+                current.state === "working" || current.state === "approval"
+              }
+              source={current.source}
+              allowImages={direct || !!room?.supportsImages}
+              images={images}
+              reading={reading}
+              readFiles={readFiles}
+              setImages={setImages}
+              steerReason={steerReason}
+              redirect={current.control === "redirect"}
               editLast={latestMine ? () => startEdit(latestMine) : undefined}
               discard={discardEdit}
               busy={busy}
@@ -739,7 +923,11 @@ export function Conversation({
               files={files}
               options={
                 controlled
-                  ? () => live<Options>(scope, "options", selected)
+                  ? (section) =>
+                      live<Options>(scope, "options", {
+                        ...selected,
+                        section,
+                      })
                   : undefined
               }
               configure={
@@ -756,7 +944,7 @@ export function Conversation({
                 editing && (
                   <>
                     Editing queued prompt
-                    <button type="button" onClick={discardEdit}>
+                    <button type="button" disabled={busy} onClick={discardEdit}>
                       Discard edit
                     </button>
                   </>
@@ -792,69 +980,12 @@ export function Conversation({
           )}
         </div>
       </div>
-      {panel === "files" && (
-        <Drawer
-          title="Conversation sources"
-          onClose={closePanel}
-          onCloseAutoFocus={focusSource}
-        >
-          <div className="live-form">
-            <h2>Sources</h2>
-            <p>
-              {sourceName(current.source)} · {current.title}
-            </p>
-            {files.length ? (
-              <>
-                <p>
-                  Choose a file to jump to its reference in the conversation.
-                </p>
-                {files.map((file) => (
-                  <div className="live-form" key={file}>
-                    <button
-                      type="button"
-                      className="live-source"
-                      onClick={() => showSource(file)}
-                    >
-                      <code>{file}</code>
-                    </button>
-                    {team.value && (
-                      <Sources
-                        scope={scope}
-                        snapshot={team.value}
-                        path={file}
-                        host={host}
-                        refresh={team.refresh}
-                        position={
-                          citation ??
-                          messages.findIndex((m) => m.files?.includes(file))
-                        }
-                        ask={
-                          canSend && !editing
-                            ? (question) => {
-                                write((old) =>
-                                  old ? old + "\n" + question : question,
-                                );
-                                setIntent(undefined);
-                                closePanel();
-                                requestAnimationFrame(() =>
-                                  bottom.current?.parentElement
-                                    ?.querySelector("textarea")
-                                    ?.focus(),
-                                );
-                              }
-                            : undefined
-                        }
-                      />
-                    )}
-                  </div>
-                ))}
-              </>
-            ) : (
-              <p>No project files referenced yet.</p>
-            )}
-            <Button onClick={closePanel}>Done</Button>
-          </div>
-        </Drawer>
+      {host && settings && (
+        <EditSession
+          host={host}
+          close={() => showSettings(false)}
+          save={saveSession}
+        />
       )}
       {preview && panel && panel !== "files" && (
         <Modal
@@ -1211,6 +1342,7 @@ function Bubble({
       data-role={message.role}
     >
       <strong>{name}</strong>
+      <PromptImages images={message.images} />
       <p>{message.text}</p>
     </article>
   );

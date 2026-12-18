@@ -35,6 +35,7 @@ export async function openLive(
       accountMode: "Subscription",
       permissionMode: "Workspace write",
       canPrompt: true,
+      supportsImages: true,
     };
     const messages = [
       {
@@ -69,6 +70,7 @@ export async function openLive(
     };
     let prompts: {
       id: string;
+      images?: string[];
       authorId: string;
       authorName: string;
       revision: number;
@@ -76,6 +78,7 @@ export async function openLive(
       status: string;
     }[] = [];
     let notice = false;
+    let modelsAvailable = false;
     const notes: Record<string, string>[] = [];
     const evidence: Record<string, string>[] = [];
     bridge.invoke = async (cmd, params) => {
@@ -88,11 +91,37 @@ export async function openLive(
           return { ok: true };
         case "list":
           if (mode === "disabled") throw new Error("Unavailable");
-          return { rooms: mode === "team" ? [room] : [], eligible: ["mira"] };
+          return {
+            rooms:
+              mode === "team"
+                ? [
+                    room,
+                    {
+                      ...room,
+                      title: "Archived example",
+                      state: "ended",
+                      roomId: "ended",
+                    },
+                    {
+                      ...room,
+                      title: "Disconnected example",
+                      state: "offline",
+                      roomId: "offline",
+                    },
+                  ]
+                : [],
+            eligible: ["mira"],
+          };
         case "discover":
           return {
             open: [],
             sessions: [
+              {
+                title: "Old example",
+                observed: false,
+                source: local.source,
+                resourceId: "old",
+              },
               {
                 title: local.title,
                 resourceId: "session",
@@ -156,9 +185,9 @@ export async function openLive(
                   id: "test",
                   position: 3,
                   name: "Shell",
-                  input: "git log --oneline -3",
+                  input: "git log --oneline -3 " + "long-command-".repeat(90),
                   output: "Update the migration guide",
-                  status: "running",
+                  status: "failed",
                 },
               ],
             },
@@ -173,6 +202,32 @@ export async function openLive(
               { name: "Avery", userId: "avery" },
             ],
           };
+        case "start":
+          local.title = input.title;
+          local.source = input.source;
+          local.shareable = true;
+          local.control = input.source === "codex" ? "steer" : "redirect";
+          local.permissionMode = input.confirmed ? input.mode : "Default";
+          return local;
+        case "rename":
+          local.title = input.title;
+          return {};
+        case "options":
+          if (input.section !== "model") throw new Error("Catalog unavailable");
+          if (!modelsAvailable) {
+            modelsAvailable = true;
+            throw new Error("Models unavailable");
+          }
+          return {
+            models: [{ name: "Local model", id: "local", efforts: [] }],
+            skills: [],
+            connectors: [],
+          };
+        case "setting":
+          if (input.setting !== "permission" || !input.confirmed)
+            throw new Error("Missing confirmation");
+          local.permissionMode = input.value;
+          return {};
         case "open":
         case "local":
           return local;
@@ -199,6 +254,7 @@ export async function openLive(
         case "queue":
           prompts.push({
             text: input.text,
+            images: Array.isArray(input.images) ? input.images : undefined,
             id: input.id,
             revision: 1,
             status: input.turnId === "active" ? "steering" : "queued",
@@ -211,6 +267,7 @@ export async function openLive(
           return {};
         case "edit":
           prompts[0].text = input.text;
+          if (Array.isArray(input.images)) prompts[0].images = input.images;
           prompts[0].revision++;
           return {};
         case "steer":

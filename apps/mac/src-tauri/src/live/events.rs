@@ -228,7 +228,12 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
                 };
                 let pending = weak.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    provider.drain()?;
+                    if let Err(error) = provider.drain() {
+                        if let Some(host) = pending.upgrade() {
+                            tell(&host.scope, "catalog");
+                        }
+                        return Err(error);
+                    }
                     if let Some(host) = pending.upgrade() {
                         host.advance()?
                     }
