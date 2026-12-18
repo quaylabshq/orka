@@ -10,16 +10,16 @@ import { Button } from "../../ui/button.js";
 import { Modal } from "../../ui/modal.js";
 import { Switch } from "../../ui/switch.js";
 import { SourceLabel, sourceName } from "../../projects/source-label.js";
-import { ToolRows, type Options } from "./live-controls.js";
+import { ToolRows } from "./live-controls.js";
 import { LiveMarkdown } from "./live-markdown.js";
-import { live, type Local, type Scope, type Room } from "./session.js";
+import { type Local, type Scope, type Room } from "./session.js";
 
 type Member = { userId: string; name: string };
 type Settings = {
   collaborate: boolean;
   blocked: string[];
   shareDetails?: boolean;
-  catalog?: Pick<Options, "skills" | "connectors">;
+  shareCatalog?: boolean;
 };
 
 export function SessionAccess({
@@ -50,11 +50,9 @@ export function SessionAccess({
   );
   const [blocked, exclude] = useState(room?.blocked ?? []);
   const [shareDetails, details] = useState(false);
-  const [catalog, setCatalog] = useState<Settings["catalog"]>();
-  const [checking, check] = useState(false);
-  const [issue, warn] = useState("");
+  const [shareCatalog, setCatalog] = useState(true);
   const [preview, expand] = useState(false);
-  const disabled = busy || checking;
+  const disabled = busy;
   const people = (room?.members ?? members).filter(
     (person) =>
       person.userId !== scope.accountId &&
@@ -64,27 +62,12 @@ export function SessionAccess({
   const full = /bypass|full access|unrestricted|danger/i.test(
     review.permissionMode ?? "",
   );
-  async function includeCatalog() {
-    check(true);
-    warn("");
-    try {
-      const { skills, connectors } = await live<Options>(scope, "options", {
-        localId: host.localId,
-        section: "integrations",
-      });
-      setCatalog({ skills, connectors });
-    } catch (e) {
-      warn(String(e));
-    } finally {
-      check(false);
-    }
-  }
   return (
     <Modal
       title={room ? "Session access" : "Share live"}
       className={room ? "live-dialog" : "live-dialog live-cover"}
       fullWidthError
-      error={error || issue}
+      error={error}
       closeDisabled={disabled}
       onClose={() => {
         if (!disabled) close();
@@ -102,7 +85,13 @@ export function SessionAccess({
                 save({
                   collaborate: review.shareable && collaborate,
                   blocked,
-                  ...(!room ? { shareDetails, catalog } : {}),
+                  ...(!room
+                    ? {
+                        shareDetails,
+                        shareCatalog:
+                          review.control !== "watch" && shareCatalog,
+                      }
+                    : {}),
                 })
               }
             >
@@ -240,24 +229,18 @@ export function SessionAccess({
               {review.control !== "watch" && (
                 <>
                   <label htmlFor="live-catalog" className="live-setting">
-                    <span>Include skill and MCP tool names</span>
+                    <span>Share project context</span>
                     <Switch
                       id="live-catalog"
-                      checked={!!catalog}
+                      checked={shareCatalog}
                       disabled={disabled}
-                      onChange={(event) => {
-                        if (event.target.checked) void includeCatalog();
-                        else setCatalog(undefined);
-                      }}
+                      onChange={(event) => setCatalog(event.target.checked)}
                     />
                   </label>
-                  {checking && <p role="status">Checking available tools…</p>}
-                  {catalog && (
-                    <p>
-                      {[...catalog.skills, ...catalog.connectors].join(", ") ||
-                        "No available integrations."}
-                    </p>
-                  )}
+                  <p>
+                    Writers can search skill and tool descriptions and project
+                    file paths. File contents stay on this Mac.
+                  </p>
                 </>
               )}
             </details>

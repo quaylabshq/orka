@@ -267,6 +267,47 @@ fn exercise_local_adapters() {
             .expect("native output")
         })
     };
+    if !bypass {
+        let home = if tool == "claude" {
+            crate::native::claude_home().unwrap()
+        } else {
+            crate::native::codex_home().unwrap()
+        };
+        let skill = home.join("skills/room-test");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: room-test\ndescription: Sample skill\n---\nFixture instructions.",
+        )
+        .unwrap();
+        let runtime = Runtime::start(&tool, None, &cwd, None, true).unwrap();
+        assert!(runtime.catalog_entries(test_root).is_err());
+        for present in [true, false] {
+            if !present {
+                std::fs::remove_file(skill.join("SKILL.md")).unwrap();
+            }
+            let mut changes = runtime.changes();
+            runtime.refresh_catalog().unwrap();
+            observer.block_on(async {
+                tokio::time::timeout(TIMEOUT, async {
+                    loop {
+                        runtime.drain().unwrap();
+                        let (skills, _) = runtime.catalog_entries(&cwd).unwrap();
+                        if skills
+                            .iter()
+                            .any(|s| s["name"] == "room-test" && s["description"] == "Sample skill")
+                            == present
+                        {
+                            break;
+                        }
+                        changes.changed().await.unwrap();
+                    }
+                })
+                .await
+                .expect("live skills should follow the provider");
+            });
+        }
+    }
     let r = Runtime::open(&tool, None, &cwd).expect("opening");
     let session = r.native_id().to_owned();
     assert!(active(&tool, &session).unwrap());
@@ -286,7 +327,26 @@ fn exercise_local_adapters() {
         r.snapshot()["accountMode"],
         if tool == "claude" { "API key" } else { "Local" }
     );
+    let first = r.snapshot();
     let options = r.options("model").expect("load native models");
+    if tool == "claude" {
+        let selected = options["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == first["model"])
+            .expect("initial selection matches a provider model");
+        assert_eq!(first["modelName"], selected["name"]);
+        assert!(first["modelName"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .any(|c| c.is_ascii_digit()));
+        assert!(selected["efforts"]
+            .as_array()
+            .unwrap()
+            .contains(&first["effort"]));
+    }
     assert!(!options["models"].as_array().unwrap().is_empty());
     assert_eq!(options["connectors"], json!([]));
     let model = options["models"]
@@ -296,9 +356,12 @@ fn exercise_local_adapters() {
         .rev()
         .find(|m| m["efforts"].as_array().unwrap().iter().any(|e| e == "high"))
         .expect("one supported reasoning model");
+    let label = &model["name"];
     let model = &model["id"];
     r.configure(&json!({"setting":"model","value":model}))
         .expect("choose a supported model");
+    assert_eq!(&r.snapshot()["model"], model);
+    assert_eq!(&r.snapshot()["modelName"], label);
     r.configure(&json!({"setting":"effort","value":"high"}))
         .expect("select supported reasoning");
     assert_eq!(r.snapshot()["effort"], "high");

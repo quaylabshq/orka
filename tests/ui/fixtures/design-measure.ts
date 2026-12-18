@@ -162,7 +162,11 @@ export function measure({
           style.backgroundImage.replace(/\s+/g, " ").slice(0, 120),
         );
     }
-    if (style.backdropFilter && style.backdropFilter !== "none")
+    const liveInput =
+      element.matches(".session-dock .session-editor") &&
+      style.backdropFilter ===
+        style.getPropertyValue("--live-input-filter").trim();
+    if (style.backdropFilter && style.backdropFilter !== "none" && !liveInput)
       found.glass.add(style.backdropFilter);
     if (
       !allowed.shadow.has(style.boxShadow) &&

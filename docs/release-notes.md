@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.3.50
+
+- New local sessions start sharing with your project on the first prompt.
+  Turn off Share live before sending to keep the session out of Live.
+  Project writers can prompt with your local account and access.
+- Type `@` in Live to find a skill, connected tool or project file. Writers
+  get suggestions as they open the session. The index updates when files,
+  integrations or synced skills change. File contents stay on the host Mac.
+- See the model name reported by the local agent and adjust reasoning from
+  the same menu. A translucent composer keeps the conversation in view.
+
 ## 0.3.49
 
 - Live formats tables, lists and code as replies arrive. Copy code from a

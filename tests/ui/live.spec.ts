@@ -230,7 +230,9 @@ test("the owner can change mode and rename a running session when the model list
   const agent = dialog.getByRole("combobox", { name: "Local agent" });
   const access = dialog.getByRole("combobox", { name: "Session mode" });
   await expect(access).toHaveText("Full access");
-  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  const liveSwitch = dialog.getByRole("switch", { name: "Share live" });
+  await expect(liveSwitch).toBeChecked();
+  await liveSwitch.uncheck();
   await agent.click();
   await page.getByRole("option", { name: "Claude" }).click();
   await expect(access).toHaveText("Bypass permissions");
@@ -239,12 +241,24 @@ test("the owner can change mode and rename a running session when the model list
   await expect(access).toHaveText("Full access");
   await expect(dialog.getByText(/outside the project/)).toBeVisible();
   await dialog.getByRole("button", { name: "Start session" }).click();
+  await expect(
+    page.getByRole("button", { name: "Cancel live sharing" }),
+  ).toHaveCount(0);
   const mode = page.locator(".session-permission");
   await expect(mode).toContainText("Full access");
   await page.locator(".session-model").click();
   await expect(page.getByText(/Couldn’t load models/)).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("button", { name: "Local model" })).toBeVisible();
+  const card = page.locator(".session-pop");
+  await card.getByRole("button", { name: "Local model" }).click();
+  await expect(card.getByText("Select model")).toBeVisible();
+  await card
+    .getByRole("button", { name: "Local model", pressed: true })
+    .click();
+  const reasoning = page.getByRole("slider", { name: "Reasoning effort" });
+  await expect(reasoning).toHaveAttribute("aria-valuetext", "High");
+  await reasoning.press("ArrowLeft");
+  await expect(page.locator(".session-model")).toContainText("Low");
   await mode.click();
   await page.getByRole("button", { name: "Auto mode" }).click();
   await page.getByRole("button", { name: "Confirm change" }).click();
@@ -460,4 +474,66 @@ test("reopening access respects an owner's watch-only choice", async ({
   await expect(writers).toHaveCount(0);
   await inspect();
   await expect(writers).not.toBeChecked();
+});
+
+test("project suggestions attach in place and survive queue edits", async ({
+  page,
+}) => {
+  await openLive(page, "formatted");
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  const options = page.getByRole("listbox", { name: "Project suggestions" });
+  await field.fill("Ask person@host about tools.");
+  await expect(options).toHaveCount(0);
+  await field.fill("Review tomorrow");
+  await field.evaluate((input) =>
+    (input as HTMLTextAreaElement).setSelectionRange(7, 7),
+  );
+  await field.pressSequentially("@rel");
+  await expect(options.getByRole("option").first()).toContainText(
+    "Prepare the changelog",
+  );
+  await field.press("Enter");
+  await expect(field).toHaveValue("Review $release-notes tomorrow");
+  await expect(page.locator(".session-token svg")).toHaveCount(1);
+  await field.press("Backspace");
+  await expect(field).toHaveValue("Review tomorrow");
+  await field.fill("Check /release");
+  await field.press("Tab");
+  await expect(field).toHaveValue("Check $release-notes ");
+  await field.pressSequentially("@src/");
+  await field.press("ArrowDown");
+  await expect(options.getByRole("option", { selected: true })).toHaveText(
+    "src/release.ts",
+  );
+  await field.press("Enter");
+  await expect(field).toHaveValue("Check $release-notes @src/release.ts ");
+  await field.pressSequentially("@pending");
+  await options.getByRole("option", { name: /git\/status/ }).click();
+  await expect(field).toHaveValue(
+    "Check $release-notes @src/release.ts Use MCP tool git/status ",
+  );
+  await field.press("Enter");
+  await expect(page.getByLabel("Message queue")).toContainText(
+    "$release-notes @src/release.ts Use MCP tool git/status",
+  );
+  await field.press("ArrowUp");
+  await expect(page.locator(".session-token")).toHaveCount(3);
+  await field.press("Escape");
+  await expect(field).toHaveValue("");
+});
+
+test("a new session prepares live sharing and can stay local before the first prompt", async ({
+  page,
+}) => {
+  await openLive(page, "owner");
+  await page.getByRole("button", { name: "New chat" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("switch", { name: "Share live" }),
+  ).toBeChecked();
+  await dialog.getByLabel("Session name").fill("Shared project review");
+  await dialog.getByRole("button", { name: "Start session" }).click();
+  await page.getByRole("button", { name: "Cancel live sharing" }).click();
+  await expect(page.getByRole("button", { name: "Share live" })).toBeVisible();
 });

@@ -130,7 +130,11 @@ pub(crate) fn remember_service(
     let mut service = json!({"origin":origin,"capabilities":stored});
     if capabilities["liveSessions"] == 1 && capabilities["liveSessionPilot"].is_string() {
         service["liveSessionPilot"] = capabilities["liveSessionPilot"].clone();
-        for feature in ["liveSessionImages", "liveSessionRename"] {
+        for feature in [
+            "liveSessionImages",
+            "liveSessionRename",
+            "liveSessionCatalog",
+        ] {
             if capabilities[feature] == 1 {
                 service[feature] = json!(1);
             }
@@ -172,6 +176,14 @@ pub(crate) fn live_images_enabled(
     origin: &str,
 ) -> Result<bool> {
     live_feature(db, user, origin, "liveSessionImages")
+}
+
+pub(crate) fn live_catalog_enabled(
+    db: &rusqlite::Connection,
+    user: &str,
+    origin: &str,
+) -> Result<bool> {
+    live_feature(db, user, origin, "liveSessionCatalog")
 }
 
 pub(crate) fn live_rename_enabled(

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { Project, ProjectMember } from "../../../types.js";
 import { Button } from "../../ui/button.js";
+import { Switch } from "../../ui/switch.js";
 import { Modal } from "../../ui/modal.js";
 import { Icon } from "../../ui/icon.js";
 import { PermissionSelect } from "../../access/permission-select.js";
@@ -137,6 +138,7 @@ export function LiveAlerts({ account }: { account: Account }) {
 }
 
 function Start({
+  sharing,
   project,
   onClose,
   onStart,
@@ -145,6 +147,7 @@ function Start({
 }: {
   project: Project;
   onClose: () => void;
+  sharing: boolean;
   onStart: (input: Record<string, string | boolean>) => void;
   busy: boolean;
   error: string;
@@ -154,6 +157,7 @@ function Start({
       (s) => s.path && !s.removedAt && !s.mergedIntoSourceId,
     ) ?? [];
   const [source, setSource] = useState<Provider>("codex");
+  const [shareLive, setShareLive] = useState(true);
   const [folder, setFolder] = useState(folders[0]?.id);
   const [mode, changeMode] = useState(fullAccess(source));
   const [title, setTitle] = useState("");
@@ -194,6 +198,7 @@ function Start({
             title: title.trim(),
             source,
             integrations: true,
+            shareLive: sharing && shareLive,
             ...(mode ? { mode, confirmed: true } : {}),
             ...(folder ? { sourceId: folder } : {}),
           });
@@ -256,6 +261,26 @@ function Start({
           />
         </div>
         {mode && <p>{modeDescription(mode, source)}</p>}
+        {sharing && (
+          <>
+            <label htmlFor="live-start-share" className="live-setting">
+              <span>Share live</span>
+              <Switch
+                id="live-start-share"
+                disabled={busy}
+                checked={shareLive}
+                onChange={(event) => setShareLive(event.target.checked)}
+              />
+            </label>
+            {shareLive && (
+              <p>
+                Your first message starts sharing with {project.name}. Writers
+                can prompt with your local access and see skills, tools and file
+                paths.
+              </p>
+            )}
+          </>
+        )}
         {project.sharing?.session && (
           <p>Project settings also share sessions automatically.</p>
         )}
@@ -427,7 +452,8 @@ export function LivePage({
       () => void open("open", { resourceId: e.resourceId }),
     );
   }
-  const newSession = () => {
+  const newSession = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.focus({ preventScroll: true });
     create(true);
     setError("");
   };
@@ -540,6 +566,7 @@ export function LivePage({
       )}
       {creating && (
         <Start
+          sharing={Boolean(shared.value) && !connection}
           project={project}
           error={error}
           busy={busy}

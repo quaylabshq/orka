@@ -76,7 +76,19 @@ export function Conversation({
   back: () => void;
 }) {
   const local = useFeed(
-    () => live<Local>(scope, "local", selected),
+    async (previous?: Local) => {
+      const known =
+        previous?.catalog && previous.localId === selected.localId
+          ? previous.catalogRevision
+          : undefined;
+      const next = await live<Local>(scope, "local", {
+        ...selected,
+        catalogRevision: known,
+      });
+      if (known && next.catalogRevision === known && !next.catalog)
+        next.catalog = previous?.catalog;
+      return next;
+    },
     "local",
     selected.localId,
     scope.projectId,
@@ -463,17 +475,36 @@ export function Conversation({
                 : host
                   ? "Sharing"
                   : room?.ownerName
-              : automatic
-                ? "Automatic sharing"
-                : "Local"}
+              : host?.pendingShare
+                ? "Live after first prompt"
+                : automatic
+                  ? "Automatic sharing"
+                  : "Local"}
           </span>
         </div>
         {host && !controlled && (
-          <Button size="sm" disabled={busy} onClick={() => inspect("move")}>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              inspect("move");
+            }}
+          >
             Move control
           </Button>
         )}
-        {host && !roomId && (
+        {host?.pendingShare && !roomId && (
+          <Button
+            size="sm"
+            disabled={busy}
+            title="Share on the first message. Click to keep this session local."
+            onClick={() => void run("cancel-share")}
+          >
+            Cancel live sharing
+          </Button>
+        )}
+        {host && !roomId && !host.pendingShare && (
           <Button
             size="sm"
             variant="primary"
@@ -487,7 +518,10 @@ export function Conversation({
                     ? "Send a message first"
                     : undefined
             }
-            onClick={() => inspect("share")}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              inspect("share");
+            }}
           >
             Share live
           </Button>
@@ -547,7 +581,7 @@ export function Conversation({
                 )}
                 {timeline?.model && (
                   <div>
-                    {timeline.model}
+                    {timeline.modelName || timeline.model}
                     {timeline.effort && " · " + timeline.effort}
                   </div>
                 )}
@@ -690,7 +724,14 @@ export function Conversation({
           {approval.questions?.length
             ? "The agent needs your input to continue."
             : "A local tool needs your permission."}{" "}
-          <Button size="sm" disabled={busy} onClick={() => inspect("approve")}>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              inspect("approve");
+            }}
+          >
             {approval.questions?.length ? "Answer questions" : "Review request"}
           </Button>
         </div>
@@ -856,6 +897,7 @@ export function Conversation({
               permission={current.permissionMode}
               timeline={timeline}
               files={files}
+              contextCatalog={host?.catalog ?? team.value?.catalog}
               options={
                 controlled
                   ? (section) =>

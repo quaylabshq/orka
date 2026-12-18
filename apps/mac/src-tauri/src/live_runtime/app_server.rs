@@ -128,6 +128,14 @@ pub(super) fn open(session: Session) -> Result<Connection> {
         return Err(MISMATCH.into());
     }
     c.write(json!({"method":"initialized"}))?;
+    // Request display names alongside the handshake without blocking startup.
+    let id = Uuid::new_v4().to_string();
+    if c.pipe
+        .write(json!({"id":id,"method":"model/list","params":{"limit":100}}))
+        .is_ok()
+    {
+        c.session.model_request = Some(id);
+    }
     let cwd = c.session.root.clone();
     let effective = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
     let config = &effective["config"];
@@ -298,6 +306,12 @@ fn tool(s: &mut Session, item: &Value, completed: bool) {
 
 pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
     let Some(method) = v["method"].as_str() else {
+        if s.model_request.as_ref().is_some_and(|id| v["id"] == *id) {
+            s.model_request = None;
+            if s.models.is_empty() {
+                s.models = super::preferences::server_models(&v["result"]);
+            }
+        }
         return Ok(None);
     };
     let p = &v["params"];
@@ -344,6 +358,12 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
                 return Err(MISMATCH.into());
             }
             s.awaiting_policy = false;
+            s.resolve_model(&settings["model"], None);
+            if let Some(effort) = super::preferences::label(&settings["effort"]) {
+                s.effort = effort.into();
+            } else if settings.get("effort").is_some() {
+                s.effort.clear();
+            }
         }
         "item/agentMessage/delta" | "item/plan/delta" if in_turn => {
             if let Some(delta) = p["delta"].as_str() {

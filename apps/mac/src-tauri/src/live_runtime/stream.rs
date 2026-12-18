@@ -207,16 +207,9 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
     c.session.models = super::preferences::stream_models(&init);
     c.session.model = "default".into();
     if c.session.integrations {
-        c.session.skills = init["commands"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s["name"].as_str())
-            .filter(|s| s.len() <= 128)
-            .take(128)
-            .map(str::to_owned)
-            .collect();
+        c.session.catalog.initialize(&init["commands"]);
     }
+    super::preferences::read_settings(&mut c, true);
     let current = init["current_permission_mode"].as_str().ok_or(MISMATCH)?;
     let label = mode(current)?;
     if init["pid"] != c.pipe.pid() || previous.is_some_and(|value| mode(value) != Ok(label)) {
@@ -292,11 +285,7 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
     }
     match v["type"].as_str() {
         Some("system") => {
-            if let Some(model) = v["model"].as_str() {
-                if let Some(choice) = s.models.iter().find(|m| m["id"] == model) {
-                    s.model = choice["id"].as_str().unwrap().into();
-                }
-            }
+            s.resolve_model(&v["model"], None);
             if !v["permissionMode"].is_null() && v["permissionMode"] != s.policy {
                 return Err(MISMATCH.into());
             }

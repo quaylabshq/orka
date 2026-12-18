@@ -1,7 +1,10 @@
 //! One local controller per native conversation. A room is a revocable lease
 //! on its redacted output and queue, independent of the renderer's lifetime.
+mod catalog;
 pub(crate) mod events;
 mod evidence;
+mod inventory;
+pub(crate) use inventory::project_synced;
 mod local_queue;
 mod relay;
 pub(crate) mod transcript;
@@ -110,7 +113,9 @@ struct State {
     runtime: Option<Arc<Runtime>>,
     outbox: local_queue::Queue,
     share_details: bool,
-    catalog: Value,
+    pending_share: bool,
+    share_catalog: bool,
+    inventory: Option<inventory::Snapshot>,
     history: transcript::Transcript,
     watcher: Option<notify::RecommendedWatcher>,
     room: Option<String>,
@@ -154,7 +159,7 @@ impl State {
         tools.drain(..tools.len().saturating_sub(128));
         let timeline = json!({"tools":tools,"model":view["model"].as_str().unwrap_or_default(),"effort":view["effort"].as_str().unwrap_or_default()});
         Ok(
-            json!({"integrations":view["integrations"],"timeline":timeline,"messages":messages,"partial":view["partial"],"approval":view["approval"],
+            json!({"integrations":view["integrations"],"modelName":view["modelName"],"timeline":timeline,"messages":messages,"partial":view["partial"],"approval":view["approval"],
             "accountMode":view["accountMode"],"permissionMode":permission,"activity":view["activity"],
             "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
             "shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
@@ -255,7 +260,9 @@ impl Host {
                 watcher: None,
                 outbox: Default::default(),
                 share_details: false,
-                catalog: Value::Null,
+                pending_share: false,
+                share_catalog: false,
+                inventory: None,
                 history: transcript::Transcript {
                     tools: vec![],
                     messages: Vec::new(),
@@ -307,12 +314,20 @@ impl Host {
         )
     }
     fn view(&self) -> Result<Value> {
+        self.local_view(None)
+    }
+    fn local_view(&self, known: Option<&str>) -> Result<Value> {
         self.refresh(false)?;
         let state = self.lock()?;
         let mut view = state.preview()?;
         view["review"] = json!(Review::issue(&self.id, &state, &view)?);
         if let Some(runtime) = &state.runtime {
             runtime.include_previews(&mut view)?;
+            view["timeline"]["modelName"] = view["modelName"].take();
+            view["pendingShare"] = json!(state.pending_share);
+            if let Some(index) = &state.inventory {
+                index.include(&mut view, known);
+            }
         }
         view["commands"] = json!(state.outbox.rows(&self.scope.account));
         drop(state);
@@ -347,7 +362,7 @@ impl Host {
             &format!("{tool}/{}", runtime.native_id()),
         )?;
 
-        Ok(Self::new(
+        let host = Self::new(
             scope,
             source,
             tool.into(),
@@ -356,7 +371,9 @@ impl Host {
             resource,
             None,
             Some(runtime),
-        ))
+        );
+        host.lock()?.pending_share = input["shareLive"] == true;
+        Ok(host)
     }
 
     fn local_action(&self, action: &str, input: &Value) -> Result<Value> {
@@ -370,8 +387,16 @@ impl Host {
             hosts()?.remove(&self.id);
             return Ok(json!({"ok":true}));
         }
+        if action == "cancel-share" {
+            let mut state = self.lock()?;
+            if !state.pending_share || state.room.is_some() {
+                return Err("Sharing has already changed. Check the Live session.".into());
+            }
+            state.pending_share = false;
+            return Ok(json!({"ok":true}));
+        }
         if action == "local" {
-            return self.view();
+            return self.local_view(input["catalogRevision"].as_str());
         }
         self.checked()?;
         if action.starts_with("local-") {
@@ -524,6 +549,15 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
             host.lock()?.moving = None;
             host.signal();
             Ok(json!({"ok":true}))
+        }
+        "send" => {
+            let worker = host.clone();
+            let result = blocking(move || worker.local_action("send", &input)).await?;
+            host.signal();
+            // The provider has acknowledged this prompt. Sharing failures must
+            // never turn a successful delivery into a retryable prompt.
+            relay::after_send(host).await;
+            Ok(result)
         }
         "rename" => relay::rename(host, &input).await,
         "share" => relay::share(host, input).await,

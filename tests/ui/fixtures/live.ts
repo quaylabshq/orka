@@ -70,6 +70,13 @@ export async function openLive(
       source: "claude",
       state: "idle",
       review: "baseline",
+      pendingShare: false,
+      timeline: {
+        model: "local",
+        modelName: "Local model",
+        effort: "high",
+        tools: [],
+      },
       accountMode: "Subscription",
       permissionMode: "Bypass permissions",
       control: "watch",
@@ -258,6 +265,21 @@ export async function openLive(
               : room,
             messages: messages.slice(Number(input.cursor)),
             cursor: messages.length,
+            catalog:
+              mode === "formatted"
+                ? {
+                    skills: [
+                      {
+                        name: "release-notes",
+                        description: "Prepare the changelog",
+                      },
+                    ],
+                    connectors: [
+                      { name: "git/status", description: "Show pending work" },
+                    ],
+                    files: ["src/schedule.ts", "src/release.ts"],
+                  }
+                : undefined,
             timeline: {
               model: "Project default",
               effort: "high",
@@ -310,12 +332,16 @@ export async function openLive(
           return {};
         case "start":
           if (!input.integrations) throw new Error("Local tools missing");
+          local.pendingShare = Boolean(input.shareLive);
           local.title = input.title;
           local.source = input.source;
           local.shareable = true;
           local.control = input.source === "codex" ? "steer" : "redirect";
           local.permissionMode = input.confirmed ? input.mode : "Default";
           return local;
+        case "cancel-share":
+          local.pendingShare = false;
+          return {};
         case "rename":
           local.title = input.title;
           return {};
@@ -326,11 +352,17 @@ export async function openLive(
             throw new Error("Models unavailable");
           }
           return {
-            models: [{ name: "Local model", id: "local", efforts: [] }],
+            models: [
+              { name: "Local model", id: "local", efforts: ["low", "high"] },
+            ],
             skills: [],
             connectors: [],
           };
         case "setting":
+          if (input.setting === "effort") {
+            local.timeline.effort = input.value;
+            return {};
+          }
           if (input.setting !== "permission" || !input.confirmed)
             throw new Error("Missing confirmation");
           local.permissionMode = input.value;

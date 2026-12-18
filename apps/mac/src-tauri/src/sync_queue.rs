@@ -750,6 +750,9 @@ impl SyncQueue {
         if cancelled {
             return Ok(true);
         }
+        if job.project != WORKSPACE && matches!(&result, Ok(Outcome::Synced)) {
+            crate::host::get().project_synced(&job.project);
+        }
         let outcome = match (manual, &result) {
             (true, Ok(Outcome::Synced)) => Some("sync_manual_completed"),
             (true, Err(_)) => Some("sync_manual_failed"),

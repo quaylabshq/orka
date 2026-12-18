@@ -138,6 +138,9 @@ struct DesktopHost;
 
 #[cfg(feature = "desktop")]
 impl host::Host for DesktopHost {
+    fn project_synced(&self, project: &str) {
+        live::project_synced(project);
+    }
     fn tokens(&self) -> &dyn host::TokenSource {
         &auth::SessionTokens
     }

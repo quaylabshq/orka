@@ -217,6 +217,7 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
     let mut state = host.lock()?;
     let weak = Arc::downgrade(host);
     if let Some(runtime) = &state.runtime {
+        inventory::observe(host, runtime);
         let mut changes = runtime.changes();
         let runtime = Arc::downgrade(runtime);
         state.watcher = None;

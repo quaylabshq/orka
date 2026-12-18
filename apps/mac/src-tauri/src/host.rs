@@ -44,6 +44,8 @@ pub(crate) const CHECKOUT_CHANGED: &str =
 
 pub(crate) trait Host: Sync {
     fn tokens(&self) -> &dyn TokenSource;
+    /// A successful project sync may change locally available files and tools.
+    fn project_synced(&self, _project: &str) {}
     /// The standalone host holds a scoped CLI credential and an isolated cache.
     fn standalone_project(&self) -> Option<&str> {
         None

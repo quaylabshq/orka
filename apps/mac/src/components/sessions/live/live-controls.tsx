@@ -29,14 +29,26 @@ import {
   CircleAlert,
   Wrench,
 } from "lucide-react";
+import { effortLabel, ModelPicker } from "./model-picker.js";
 import { Modal } from "../../ui/modal.js";
 import type { Provider } from "./session.js";
 import { modes, modeDescription } from "./session-settings.js";
 import { prepareImages, validImages } from "./images.js";
+import {
+  PromptField,
+  useReferences,
+  promptText,
+  matches,
+  insertReference,
+  ReferenceLabel,
+  type LiveCatalog,
+} from "./live-references.js";
+export type { LiveCatalog } from "./live-references.js";
 import "./live-controls.css";
 
 export type Timeline = {
   model: string;
+  modelName?: string;
   effort: string;
   skills?: string[];
   connectors?: string[];
@@ -186,7 +198,10 @@ export function PromptImages({
         >
           <button
             type="button"
-            onClick={() => open(src)}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              open(src);
+            }}
             aria-label={`Preview image ${index + 1}`}
           >
             <img src={src} alt="" />
@@ -395,16 +410,13 @@ type Props = {
   accountName?: string;
   permission?: string;
   timeline?: Timeline;
+  contextCatalog?: LiveCatalog;
   files: string[];
   edit?: ReactNode;
   stop?: () => void;
   options?: (section: "model" | "skills" | "connectors") => Promise<Options>;
   configure?: (setting: Setting, value: string) => Promise<boolean>;
 };
-const effortLabel = (value: string) =>
-  value === "xhigh"
-    ? "Extra high"
-    : value.charAt(0).toUpperCase() + value.slice(1);
 const names = {
   files: "Project files",
   skills: "Skills",
@@ -435,6 +447,7 @@ export function Composer({
   accountName,
   permission,
   timeline,
+  contextCatalog,
   stop,
   files,
   options,
@@ -455,6 +468,7 @@ export function Composer({
   );
   const [warning, warn] = useState("");
   const [query, search] = useState("");
+  const [limit, setLimit] = useState(100);
   const [confirm, ask] = useState("");
   const [attachments, attach] = useState<Attachment[]>([]);
   const attached = edit ? [] : attachments;
@@ -467,7 +481,14 @@ export function Composer({
   const kind = useRef<"files" | "skills" | "connectors">("files");
   const model = catalog?.models.find((m) => m.id === timeline?.model);
   const access = permission?.split(" · ")[0] || "Local permissions";
-  const content = [text, ...attached.map((a) => a.text)]
+  const entries = useReferences(
+    contextCatalog,
+    files,
+    catalog?.skills ?? timeline?.skills,
+    catalog?.connectors ?? timeline?.connectors,
+    source === "claude" ? "/" : "$",
+  );
+  const content = [promptText(text, entries), ...attached.map((a) => a.text)]
     .filter(Boolean)
     .join("\n\n");
   const payload =
@@ -480,6 +501,7 @@ export function Composer({
     load(false);
     setMenu(undefined);
     search("");
+    setLimit(100);
     ask("");
     failure(undefined);
   }
@@ -491,13 +513,13 @@ export function Composer({
     warn("");
     if (
       !options ||
+      (contextCatalog && value !== "model") ||
       value === "permission" ||
       value === "add" ||
       value === "files"
     )
       return;
     const request = generation.current;
-    setCatalog(undefined);
     load(true);
     try {
       const result = await options(value);
@@ -596,15 +618,7 @@ export function Composer({
     picker.current?.click();
     close();
   }
-  const found =
-    menu === "files"
-      ? files
-      : menu === "skills"
-        ? (catalog?.skills ?? timeline?.skills ?? [])
-        : (catalog?.connectors ?? timeline?.connectors ?? []);
-  const filtered = found.filter((f) =>
-    f.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const filtered = menu ? matches(entries, query, menu, limit + 1) : [];
   return (
     <>
       <form
@@ -624,11 +638,6 @@ export function Composer({
               : (i) => setImages(images.filter((_, j) => i !== j))
           }
         />
-        {images.length > 0 && (
-          <small>
-            Images are sent as shown. Check them for private information.
-          </small>
-        )}
         {attached.length > 0 && (
           <div className="session-chips">
             {attached.map((a, i) => (
@@ -664,7 +673,10 @@ export function Composer({
             e.target.value = "";
           }}
         />
-        <textarea
+        <PromptField
+          entries={entries}
+          field={field}
+          write={write}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("Files")) e.preventDefault();
           }}
@@ -681,13 +693,11 @@ export function Composer({
               ? "Enter to queue · ⌘/Ctrl Enter to steer · Shift Enter for a new line"
               : "Enter to send · Shift Enter for a new line"
           }
-          ref={field}
           value={text}
           rows={2}
           placeholder={placeholder}
           readOnly={busy}
           maxLength={max}
-          onChange={(e) => write(e.target.value)}
           onPaste={(e) => {
             if (e.clipboardData.files.length) {
               e.preventDefault();
@@ -722,14 +732,6 @@ export function Composer({
               e.preventDefault();
               editLast();
             }
-            if (
-              (e.key === "@" || e.key === "/") &&
-              !menu &&
-              !text.slice(0, e.currentTarget.selectionStart).split(/\s/).pop()
-            ) {
-              e.preventDefault();
-              void open(e.key === "@" ? "files" : "skills");
-            }
           }}
         />
         <div className="session-buttons">
@@ -763,7 +765,12 @@ export function Composer({
                 aria-expanded={menu === "model"}
                 onClick={() => void open("model")}
               >
-                <b>{model?.name || timeline?.model || "Default model"}</b>
+                <b>
+                  {timeline?.modelName ||
+                    model?.name ||
+                    timeline?.model ||
+                    "Default model"}
+                </b>
                 {timeline?.effort && (
                   <span>{effortLabel(timeline.effort)}</span>
                 )}
@@ -884,44 +891,18 @@ export function Composer({
               </>
             ) : menu === "model" ? (
               <>
-                <strong>Model</strong>
-                {catalog?.models.map((m) => (
-                  <button
-                    type="button"
-                    key={m.id}
-                    disabled={busy || !configure}
-                    onClick={() => void choose("model", m.id)}
-                  >
-                    {m.name}
-                    {m.id === timeline?.model && <Check size={15} />}
-                  </button>
-                ))}
-                {!catalog?.models.length && (
-                  <small>{timeline?.model || "Provider default"}</small>
+                <ModelPicker
+                  models={catalog?.models ?? []}
+                  current={model}
+                  effort={timeline?.effort}
+                  disabled={busy || !configure}
+                  choose={choose}
+                />
+                {!configure && (
+                  <small>
+                    Wait for this turn to finish before changing models.
+                  </small>
                 )}
-                {!!model?.efforts.length && (
-                  <>
-                    <strong>Reasoning</strong>
-                    {model.efforts.map((e) => (
-                      <button
-                        type="button"
-                        disabled={busy || !configure}
-                        key={e}
-                        onClick={() => void choose("effort", e)}
-                      >
-                        {effortLabel(e)}
-                        {timeline?.effort === e && <Check size={15} />}
-                      </button>
-                    ))}
-                  </>
-                )}
-                <small>
-                  {configure
-                    ? "Changes apply to the next turn."
-                    : options
-                      ? "Wait for this turn to finish before changing models."
-                      : "The owner manages the model on their Mac."}
-                </small>
               </>
             ) : (
               <>
@@ -932,38 +913,42 @@ export function Composer({
                   aria-label={"Find " + names[menu].toLowerCase()}
                   ref={searchBox}
                   value={query}
-                  onChange={(e) => search(e.target.value)}
+                  onChange={(e) => {
+                    search(e.target.value);
+                    setLimit(100);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") e.preventDefault();
                   }}
                 />
-                {filtered.map((name) => (
+                {filtered.slice(0, limit).map((item) => (
                   <button
                     type="button"
-                    key={name}
-                    onClick={() =>
-                      add([
-                        {
-                          name,
-                          text:
-                            menu === "files"
-                              ? "@" + name
-                              : menu === "skills"
-                                ? "Use the skill $" + name
-                                : "Use MCP tool " + name,
-                        },
-                      ])
-                    }
+                    key={item.name}
+                    title={item.description || item.name}
+                    onClick={() => {
+                      if (item.kind === "files")
+                        add([{ name: item.name, text: item.token }]);
+                      else {
+                        insertReference({ field, write }, item.token);
+                        close();
+                      }
+                    }}
                   >
-                    {name}
+                    <ReferenceLabel item={item} />
                   </button>
                 ))}
+                {filtered.length > limit && (
+                  <button type="button" onClick={() => setLimit(limit + 100)}>
+                    Show more
+                  </button>
+                )}
                 {!filtered.length && (
                   <small>
                     {query
                       ? "No matches."
                       : menu === "files"
-                        ? "No files referenced yet."
+                        ? "No project files available."
                         : "No available " +
                           names[menu].toLowerCase() +
                           " in this session."}

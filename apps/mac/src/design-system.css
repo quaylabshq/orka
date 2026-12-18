@@ -25,6 +25,8 @@
     --live-queue: #2c2c2c;
     --live-message: #303030;
     --live-input: #333;
+    --live-input-glass: rgb(51 51 51 / 88%);
+    --live-input-filter: blur(16px);
     --live-edge: #414141;
     --live-active: #73cbbb;
     --live-bypass: #ff8343;
@@ -839,4 +841,21 @@
   font-style: italic;
   font-weight: 100 900;
   font-display: swap;
+}
+
+@supports (
+  (-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))
+) {
+  .session-dock .session-editor {
+    background: var(--live-input-glass);
+    -webkit-backdrop-filter: var(--live-input-filter);
+    backdrop-filter: var(--live-input-filter);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .session-dock .session-editor {
+      background: var(--live-input);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
 }

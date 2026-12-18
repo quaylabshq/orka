@@ -67,6 +67,8 @@ export type Evidence = {
   line: number;
 };
 export type Snapshot = {
+  catalog?: import("./live-controls.js").LiveCatalog;
+  catalogRevision?: string;
   timeline?: import("./live-controls.js").Timeline;
   participants?: { userId: string; name: string }[];
   canNote?: boolean;
@@ -88,6 +90,9 @@ export type PlanQuestion = {
   secret?: boolean;
 };
 export type Local = Connection & {
+  catalog?: import("./live-controls.js").LiveCatalog;
+  catalogRevision?: string;
+  pendingShare?: boolean;
   timeline?: import("./live-controls.js").Timeline;
   integrations?: boolean;
   commands?: Command[];
@@ -294,7 +299,13 @@ export function extend(previous: Snapshot | undefined, delta: Snapshot) {
     (previous && previous.room.roomId !== delta.room.roomId)
   )
     throw new Error("Refreshing the shared conversation…");
-  return { ...delta, messages };
+  const catalog =
+    delta.catalog ??
+    (delta.catalogRevision &&
+    delta.catalogRevision === previous?.catalogRevision
+      ? previous?.catalog
+      : undefined);
+  return { ...delta, messages, catalog };
 }
 
 export async function readConversation(
@@ -303,7 +314,13 @@ export async function readConversation(
   last?: Snapshot,
 ): Promise<Snapshot> {
   const read = (cursor: number) =>
-    live<Snapshot>(scope, "read", { roomId, cursor });
+    live<Snapshot>(scope, "read", {
+      roomId,
+      cursor,
+      ...(cursor && last?.catalog && last.catalogRevision
+        ? { catalogRevision: last.catalogRevision }
+        : {}),
+    });
   if (last?.cursor && last.room.roomId === roomId) {
     const delta = await read(last.cursor).catch(() => undefined);
     if (

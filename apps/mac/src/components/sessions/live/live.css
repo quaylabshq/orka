@@ -705,3 +705,13 @@
   padding: 0;
   accent-color: var(--text-primary);
 }
+
+.live-transcript:has(+ .live-dock-wrap .session-editor) {
+  --overlap: min(76px, 10vh);
+  margin-bottom: calc(-1 * var(--overlap));
+  padding-bottom: calc(22px + var(--overlap));
+  scroll-padding-bottom: var(--overlap);
+}
+.live-dock-wrap {
+  position: relative;
+}

@@ -240,8 +240,13 @@ fn live_requires_current_service_and_account_grant() {
     assert!(images("first", origin) && !rename());
     assert!(!images("second", origin));
     assert!(!images("first", "http://127.0.0.1:10001"));
-    remember(json!({"liveSessions":1,"liveSessionPilot":"first","liveSessionRename":1}));
+    let catalog = |user| crate::agent_sessions::live_catalog_enabled(&db, user, origin).unwrap();
+    assert!(!catalog("first"));
+    remember(
+        json!({"liveSessions":1,"liveSessionPilot":"first","liveSessionRename":1,"liveSessionCatalog":1}),
+    );
+    assert!(catalog("first") && !catalog("second"));
     assert!(!images("first", origin) && rename());
     remember(json!({}));
-    assert!(!check("first", origin) && !rename());
+    assert!(!check("first", origin) && !rename() && !catalog("first"));
 }

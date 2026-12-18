@@ -33,7 +33,7 @@ pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result
 fn client_body(action: &str, input: &Value) -> Result<Value> {
     let keys: &[&str] = match action {
         "list" => &[],
-        "read" => &["roomId", "cursor"],
+        "read" => &["roomId", "cursor", "catalogRevision"],
         "queue" => &["roomId", "id", "text", "turnId", "images"],
         "note" => &["roomId", "id", "position", "text"],
         "edit" => &["roomId", "id", "revision", "text", "images"],
@@ -172,9 +172,33 @@ impl Room {
         request(&self.host.scope, action, body).await
     }
 
+    fn include_catalog(&self, frame: &mut Value, revision: Option<&str>) -> Result<Option<String>> {
+        let state = self.active()?;
+        Ok(state
+            .inventory
+            .as_ref()
+            .filter(|_| state.share_catalog)
+            .and_then(|index| index.publish(frame, revision)))
+    }
+
+    async fn post_frame(&self, action: &str, frame: &mut Value) -> Result<Value> {
+        match self.post(action, frame.clone()).await {
+            Err(e)
+                if frame.get("catalog").is_some()
+                    && (e.starts_with("400:") || e.starts_with("413:")) =>
+            {
+                // An unsupported or rejected index must not stall conversation delivery.
+                frame.as_object_mut().unwrap().remove("catalog");
+                self.post(action, frame.clone()).await
+            }
+            result => result,
+        }
+    }
+
     fn stop(&self) -> Result<()> {
         let mut state = self.active()?;
         state.room = None;
+        state.share_catalog = false;
         state.warning = None;
         state.notices.clear();
         state.veto = None;
@@ -224,10 +248,11 @@ impl Room {
             frame["supportsImages"] = json!(true);
         }
         frame["timeline"] = view["timeline"].clone();
-        for key in ["skills", "connectors"] {
-            if state.catalog[key].is_array() {
-                frame["timeline"][key] = state.catalog[key].clone();
-            }
+        if let Some(name) = view["modelName"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+        {
+            frame["timeline"]["model"] = json!(transcript::redact(name));
         }
         if !state.share_details {
             for call in frame["timeline"]["tools"]
@@ -414,9 +439,10 @@ impl Room {
             .map(|(_, _, seen)| *seen + Duration::from_secs(8))
     }
 
-    async fn run(self, mut cursor: usize) {
+    async fn run(self, mut cursor: usize, mut sent_revision: Option<String>) {
         let mut remote = events::remote(&self.host.scope);
         let mut pending: Option<Value> = None;
+        let mut pending_revision = None;
         let mut last_ack = Instant::now();
         let mut lease = last_ack + Duration::from_secs(4);
         let mut retry = None;
@@ -491,8 +517,14 @@ impl Room {
                 }
                 let retrying = pending.is_some();
                 let update = pending.get_or_insert(frame);
+                if !retrying {
+                    pending_revision = self.include_catalog(update, sent_revision.as_deref())?;
+                }
                 let count = update["messages"].as_array().map_or(0, Vec::len);
-                let snapshot = self.post("publish", update.clone()).await?;
+                let snapshot = self.post_frame("publish", update).await?;
+                if pending_revision.is_some() {
+                    sent_revision = pending_revision.take();
+                }
                 if snapshot["cursor"].as_u64() != Some((cursor + count) as u64) {
                     return Err("409: The shared transcript changed.".into());
                 }
@@ -538,14 +570,43 @@ impl Room {
     }
 }
 
+pub(super) async fn after_send(host: Arc<Host>) {
+    if !host.lock().is_ok_and(|s| s.pending_share) {
+        return;
+    }
+    if let Err(reason) = begin(host.clone(), None).await {
+        if let Ok(mut state) = host.lock() {
+            if state.room.is_none() && state.pending_share {
+                state.pending_share = false;
+                state.warning = Some(format!("Message sent. Live sharing didn’t start. {reason}"));
+            }
+        }
+        host.signal();
+    }
+}
+
 pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
+    begin(host, Some(input)).await
+}
+
+async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
     let worker = host.clone();
-    blocking(move || worker.refresh(true)).await?;
+    let supports_catalog = blocking(move || {
+        worker.refresh(true)?;
+        let (db, _) = worker.checked()?;
+        crate::agent_sessions::live_catalog_enabled(
+            &db,
+            &worker.scope.account,
+            &worker.scope.origin,
+        )
+    })
+    .await?;
     let room = Room {
         host,
         id: Uuid::new_v4().to_string(),
     };
-    {
+    let automatic = request.is_none();
+    let input = {
         let mut state = room.host.lock()?;
         if state.room.is_some() {
             return Err("This session is already live.".into());
@@ -553,10 +614,27 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
         if state.outbox.pending() {
             return Err("Finish or remove private drafts before sharing.".into());
         }
+        let input = match request {
+            Some(input) => input,
+            None if !state.pending_share => return Ok(Value::Null),
+            None => {
+                let view = state.preview()?;
+                if view["shareable"] != true || view["messages"][0]["role"] != "user" {
+                    return Err(
+                        "Share this conversation manually when the session is ready.".into(),
+                    );
+                }
+                let review = Review::issue(&room.host.id, &state, &view)?;
+                json!({"review":review,"collaborate":true,"blocked":[],"shareCatalog":true})
+            }
+        };
+        state.pending_share = false;
+        state.warning = None;
         state.share_details = input["shareDetails"] == true;
-        state.catalog = input["catalog"].clone();
+        state.share_catalog = supports_catalog && input["shareCatalog"] == true;
         state.room = Some(room.id.clone());
-    }
+        input
+    };
     let result = async {
         let mut frame = room.frame(Some(field(&input, "review")?), 0)?;
         let cursor = frame["messages"].as_array().map_or(0, Vec::len);
@@ -569,7 +647,8 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
         frame["sourceResourceId"] = json!(room.host.resource);
         frame["collaborate"] = json!(input["collaborate"] == true);
         if input["blocked"].is_array(){frame["blocked"]=input["blocked"].clone();}
-        let result=match room.post("create",frame.clone()).await{
+        let revision = room.include_catalog(&mut frame,None)?;
+        let result=match room.post_frame("create",&mut frame).await{
             Ok(result)=>result,
             Err(e) if e.starts_with('4')=>return Err(e),
             Err(_)=> {
@@ -577,18 +656,26 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
                 room.post("create",frame).await.map_err(|_|"The service may have saved the reviewed conversation. Check shared Sessions before retrying. No further turns will be sent.".to_owned())?
             }
         };
-        Ok((result, cursor))
+        Ok((result, cursor, revision))
     }
     .await;
     match result {
-        Ok((result, cursor)) => {
+        Ok((result, cursor, revision)) => {
             room.host.signal();
             events::tell(&room.host.scope, "catalog");
-            tauri::async_runtime::spawn(room.run(cursor));
+            tauri::async_runtime::spawn(room.run(cursor, revision));
             Ok(result)
         }
         Err(error) => {
             let _ = room.stop();
+            if automatic {
+                if let Ok(mut state) = room.host.lock() {
+                    if state.room.is_none() {
+                        state.warning =
+                            Some(format!("Message sent. Live sharing didn’t start. {error}"));
+                    }
+                }
+            }
             Err(error)
         }
     }
