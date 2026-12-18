@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// The plugin as the Claude directory lists it: its manifest, skills, icon and
+// The plugin as the Claude directory lists it: its manifest, icon, skills and
 // README. It connects to Hosted MCP. This folder adds what Thencee desktop
 // installs: the local connector and the files for the other assistants.
 const plugin = resolve(root, "../thencee");
@@ -91,7 +91,6 @@ try {
   for (const [folder, name] of [
     [plugin, "README.md"],
     [plugin, "skills"],
-    [plugin, "assets"],
     [root, "libexec"],
     [root, "opencode"],
     [root, "pi"],
@@ -105,6 +104,13 @@ try {
         return true;
       },
     });
+  // The plugin keeps its icon beside its manifest, where the Claude directory
+  // reads it. The installed package and Codex's listing read assets/icon.png.
+  await mkdir(join(staged, "assets"));
+  await cp(
+    join(plugin, ".claude-plugin", "icon.png"),
+    join(staged, "assets", "icon.png"),
+  );
   await cp(join(root, "../../LICENSE"), join(staged, "LICENSE"));
   await cp(
     join(root, "../../licenses/Orka-MIT.txt"),

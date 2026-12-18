@@ -12,5 +12,5 @@
   "termsOfServiceUrl": "https://www.thencee.com/docs/terms",
   "license": "GPL-3.0-only",
   "keywords": ["project-context", "memory", "team-sessions", "claude-code"],
-  "icon": "./assets/icon.png"
+  "icon": "./.claude-plugin/icon.png"
 }
