@@ -28,7 +28,6 @@ async function prepareImage(file: File, budget: number) {
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Couldn’t prepare the image.");
-    // Flatten transparency and strip metadata before sharing any image bytes.
     const side = Math.max(bitmap.width, bitmap.height);
     for (const [size, quality] of [
       [maxSide, 0.9],

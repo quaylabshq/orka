@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.3.47
+## 0.3.48
 
 - Answer Plan questions on the host Mac. Choose one or more options, type a
   response, or skip a question set and let the agent continue.
