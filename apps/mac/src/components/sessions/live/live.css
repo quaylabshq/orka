@@ -504,7 +504,6 @@
   max-height: 48%;
   padding-inline: clamp(14px, 5%, 60px);
 }
-/* Older webviews keep the menu visible. The queue scrolls independently. */
 .live-dock-wrap:not(:has(.session-pop)) {
   overflow: auto;
 }
