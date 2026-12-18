@@ -101,7 +101,6 @@
     --button-lg-padding-y: 10px;
     --button-lg-padding-x: 16px;
     --button-lg-height: 40px;
-    --button-lg-radius: 10px;
     --button-lg-icon-container: 20px;
     --button-lg-icon-size: 16px;
     --button-lg-gap: 8px;
@@ -120,7 +119,6 @@
     --button-sm-padding-y: 7px;
     --button-sm-padding-x: 12px;
     --button-sm-height: 32px;
-    --button-sm-radius: 8px;
     --button-sm-icon-container: 18px;
     --button-sm-icon-size: 14px;
     --button-sm-gap: 6px;
@@ -448,7 +446,7 @@
     min-height: var(--control-height);
     padding: var(--control-padding-y) var(--control-padding-x);
     border: 0;
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-full);
     font-size: var(--control-font-size);
     line-height: var(--control-line-height);
     letter-spacing: var(--control-tracking);
@@ -574,7 +572,6 @@
     flex: 0 0 var(--control-height);
   }
   .ui-button--lg {
-    border-radius: var(--button-lg-radius);
     --control-font-size: var(--button-lg-font-size);
     --control-line-height: var(--button-lg-line-height);
     --control-tracking: var(--button-lg-letter-spacing);
@@ -590,7 +587,6 @@
     --icon-size: var(--button-lg-icon-size);
   }
   .ui-button--sm {
-    border-radius: var(--button-sm-radius);
     --control-font-size: var(--button-sm-font-size);
     --control-line-height: var(--button-sm-line-height);
     --control-tracking: var(--button-sm-letter-spacing);

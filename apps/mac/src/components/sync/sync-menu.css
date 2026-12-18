@@ -302,6 +302,7 @@
 .sync-needs-project.ui-button {
   width: 100%;
   justify-content: flex-start;
+  border-radius: var(--radius-control);
   background: var(--state-hover);
 }
 
