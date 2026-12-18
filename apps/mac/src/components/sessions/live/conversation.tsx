@@ -237,6 +237,21 @@ export function Conversation({
       setBusy(false);
     }
   };
+  async function includeCatalog() {
+    setBusy(true);
+    try {
+      const { skills, connectors } = await live<Options>(
+        scope,
+        "options",
+        selected,
+      );
+      setCatalog({ skills, connectors });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(text: string) {
     if (!text.trim() || busy || !canSend) return false;
     const id = intent?.text === text ? intent.id : createRequestId();
@@ -588,7 +603,7 @@ export function Conversation({
                       busy={busy}
                       steerLabel={steering}
                       first={pendingCommands[0] === c}
-                      last={pendingCommands.at(-1) === c}
+                      last={pendingCommands[pendingCommands.length - 1] === c}
                       edit={
                         mine && pending && !editing
                           ? () => {
@@ -732,7 +747,7 @@ export function Conversation({
               foot={
                 <>
                   <span>
-                    {host?.folder?.split("/").at(-1) ??
+                    {host?.folder?.split("/").pop() ??
                       sourceName(current.source)}
                   </span>
                   <span>
@@ -920,21 +935,7 @@ export function Conversation({
                     <Button
                       size="sm"
                       disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          const { skills, connectors } = await live<Options>(
-                            scope,
-                            "options",
-                            selected,
-                          );
-                          setCatalog({ skills, connectors });
-                        } catch (e) {
-                          setError(String(e));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
+                      onClick={() => void includeCatalog()}
                     >
                       Include skill and MCP tool names
                     </Button>

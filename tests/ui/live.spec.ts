@@ -138,13 +138,11 @@ test("live tools, queue order and attached context stay in the conversation", as
   await prompt.press("Enter");
   const queue = page.getByLabel("Message queue");
   await expect(queue).toContainText("@docs/releases.md");
-  await page
-    .locator(".session-editor input[type=file]")
-    .setInputFiles({
-      name: "sample.md",
-      mimeType: "text/plain",
-      buffer: Buffer.from("A release checklist"),
-    });
+  await page.locator(".session-editor input[type=file]").setInputFiles({
+    name: "sample.md",
+    mimeType: "text/plain",
+    buffer: Buffer.from("A release checklist"),
+  });
   await page.getByRole("button", { name: "Queue", exact: true }).click();
   await expect(queue).toContainText("A release checklist");
   await queue.getByRole("button", { name: "Prompt options" }).last().click();

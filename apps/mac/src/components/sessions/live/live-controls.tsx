@@ -320,6 +320,10 @@ export function Composer({
   const [attachments, attach] = useState<Attachment[]>([]);
   const attached = edit ? [] : attachments;
   const form = useRef<HTMLFormElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!loading && menu) searchBox.current?.focus();
+  }, [menu, loading]);
   const picker = useRef<HTMLInputElement>(null);
   const kind = useRef<"files" | "skills" | "connectors">("files");
   const model = catalog?.models.find((m) => m.id === timeline?.model);
@@ -432,24 +436,16 @@ export function Composer({
       <form
         className="session-editor"
         ref={form}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-        }}
-        onDrop={(e) => {
-          if (e.dataTransfer.files.length) {
-            e.preventDefault();
-            kind.current = "files";
-            void read(e.dataTransfer.files);
-          }
-        }}
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           if (!payload.trim() || disabled || full) return;
           close();
-          if (await send(payload)) {
-            if (!edit) attach([]);
-            warn("");
-          }
+          void send(payload).then((ok) => {
+            if (ok) {
+              if (!edit) attach([]);
+              warn("");
+            }
+          });
         }}
       >
         {edit && <div className="session-edit">{edit}</div>}
@@ -458,7 +454,7 @@ export function Composer({
             {attached.map((a, i) => (
               <button
                 type="button"
-                key={i}
+                key={a.text}
                 title={a.text}
                 aria-label={"Remove " + a.name}
                 onClick={() => attach(attached.filter((_, j) => i !== j))}
@@ -489,6 +485,16 @@ export function Composer({
           }}
         />
         <textarea
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            if (e.dataTransfer.files.length) {
+              e.preventDefault();
+              kind.current = "files";
+              void read(e.dataTransfer.files);
+            }
+          }}
           aria-label={label}
           ref={field}
           value={text}
@@ -513,7 +519,7 @@ export function Composer({
             if (
               (e.key === "@" || e.key === "/") &&
               !menu &&
-              !text.slice(0, e.currentTarget.selectionStart).split(/\s/).at(-1)
+              !text.slice(0, e.currentTarget.selectionStart).split(/\s/).pop()
             ) {
               e.preventDefault();
               void open(e.key === "@" ? "files" : "skills");
@@ -527,7 +533,7 @@ export function Composer({
             aria-label="Attach files, skills or MCP tools"
             disabled={disabled}
             aria-expanded={menu === "add"}
-            onClick={() => open("add")}
+            onClick={() => void open("add")}
           >
             <Plus size={20} />
           </button>
@@ -537,7 +543,7 @@ export function Composer({
             data-full={/full access|bypass/i.test(access)}
             title={permission}
             aria-expanded={menu === "permission"}
-            onClick={() => open("permission")}
+            onClick={() => void open("permission")}
           >
             <span>{access}</span>
             {!options && <LockKeyhole size={12} />}
@@ -547,7 +553,7 @@ export function Composer({
             className="session-model"
             title="Model and reasoning"
             aria-expanded={menu === "model"}
-            onClick={() => open("model")}
+            onClick={() => void open("model")}
           >
             <b>{model?.name || timeline?.model || "Default model"}</b>
             {timeline?.effort && <span>{effortLabel(timeline.effort)}</span>}
@@ -587,15 +593,15 @@ export function Composer({
                   <Paperclip size={16} />
                   Attach files
                 </button>
-                <button type="button" onClick={() => open("files")}>
+                <button type="button" onClick={() => void open("files")}>
                   <FileText size={16} />
                   Project files <kbd>@</kbd>
                 </button>
-                <button type="button" onClick={() => open("skills")}>
+                <button type="button" onClick={() => void open("skills")}>
                   <Sparkles size={16} />
                   Skills <kbd>/</kbd>
                 </button>
-                <button type="button" onClick={() => open("connectors")}>
+                <button type="button" onClick={() => void open("connectors")}>
                   <Puzzle size={16} />
                   MCP tools
                   <ChevronRight size={14} />
@@ -621,7 +627,7 @@ export function Composer({
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => choose("permission", confirm)}
+                        onClick={() => void choose("permission", confirm)}
                       >
                         Confirm change
                       </button>
@@ -658,7 +664,7 @@ export function Composer({
                     type="button"
                     key={m.id}
                     disabled={busy || !configure}
-                    onClick={() => choose("model", m.id)}
+                    onClick={() => void choose("model", m.id)}
                   >
                     {m.name}
                     {m.id === timeline?.model && <Check size={15} />}
@@ -675,7 +681,7 @@ export function Composer({
                         type="button"
                         disabled={busy || !configure}
                         key={e}
-                        onClick={() => choose("effort", e)}
+                        onClick={() => void choose("effort", e)}
                       >
                         {effortLabel(e)}
                         {timeline?.effort === e && <Check size={15} />}
@@ -698,7 +704,7 @@ export function Composer({
                   type="search"
                   placeholder={"Find " + names[menu].toLowerCase()}
                   aria-label={"Find " + names[menu].toLowerCase()}
-                  autoFocus
+                  ref={searchBox}
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />

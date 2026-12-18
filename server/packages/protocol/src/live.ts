@@ -17,20 +17,26 @@ const details = {
     .optional(),
   activity: z.string().max(256).optional(),
 };
-const timeline = z.strictObject({
-  model: z.string().max(128),
-  effort: z.string().max(64),
-  skills: z.array(z.string().min(1).max(128)).max(128).optional(),
-  connectors: z.array(z.string().min(1).max(260)).max(128).optional(),
-  tools: z.array(z.strictObject({
-    id: z.string().min(1).max(80),
-    position: cursor,
-    name: z.string().min(1).max(128),
-    status: z.enum(["running", "completed", "failed", "interrupted"]),
-    input: z.string().max(1024),
-    output: z.string().max(4096),
-  })).max(128),
-}).optional();
+const timeline = z
+  .strictObject({
+    model: z.string().max(128),
+    effort: z.string().max(64),
+    skills: z.array(z.string().min(1).max(128)).max(128).optional(),
+    connectors: z.array(z.string().min(1).max(260)).max(128).optional(),
+    tools: z
+      .array(
+        z.strictObject({
+          id: z.string().min(1).max(80),
+          position: cursor,
+          name: z.string().min(1).max(128),
+          status: z.enum(["running", "completed", "failed", "interrupted"]),
+          input: z.string().max(1024),
+          output: z.string().max(4096),
+        }),
+      )
+      .max(128),
+  })
+  .optional();
 const stream = {
   timeline,
   ...details,
@@ -69,7 +75,10 @@ export const liveEvidence = z.strictObject({ ...host, ...evidence });
 export const liveRead = z.strictObject({ ...room, cursor: cursor.optional() });
 export const liveQueue = z.strictObject({ ...command, text: prompt });
 export const liveEdit = z.strictObject({ ...pending, text: prompt });
-export const liveMove = z.strictObject({ ...pending, direction: z.enum(["up", "down"]) });
+export const liveMove = z.strictObject({
+  ...pending,
+  direction: z.enum(["up", "down"]),
+});
 export const liveCancel = z.strictObject(pending);
 export const liveSteer = z.strictObject({ ...pending, turnId: turn });
 export const liveCreate = z.strictObject({
