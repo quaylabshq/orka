@@ -41,6 +41,7 @@ func TestFeatureMigrationsEmbedded(t *testing.T) {
 		"062_live_sessions.sql",
 		"063_live_events.sql",
 		"064_live_pilot.sql",
+		"065_live_timeline.sql",
 	} {
 		if _, err := Files.ReadFile(name); err != nil {
 			t.Fatal(err)

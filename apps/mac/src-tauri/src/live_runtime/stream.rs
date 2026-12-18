@@ -143,11 +143,9 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
         .env("DISABLE_AUTOUPDATER", "1")
         .args([
             "-p",
-            "--safe-mode",
             "--strict-mcp-config",
             "--setting-sources",
             "user",
-            "--disable-slash-commands",
             "--disallowed-tools",
             "EnterPlanMode,ExitPlanMode",
             "--verbose",
@@ -160,6 +158,17 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
             "--permission-prompt-tool",
             "stdio",
         ]);
+    if session.integrations {
+        // Only the local user's explicit MCP configuration. Project files cannot
+        // select a server process for the host.
+        let home = crate::db::home()?;
+        let config = home.join(".claude.json");
+        if config.is_file() && !config.is_symlink() {
+            cmd.arg("--mcp-config").arg(config);
+        }
+    } else {
+        cmd.args(["--safe-mode", "--disable-slash-commands"]);
+    }
     // Without an override --resume follows today's defaults and silently
     // loses a one-off mode chosen for the original conversation.
     if let Some(previous) = previous {
@@ -190,6 +199,19 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
         session,
     };
     let init = control(&mut c, "initialize")?;
+    c.session.models = super::preferences::stream_models(&init);
+    c.session.model = "default".into();
+    if c.session.integrations {
+        c.session.skills = init["commands"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["name"].as_str())
+            .filter(|s| s.len() <= 128)
+            .take(128)
+            .map(str::to_owned)
+            .collect();
+    }
     let current = init["current_permission_mode"].as_str().ok_or(MISMATCH)?;
     let label = mode(current)?;
     if init["pid"] != c.pipe.pid() || previous.is_some_and(|value| mode(value) != Ok(label)) {
@@ -208,8 +230,12 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
 }
 
 pub(super) fn control(c: &mut Connection, action: &str) -> Result<Value> {
+    request(c, json!({"subtype":action}))
+}
+
+pub(super) fn request(c: &mut Connection, request: Value) -> Result<Value> {
     let id = Uuid::new_v4().to_string();
-    c.write(json!({"type":"control_request","request_id":id,"request":{"subtype":action}}))?;
+    c.write(json!({"type":"control_request","request_id":id,"request":request}))?;
     let mut v =
         c.until(|_, v| v["type"] == "control_response" && v["response"]["request_id"] == id)?;
     if v["response"]["subtype"] != "success" {
@@ -245,14 +271,27 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
     if !v["session_id"].is_null() && v["session_id"] != s.id {
         return Err(MISMATCH.into());
     }
+    if v["type"] == "stream_event" {
+        s.tools
+            .block(&v["event"]["content_block"], s.messages.len());
+    } else if matches!(v["type"].as_str(), Some("user" | "assistant")) {
+        for b in v["message"]["content"].as_array().into_iter().flatten() {
+            s.tools.block(b, s.messages.len());
+        }
+    }
     match v["type"].as_str() {
         Some("system") => {
+            if let Some(model) = v["model"].as_str() {
+                if let Some(choice) = s.models.iter().find(|m| m["id"] == model) {
+                    s.model = choice["id"].as_str().unwrap().into();
+                }
+            }
             if !v["permissionMode"].is_null() && v["permissionMode"] != s.policy {
                 return Err(MISMATCH.into());
             }
             if v["subtype"] == "init"
                 && (v["permissionMode"] != s.policy
-                    || !v["mcp_servers"].as_array().is_some_and(Vec::is_empty)
+                    || (!s.integrations && !v["mcp_servers"].as_array().is_some_and(Vec::is_empty))
                     || v["apiKeySource"].as_str().unwrap_or("none") != s.auth)
             {
                 return Err(MISMATCH.into());

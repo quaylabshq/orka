@@ -10,7 +10,7 @@ func (r *liveRoom) snapshot(includeMembers bool) Object {
 		where project_id=$1 and room_id=$2 and (status in ('queued','steering','claimed','unknown')
 		or id in (select id from orka.live_commands where project_id=$1 and room_id=$2
 			and status not in ('queued','steering','claimed','unknown') order by position desc limit 32))
-		order by position`, r.project, r.id)
+		order by coalesce(sort_key,position)`, r.project, r.id)
 	return Object{"room": r.view(includeMembers), "commands": commands, "cursor": r.row["cursor"],
 		"serverTime": r.q.One("select clock_timestamp() as t")["t"]}
 }
@@ -82,6 +82,22 @@ func (r *liveRoom) command(action string, in Object) Object {
 		return nil
 	}
 	switch action {
+	case "reorder":
+		// The room lock serializes these swaps with claims and cancellations.
+		order := "< $4 order by coalesce(sort_key,position) desc"
+		if in["direction"] == "down" {
+			order = "> $4 order by coalesce(sort_key,position)"
+		}
+		key := q.One("select coalesce(sort_key,position) as k from orka.live_commands where project_id=$1 and room_id=$2 and id=$3 and status='queued'", r.project, r.id, id)
+		if !q.Require(key != nil, 409, "Prompt already in flight") {
+			return nil
+		}
+		next := q.One("select id,coalesce(sort_key,position) as k from orka.live_commands where project_id=$1 and room_id=$2 and id<>$3 and status='queued' and coalesce(sort_key,position) "+order+" limit 1", r.project, r.id, id, key["k"])
+		if !q.Require(next != nil, 409, "Queue order changed") {
+			return nil
+		}
+		q.Exec(`update orka.live_commands set sort_key=case when id=$3 then $5::bigint else $6::bigint end, revision=revision+1
+            where project_id=$1 and room_id=$2 and id in ($3,$4)`, r.project, r.id, id, next["id"], next["k"], key["k"])
 	case "edit":
 		q.Exec(`update orka.live_commands set prompt=$4,status='queued',turn_id=null,due_at=null,revision=revision+1
 			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["text"])
@@ -117,7 +133,7 @@ func (r *liveRoom) claim(in, current Object) Object {
 			return nil
 		}
 	} else {
-		head := q.One("select id from orka.live_commands where project_id=$1 and room_id=$2 and status='queued' order by position limit 1", r.project, r.id)
+		head := q.One("select id from orka.live_commands where project_id=$1 and room_id=$2 and status='queued' order by coalesce(sort_key,position) limit 1", r.project, r.id)
 		if !q.Require(r.row["state"] == "idle" && in["turnId"] == nil && head["id"] == in["id"], 409, "Wait for the next eligible turn") {
 			return nil
 		}

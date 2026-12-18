@@ -171,7 +171,7 @@ func TestLiveDashboardHostRoutes(t *testing.T) {
 		}
 		req.Header.Set("X-Orka-Dashboard-Key", "test")
 		accepted := settings.dashboardRequest(req, req.URL.Path) != nil
-		if accepted != includes([]string{"events", "note", "list", "read", "queue", "edit", "cancel", "steer"}, action) {
+		if accepted != includes([]string{"events", "note", "list", "read", "queue", "edit", "cancel", "steer", "reorder"}, action) {
 			t.Fatal(action, accepted)
 		}
 	}
@@ -480,4 +480,32 @@ func TestLivePilotRequiresVerifiedAccount(t *testing.T) {
 	if field(f.api.dashboardAccessState("writer@example.test", dashboardNoPermissions)["available"], "liveSessions") != true || field(f.api.dashboardAccessState("outside@example.test", dashboardOwnerPermissions)["available"], "liveSessions") != nil {
 		t.Fatal("Dashboard pilot must be independent of staff access")
 	}
+}
+
+func TestLiveToolStreamAndQueueOrder(t *testing.T) {
+	f := newLiveFixture(t)
+	f.call(f.owner, "create", f.create, 200)
+	tool := Object{"position": 1, "id": "call-1", "name": "Shell", "status": "running", "input": "check", "output": "line 1"}
+	timeline := Object{"tools": []Object{tool}, "model": "local", "effort": "high"}
+	f.call(f.owner, "publish", merge(f.publish, Object{"timeline": timeline}), 200)
+	get := func() Object { return f.call(f.reader, "read", f.room, 200) }
+	if Hash(get()["timeline"]) != Hash(timeline) {
+		t.Fatal("missing tool state")
+	}
+	tool["status"] = "completed"
+	tool["output"] = "line 1\nline 2"
+	f.call(f.owner, "publish", merge(f.publish, Object{"timeline": timeline}), 200)
+	if Hash(get()["timeline"]) != Hash(timeline) {
+		t.Fatal("stale tool result")
+	}
+	tool["output"] = "-----BEGIN PRIVATE KEY-----"
+	f.call(f.owner, "publish", merge(f.publish, Object{"timeline": timeline}), 400)
+	first := f.queue(f.owner, "first")
+	second := f.queue(f.writer, "second")
+	f.call(f.writer, "reorder", merge(first, Object{"direction": "down"}), 403)
+	f.call(f.writer, "reorder", merge(second, Object{"direction": "up"}), 200)
+	if field(array(get()["commands"])[0], "id") != second["id"] {
+		t.Fatal("wrong queue order")
+	}
+	f.call(f.writer, "reorder", merge(second, Object{"direction": "down"}), 409)
 }

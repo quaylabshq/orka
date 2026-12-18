@@ -3,7 +3,7 @@
 pub(crate) mod events;
 mod evidence;
 mod relay;
-mod transcript;
+pub(crate) mod transcript;
 
 use crate::{
     db::{self, Result},
@@ -107,6 +107,7 @@ struct Host {
 
 struct State {
     runtime: Option<Arc<Runtime>>,
+    share_details: bool,
     history: transcript::Transcript,
     watcher: Option<notify::RecommendedWatcher>,
     room: Option<String>,
@@ -139,10 +140,21 @@ impl State {
             .as_str()
             .or(self.history.mode.as_deref())
             .unwrap_or("Managed by the original app");
+        let mut tools = self.history.tools.clone();
+        for mut call in view["tools"].as_array().into_iter().flatten().cloned() {
+            call["position"] = json!(
+                self.history.messages.len()
+                    + call["position"].as_u64().unwrap_or_default() as usize
+            );
+            tools.push(call);
+        }
+        tools.drain(..tools.len().saturating_sub(128));
+        let timeline = json!({"tools":tools,"model":view["model"].as_str().unwrap_or_default(),"effort":view["effort"].as_str().unwrap_or_default()});
         let review = db::digest(
             json!([
                 title,
                 messages,
+                timeline,
                 self.history.context,
                 view["control"],
                 permission,
@@ -152,7 +164,7 @@ impl State {
             .as_bytes(),
         );
         Ok(
-            json!({"messages":messages,"partial":view["partial"],"approval":view["approval"],
+            json!({"integrations":view["integrations"],"timeline":timeline,"messages":messages,"partial":view["partial"],"approval":view["approval"],
             "accountMode":view["accountMode"],"permissionMode":permission,"activity":view["activity"],
             "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
             "review":review,"shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
@@ -187,7 +199,9 @@ impl Host {
             state: Mutex::new(State {
                 runtime: runtime.map(Arc::new),
                 watcher: None,
+                share_details: false,
                 history: transcript::Transcript {
+                    tools: vec![],
                     messages: Vec::new(),
                     context: Vec::new(),
                     stamps: Vec::new(),
@@ -250,7 +264,11 @@ impl Host {
         sources::validate(&source)?;
         let tool = transcript::provider(input)?;
         let folder = PathBuf::from(field(&source, "path")?);
-        let runtime = Runtime::open(tool, None, &folder)?;
+        let runtime = if input["integrations"] == true {
+            Runtime::start(tool, None, &folder, None, true)?
+        } else {
+            Runtime::open(tool, None, &folder)?
+        };
         let title = transcript::redact(field(input, "title")?.trim());
         let resource = crate::indexer::agent_session_id(
             &db,
@@ -309,6 +327,13 @@ impl Host {
                 }
                 let id = Uuid::new_v4().to_string();
                 runtime.send(text, &id, input["turnId"].as_str())?;
+            }
+            "options" => return runtime.options(),
+            "setting" => {
+                if state.ending || (state.room.is_some() && input["setting"] == "permission") {
+                    return Err("End Live before changing the owner’s local permissions.".into());
+                }
+                runtime.configure(input)?;
             }
             "interrupt" => runtime.interrupt()?,
             "approve" => runtime.approve(field(input, "id")?, input["allow"] == true)?,
@@ -377,7 +402,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
             })
             .await
         }
-        "list" | "read" | "queue" | "edit" | "cancel" | "steer" | "note" => {
+        "list" | "read" | "queue" | "edit" | "cancel" | "steer" | "reorder" | "note" => {
             return relay::client(&scope, &action, &input).await
         }
         _ => {}

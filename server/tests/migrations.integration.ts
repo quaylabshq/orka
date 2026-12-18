@@ -69,6 +69,7 @@ const expectedMigrations = [
   "062_live_sessions.sql",
   "063_live_events.sql",
   "064_live_pilot.sql",
+  "065_live_timeline.sql",
 ];
 
 async function database(run: (pool: Pool) => Promise<void>) {

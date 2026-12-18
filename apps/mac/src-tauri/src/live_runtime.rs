@@ -4,7 +4,9 @@
 mod app_server;
 mod approvals;
 mod pipe;
+mod preferences;
 mod stream;
+pub(crate) mod tools;
 
 use crate::{db::Result, session_redaction::SessionRedactor};
 use approvals::Approval;
@@ -85,7 +87,14 @@ struct Session {
     account_mode: &'static str,
     // Compare native settings on later events without exposing them to the UI.
     policy: Value,
+    awaiting_policy: bool,
     auth: String,
+    tools: tools::Tools,
+    integrations: bool,
+    skills: Vec<String>,
+    models: Vec<Value>,
+    model: String,
+    effort: String,
     activity: &'static str,
     offline: bool,
     turn: Option<String>,
@@ -108,6 +117,13 @@ impl Session {
             account_mode: "",
             auth: String::new(),
             policy: Value::Null,
+            awaiting_policy: false,
+            tools: Default::default(),
+            integrations: false,
+            skills: vec![],
+            models: vec![],
+            model: String::new(),
+            effort: String::new(),
             activity: "",
             offline: false,
             turn: None,
@@ -173,6 +189,7 @@ impl Session {
     }
 
     fn complete(&mut self, failed: bool) {
+        self.tools.interrupt();
         self.turn = None;
         self.partial.clear();
         self.files.clear();
@@ -195,7 +212,7 @@ impl Session {
         let mut snapshot = json!({
             "state":state, "turnId":self.turn, "messages":self.messages,
             "control":if self.protocol == Protocol::Server { "steer" } else { "redirect" },
-            "activity":self.activity, "permissionMode":self.permission_mode,
+            "integrations":self.integrations,"tools":self.tools.rows(),"model":self.model,"effort":self.effort,"activity":self.activity, "permissionMode":self.permission_mode,
             "accountMode":self.account_mode,
             // The sharing boundary holds unfinished lines and checks them again.
             "partial":SessionRedactor::text(&self.partial),
@@ -223,6 +240,18 @@ impl Runtime {
         cwd: &Path,
         mode: Option<&str>,
     ) -> Result<Self> {
+        Self::start(tool, native_id, cwd, mode, false)
+    }
+    pub(crate) fn start(
+        tool: &str,
+        native_id: Option<&str>,
+        cwd: &Path,
+        mode: Option<&str>,
+        integrations: bool,
+    ) -> Result<Self> {
+        if integrations && native_id.is_some() {
+            return Err(MISMATCH.into());
+        }
         let protocol = protocol(tool)?;
         if mode.is_some() && (protocol != Protocol::Stream || native_id.is_none()) {
             return Err(MISMATCH.into());
@@ -236,7 +265,8 @@ impl Runtime {
                 return Err("Close the original agent before moving control here.".into());
             }
         }
-        let session = Session::new(protocol, root, native_id);
+        let mut session = Session::new(protocol, root, native_id);
+        session.integrations = integrations;
         let connection = match protocol {
             Protocol::Server => app_server::open(session)?,
             Protocol::Stream => stream::open(session, mode)?,

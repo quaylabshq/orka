@@ -146,7 +146,14 @@ pub(super) fn open(session: Session) -> Result<Connection> {
     // Config merges maps. An empty map does not disable inherited servers.
     let mut servers = json!({});
     if let Some(installed) = config["mcp_servers"].as_object() {
-        for name in installed.keys() {
+        if c.session.integrations
+            && origins.iter().any(|(key, origin)| {
+                key.split('.').next() == Some("mcp_servers") && origin["name"]["type"] == "project"
+            })
+        {
+            return Err("Only user-configured integrations are available in Live.".into());
+        }
+        for name in installed.keys().filter(|_| !c.session.integrations) {
             servers[name] = json!({"enabled":false});
         }
     }
@@ -174,6 +181,11 @@ pub(super) fn open(session: Session) -> Result<Connection> {
         return Err(MISMATCH.into());
     }
     c.session.id = id.into();
+    c.session.model = result["model"].as_str().unwrap_or_default().into();
+    c.session.effort = result["reasoningEffort"]
+        .as_str()
+        .unwrap_or_default()
+        .into();
     c.session.permission_mode = mode(&result)?;
     c.session.policy = policy(&result, &result["sandbox"]);
     c.session.account_mode = account_mode(&account);
@@ -255,11 +267,12 @@ fn tool(s: &mut Session, item: &Value, completed: bool) {
         }
         Some("webSearch") => s.activity = "Searching the web",
         Some("imageView") => s.activity = "Viewing an image",
-        Some("mcpToolCall" | "dynamicToolCall" | "collabAgentToolCall") => {
+        Some("mcpToolCall" | "dynamicToolCall" | "collabAgentToolCall" | "imageGeneration") => {
             s.activity = "Using a tool"
         }
         _ => return,
     }
+    s.tools.server(item, s.messages.len(), completed);
     if completed {
         s.activity = "";
     }
@@ -304,6 +317,7 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         }
         "thread/settings/updated" => {
             let settings = &p["threadSettings"];
+            s.awaiting_policy = false;
             if !same_path(&settings["cwd"], &s.root)
                 || policy(settings, &settings["sandboxPolicy"]) != s.policy
             {
@@ -316,7 +330,19 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
                 s.partial.push_str(delta);
             }
         }
+        "item/commandExecution/outputDelta"
+        | "item/fileChange/outputDelta"
+        | "item/mcpToolCall/progress"
+            if in_turn =>
+        {
+            s.tools.delta(p)
+        }
         "item/fileChange/patchUpdated" if in_turn => {
+            s.tools.server(
+                &json!({"id":p["itemId"],"type":"fileChange","changes":p["changes"]}),
+                s.messages.len(),
+                false,
+            );
             if let Some(id) = p["itemId"].as_str() {
                 // Never honor an approval for a different revision of a patch.
                 if !s.approvals.is_empty()
@@ -345,6 +371,7 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
             s.complete(p["turn"]["status"] == "failed");
         }
         "serverRequest/resolved" => s.withdraw(&p["requestId"]),
+        "mcpServer/startupStatus/updated" if s.integrations => (),
         "thread/closed" | "mcpServer/startupStatus/updated" => return Err(MISMATCH.into()),
         _ => (),
     }

@@ -6,6 +6,7 @@ use crate::{
 use std::path::Path;
 
 pub(super) struct Transcript {
+    pub(super) tools: Vec<Value>,
     pub(super) messages: Vec<Value>,
     pub(super) context: Vec<Value>,
     pub(super) stamps: Vec<(PathBuf, FileStamp)>,
@@ -206,6 +207,7 @@ impl Host {
                             self.source["path"].as_str().unwrap_or_default(),
                         );
                     }
+                    state.history.tools = live_runtime::tools::observed(&records.redacted_records);
                     state.history.messages = messages;
                     state.history.stamps = records.deps;
                 }
@@ -288,7 +290,7 @@ impl Host {
 
 // Redact the whole frame. A clipped PEM or repeated hook can arrive without
 // the end marker that a completed transcript would normally contain.
-pub(super) fn redact(text: &str) -> String {
+pub(crate) fn redact(text: &str) -> String {
     let mut value = json!(text);
     SessionRedactor::redact(&mut value);
     let kept = value.as_str().unwrap_or_default();
@@ -334,7 +336,7 @@ pub(super) fn clean_message(raw: &Value) -> Result<Value> {
 }
 
 // Hold the unfinished line locally, including the tail of a credential split over packets.
-pub(super) fn partial(raw: &str) -> String {
+pub(crate) fn partial(raw: &str) -> String {
     let Some((complete, _)) = raw.rsplit_once('\n') else {
         return String::new();
     };

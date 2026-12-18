@@ -52,6 +52,16 @@ func (r *liveRoom) create(input Object, revision int64) {
 		text(input["permissionMode"]), text(input["accountMode"]), text(input["activity"]))
 	if q.Require(n == 1, 409, "Session is already live") {
 		r.appendMessages(0, messages)
+		r.saveTimeline(input)
+	}
+}
+
+func (r *liveRoom) saveTimeline(input Object) {
+	if t := input["timeline"]; t != nil {
+		// Identical host echoes must not generate another invalidation.
+		r.q.Exec(`insert into orka.live_timeline as t(project_id,room_id,payload) values($1,$2,$3)
+            on conflict(project_id,room_id) do update set payload=excluded.payload
+            where t.payload is distinct from excluded.payload`, r.project, r.id, t)
 	}
 }
 
@@ -101,6 +111,7 @@ func (r *liveRoom) publish(input Object, revision int64) Object {
 		collaborate=collaborate and $4<>'watch' where project_id=$1 and room_id=$2`,
 		r.project, r.id, input["state"], input["control"], input["turnId"], cursor, input["partial"],
 		input["permissionMode"], input["accountMode"], text(input["activity"]))
+	r.saveTimeline(input)
 	r.reload()
 	r.expireCommands()
 	return r.snapshot(false)

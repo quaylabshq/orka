@@ -30,6 +30,7 @@ pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result
         "note" => &["roomId", "id", "position", "text"],
         "edit" => &["roomId", "id", "revision", "text"],
         "cancel" => &["roomId", "id", "revision"],
+        "reorder" => &["roomId", "id", "revision", "direction"],
         "steer" => &["roomId", "id", "revision", "turnId"],
         _ => return Err("Unknown Live action.".into()),
     };
@@ -195,6 +196,17 @@ impl Room {
             }
         }
         let mut frame = json!({"messages":rows,"state":view["state"],"control":control,"contextSources":state.history.context});
+        frame["timeline"] = view["timeline"].clone();
+        if !state.share_details {
+            for call in frame["timeline"]["tools"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                call["input"] = json!("");
+                call["output"] = json!("");
+            }
+        }
         for key in ["accountMode", "permissionMode", "activity"] {
             if let Some(value) = view[key].as_str().filter(|s| !s.is_empty()) {
                 frame[key] = json!(transcript::redact(value));
@@ -503,6 +515,7 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
         if state.room.is_some() {
             return Err("This session is already live.".into());
         }
+        state.share_details = input["shareDetails"] == true;
         state.room = Some(room.id.clone());
     }
     let result = async {

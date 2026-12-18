@@ -14,13 +14,13 @@ const (
 
 var liveContracts = map[string]string{
 	"hide": "liveHide", "events": "liveEvents", "lease": "liveLease", "note": "liveNote", "evidence": "liveEvidence",
-	"list": "liveList", "read": "liveRead", "queue": "liveQueue", "edit": "liveEdit", "cancel": "liveCancel", "steer": "liveSteer",
+	"list": "liveList", "read": "liveRead", "queue": "liveQueue", "edit": "liveEdit", "cancel": "liveCancel", "steer": "liveSteer", "reorder": "liveMove",
 	"create": "liveCreate", "publish": "livePublish", "configure": "liveConfigure", "claim": "liveClaim", "receipt": "liveReceipt", "end": "liveEnd",
 }
 
 func liveDashboardRoute(method, path string) bool {
 	action, ok := strings.CutPrefix(path, livePrefix)
-	return ok && method == http.MethodPost && includes([]string{"events", "note", "list", "read", "queue", "edit", "cancel", "steer"}, action)
+	return ok && method == http.MethodPost && includes([]string{"events", "note", "list", "read", "queue", "edit", "cancel", "steer", "reorder"}, action)
 }
 
 // A live frame can stop before a private key or a repeated hook has its
@@ -56,6 +56,27 @@ func (a *API) liveRequest(w http.ResponseWriter, req *http.Request, user, action
 	input := object(value)
 	if action == "events" {
 		return nil, a.streamLive(w, req, user, strings.ToLower(text(input["projectId"])))
+	}
+	if t := object(input["timeline"]); t != nil {
+		fields := []string{text(t["model"]), text(t["effort"])}
+		ids := map[string]bool{}
+		for _, entry := range array(t["tools"]) {
+			call := object(entry)
+			id := text(call["id"])
+			if ids[id] || number(call["position"]) > number(input["cursor"])+int64(len(array(input["messages"]))) {
+				return nil, bad("Invalid tool position or ID")
+			}
+			ids[id] = true
+			fields = append(fields, id, text(call["name"]), text(call["input"]), text(call["output"]))
+		}
+		for _, field := range fields {
+			if privateLiveBlock(field) || strings.ContainsRune(field, 0) {
+				return nil, bad("Invalid live activity")
+			}
+			if kind := handoffSecretKind(field); kind != "" {
+				return nil, sessionCredentialRefusal(kind)
+			}
+		}
 	}
 	textLimit := 16384
 	if action == "note" {
@@ -149,6 +170,9 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 		}
 		result := r.snapshot(true)
 		result["messages"] = r.messages(cursor)
+		if t := q.One("select payload from orka.live_timeline where project_id=$1 and room_id=$2", r.project, r.id); t != nil {
+			result["timeline"] = t["payload"]
+		}
 		result["canNote"] = r.canNote()
 		r.loadPeople()
 		result["participants"] = r.people

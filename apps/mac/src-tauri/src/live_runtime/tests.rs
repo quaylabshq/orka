@@ -282,6 +282,22 @@ fn exercise_local_adapters() {
         r.snapshot()["accountMode"],
         if tool == "claude" { "API key" } else { "Local" }
     );
+    let options = r.options().expect("load native models");
+    assert!(!options["models"].as_array().unwrap().is_empty());
+    assert_eq!(options["connectors"], json!([]));
+    if !bypass {
+        let value = if tool == "claude" {
+            "Accept edits"
+        } else {
+            "Workspace write"
+        };
+        assert!(r
+            .configure(&json!({"setting":"permission","value":value}))
+            .is_err());
+        r.configure(&json!({"setting":"permission","value":value,"confirmed":true}))
+            .expect("switch permissions");
+        r.configure(&json!({"setting":"permission","value":if tool=="claude"{"Default"}else{"Read only"},"confirmed":true})).expect("restore permissions");
+    }
     let id = || Uuid::new_v4().to_string();
     r.send("probe-one", &id(), None).expect("start");
     let view = wait(&r, |v| v["partial"].is_string() && v["partial"] != "");
@@ -326,6 +342,11 @@ fn exercise_local_adapters() {
     );
     assert!(last["messages"].to_string().contains("fixture.txt"));
     assert!(!last["messages"].to_string().contains("fixture-body"));
+    assert!(last["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["status"] == "completed"));
     // A one-off session setting must survive a different user default.
     if bypass && tool == "codex" {
         let config = crate::native::codex_home().unwrap().join("config.toml");
@@ -379,4 +400,62 @@ fn subscription_handshake_only() {
         }
     }
     assert_eq!(confirmed, 2);
+}
+
+#[test]
+fn projects_incremental_tool_results_and_ignores_other_turns() {
+    let mut s = session(Protocol::Server);
+    let item = json!({"id":"native-call","type":"commandExecution","command":"check","env":{"SECRET":"private"}});
+    let send = |s: &mut Session, method: &str, params: Value| {
+        let mut p = params;
+        p["threadId"] = json!("example");
+        if p["turnId"].is_null() {
+            p["turnId"] = json!("active")
+        }
+        app_server::event(s, &json!({"method":method,"params":p})).unwrap();
+    };
+    send(&mut s, "item/started", json!({"item":item}));
+    for (turn, text) in [("other", "private\n"), ("active", "testing\nunfinished")] {
+        send(
+            &mut s,
+            "item/commandExecution/outputDelta",
+            json!({"turnId":turn,"itemId":"native-call","delta":text}),
+        );
+    }
+    let during = s.snapshot();
+    assert_eq!(during["tools"][0]["output"], "testing");
+    assert!(!during.to_string().contains("native-call"));
+    let mut finished = item;
+    finished["exitCode"] = json!(1);
+    finished["aggregatedOutput"] = json!("1 failure");
+    send(&mut s, "item/completed", json!({"item":finished}));
+    let tools = &s.snapshot()["tools"];
+    assert_eq!(tools.as_array().unwrap().len(), 1);
+    assert_eq!(tools[0]["status"], "failed");
+    assert_eq!(tools[0]["output"], "1 failure");
+    assert_eq!(tools[0]["id"], during["tools"][0]["id"]);
+}
+
+#[test]
+fn streaming_and_recorded_tool_blocks_match() {
+    let mut s = session(Protocol::Stream);
+    let block = json!({"type":"tool_use","id":"opaque","name":"Read","input":{"file_path":"fixture.txt","unrelated":"private"}});
+    stream::event(
+        &mut s,
+        &json!({"type":"stream_event","event":{"content_block":block}}),
+    )
+    .unwrap();
+    let records = [
+        json!({"type":"assistant","message":{"content":[block]}}),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"opaque","content":"done"}]}}),
+    ];
+    for v in &records {
+        stream::event(&mut s, v).unwrap();
+    }
+    let calls = s.snapshot()["tools"].clone();
+    assert_eq!(calls[0]["input"], "fixture.txt");
+    assert_eq!(calls[0]["status"], "completed");
+    assert_eq!(calls[0]["output"], "done");
+    assert_eq!(calls, json!(tools::observed(&records)));
+    assert!(!calls.to_string().contains("private"));
 }
