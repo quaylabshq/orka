@@ -60,6 +60,27 @@
   flex-direction: column;
   gap: 20px;
 }
+.ob-profile__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.ob-profile__pair .permission-select-trigger {
+  height: 40px;
+  padding: 0 14px 0 16px;
+  border-radius: var(--onboarding-radius-pill);
+  font-family: inherit;
+  font-size: var(--onboarding-body-font-size);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  outline: none;
+}
+.ob-profile__pair .permission-select-trigger[data-placeholder] {
+  color: var(--text-tertiary);
+}
+.ob-profile__pair .permission-select-trigger:focus-visible {
+  border-color: var(--border-focus);
+}
 .ob-field {
   display: flex;
   flex-direction: column;

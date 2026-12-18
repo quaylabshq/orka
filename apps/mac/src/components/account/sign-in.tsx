@@ -37,7 +37,7 @@ import {
   useOnboardingToastKind,
 } from "../ui/onboarding/toast.js";
 import type { IconGlyph } from "../ui/icons.js";
-import { LegalLink } from "../ui/web-link.js";
+import { LegalLink, WebLink } from "../ui/web-link.js";
 import { SignInVisual } from "./sign-in-visual.js";
 import type { Account } from "./use-account.js";
 import "./sign-in.css";
@@ -50,6 +50,7 @@ export type SignInProblem =
   | "invalid_email"
   | "other";
 
+const setupCallUrl = "https://cal.com/pratham-quay/30min";
 const codeLength = 6;
 const positions = [0, 1, 2, 3, 4, 5] as const;
 const emailShape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -654,6 +655,10 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
             >
               Sign in to Thencee Cloud
             </button>
+          </p>
+          <p className="signin-switch">
+            Need help setting up?
+            <WebLink href={setupCallUrl}>Schedule a call</WebLink>
           </p>
         </form>
       </OnboardingCentred>,

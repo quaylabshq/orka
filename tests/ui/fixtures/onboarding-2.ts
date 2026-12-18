@@ -529,7 +529,10 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 throw new Error("Its local data wouldn’t open.");
               return { ...state };
             }
-            if (command === "open_legal_link" && options.legal === "fail")
+            if (
+              /^open_(legal|web)_link$/.test(command) &&
+              options.legal === "fail"
+            )
               throw new Error("problem:other");
             if (command === "invite_preview") {
               if (options.preview === "pending") await never();
@@ -810,6 +813,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                   detailsSupported: true,
                   agentsSupported: true,
                   ...options.profile,
+                  ...state.accountProfile,
                 };
               }
               if (args.action === "save-profile") {

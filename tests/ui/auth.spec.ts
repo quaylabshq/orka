@@ -275,6 +275,36 @@ test("a server address is checked before it is saved", async ({ page }) => {
   ]);
 });
 
+test("the server screen offers a call, which opens the booking page in the browser", async ({
+  page,
+}) => {
+  await open(page);
+  const call = page.getByRole("link", { name: "Schedule a call" });
+  await expect(call).toHaveCount(0);
+  await openServer(page);
+  await address(page).fill("https://thencee.acme.test");
+  await call.focus();
+  await page.keyboard.press("Enter");
+  expect(await onboardingCalls(page, "open_web_link")).toEqual([
+    { url: "https://cal.com/pratham-quay/30min" },
+  ]);
+  await expect(heading(page, "Connect to your server")).toBeVisible();
+  await expect(address(page)).toHaveValue("https://thencee.acme.test");
+  const { violations } = await new AxeBuilder({ page })
+    .exclude(".ob-shell__right")
+    .analyze();
+  expect(violations).toEqual([]);
+});
+
+test("a call link that will not open says so", async ({ page }) => {
+  await open(page, { legal: "fail" });
+  await openServer(page);
+  await page.getByRole("link", { name: "Schedule a call" }).click();
+  await expect(
+    page.getByText("Couldn’t open the link in your browser."),
+  ).toBeVisible();
+});
+
 test("an unreachable server has its own screen and leads back to the address", async ({
   page,
 }) => {

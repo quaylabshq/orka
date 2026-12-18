@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { AxeBuilder } from "@axe-core/playwright";
 import {
   onboardingCalls,
@@ -131,6 +132,92 @@ test("profile opens with what the account already has and sends the company", as
     agents: ["codex"],
     company: "Acme Inc.",
   });
+});
+
+test("where someone heard about us is optional, is picked from a list and can be cleared", async ({
+  page,
+}) => {
+  await profile(page, {
+    profile: {
+      displayName: "Alex Levinson",
+      jobRole: "engineering",
+      agents: ["codex"],
+    },
+  });
+  const heard = page.getByRole("combobox", {
+    name: "Where did you hear about Thencee?",
+  });
+  const back = page.getByRole("button", { name: "Back", exact: true });
+  const setup = heading(page, "How will you use Thencee?");
+  await expect(heard).toHaveText("Choose one");
+  await advance(page).click();
+  await expect(setup).toBeVisible();
+  await back.click();
+
+  await heard.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option")).toHaveText([
+    "X (Twitter)",
+    "LinkedIn",
+    "Friend or colleague",
+    "YouTube",
+    "Reddit",
+    "Hacker News",
+    "GitHub",
+    "Google or web search",
+    "AI assistant (ChatGPT, Claude)",
+    "Product Hunt",
+    "Other",
+  ]);
+  await page.keyboard.type("frie");
+  await expect(
+    page.getByRole("option", { name: "Friend or colleague" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(heard).toHaveText("Friend or colleague");
+  await expect(heard).toBeFocused();
+  await advance(page).click();
+  await expect(setup).toBeVisible();
+  await back.click();
+
+  await expect(heard).toHaveText("Friend or colleague");
+  await heard.click();
+  await page.getByRole("option", { name: "Clear answer" }).click();
+  await expect(heard).toHaveText("Choose one");
+  await advance(page).click();
+  await expect(setup).toBeVisible();
+  expect(
+    (await actions(page, "save-profile")).map(({ heardAbout }) => heardAbout),
+  ).toEqual(["", "friend", ""]);
+});
+
+test("every place on the list is one the app can save", async ({ page }) => {
+  const source = readFileSync(
+    "apps/mac/src-tauri/src/account_profile.rs",
+    "utf8",
+  );
+  const list = source.match(/const HEARD_ABOUT[^=]*= \[([^\]]*)\]/)?.[1] ?? "";
+  const places = [...list.matchAll(/"([^"]+)"/g)].map(([, place]) => place);
+  expect(places).toHaveLength(11);
+  await profile(page, {
+    profile: {
+      displayName: "Alex Levinson",
+      jobRole: "engineering",
+      agents: ["codex"],
+    },
+  });
+  const heard = page.getByRole("combobox", {
+    name: "Where did you hear about Thencee?",
+  });
+  for (const at of places.keys()) {
+    await heard.click();
+    await page.getByRole("option").nth(at).click();
+    await advance(page).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  }
+  expect(
+    (await actions(page, "save-profile")).map(({ heardAbout }) => heardAbout),
+  ).toEqual(places);
 });
 
 test("an empty name is reported in the footer and nothing is saved", async ({
