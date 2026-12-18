@@ -59,6 +59,8 @@ func (a *API) liveRequest(w http.ResponseWriter, req *http.Request, user, action
 	}
 	if t := object(input["timeline"]); t != nil {
 		fields := []string{text(t["model"]), text(t["effort"])}
+		fields = append(fields, stringsOf(t["skills"])...)
+		fields = append(fields, stringsOf(t["connectors"])...)
 		ids := map[string]bool{}
 		for _, entry := range array(t["tools"]) {
 			call := object(entry)

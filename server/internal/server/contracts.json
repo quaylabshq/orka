@@ -3078,6 +3078,24 @@
             "type": "string",
             "maxLength": 64
           },
+          "skills": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "connectors": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 260
+            }
+          },
           "tools": {
             "maxItems": 128,
             "type": "array",
@@ -4110,6 +4128,24 @@
             "type": "string",
             "maxLength": 64
           },
+          "skills": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "connectors": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 260
+            }
+          },
           "tools": {
             "maxItems": 128,
             "type": "array",
@@ -4682,6 +4718,24 @@
           "effort": {
             "type": "string",
             "maxLength": 64
+          },
+          "skills": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "connectors": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 260
+            }
           },
           "tools": {
             "maxItems": 128,

@@ -20,6 +20,8 @@ const details = {
 const timeline = z.strictObject({
   model: z.string().max(128),
   effort: z.string().max(64),
+  skills: z.array(z.string().min(1).max(128)).max(128).optional(),
+  connectors: z.array(z.string().min(1).max(260)).max(128).optional(),
   tools: z.array(z.strictObject({
     id: z.string().min(1).max(80),
     position: cursor,

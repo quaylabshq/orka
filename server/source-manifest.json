@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "0c7a799b0530cfa4b61585adef5629408d669b98",
+  "commit": "dda822179678f965de88ffc2e7d2cbee6e53db30",
   "candidate": false,
-  "sourceTreeSha256": "a737fb1d27b6eb5197db565e43e133489ffc4092f8affaa6b5ef3308e3215f50",
+  "sourceTreeSha256": "7f8de80ba2315eec7e3ff300c5974a8735f8faa3adc619143ccc4f2c1f33a5bb",
   "files": [
     {
       "path": ".dockerignore",
@@ -551,7 +551,7 @@
     },
     {
       "path": "internal/server/contracts.json",
-      "sha256": "481e80738c47f08cd8c351cef28a87b340354a3c813cd2f9f488409f52188359",
+      "sha256": "7ea02824dcde9ebd75c3fcff1b94607f22f50c4778c4bb3a842df2499682a3bf",
       "mode": 420
     },
     {
@@ -986,7 +986,7 @@
     },
     {
       "path": "internal/server/live.go",
-      "sha256": "dd5b8ebeb088c1796aac440578138695088c146253e6cc39a6d76cc1e98e8b5e",
+      "sha256": "d86ad2208b6f010e179f3e28843164645dbec8c581da3b571e7dea75410ad630",
       "mode": 420
     },
     {
@@ -1626,7 +1626,7 @@
     },
     {
       "path": "packages/protocol/src/live.ts",
-      "sha256": "f7be554ee50b7f64704214bb3e10ad46a5e4a3616e5c34e26718e2197591a880",
+      "sha256": "1c4999722ebf428cc36f265e85a63a3d9743aeb96c68ee663515bfcbb9a69905",
       "mode": 420
     },
     {

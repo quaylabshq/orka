@@ -108,6 +108,7 @@ struct Host {
 struct State {
     runtime: Option<Arc<Runtime>>,
     share_details: bool,
+    catalog: Value,
     history: transcript::Transcript,
     watcher: Option<notify::RecommendedWatcher>,
     room: Option<String>,
@@ -200,6 +201,7 @@ impl Host {
                 runtime: runtime.map(Arc::new),
                 watcher: None,
                 share_details: false,
+                catalog: Value::Null,
                 history: transcript::Transcript {
                     tools: vec![],
                     messages: Vec::new(),

@@ -197,6 +197,11 @@ impl Room {
         }
         let mut frame = json!({"messages":rows,"state":view["state"],"control":control,"contextSources":state.history.context});
         frame["timeline"] = view["timeline"].clone();
+        for key in ["skills", "connectors"] {
+            if state.catalog[key].is_array() {
+                frame["timeline"][key] = state.catalog[key].clone();
+            }
+        }
         if !state.share_details {
             for call in frame["timeline"]["tools"]
                 .as_array_mut()
@@ -516,6 +521,7 @@ pub(super) async fn share(host: Arc<Host>, input: Value) -> Result<Value> {
             return Err("This session is already live.".into());
         }
         state.share_details = input["shareDetails"] == true;
+        state.catalog = input["catalog"].clone();
         state.room = Some(room.id.clone());
     }
     let result = async {
