@@ -26,13 +26,14 @@ var profileRedirect = regexp.MustCompile(`^orka://auth/callback\?profile=[a-z][a
 var tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 
 type AuthSettings struct {
+	livePilot                                            livePilot
 	Mode                                                 string
 	Password, GitHub, MagicLink, TrustProxy              bool
 	EmailProvider, PublicURL, DashboardURL, dashboardKey string
 	desktopUpdateKey                                     []byte
 	desktopUpdateActionsToken                            string
 	hostedMCP                                            *hostedMCPSettings
-	teamCompactSessions                                  bool
+	teamCompactSessions, liveSessions                    bool
 	assistantPlans                                       bool
 	metricsExcludeDomains                                []string
 	blobLinkKey                                          []byte
@@ -61,6 +62,8 @@ func SettingsFromEnv(env map[string]string, managed bool) (AuthSettings, error) 
 	settings := AuthSettings{Mode: get("DEPLOYMENT_MODE", "self-hosted"), Password: get("PASSWORD_ENABLED", "") != "false", GitHub: get("GITHUB_ENABLED", "") == "true", MagicLink: get("MAGIC_LINK_ENABLED", "") == "true", TrustProxy: get("TRUST_PROXY", "") == "true", EmailProvider: get("EMAIL_PROVIDER", "smtp"), PublicURL: strings.TrimSuffix(get("PUBLIC_URL", ""), "/")}
 	// Team sessions are shared without tool calls unless the operator turns that off.
 	settings.teamCompactSessions = !settingOff(get("ORKA_TEAM_COMPACT_SESSIONS", ""))
+	settings.livePilot = pilotForServer(managed, settings.PublicURL, get("ORKA_LIVE_SESSION_EMAILS", ""))
+	settings.liveSessions = settings.teamCompactSessions && get("ORKA_LIVE_SESSIONS", "") == "1" && len(settings.livePilot) > 0
 	settings.assistantPlans = get("ORKA_ASSISTANT_PLANS", "") == "true"
 	settings.metricsExcludeDomains = parseMetricsExcludeDomains(get("ORKA_METRICS_EXCLUDE_DOMAINS", ""))
 	if !includes([]string{"cloud", "self-hosted"}, settings.Mode) || !includes([]string{"smtp", "resend"}, settings.EmailProvider) {
@@ -292,7 +295,7 @@ func (a *API) accountAuthenticate(ctx context.Context, token string) (string, er
 		address = email
 	}
 	welcome, err := a.Store.read(ctx, func(q *Queries) any {
-		q.Exec("insert into orka.env_profiles(user_id,label,email) values($1,$2,$3) on conflict(user_id) do update set label=coalesce((select display_name from orka.profiles where user_id=excluded.user_id),excluded.label),email=excluded.email", id, name, address)
+		q.Exec("insert into orka.env_profiles(user_id,label,email,email_verified) values($1,$2,$3,$4) on conflict(user_id) do update set label=coalesce((select display_name from orka.profiles where user_id=excluded.user_id),excluded.label),email=excluded.email,email_verified=excluded.email_verified", id, name, address, text(record["email_confirmed_at"]) != "")
 		return a.claimWelcome(q, id, text(record["created_at"]))
 	})
 	if to := text(welcome); err == nil && to != "" {

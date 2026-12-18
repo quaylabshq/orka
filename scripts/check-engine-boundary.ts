@@ -95,6 +95,8 @@ const desktop = [
   "feature_flags",
   "headless_sync",
   "inbox",
+  "live",
+  "live_runtime",
   "main_window",
   "menu_bar",
   "plugin_broker",

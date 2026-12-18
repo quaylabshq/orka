@@ -127,11 +127,59 @@ pub(crate) fn remember_service(
     {
         stored[key] = json!(u8::from(capabilities[key] == 1));
     }
-    let service = json!({"origin":origin,"capabilities":stored});
+    let mut service = json!({"origin":origin,"capabilities":stored});
+    if capabilities["liveSessions"] == 1 && capabilities["liveSessionPilot"].is_string() {
+        service["liveSessionPilot"] = capabilities["liveSessionPilot"].clone();
+        for feature in ["liveSessionImages", "liveSessionRename"] {
+            if capabilities[feature] == 1 {
+                service[feature] = json!(1);
+            }
+        }
+    }
     if db::get(db, SERVICE)? != service {
         db::set(db, SERVICE, &service)?;
     }
     Ok(())
+}
+
+/// Only the authenticated account grant can enable Live. Older instances
+/// advertised support to everyone without granting individual access.
+pub(crate) fn live_enabled(
+    db: &rusqlite::Connection,
+    user: &Value,
+    origin: &Value,
+) -> Result<bool> {
+    if !user.is_string() || !origin.is_string() {
+        return Ok(false);
+    }
+    let service = db::get(db, SERVICE)?;
+    Ok(service["origin"] == *origin && service["liveSessionPilot"] == *user)
+}
+
+fn live_feature(
+    db: &rusqlite::Connection,
+    user: &str,
+    origin: &str,
+    feature: &str,
+) -> Result<bool> {
+    let service = db::get(db, SERVICE)?;
+    Ok(service["origin"] == origin && service["liveSessionPilot"] == user && service[feature] == 1)
+}
+
+pub(crate) fn live_images_enabled(
+    db: &rusqlite::Connection,
+    user: &str,
+    origin: &str,
+) -> Result<bool> {
+    live_feature(db, user, origin, "liveSessionImages")
+}
+
+pub(crate) fn live_rename_enabled(
+    db: &rusqlite::Connection,
+    user: &str,
+    origin: &str,
+) -> Result<bool> {
+    live_feature(db, user, origin, "liveSessionRename")
 }
 
 /// Whether automatic sharing includes this agent's sessions: only while the

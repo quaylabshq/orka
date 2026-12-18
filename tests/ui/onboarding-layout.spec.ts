@@ -75,7 +75,11 @@ const sharing: Screen = {
   name: "Select what to share",
   options: {
     step: "sharing",
-    draft: { setup: "team", projects: history, selected: [web.path] },
+    draft: {
+      setup: "team",
+      projects: history,
+      selected: [web.path, history[2].path],
+    },
   },
   title: "What should your team see?",
   back: true,

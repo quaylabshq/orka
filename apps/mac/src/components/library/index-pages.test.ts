@@ -11,6 +11,7 @@ import {
   sortDirection,
 } from "./index-pages.js";
 import { listStatuses } from "./list-status.js";
+import { groupSkillCopies } from "./resource-catalog.js";
 import type { SkillReviewState } from "../skills/skill-review-state.js";
 import type { AttentionItem } from "../sync/sync-attention.js";
 import { skillStatus, skillStatuses } from "../skills/skill-status.js";
@@ -60,6 +61,83 @@ const context = (statuses: Record<string, string> = {}) => ({
 });
 const titles = (items: ProjectResource[]) => items.map((item) => item.title);
 const skillPage = indexPages.skill;
+
+describe("groupSkillCopies", () => {
+  const markdown = {
+    path: "SKILL.md",
+    hash: "one",
+    size: 12,
+    executable: false,
+  };
+  const script = {
+    path: "helpers/run",
+    hash: "two",
+    size: 50,
+    executable: true,
+  };
+  const copy = (id: string, extra: Partial<ProjectResource> = {}) =>
+    skill("review", {
+      resourceId: id,
+      repositoryName: id,
+      sourceId: id,
+      files: [markdown, script],
+      ...extra,
+    });
+
+  it("keeps sorted originals as action targets across shared and local copies", () => {
+    const a = copy("web", { revision: 7, files: [script, markdown] });
+    const b = copy("docs", { local: true, revision: 0, owner: "me" });
+    const c = copy("app", { revision: 2 });
+    const plan = copy("plan", { kind: "plan" });
+    const rows = groupSkillCopies([a, plan, b, c]);
+    expect(rows.map((row) => row.resourceId)).toEqual(["web", "plan"]);
+    expect(rows[0].skillCopies).toEqual([a, b, c]);
+    expect(rows[0].skillCopies?.[1]).toBe(b);
+    expect(a.files).toEqual([script, markdown]);
+    expect(a).not.toHaveProperty("skillCopies");
+    expect(groupSkillCopies([b])).toEqual([b]);
+  });
+
+  it("keeps changes to files, paths, or execute permissions separate", () => {
+    const base = copy("web");
+    for (const files of [
+      [markdown],
+      [{ ...markdown, hash: "other" }, script],
+      [markdown, { ...script, path: "helpers/start" }],
+      [markdown, { ...script, hash: "other" }],
+      [markdown, { ...script, executable: false }],
+    ]) {
+      const other = copy("app", { files });
+      expect(groupSkillCopies([base, other])).toEqual([base, other]);
+    }
+  });
+
+  it("requires a skill file and verified contents for every file", () => {
+    for (const files of [[], [script], [markdown, { ...script, hash: "" }]]) {
+      const pair = [copy("web", { files }), copy("app", { files })];
+      expect(groupSkillCopies(pair)).toEqual(pair);
+    }
+    expect(
+      groupSkillCopies([
+        copy("web", { files: [markdown] }),
+        copy("app", { files: [markdown] }),
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it("only combines known, distinct repositories in one project and skill folder", () => {
+    const base = copy("web");
+    for (const other of [
+      copy("app", { projectId: "other" }),
+      copy("app", { logicalPath: "renamed" }),
+      copy("app", { repositorySourceId: "web" }),
+      copy("app", { repositoryName: undefined }),
+      copy("app", { sourceId: undefined }),
+      copy("app", { kind: "memory" }),
+    ])
+      expect(groupSkillCopies([base, other])).toEqual([base, other]);
+  });
+});
 
 describe("skillStatus", () => {
   it("shows nothing for a plain shared skill or one only on this Mac", () => {

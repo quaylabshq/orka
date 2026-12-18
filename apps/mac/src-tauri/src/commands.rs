@@ -134,6 +134,8 @@ pub fn snapshot() -> Result<Value> {
     crate::session_forks::annotate(&db, &mut resources)?;
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
     let config = db::get(&db, "config")?;
+    let user = db::get(&db, "user")?;
+    let live_enabled = crate::agent_sessions::live_enabled(&db, &user, &config["apiUrl"])?;
     let receipts = crate::intake_receipts::recent(
         &db,
         config["apiUrl"].as_str().unwrap_or_default(),
@@ -142,7 +144,7 @@ pub fn snapshot() -> Result<Value> {
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
         "platform":std::env::consts::OS,
-        "user":db::get(&db,"user")?, "config":config,
+        "user":user, "config":config,"liveEnabled":live_enabled,
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "privateItems":crate::private_cloud::saved(&db)?,
         "onlyMeHeld":crate::private_cloud::delivery::held(&db)?,

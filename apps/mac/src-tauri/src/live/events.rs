@@ -1,0 +1,345 @@
+//! Only invalidations cross the event channels. The scoped command path checks
+//! access again on every cursor read and immediately before provider dispatch.
+use super::*;
+use crate::{native, sync};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use std::{sync::OnceLock, time::Duration};
+use tauri::Emitter;
+use tokio::sync::{oneshot, watch};
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+pub(crate) fn install(app: &tauri::AppHandle) {
+    let _ = APP.set(app.clone());
+}
+
+pub(super) fn tell(scope: &Scope, kind: &str) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit(
+            "live-change",
+            json!({"projectId":scope.project,"kind":kind}),
+        );
+    }
+}
+
+type Feeds = HashMap<Scope, std::sync::Weak<watch::Sender<bool>>>;
+static FEEDS: LazyLock<Mutex<Feeds>> = LazyLock::new(Mutex::default);
+type Listeners = HashMap<String, oneshot::Sender<()>>;
+static LISTENERS: LazyLock<Mutex<Listeners>> = LazyLock::new(Mutex::default);
+
+pub(super) fn reset() {
+    if let Ok(mut listeners) = LISTENERS.lock() {
+        listeners.clear();
+    }
+    if let Ok(mut feeds) = FEEDS.lock() {
+        feeds.clear();
+    }
+}
+
+pub(super) fn remote(scope: &Scope) -> watch::Receiver<bool> {
+    let mut feeds = FEEDS.lock().unwrap_or_else(|e| e.into_inner());
+    feeds.retain(|_, weak| weak.upgrade().is_some_and(|tx| tx.receiver_count() > 0));
+    if let Some(sender) = feeds.get(scope).and_then(std::sync::Weak::upgrade) {
+        return sender.subscribe();
+    }
+    let (tx, rx) = watch::channel(false);
+    let tx = Arc::new(tx);
+    feeds.insert(scope.clone(), Arc::downgrade(&tx));
+    let scope = scope.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::select! {
+            _ = tx.closed() => (),
+            _ = connect(scope, &tx) => (),
+        }
+    });
+    rx
+}
+
+async fn connect(scope: Scope, tx: &watch::Sender<bool>) {
+    let mut backoff = 1;
+    loop {
+        if scope.open().is_err() {
+            break;
+        }
+        let result = stream(&scope, tx).await;
+        if tx.send_replace(false) {
+            backoff = 1;
+        }
+        if matches!(result, Err(403 | 404 | 410)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
+        backoff = (backoff * 2).min(20);
+    }
+}
+
+async fn stream(scope: &Scope, tx: &watch::Sender<bool>) -> std::result::Result<(), u16> {
+    let request = sync::request_at(&scope.account, &scope.origin, "POST", "/v2/live/events")
+        .await
+        .map_err(|_| 0u16)?;
+    let mut response = tokio::time::timeout(
+        Duration::from_secs(15),
+        request
+            .timeout(Duration::from_secs(3600))
+            .json(&json!({"projectId":scope.project}))
+            .send(),
+    )
+    .await
+    .map_err(|_| 0u16)?
+    .map_err(|_| 0u16)?;
+    if !response.status().is_success() {
+        return Err(response.status().as_u16());
+    }
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| s.starts_with("text/event-stream"))
+    {
+        return Err(404);
+    }
+    let mut line = Vec::new();
+    while let Some(bytes) = tokio::time::timeout(Duration::from_secs(35), response.chunk())
+        .await
+        .map_err(|_| 0u16)?
+        .map_err(|_| 0u16)?
+    {
+        let mut wake = false;
+        for b in bytes {
+            if b == b'\n' {
+                wake |= signal(&line);
+                line.clear();
+            } else if line.len() < 2048 {
+                line.push(b);
+            } else {
+                return Err(0);
+            }
+        }
+        if wake {
+            scope.open().map_err(|_| 403u16)?;
+            tx.send_replace(true);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn signal(line: &[u8]) -> bool {
+    line.strip_prefix(b"data:")
+        .is_some_and(|v| matches!(v.trim_ascii(), b"ready" | b"change"))
+}
+
+pub(super) fn listen(scope: Scope, input: &Value) -> Result<Value> {
+    let id = field(input, "subscription")?;
+    Uuid::parse_str(id).map_err(|_| "Invalid subscription.")?;
+    let (cancel, stop) = oneshot::channel();
+    LISTENERS
+        .lock()
+        .map_err(|_| "Listener unavailable.")?
+        .insert(id.to_string(), cancel);
+    let mut rx = remote(&scope);
+    let view = scope.clone();
+    let catalog = input["catalog"] == true;
+    tauri::async_runtime::spawn(async move {
+        let _files = if catalog {
+            let watcher = watch_catalog(view.clone());
+            tell(&view, "catalog");
+            watcher
+        } else {
+            None
+        };
+        let updates = async {
+            loop {
+                let ready = *rx.borrow_and_update();
+                if ready {
+                    tell(&view, "team");
+                }
+                if rx.changed().await.is_err() {
+                    tell(&view, "unavailable");
+                    break;
+                }
+                if !*rx.borrow() {
+                    tell(&view, "lost");
+                }
+            }
+        };
+        tokio::select! { _ = stop => (), _ = updates => () }
+    });
+    Ok(json!({"ok":true}))
+}
+
+pub(super) fn unlisten(input: &Value) -> Result<Value> {
+    LISTENERS
+        .lock()
+        .map_err(|_| "Listener unavailable.")?
+        .remove(field(input, "subscription")?);
+    Ok(json!({"ok":true}))
+}
+
+// Track transcript directories, including atomic replacements. An opened
+// external session owns its watcher independently of the selected project.
+fn roots() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(home) = native::claude_home() {
+        paths.extend([home.join("projects"), home.join("sessions")]);
+    }
+    if let Ok(home) = native::codex_home() {
+        paths.extend([home.join("sessions"), home.join("thread-writer-locks")]);
+    }
+    paths
+}
+
+fn watch_catalog(scope: Scope) -> Option<RecommendedWatcher> {
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if event.is_ok_and(|e| {
+            e.need_rescan()
+                || !e.kind.is_access()
+                    && e.paths.iter().any(|p| {
+                        matches!(
+                            p.extension().and_then(|s| s.to_str()),
+                            Some("jsonl" | "json" | "lock")
+                        ) || p.is_dir()
+                    })
+        }) {
+            tell(&scope, "catalog");
+        }
+    })
+    .ok()?;
+    for root in roots() {
+        if root.is_dir() {
+            let _ = watcher.watch(&root, RecursiveMode::Recursive);
+        } else if let Some(parent) = root.parent() {
+            let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+        }
+    }
+    Some(watcher)
+}
+
+pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
+    let mut state = host.lock()?;
+    let weak = Arc::downgrade(host);
+    if let Some(runtime) = &state.runtime {
+        let mut changes = runtime.changes();
+        let runtime = Arc::downgrade(runtime);
+        state.watcher = None;
+        tauri::async_runtime::spawn(async move {
+            loop {
+                // Drain bounded output even when the owner has navigated away.
+                let Some(provider) = runtime.upgrade() else {
+                    break;
+                };
+                let pending = weak.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Err(error) = provider.drain() {
+                        if let Some(host) = pending.upgrade() {
+                            tell(&host.scope, "catalog");
+                        }
+                        return Err(error);
+                    }
+                    if let Some(host) = pending.upgrade() {
+                        host.advance()?
+                    }
+                    Ok::<(), String>(())
+                })
+                .await;
+                if let Some(current) = weak.upgrade() {
+                    current.signal();
+                } else {
+                    break;
+                }
+                let closed = changes.changed().await.is_err();
+                tokio::time::sleep(Duration::from_millis(65)).await;
+                changes.borrow_and_update();
+                if closed {
+                    break;
+                }
+            }
+        });
+    } else {
+        let paths: Vec<PathBuf> = state
+            .history
+            .stamps
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        let tracked = paths.clone();
+        let id = host.native.clone();
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                if event.is_ok_and(|e| {
+                    e.need_rescan()
+                        || !e.kind.is_access()
+                            && e.paths.iter().any(|p| {
+                                tracked.contains(p)
+                                    || p.file_stem().is_some_and(|s| s.to_string_lossy() == id)
+                                    || p.extension().is_some_and(|s| s == "json")
+                            })
+                }) {
+                    if let Some(host) = weak.upgrade() {
+                        host.signal()
+                    }
+                }
+            })
+            .map_err(|_| "Could not watch the original conversation.")?;
+        for root in paths
+            .iter()
+            .filter_map(|p| p.parent())
+            .collect::<std::collections::HashSet<_>>()
+        {
+            watcher
+                .watch(root, RecursiveMode::NonRecursive)
+                .map_err(|_| "Could not watch the original conversation.")?;
+        }
+        for path in roots().into_iter().filter(|p| {
+            p.ends_with("thread-writer-locks")
+                || (p.ends_with("sessions") && p.parent() == native::claude_home().ok().as_deref())
+        }) {
+            let _ = watcher.watch(&path, RecursiveMode::NonRecursive);
+        }
+        state.watcher = Some(watcher);
+        if state.history.observed && host.tool == "codex" {
+            watch_release(host);
+        }
+    }
+    drop(state);
+    host.signal();
+    Ok(())
+}
+
+// An advisory unlock does not modify the file. Wait in the OS instead of
+// re-reading the provider registry or repeatedly testing the lock.
+fn watch_release(host: &Arc<Host>) {
+    use std::fs::OpenOptions;
+    if Uuid::parse_str(&host.native).is_err() {
+        return;
+    }
+    let Ok(home) = native::codex_home() else {
+        return;
+    };
+    let path = home
+        .join("thread-writer-locks")
+        .join(format!("{}.lock", host.native));
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = options.open(path) else {
+        return;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let weak = Arc::downgrade(host);
+    let _ = std::thread::Builder::new()
+        .name("session-release".into())
+        .spawn(move || {
+            if fs2::FileExt::lock_shared(&file).is_ok() {
+                drop(file);
+                if let Some(host) = weak.upgrade() {
+                    host.signal();
+                    tell(&host.scope, "catalog");
+                }
+            }
+        });
+}

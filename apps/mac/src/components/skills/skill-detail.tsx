@@ -268,6 +268,7 @@ export function SkillDetail({
         <>
           Updated by {author} · {metaDate(resource.updatedAt)} ·{" "}
           {resource.local ? sharing.label : `Version ${versionLabel}`}
+          {resource.repositoryName && ` · ${resource.repositoryName}`}
         </>
       }
       facts={[
@@ -280,6 +281,9 @@ export function SkillDetail({
             </time>
           ),
         },
+        ...(resource.repositoryName
+          ? [{ label: "Repository", value: resource.repositoryName }]
+          : []),
         ...(firstApproval
           ? []
           : resource.local

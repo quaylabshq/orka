@@ -25,6 +25,7 @@ export type NativeCommand =
   | "snapshot"
   | "remember_project"
   | "inbox_command"
+  | "live_command"
   | "record_desktop_usage"
   | "read_feature_flags"
   | "record_flag_exposure"

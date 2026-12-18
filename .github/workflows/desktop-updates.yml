@@ -24,7 +24,7 @@ on:
         description: Optional managed publication attempt identifier
         type: string
       intel_runner:
-        description: Use an Intel macOS runner to promote this release
+        description: Use an Intel macOS runner to stage or promote this release
         type: boolean
         default: false
 permissions: {}
@@ -56,7 +56,7 @@ jobs:
             -f operation=stage -f "version=${tag#v}"
   publish:
     if: github.event_name != 'release' && github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.operation == 'promote' && inputs.intel_runner && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ (inputs.operation == 'stage' || inputs.operation == 'promote') && inputs.intel_runner && 'macos-15-intel' || 'macos-15' }}
     environment: macos-update-publishing
     env:
       ORKA_ROLLOUT_API: ${{ vars.ORKA_CLOUD_URL == 'https://api.thencee.com' && 'https://api.thencee.com' || 'https://api.tryorka.ai' }}

@@ -861,6 +861,21 @@ pub(crate) fn has_oversized_native_session(db: &Connection, resource: &Value) ->
     Ok(true)
 }
 
+#[cfg(feature = "desktop")]
+pub(crate) fn live_entry(
+    db: &Connection,
+    project: &Value,
+    resource: &str,
+) -> Result<(Value, Value)> {
+    let (owner_project, entry) =
+        local_entry(db, resource)?.ok_or("Refresh the list of sessions.")?;
+    if owner_project["id"] != project["id"] {
+        return Err("Choose a session in this project.".into());
+    }
+    let current = normalize(db, project, &entry)?.ok_or("Session unavailable.")?;
+    Ok((current, entry))
+}
+
 pub(crate) fn live_session(
     db: &Connection,
     project: &Value,

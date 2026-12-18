@@ -19,6 +19,7 @@ async function fixture(page: Page, noProject: boolean) {
     Object.assign(window, {
       isTauri: true,
       invokeCalls: calls,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
         transformCallback: () => callback++,
         unregisterCallback: () => {},
@@ -105,6 +106,9 @@ for (const noProject of [false, true]) {
           navigation.getByRole("button", { name: "Home" }),
         ).toBeDisabled();
         await expect(
+          navigation.getByRole("button", { name: "Live", exact: true }),
+        ).toHaveCount(0);
+        await expect(
           navigation.getByRole("button", { name: "Inbox" }),
         ).toBeEnabled();
       } else {
@@ -153,6 +157,7 @@ for (const noProject of [false, true]) {
         () => (window as unknown as { invokeCalls: string[] }).invokeCalls,
       );
       expect(calls.filter((command) => command.startsWith("ai_"))).toEqual([]);
+      expect(calls).not.toContain("live_command");
       expect(calls).not.toContain("connect_project");
       expect(calls).not.toContain("disconnect_project");
       expect(

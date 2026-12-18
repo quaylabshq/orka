@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 
 await test(
-  "compact team sessions stage and publish for every accepted provider on PostgreSQL",
+  "compact and live team sessions on PostgreSQL",
   { timeout: 120_000 },
   () => {
     assert.ok(process.env.DATABASE_URL);
@@ -14,7 +14,7 @@ await test(
         "-race",
         "-count=1",
         "-run",
-        "^TestTeamCompactSession",
+        "^Test(TeamCompactSession|LiveSession)",
         "./internal/server",
       ],
       {

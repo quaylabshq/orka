@@ -780,7 +780,7 @@ pub fn transcript(records: &[Value]) -> String {
 /// its Stop.
 const TURN_LEASE: chrono::Duration = chrono::Duration::minutes(30);
 
-fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
+pub(crate) fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
     if let Ok(rows) = db::rows(db, "SELECT value FROM active WHERE native_id=?", &[&id]) {
         if let Some(v) = rows.first() {
             // OpenCode's hooks run under a background service that every

@@ -27,7 +27,8 @@ async function fixture(page: Page, names = ["desktop", "backend"]) {
         projectId: "project",
         kind,
         source: "shared",
-        logicalPath: "instructions/AGENTS.md",
+        logicalPath:
+          kind === "skill" ? `${source.id}-skill` : "instructions/AGENTS.md",
         title: `${source.id} ${kind === "memory" ? "instructions" : kind}`,
         global: kind === "skill",
         files: [

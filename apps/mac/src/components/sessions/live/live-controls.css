@@ -1,0 +1,469 @@
+.session-dock,
+.session-calls {
+  --session-quiet: var(--text-secondary);
+  --session-ink: var(--text-primary);
+  --session-green: var(--live-active);
+  --session-edge: var(--live-edge);
+  color: var(--session-ink);
+  font-size: var(--body-sm-font-size);
+  line-height: 1.5;
+  min-width: 0;
+  margin-inline: auto;
+  width: 100%;
+  max-width: 796px;
+}
+.session-dock {
+  position: relative;
+  flex-shrink: 0;
+  container-type: inline-size;
+}
+.session-dock :is(.session-line, .session-editor) button {
+  font: inherit;
+  letter-spacing: inherit;
+  background: none;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: var(--radius-control);
+  min-height: 28px;
+  padding: 0 6px;
+  text-align: left;
+}
+.session-dock :is(.session-line, .session-editor) button:hover:enabled {
+  background: var(--state-hover);
+  color: var(--text-primary);
+}
+.session-dock button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+.session-dock svg,
+.session-calls svg {
+  flex: none;
+}
+.session-dock :is(button, input):focus-visible,
+.session-group summary:focus-visible {
+  outline: 2px solid var(--session-green);
+  outline-offset: 1px;
+}
+.session-dock .session-tray {
+  border: 1px solid var(--session-edge);
+  background: var(--live-queue);
+  border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
+  padding: 1px 8px 18px 11px;
+  margin: 0 13px -17px;
+  max-height: min(21vh, 210px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.session-dock .session-tray:last-child {
+  border-radius: var(--radius-overlay);
+  margin-bottom: 14px;
+  padding-bottom: 4px;
+}
+.session-tray ol,
+.session-tray li {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.session-line {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  min-height: 34px;
+  color: var(--session-quiet);
+  font-size: var(--live-label-size);
+  flex-wrap: wrap;
+}
+.session-line small {
+  font-size: var(--body-xs-font-size);
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-dock .session-line .session-line-text {
+  flex: 1;
+  min-width: 32px;
+  justify-content: flex-start;
+  font-size: var(--body-sm-font-size);
+  color: var(--text-primary);
+}
+.session-line-text span,
+.session-buttons span,
+.session-model b,
+.session-chips span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-line .session-actions {
+  background: var(--live-inset);
+  flex: 1 0 100%;
+  padding: 8px;
+  border-radius: var(--radius-control);
+}
+.session-actions span {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 90px;
+  overflow: auto;
+  color: var(--text-primary);
+  user-select: text;
+}
+.session-editor {
+  position: relative;
+  background: var(--live-input);
+  border: 1px solid var(--session-edge);
+  border-radius: var(--live-editor-radius);
+  padding: 13px 10px 9px;
+  box-shadow: none;
+}
+.session-editor:focus-within {
+  border-color: var(--border-focus);
+}
+.session-dock .session-editor textarea {
+  display: block;
+  font: inherit;
+  background: transparent;
+  border: none;
+  resize: none;
+  color: var(--text-primary);
+  box-shadow: none;
+  outline: none;
+  width: 100%;
+  padding: 1px 4px 0;
+  font-size: var(--live-body-size);
+  line-height: 22px;
+  min-height: 39px;
+  max-height: min(145px, 22vh);
+  field-sizing: content;
+  overflow: auto;
+}
+.session-dock .session-editor textarea::placeholder {
+  color: var(--text-secondary);
+}
+.session-buttons,
+.session-edit,
+.session-chips,
+.session-foot {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.session-buttons {
+  min-height: 32px;
+  margin-top: 5px;
+}
+.session-buttons .session-plus {
+  color: var(--text-primary);
+}
+.session-buttons .session-permission {
+  max-width: 40%;
+}
+.session-dock .session-editor .session-permission[data-full="true"] {
+  color: var(--live-bypass);
+}
+.session-dock .session-buttons .session-model {
+  margin-left: auto;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.session-model b {
+  color: var(--text-primary);
+  font-weight: 460;
+}
+.session-dock .session-buttons .session-send {
+  flex: none;
+  width: 31px;
+  height: 31px;
+  border-radius: var(--radius-full);
+  color: var(--text-on-solid);
+  background: var(--action-solid);
+  margin: 0 0 0 5px;
+  padding: 0;
+}
+.session-dock .session-buttons .session-send:hover:enabled {
+  color: var(--live-inset);
+  background: var(--action-solid-hover);
+}
+.session-chips,
+.session-edit {
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 74px;
+  overflow-y: auto;
+  padding: 0 3px 8px;
+  font-size: var(--body-xs-font-size);
+}
+.session-dock .session-editor .session-chips button {
+  max-width: 90%;
+  background: var(--live-edge);
+  border: 1px solid var(--live-edge);
+}
+.session-edit {
+  justify-content: space-between;
+  color: var(--text-secondary);
+}
+.session-warning {
+  padding: 0 5px 8px;
+  color: var(--amber-text);
+  font-size: var(--live-label-size);
+}
+.session-foot {
+  font-size: var(--body-xs-font-size);
+  color: var(--session-quiet);
+  min-height: 42px;
+  padding: 5px 9px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+}
+.session-foot > :last-child {
+  margin-left: auto;
+}
+.session-pop {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  left: 6px;
+  z-index: 10;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  max-height: min(320px, 40vh);
+  overflow: auto;
+  border: 1px solid var(--live-edge);
+  box-shadow: var(--shadow-workspace);
+  background: var(--live-queue);
+  color: var(--text-primary);
+  border-radius: var(--radius-list);
+  padding: 6px;
+  width: min(282px, 96%);
+  font-size: var(--live-label-size);
+}
+.session-pop[data-menu="model"] {
+  left: auto;
+  right: 8px;
+}
+.session-pop input {
+  font: inherit;
+  padding: 8px;
+  color: inherit;
+  background: var(--live-inset);
+  border: none;
+  border-radius: var(--radius-control);
+}
+.session-dock .session-editor .session-pop button {
+  min-height: 33px;
+  justify-content: flex-start;
+  gap: 9px;
+  overflow-wrap: anywhere;
+  padding: 5px 9px;
+}
+.session-pop :is(kbd, svg:not(:first-child)) {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.session-pop strong,
+.session-pop small {
+  padding: 6px 9px;
+  color: var(--text-secondary);
+  font-size: var(--body-xs-font-size);
+}
+.session-calls {
+  padding: 4px 0;
+  user-select: text;
+}
+.session-group summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  min-height: 31px;
+  color: var(--session-quiet);
+  font-size: var(--live-label-size);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.session-group summary::-webkit-details-marker {
+  display: none;
+}
+.session-group summary:hover {
+  color: var(--session-ink);
+}
+.session-group summary > svg,
+.session-group summary strong {
+  flex: none;
+}
+.session-group summary strong {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-weight: inherit;
+  color: var(--red-text);
+}
+.session-group[open] > summary > svg:last-child,
+.session-call[open] > summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.session-steps {
+  margin-left: 7px;
+  padding-left: 15px;
+  border-left: 1px solid var(--session-edge);
+}
+.session-call summary span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-result {
+  color: var(--session-quiet);
+  font-size: var(--live-label-size);
+  overflow-wrap: anywhere;
+  background: var(--surface-secondary);
+  border: 1px solid var(--live-input);
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-surface);
+}
+.session-result > div:last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.session-call pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  font-size: var(--body-xs-font-size);
+  font-family: var(--font-mono);
+  line-height: 1.65;
+  margin: 10px 0;
+  color: var(--session-ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .session-spin {
+    animation: session-rotate var(--motion-duration-spin) linear infinite;
+  }
+}
+@keyframes session-rotate {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@container (max-width:450px) {
+  .session-buttons {
+    font-size: var(--body-xs-font-size);
+  }
+  .session-model span,
+  .session-line small:not(:has([role="timer"])) {
+    display: none;
+  }
+  .session-buttons .session-permission {
+    max-width: 34%;
+  }
+  .session-dock .session-buttons .session-model {
+    padding: 0;
+  }
+  .session-line small:has([role="timer"]) {
+    max-width: 100%;
+    order: -1;
+    flex: 1 0 100%;
+  }
+}
+
+.live-heading .live-people,
+.live-people {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding-left: 5px;
+}
+.live-heading .live-people span,
+.live-people span {
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--live-canvas);
+  border-radius: var(--radius-full);
+  height: 27px;
+  width: 27px;
+  margin-left: -5px;
+  font-size: var(--body-xs-font-size);
+  color: var(--action-solid);
+  background: var(--live-avatar-clay);
+}
+.live-people span:nth-child(2) {
+  background: var(--live-avatar-teal);
+}
+.live-people span:nth-child(3) {
+  background: var(--live-avatar-plum);
+}
+.live-byline[data-active="true"]::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  content: "";
+  background: var(--live-active);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.session-images {
+  display: flex;
+  gap: 5px;
+  flex: none;
+  padding-block: 4px;
+}
+.session-images > div {
+  position: relative;
+}
+.session-images > div > button:first-child,
+.session-dock .session-images > div > button:first-child {
+  display: block;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--live-edge);
+  border-radius: var(--radius-control);
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+.session-images img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.session-dock .session-line .session-images > div > button:first-child {
+  width: 24px;
+  height: 24px;
+}
+.session-dock .session-images > div > button + button {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: var(--live-inset);
+  color: var(--text-primary);
+}
+.session-preview {
+  display: block;
+  margin: auto;
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+.session-dock .session-buttons .session-steer {
+  flex: none;
+  color: var(--text-primary);
+}

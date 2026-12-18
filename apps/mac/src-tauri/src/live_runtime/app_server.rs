@@ -1,0 +1,401 @@
+use super::{
+    approvals, json, pipe, Connection, Images, Pipe, Protocol, Result, Session, Uuid, Value,
+    MISMATCH,
+};
+use crate::native;
+use std::{fs::OpenOptions, io::ErrorKind, path::Path};
+
+// Native commands and file edits stay under the provider's own policy.
+// Unrelated desktop integrations do not join a shared conversation.
+const DISABLED: &[&str] = &["hooks", "plugins", "apps", "computer_use"];
+
+/// The native writer holds this lock even between turns. Merely reading
+/// history through a second app-server cannot tell us who owns the thread.
+pub(super) fn active(id: &str) -> Result<bool> {
+    let locks = native::codex_home()?.join("thread-writer-locks");
+    let unknown = "Cannot verify that the original session has released control.";
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    match options.open(locks.join(format!("{id}.lock"))) {
+        Ok(file) => match fs2::FileExt::try_lock_shared(&file) {
+            Ok(()) => Ok(false),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(true),
+            Err(_) => Err(unknown.into()),
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound && locks.is_dir() => Ok(false),
+        Err(_) => Err(unknown.into()),
+    }
+}
+
+fn same_path(value: &Value, expected: &Path) -> bool {
+    let Some(path) = value
+        .as_str()
+        .and_then(|path| Path::new(path).canonicalize().ok())
+    else {
+        return false;
+    };
+    path.is_dir() && expected.canonicalize().is_ok_and(|root| root == path)
+}
+
+pub(super) fn account_mode(account: &Value) -> &'static str {
+    match account["account"]["type"].as_str() {
+        Some("apiKey") => "API key",
+        Some("chatgpt") => "Subscription",
+        Some(_) => "Managed",
+        None if account["requiresOpenaiAuth"] == false => "Local",
+        None => "Unknown",
+    }
+}
+
+fn auth_fingerprint(account: &Value) -> String {
+    // Keep account identity out of snapshots, messages and diagnostics.
+    crate::db::digest(
+        json!([
+            account["userId"],
+            account["account"],
+            account["requiresOpenaiAuth"]
+        ])
+        .to_string()
+        .as_bytes(),
+    )
+}
+
+fn policy(settings: &Value, sandbox: &Value) -> Value {
+    json!({
+        "sandbox":sandbox, "approval":settings["approvalPolicy"],
+        "reviewer":settings["approvalsReviewer"], "profile":settings["activePermissionProfile"],
+        "provider":settings["modelProvider"],
+    })
+}
+
+fn mode(settings: &Value) -> Result<String> {
+    let access = match settings["sandbox"]["type"].as_str() {
+        Some("readOnly") => "Read only",
+        Some("workspaceWrite")
+            if matches!(
+                settings["approvalsReviewer"].as_str(),
+                Some("auto_review" | "guardian_subagent")
+            ) =>
+        {
+            "Auto mode"
+        }
+        Some("workspaceWrite") => "Default",
+        Some("dangerFullAccess") => "Full access",
+        Some("externalSandbox") => "External sandbox",
+        _ => return Err(MISMATCH.into()),
+    };
+    let approval = match settings["approvalPolicy"].as_str() {
+        Some("never") => "Never ask",
+        Some("on-request") => "Ask when needed",
+        Some("untrusted") => "Ask for untrusted commands",
+        None if settings["approvalPolicy"]["granular"].is_object() => "Custom approvals",
+        _ => return Err(MISMATCH.into()),
+    };
+    let reviewer = match settings["approvalsReviewer"].as_str() {
+        Some("user") => "",
+        Some("auto_review" | "guardian_subagent") => " · Automatic review",
+        _ => return Err(MISMATCH.into()),
+    };
+    Ok(format!("{access} · {approval}{reviewer}"))
+}
+
+pub(super) fn open(session: Session) -> Result<Connection> {
+    let home = native::codex_home()?;
+    let mut cmd = pipe::command("codex", &session.root)?;
+    cmd.env("CODEX_HOME", &home)
+        .args(["app-server", "--stdio", "-c", "notify=[]"]);
+    for feature in DISABLED {
+        cmd.args(["--disable", feature]);
+    }
+    let mut c = Connection {
+        pipe: Pipe::start(&mut cmd)?,
+        session,
+    };
+    let init = rpc(
+        &mut c,
+        "initialize",
+        json!({
+            "clientInfo":{"name":"orka","version":env!("CARGO_PKG_VERSION")},
+            "capabilities":{"experimentalApi":true}
+        }),
+    )?;
+    if !same_path(&init["codexHome"], &home) {
+        return Err(MISMATCH.into());
+    }
+    c.write(json!({"method":"initialized"}))?;
+    let cwd = c.session.root.clone();
+    let effective = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
+    let config = &effective["config"];
+    // A repository file can be modified during a turn. It must never select
+    // a broader permission profile for the next hosted conversation.
+    let origins = effective["origins"].as_object().ok_or(MISMATCH)?;
+    if origins.iter().any(|(key, origin)| {
+        origin["name"]["type"] == "project"
+            && matches!(
+                key.split('.').next().unwrap_or_default(),
+                "approval_policy"
+                    | "approvals_reviewer"
+                    | "sandbox_mode"
+                    | "sandbox_workspace_write"
+                    | "permissions"
+                    | "default_permissions"
+            )
+    }) {
+        return Err("Choose the agent permission mode in your own local settings first.".into());
+    }
+    if DISABLED
+        .iter()
+        .any(|name| config["features"][name] != false)
+    {
+        return Err(MISMATCH.into());
+    }
+    // Config merges maps. An empty map does not disable inherited servers.
+    let mut servers = json!({});
+    if let Some(installed) = config["mcp_servers"].as_object() {
+        if c.session.integrations
+            && origins.iter().any(|(key, origin)| {
+                key.split('.').next() == Some("mcp_servers") && origin["name"]["type"] == "project"
+            })
+        {
+            return Err("Only user-configured integrations are available in Live.".into());
+        }
+        for name in installed.keys().filter(|_| !c.session.integrations) {
+            servers[name] = json!({"enabled":false});
+        }
+    }
+    let account = rpc(&mut c, "account/read", json!({"refreshToken":false}))?;
+    if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
+        return Err("Sign in to the local agent before starting a session.".into());
+    }
+    // Omit sandbox and approval overrides. This also lets the provider
+    // restore the original thread's one-off settings on resume.
+    let mut params = json!({"cwd":cwd, "config":{"mcp_servers":servers}});
+    let method = if c.session.id.is_empty() {
+        "thread/start"
+    } else {
+        params["threadId"] = json!(c.session.id);
+        params["excludeTurns"] = json!(true);
+        "thread/resume"
+    };
+    let result = rpc(&mut c, method, params)?;
+    let thread = &result["thread"];
+    let id = thread["id"].as_str().ok_or(MISMATCH)?;
+    if !same_path(&thread["cwd"], &cwd)
+        || (!c.session.id.is_empty() && c.session.id != id)
+        || thread["status"]["type"] != "idle"
+    {
+        return Err(MISMATCH.into());
+    }
+    c.session.id = id.into();
+    c.session.model = result["model"].as_str().unwrap_or_default().into();
+    c.session.effort = result["reasoningEffort"]
+        .as_str()
+        .unwrap_or_default()
+        .into();
+    c.session.permission_mode = mode(&result)?;
+    c.session.policy = policy(&result, &result["sandbox"]);
+    c.session.account_mode = account_mode(&account);
+    c.session.auth = auth_fingerprint(&account);
+    Ok(c)
+}
+
+pub(super) fn rpc(c: &mut Connection, method: &str, params: Value) -> Result<Value> {
+    let id = Uuid::new_v4().to_string();
+    c.write(json!({"id":id, "method":method, "params":params}))?;
+    let mut reply = c.until(|_, v| v["id"] == id && v["method"].is_null())?;
+    if !reply["error"].is_null() || !reply["result"].is_object() {
+        return Err(MISMATCH.into());
+    }
+    Ok(reply["result"].take())
+}
+
+pub(super) fn verify(c: &mut Connection) -> Result<()> {
+    if !active(&c.session.id)? {
+        return Err(MISMATCH.into());
+    }
+    let account = rpc(c, "account/read", json!({"refreshToken":false}))?;
+    if auth_fingerprint(&account) != c.session.auth {
+        return Err(MISMATCH.into());
+    }
+    Ok(())
+}
+
+pub(super) fn send(
+    c: &mut Connection,
+    text: &str,
+    id: &str,
+    target: Option<&str>,
+    images: &Images,
+) -> Result<()> {
+    let mut input = json!({
+        "threadId":c.session.id, "clientUserMessageId":id, "input":images.content(Protocol::Server, text)
+    });
+    if let Some(turn) = target {
+        input["expectedTurnId"] = json!(turn);
+        if rpc(c, "turn/steer", input)?["turnId"] != turn {
+            return Err(MISMATCH.into());
+        }
+    } else {
+        let reply = rpc(c, "turn/start", input)?;
+        let turn = reply["turn"]["id"].as_str().ok_or(MISMATCH)?;
+        if c.session.turn.as_deref().is_some_and(|value| value != turn) {
+            return Err(MISMATCH.into());
+        }
+        c.session.turn = Some(turn.to_owned());
+    }
+    Ok(())
+}
+
+fn tool(s: &mut Session, item: &Value, completed: bool) {
+    match item["type"].as_str() {
+        Some("commandExecution") => {
+            s.activity = "Running a command";
+            for action in item["commandActions"].as_array().into_iter().flatten() {
+                s.activity = match action["type"].as_str() {
+                    Some("read") => "Reading a file",
+                    Some("listFiles" | "search") => "Searching files",
+                    _ => "Running a command",
+                };
+                if completed && item["status"] == "completed" && action["type"] == "read" {
+                    s.note_file(&action["path"]);
+                }
+            }
+        }
+        Some("fileChange") => {
+            s.activity = "Editing files";
+            if !completed {
+                if let Some(id) = item["id"].as_str() {
+                    s.patch = Some((id.into(), item["changes"].clone()));
+                }
+            } else {
+                s.patch = None;
+                if item["status"] == "completed" {
+                    for change in item["changes"].as_array().into_iter().flatten() {
+                        s.note_file(&change["path"]);
+                        s.note_file(&change["kind"]["move_path"]);
+                    }
+                }
+            }
+        }
+        Some("functionCallOutput" | "subAgentActivity" | "sleep") => s.activity = "Using a tool",
+        Some("webSearch") => s.activity = "Searching the web",
+        Some("imageView") => s.activity = "Viewing an image",
+        Some("mcpToolCall" | "dynamicToolCall" | "collabAgentToolCall" | "imageGeneration") => {
+            s.activity = "Using a tool"
+        }
+        _ => return,
+    }
+    s.tools.server(item, s.messages.len(), completed);
+    if completed {
+        s.activity = "";
+    }
+}
+
+pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
+    let Some(method) = v["method"].as_str() else {
+        return Ok(None);
+    };
+    let p = &v["params"];
+    if method == "account/updated" && !s.auth.is_empty() {
+        let same_mode = matches!(
+            (s.account_mode, p["authMode"].as_str()),
+            ("Subscription", Some("chatgpt" | "chatgptAuthTokens"))
+                | ("API key", Some("apikey"))
+                | ("Local", None)
+        );
+        if !same_mode {
+            return Err(MISMATCH.into());
+        }
+    }
+    let in_turn =
+        p["threadId"] == s.id && s.turn.as_deref().is_some_and(|turn| p["turnId"] == turn);
+    if !v["id"].is_null() {
+        if in_turn {
+            return Ok(approvals::server(s, method, &v["id"], p));
+        }
+        return Ok(Some(
+            json!({"id":v["id"],"error":{"code":-32601,"message":"Unknown turn"}}),
+        ));
+    }
+    if p["threadId"] != s.id {
+        return Ok(None);
+    }
+    match method {
+        "turn/started" => {
+            let turn = p["turn"]["id"].as_str().ok_or(MISMATCH)?;
+            if s.pending.is_none() || s.turn.as_deref().is_some_and(|id| id != turn) {
+                return Err(MISMATCH.into());
+            }
+            s.turn = Some(turn.into());
+        }
+        "thread/settings/updated" => {
+            let settings = &p["threadSettings"];
+            if !same_path(&settings["cwd"], &s.root)
+                || (s.awaiting_policy
+                    && settings["collaborationMode"]["mode"]
+                        != if s.plan { "plan" } else { "default" })
+                || policy(settings, &settings["sandboxPolicy"]) != s.policy
+            {
+                return Err(MISMATCH.into());
+            }
+            s.awaiting_policy = false;
+        }
+        "item/agentMessage/delta" | "item/plan/delta" if in_turn => {
+            if let Some(delta) = p["delta"].as_str() {
+                s.activity = "";
+                s.partial.push_str(delta);
+            }
+        }
+        "item/commandExecution/outputDelta"
+        | "item/fileChange/outputDelta"
+        | "item/mcpToolCall/progress"
+            if in_turn =>
+        {
+            s.tools.delta(p)
+        }
+        "item/fileChange/patchUpdated" if in_turn => {
+            s.tools.server(
+                &json!({"id":p["itemId"],"type":"fileChange","changes":p["changes"]}),
+                s.messages.len(),
+                false,
+            );
+            if let Some(id) = p["itemId"].as_str() {
+                // Never honor an approval for a different revision of a patch.
+                if !s.approvals.is_empty()
+                    && s.patch
+                        .as_ref()
+                        .is_some_and(|(item, changes)| item == id && *changes != p["changes"])
+                {
+                    return Err(MISMATCH.into());
+                }
+                s.patch = Some((id.into(), p["changes"].clone()));
+            }
+        }
+        "item/started" if in_turn => tool(s, &p["item"], false),
+        "item/completed" if in_turn => {
+            let item = &p["item"];
+            match item["type"].as_str() {
+                Some("userMessage") => {
+                    s.record_input(item["clientId"].as_str().ok_or(MISMATCH)?, &item["content"])?
+                }
+                Some("agentMessage" | "plan") => {
+                    s.assistant(item["text"].as_str().unwrap_or_default())
+                }
+                _ => tool(s, item, true),
+            }
+        }
+        "turn/completed" if s.turn.as_deref() == p["turn"]["id"].as_str() => {
+            s.complete(p["turn"]["status"] == "failed");
+        }
+        "serverRequest/resolved" => s.withdraw(&p["requestId"]),
+        "mcpServer/startupStatus/updated" if s.integrations => (),
+        "thread/closed" | "mcpServer/startupStatus/updated" => return Err(MISMATCH.into()),
+        _ => (),
+    }
+    Ok(None)
+}

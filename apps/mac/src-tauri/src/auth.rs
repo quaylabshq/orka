@@ -579,6 +579,7 @@ async fn refresh_lock_async() -> Result<std::fs::File> {
 }
 
 pub fn sign_out() -> Result<()> {
+    crate::live::disconnect();
     let _refresh = refresh_lock()?;
     cancel()?;
     remove("supabase-session")?;

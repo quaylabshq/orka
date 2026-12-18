@@ -1,5 +1,29 @@
 # Release notes
 
+## 0.3.48
+
+- Answer Plan questions on the host Mac. Choose one or more options, type a
+  response, or skip a question set and let the agent continue.
+- Rename running sessions, change the agent’s mode and review requests in Live.
+- Attach images to prompts and steer an active reply from the composer or queue.
+- Inspect grouped commands and browse shared files and changes in the floating
+  Sources panel without leaving the conversation.
+
+## 0.3.46
+
+- Invited teams can try Live to follow a session running on a teammate’s Mac.
+  The owner chooses what to share and whether teammates can send prompts.
+- Follow tool activity, review shared sources, and edit or reorder queued
+  prompts. The owner has eight seconds to cancel a teammate’s steer.
+- Find the reviewed conversation in Shared Sessions after Live ends.
+
+## 0.3.45
+
+- Skills now lists identical copies from multiple repositories in one row.
+  Choose a repository from the row’s actions menu to open or manage its copy.
+  Versions with different files or executable permissions stay separate.
+- Home and the sidebar count each distinct skill version once.
+
 ## 0.3.44
 
 - Create a handoff link, fork a session, or share with your team while the

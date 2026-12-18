@@ -20,6 +20,7 @@ export * from "./browser-join.js";
 export * from "./hosted-mcp-tools.js";
 export * from "./cli.js";
 export * from "./sync.js";
+export * from "./live.js";
 export * from "./intake.js";
 export * from "./private-cloud.js";
 

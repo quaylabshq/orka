@@ -17,6 +17,12 @@ if (menuBar) document.documentElement.classList.add("menu-bar-window");
 if (trayPlatform !== null)
   document.documentElement.dataset.systemTray = trayPlatform;
 
+if (!menuBar) {
+  window.addEventListener("drop", (event) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  });
+}
+
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">
     {menuBar ? (

@@ -29,6 +29,7 @@ export type LibraryWindow = Window & { library: LibraryState };
 export async function resourceLibraryFixture(
   page: Page,
   options: {
+    liveEnabled?: boolean;
     emptyShared?: boolean;
     emptyLocal?: boolean;
     defer?: boolean;
@@ -345,6 +346,7 @@ export async function resourceLibraryFixture(
           if (command === "snapshot")
             return {
               user: library.user,
+              liveEnabled: options.liveEnabled,
               accountProfile: {
                 displayName: "Alex",
                 avatarData:

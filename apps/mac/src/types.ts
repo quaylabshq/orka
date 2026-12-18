@@ -39,7 +39,8 @@ export type ProjectResource = WorkspaceResource & {
   localForkId?: string;
   nativeForkParentId?: string;
 };
-export type ProjectPage = "home" | "members" | "reviews" | Resource["kind"];
+export type ProjectPage =
+  "live" | "home" | "members" | "reviews" | Resource["kind"];
 export type ProjectSharing = Record<Resource["kind"], boolean>;
 // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this type.
 export type KnowledgeRole = "contributor" | "consumer";
@@ -140,6 +141,7 @@ export interface SyncReceipt {
 }
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;
+  liveEnabled?: boolean;
   syncMinutesMigrated?: boolean;
   onboarding?: import("./components/onboarding/model.js").OnboardingInfo;
   accountProfile?:

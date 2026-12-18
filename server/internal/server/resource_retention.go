@@ -41,8 +41,10 @@ func (s *Store) logResourceLifecycle(q *Queries, project, user, action, id strin
 	s.appendLog(q, project, event, false, nil)
 }
 
+const resourceWindowSQL = `coalesce(nullif(current_setting('orka.resource_retention_days',true),'')::int,30)`
+
 func resourceRetentionDays(q *Queries) int64 {
-	days := number(q.One(`select coalesce(nullif(current_setting('orka.resource_retention_days',true),'')::int,30) as days`)["days"])
+	days := number(q.One("select " + resourceWindowSQL + " as days")["days"])
 	q.Require(days > 0, 500, "Resource retention window must be positive")
 	return days
 }

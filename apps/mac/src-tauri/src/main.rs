@@ -43,6 +43,10 @@ mod indexer;
 mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
+#[cfg(feature = "desktop")]
+mod live;
+#[cfg(feature = "desktop")]
+mod live_runtime;
 mod local_resources;
 #[cfg(feature = "desktop")]
 mod main_window;
@@ -503,6 +507,7 @@ fn desktop(mut args: Vec<String>) {
     let builder = builder.plugin(tauri_plugin_deep_link::init());
     builder
         .setup(|_app| {
+            live::events::install(_app.handle());
             #[cfg(target_os = "macos")]
             settings_lifecycle::install_quit_menu(_app.handle())?;
             #[cfg(target_os = "macos")]
@@ -568,6 +573,7 @@ fn desktop(mut args: Vec<String>) {
                 commands::snapshot,
                 commands::remember_project,
                 inbox::inbox_command,
+                live::live_command,
                 desktop_usage::record_desktop_usage,
                 feature_flags::read_feature_flags,
                 feature_flags::record_flag_exposure,

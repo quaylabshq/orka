@@ -19,6 +19,7 @@ type queryer interface {
 // Queries retains the first failure, skips later SQL, and prevents a failed unit
 // of work from committing. Domain functions share it across permission checks.
 type Queries struct {
+	liveMembers     map[string]bool
 	ctx             context.Context
 	db              queryer
 	err             error
@@ -123,6 +124,7 @@ func dbValue(v any) any {
 type committedSignal struct{ account, name string }
 
 type Store struct {
+	livePilot    livePilot
 	handoffBlobs handoffBlobs
 	analytics    *productAnalytics
 	memoryShadow *memoryShadow

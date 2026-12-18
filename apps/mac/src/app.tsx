@@ -182,6 +182,14 @@ import {
   useToasts,
 } from "./components/ui/toasts.js";
 
+const loadLive = () => import("./components/sessions/live/live-page.js");
+const LivePage = lazy(() =>
+  loadLive().then(({ LivePage }) => ({ default: LivePage })),
+);
+const LiveAlerts = lazy(() =>
+  loadLive().then(({ LiveAlerts }) => ({ default: LiveAlerts })),
+);
+
 const ResourceDetail = lazy(() =>
   import("./components/reader/resource-detail.js").then(
     ({ ResourceDetail }) => ({
@@ -192,6 +200,7 @@ const ResourceDetail = lazy(() =>
 
 const pageLabels: Record<ProjectPage, string> = {
   home: "home",
+  live: "live",
   members: "Manage",
   reviews: "reviews",
   memory: "memories",
@@ -200,7 +209,7 @@ const pageLabels: Record<ProjectPage, string> = {
   plan: "plans",
 };
 
-const projectUsageScreens: Record<ProjectPage, ProductScreen> = {
+const projectUsageScreens: Partial<Record<ProjectPage, ProductScreen>> = {
   home: "project_home_viewed",
   session: "resource_list_viewed:session",
   memory: "resource_list_viewed:memory",
@@ -424,10 +433,17 @@ function WorkspaceApp({
     state.projects,
     workspaceScope,
   );
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [standardCollapsed, setStandardCollapsed] = useState(false);
+  const [liveCollapsed, setLiveCollapsed] = useState(true);
   const reducedMotion = useReducedMotion();
   const [sidebarInstant, setSidebarInstant] = useState(false);
-  const [tab, setTab] = useState<ProjectPage>("home");
+  const [requestedTab, setTab] = useState<ProjectPage>("home");
+  const [liveStart, requestLiveStart] = useState<string>();
+  const liveEnabled = state.liveEnabled === true && !!inboxAccount;
+  const tab = requestedTab === "live" && !liveEnabled ? "home" : requestedTab;
+  useEffect(() => {
+    if (requestedTab === "live" && !liveEnabled) setTab("home");
+  }, [requestedTab, liveEnabled]);
   const [resource, setResource] = useState("");
   const [comparison, setComparison] = useState<{
     resourceId: string;
@@ -436,6 +452,10 @@ function WorkspaceApp({
   const [returnFocus, setReturnFocus] = useState("");
   const clearReturnFocus = useCallback(() => setReturnFocus(""), []);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] =
+    tab === "live" && !settings
+      ? ([liveCollapsed, setLiveCollapsed] as const)
+      : ([standardCollapsed, setStandardCollapsed] as const);
   const [connectorRequest, setConnectorRequest] = useState<{
     requestId: string;
     scope: string;
@@ -743,7 +763,7 @@ function WorkspaceApp({
     }));
   }, [selectedProject?.sources]);
   const collectionFilters =
-    tab === "home" || tab === "members" || tab === "reviews"
+    tab === "home" || tab === "members" || tab === "reviews" || tab === "live"
       ? undefined
       : index.filters[tab];
   const filters = useMemo(
@@ -874,7 +894,16 @@ function WorkspaceApp({
         const [id, resourceId] = link.pathname.split("/").filter(Boolean);
         setInboxScope(null);
         setProject(id);
-        if (resourceId) setResource(resourceId);
+        if (
+          resourceId === "new-live-chat" &&
+          liveEnabled &&
+          state.projects.some((p) => p.id === id)
+        ) {
+          setResource("");
+          view.setPreview("");
+          setTab("live");
+          requestLiveStart(id);
+        } else if (resourceId) setResource(resourceId);
         else {
           setResource("");
           view.setPreview("");
@@ -1271,6 +1300,11 @@ function WorkspaceApp({
         className="app"
         data-detail-kind={!settings ? selected?.kind : undefined}
       >
+        {liveEnabled && inboxAccount && (
+          <Suspense fallback={null}>
+            <LiveAlerts key={`live-${workspaceScope}`} account={inboxAccount} />
+          </Suspense>
+        )}
         <motion.aside
           initial={false}
           animate={{ width: sidebarCollapsed ? 88 : 240 }}
@@ -1290,6 +1324,11 @@ function WorkspaceApp({
             aria-hidden="true"
           />
           <ProjectNavigation
+            liveScope={
+              liveEnabled && inboxAccount && selectedProject
+                ? { ...inboxAccount, projectId: project }
+                : undefined
+            }
             collapsed={sidebarCollapsed}
             projects={state.projects}
             projectId={project}
@@ -1674,7 +1713,21 @@ function WorkspaceApp({
                       : undefined
                   }
                 />
-                {tab === "reviews" ? (
+                {tab === "live" ? (
+                  inboxAccount && (
+                    <LivePage
+                      startRequest={liveStart}
+                      consumed={() => requestLiveStart(undefined)}
+                      members={
+                        state.governance?.find((g) => g.projectId === project)
+                          ?.catalog.members ?? []
+                      }
+                      key={projectScope}
+                      scope={{ ...inboxAccount, projectId: project }}
+                      project={selectedProject}
+                    />
+                  )
+                ) : tab === "reviews" ? (
                   <ReviewsPage
                     key={projectScope}
                     project={selectedProject}

@@ -203,6 +203,11 @@ func (s *Store) validateTeamSessionPublication(q *Queries, user string, input, e
 	if incoming["kind"] != "session" || flag(incoming["deleted"]) {
 		return q.Err() == nil
 	}
+	// A stale sync or selected share must not replace the archive behind
+	// an active stream. Deletion above still follows normal access checks.
+	if existing != nil && !q.Require(q.One("select 1 from orka.live_rooms l where project_id=$1 and room_id=$2 and not ("+liveExpired+")", input["projectId"], existing["resourceId"]) == nil, 409, "This session belongs to Live") {
+		return false
+	}
 	enabled, _ := q.ctx.Value(teamCompactSessionKey{}).(bool)
 	if incoming["sessionFormat"] != cloudTranscriptFormat {
 		message := "Update Orka to share a readable session update"

@@ -41,6 +41,7 @@ import {
   type SkillSummaries,
 } from "../skills/use-skill-summaries.js";
 import { SkillPeek, IndexTable } from "./index-table.js";
+import { groupSkillCopies, type ResourceRow } from "./resource-catalog.js";
 import { ListPeek } from "./list-peek.js";
 import { sessionTree } from "../sessions/session-tree.js";
 import { IndexToolbar, useFilterCategories } from "./index-toolbar.js";
@@ -171,16 +172,15 @@ export function ResourceIndex({
   useEffect(() => {
     if (stalePicks) updateFilters(applied);
   }, [stalePicks, applied, updateFilters]);
-  const visible = useMemo(
-    () =>
-      applyPageFilters(page, resources, applied, {
-        displayTitle,
-        user,
-        memberName,
-        statusOf,
-      }),
-    [page, resources, applied, displayTitle, user, memberName, statusOf],
-  );
+  const visible = useMemo<ResourceRow[]>(() => {
+    const matches = applyPageFilters(page, resources, applied, {
+      displayTitle,
+      user,
+      memberName,
+      statusOf,
+    });
+    return page.kind === "skill" ? groupSkillCopies(matches) : matches;
+  }, [page, resources, applied, displayTitle, user, memberName, statusOf]);
   useEffect(() => {
     const query = filters.query.trim();
     if (!query) {
@@ -381,15 +381,21 @@ export function ResourceIndex({
       root.current
     )?.focus();
   };
+  const focusRow =
+    focusResource &&
+    (visible.find((row) =>
+      row.skillCopies?.some((copy) => copy.resourceId === focusResource),
+    )?.resourceId ??
+      focusResource);
   useEffect(() => {
-    if (!focusResource) return;
+    if (!focusRow) return;
     const target =
       root.current?.querySelector<HTMLElement>(
-        `[data-resource-id="${CSS.escape(focusResource)}"]`,
+        `[data-resource-id="${CSS.escape(focusRow)}"]`,
       ) ?? root.current?.querySelector<HTMLElement>('input[type="search"]');
     target?.focus();
     onFocusHandled?.();
-  }, [focusResource, onFocusHandled]);
+  }, [focusRow, onFocusHandled]);
   const discoveryDetails = (
     <details className="resource-load-details">
       <summary>
@@ -575,7 +581,7 @@ export function ResourceIndex({
             sort={filters.sort}
             direction={sortDirection(filters)}
             busy={kind === "skill" ? undefined : loading}
-            focusResource={focusResource}
+            focusResource={focusRow}
             onOpen={onOpen}
             onRowIntent={rowIntent}
             titleTrailing={(resource) =>

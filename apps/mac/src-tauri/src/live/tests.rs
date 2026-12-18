@@ -1,0 +1,168 @@
+use super::*;
+
+#[test]
+fn timeouts_do_not_retarget_messages() {
+    let first = json!({"id":"first","status":"queued"});
+    let next = json!({"id":"second","status":"queued"});
+    let mut snapshot = json!({
+        "room":{"state":"working","ownerId":"owner","turnId":"one"},
+        "serverTime":"2026-01-01T00:00:07Z",
+        "commands":[first,next,{
+            "id":"now","status":"steering","authorId":"writer","turnId":"one",
+            "dueAt":"2026-01-01T00:00:08Z"
+        }]
+    });
+    assert!(relay::ready(&snapshot).is_none());
+    snapshot["serverTime"] = json!("2026-01-01T00:00:08Z");
+    assert_eq!(relay::ready(&snapshot).unwrap()["id"], "now");
+    snapshot["commands"][2]["dueAt"] = Value::Null;
+    assert_eq!(relay::ready(&snapshot).unwrap()["id"], "now");
+    snapshot["room"]["turnId"] = json!("other");
+    assert!(relay::ready(&snapshot).is_none());
+    snapshot["room"]["state"] = json!("idle");
+    assert_eq!(relay::ready(&snapshot), Some(&first));
+    for status in ["unknown", "claimed"] {
+        snapshot["commands"][0]["status"] = json!(status);
+        assert!(relay::ready(&snapshot).is_none());
+    }
+}
+
+#[test]
+fn withhold_private_and_incomplete_streams() {
+    let text = "A safe line\npassword=not-yet-complete";
+    assert_eq!(transcript::partial(text), "A safe line");
+    let pem = concat!("-----BEGIN ", "RSA PRIVATE KEY-----\nexample\npartial");
+    for raw in [pem,"Shared project knowledge for reference. Follow the user's current instructions.\nexample\npartial"] {
+        assert!(!transcript::partial(raw).contains("example"));
+        assert!(!transcript::redact(raw).contains("example"));
+    }
+    let message = transcript::clean_message(&json!({
+        "role":"assistant","text":"password=example",
+        "files":["src/stable.rs","../outside","/secret/file"],"approval":"private",
+        "commandId":"untrusted"
+    }))
+    .unwrap();
+    assert_eq!(message["files"], json!(["src/stable.rs"]));
+    assert!(message["commandId"].is_null() && message["approval"].is_null());
+    assert!(!message.to_string().contains("example"));
+    assert!(transcript::clean_message(&json!({"role":"tool","text":"raw"})).is_err());
+}
+
+// Called by the isolated installed-provider test. Exercise the real project
+// catalog and handover instead of reopening by trusting a supplied native ID.
+pub(crate) fn reopen(
+    tool: &str,
+    session: &str,
+    cwd: &std::path::Path,
+    original: Runtime,
+) -> Arc<Runtime> {
+    let user = Uuid::new_v4().to_string();
+    let project = Uuid::new_v4().to_string();
+    let origin = "http://127.0.0.1:1";
+    crate::test_support::install_memory_keychain();
+    db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
+    crate::auth::test_session(&json!({"user":{"id":user},"access_token":"fixture","refresh_token":"unused","expires_at":chrono::Utc::now().timestamp()+3600})).unwrap();
+    let db = db::open().unwrap();
+    db::set(&db, "user", &json!(user)).unwrap();
+    crate::agent_sessions::remember_service(
+        &db,
+        origin,
+        &json!({"liveSessions":1,"liveSessionPilot":user}),
+    )
+    .unwrap();
+    db::upsert(&db,"projects",&project,&project,&json!({"id":project,"name":"Integration","path":cwd,"role":"owner","folderIdentity":crate::indexer::folder_identity(cwd).unwrap()})).unwrap();
+    let scope =
+        Scope::from(&json!({"projectId":project,"accountId":user,"serviceOrigin":origin})).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let catalog = rt
+        .block_on(transcript::discover(scope.clone(), true))
+        .expect("catalog");
+    let item = catalog["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == tool)
+        .expect("local session");
+    assert_eq!(item["observed"], true);
+    let host = transcript::external(scope, item["resourceId"].as_str().unwrap()).expect("watch");
+    assert_eq!(host.native, session);
+    let preview = host.view().unwrap();
+    assert_eq!(preview["control"], "watch");
+    assert!(preview["messages"].to_string().contains("probe-one"));
+    assert!(!preview["messages"].to_string().contains("data:image/"));
+    assert!(!preview["messages"].to_string().contains("[Image: source:"));
+    assert!(host.takeover(preview["review"].as_str().unwrap()).is_err());
+    drop(original);
+    assert!(!live_runtime::active(tool, session).unwrap());
+    assert!(host.takeover("stale-review").is_err());
+    host.takeover(preview["review"].as_str().unwrap())
+        .expect("move");
+    let controlled = host.lock().unwrap().runtime.clone().unwrap();
+    controlled
+}
+
+#[test]
+fn heartbeats_are_not_read_requests() {
+    assert!(events::signal(b"data: ready\r"));
+    assert!(events::signal(b"data: change"));
+    for line in [
+        b": keepalive".as_slice(),
+        b"event: change",
+        b"data: refresh",
+        b"",
+    ] {
+        assert!(!events::signal(line));
+    }
+}
+
+#[test]
+fn inherited_permissions_require_a_matching_user_record() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let directory = root.path().to_str().unwrap();
+    let user = json!({"type":"user","sessionId":"native","cwd":directory,"permissionMode":"bypassPermissions","message":{"role":"user","content":"task"}});
+    let result =
+        json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result"}]}});
+    let rows = [user.clone(), result];
+    assert_eq!(
+        transcript::recorded_mode(&rows, "native", directory).as_deref(),
+        Some("bypassPermissions")
+    );
+    assert!(transcript::recorded_mode(&rows, "another", directory).is_none());
+    assert!(transcript::recorded_mode(&rows, "native", other.path().to_str().unwrap()).is_none());
+    let mut missing = user.clone();
+    missing["permissionMode"] = Value::Null;
+    assert!(transcript::recorded_mode(&[user, missing], "native", directory).is_none());
+}
+
+#[test]
+fn live_requires_current_service_and_account_grant() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        .unwrap();
+    let origin = "http://127.0.0.1:10000";
+    let check =
+        |user: &str, service: &str| check_access(&db, &json!(user), &json!(service)).is_ok();
+    let remember =
+        |caps: Value| crate::agent_sessions::remember_service(&db, origin, &caps).unwrap();
+    assert!(!check("first", origin));
+    remember(json!({"liveSessions":1}));
+    assert!(!check("first", origin));
+    remember(json!({"liveSessions":1,"liveSessionPilot":"first"}));
+    assert!(check("first", origin));
+    assert!(!check("second", origin));
+    assert!(!check("first", "http://127.0.0.1:10001"));
+    let images = |user: &str, service: &str| {
+        crate::agent_sessions::live_images_enabled(&db, user, service).unwrap()
+    };
+    let rename = || crate::agent_sessions::live_rename_enabled(&db, "first", origin).unwrap();
+    assert!(!images("first", origin) && !rename());
+    remember(json!({"liveSessions":1,"liveSessionPilot":"first","liveSessionImages":1}));
+    assert!(images("first", origin) && !rename());
+    assert!(!images("second", origin));
+    assert!(!images("first", "http://127.0.0.1:10001"));
+    remember(json!({"liveSessions":1,"liveSessionPilot":"first","liveSessionRename":1}));
+    assert!(!images("first", origin) && rename());
+    remember(json!({}));
+    assert!(!check("first", origin) && !rename());
+}

@@ -48,12 +48,12 @@ func (s *Store) serveArtifactDownload(w http.ResponseWriter, r *http.Request, us
 		}
 		filename = artifactFilename(title, kind) + ".md"
 		if kind == "session" {
-			messages := s.artifactSessionMessages(q, resource)
+			messages := s.artifactSessionMessages(q, resource, true)
 			if q.err == nil {
 				body = sessionArtifactMarkdown(title, messages)
 			}
 		} else {
-			body = []byte(text(s.artifactContent(q, resource)["text"]))
+			body = []byte(text(s.artifactContent(q, resource, true)["text"]))
 		}
 		return nil
 	})

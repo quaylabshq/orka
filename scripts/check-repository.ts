@@ -112,6 +112,11 @@ assert.deepEqual(
     "packages/server-core/migrations/052_sync_request_delivery.sql",
     "packages/server-core/migrations/053_hosted_mcp_refresh_retry.sql",
     "packages/server-core/migrations/061_archive_environment_records.sql",
+    "packages/server-core/migrations/062_live_sessions.sql",
+    "packages/server-core/migrations/063_live_events.sql",
+    "packages/server-core/migrations/064_live_pilot.sql",
+    "packages/server-core/migrations/065_live_timeline.sql",
+    "packages/server-core/migrations/066_live_prompt_images.sql",
   ],
 );
 assert.equal(
