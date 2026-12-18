@@ -127,9 +127,6 @@ img.ob-home__status {
   opacity: 0.45;
   cursor: default;
 }
-.ob-home__step[data-state="done"] .ob-home__action {
-  background: transparent;
-}
 .ob-home-toast {
   position: absolute;
   bottom: 20px;

@@ -5,14 +5,15 @@ export type HomeStepId =
   "sharing" | "prompt" | "background" | "invite" | "github" | "skill" | "agent";
 export type HomeStepState = "todo" | "locked" | "done";
 
-export interface HomeStep {
-  id: HomeStepId;
-  title: string;
-  state: HomeStepState;
+export interface HomeStepAction {
   label: string;
   icon?: "copy" | "link" | "copied";
   onAction: () => void;
 }
+
+export type HomeStep = { id: HomeStepId; title: string } & (
+  { state: "done" } | ({ state: "todo" | "locked" } & HomeStepAction)
+);
 
 const icons = { copy: CopyIcon, link: LinkIcon, copied: CheckIcon };
 
@@ -70,7 +71,7 @@ export function HomeChecklist({ steps }: { steps: HomeStep[] }) {
       </div>
       <ol className="ob-home__steps">
         {sortSteps(steps).map((step) => {
-          const Glyph = step.icon && icons[step.icon];
+          const Glyph = step.state !== "done" && step.icon && icons[step.icon];
           return (
             <li
               key={step.id}
@@ -96,18 +97,20 @@ export function HomeChecklist({ steps }: { steps: HomeStep[] }) {
               <span className="ob-home__title" id={`ob-home-${step.id}`}>
                 {step.title}
               </span>
-              <button
-                type="button"
-                className="ob-home__action"
-                aria-describedby={`ob-home-${step.id}`}
-                disabled={step.state === "locked"}
-                onClick={step.onAction}
-              >
-                {Glyph && (
-                  <Glyph size={12} strokeWidth={1.75} aria-hidden="true" />
-                )}
-                {step.label}
-              </button>
+              {step.state !== "done" && (
+                <button
+                  type="button"
+                  className="ob-home__action"
+                  aria-describedby={`ob-home-${step.id}`}
+                  disabled={step.state === "locked"}
+                  onClick={step.onAction}
+                >
+                  {Glyph && (
+                    <Glyph size={12} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  {step.label}
+                </button>
+              )}
             </li>
           );
         })}

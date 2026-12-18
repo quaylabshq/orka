@@ -1123,14 +1123,14 @@ const stepWalks: Walk[] = [
     ],
   },
   {
-    name: "Home checklist · View a finished step",
-    options: home(),
+    name: "Home checklist · View a teammate’s skill",
+    options: home({ home: { skillFrom: "maya" } }),
     ready: (page) =>
-      expect(homeStep(page, "Connect a second agent")).toBeVisible(),
+      expect(homeStep(page, "Try a teammate’s skill")).toBeVisible(),
     steps: [
       [
         (page) =>
-          homeStep(page, "Connect a second agent")
+          homeStep(page, "Try a teammate’s skill")
             .getByRole("button", { name: "View" })
             .click(),
         used("home", "view"),

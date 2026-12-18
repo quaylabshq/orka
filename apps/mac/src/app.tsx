@@ -1767,10 +1767,6 @@ function WorkspaceApp({
                       projectSettings: (section) =>
                         openProjectSettings(selectedProject.id, section),
                       repository: () => setRepositorySetup(selectedProject.id),
-                      sessions: () => {
-                        setTab("session");
-                        setResource("");
-                      },
                       open: (item) => {
                         setTab(item.kind);
                         openResource(item.resourceId);
