@@ -25,6 +25,10 @@ on:
         options:
           - development
           - notarized
+      intel_runner:
+        description: Use an Intel macOS runner for a universal build
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -33,7 +37,7 @@ concurrency:
 jobs:
   mac:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: ${{ inputs.target == 'universal-apple-darwin' && inputs.intel_runner && 'macos-15-intel' || 'macos-15' }}
     environment: ${{ inputs.signing == 'notarized' && 'macos-signing' || 'macos-development' }}
     timeout-minutes: 60
     env:
