@@ -3,7 +3,8 @@
     "thencee": {
       "type": "http",
       "url": "https://mcp.thencee.com/mcp",
-      "headers": { "X-Thencee-Surface": "claude-directory" }
+      "headers": { "X-Thencee-Surface": "claude-directory" },
+      "oauth": { "scopes": "thencee.read thencee.write thencee.hosted_only" }
     }
   }
 }

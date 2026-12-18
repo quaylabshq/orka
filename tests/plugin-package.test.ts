@@ -239,12 +239,15 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
   // Sign-in happens in the assistant, so the server entry is a public address
   // with no command, environment or secret. Its one header names this listing,
   // and the service leaves the thencee sign-in tool and its commands out for it.
+  // The pinned thencee.hosted_only scope reaches the consent page, which the
+  // header doesn't, so consent offers no thencee CLI sign-in either.
   assert.deepEqual(JSON.parse(await readFile(`${folder}/.mcp.json`, "utf8")), {
     mcpServers: {
       thencee: {
         type: "http",
         url: "https://mcp.thencee.com/mcp",
         headers: { "X-Thencee-Surface": "claude-directory" },
+        oauth: { scopes: "thencee.read thencee.write thencee.hosted_only" },
       },
     },
   });
