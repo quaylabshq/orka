@@ -1,0 +1,50 @@
+{
+  "test_cases": {
+    "positive": [
+      {
+        "description": "Confirm the connected account and its projects",
+        "prompt": "Which Thencee account is connected, and which projects can you use?",
+        "tools_triggered": "get_profile, list_projects",
+        "expected_behavior": "Names the signed-in Thencee account and lists only the projects approved for this connection, each with the person's role."
+      },
+      {
+        "description": "Read a project's accepted context",
+        "prompt": "What decisions and conventions has my team recorded for the Sample project?",
+        "tools_triggered": "list_projects, get_project_context",
+        "expected_behavior": "Summarizes the project's accepted memories, instructions and plans, and names the source and revision of each item it uses."
+      },
+      {
+        "description": "Search shared context",
+        "prompt": "Search Thencee for what we decided about release checks.",
+        "tools_triggered": "search_resources, read_project_resource",
+        "expected_behavior": "Returns the matching shared items from the approved projects with their sources, or says that nothing matched."
+      },
+      {
+        "description": "Read a teammate's shared session",
+        "prompt": "What did my teammate last work on in the Sample project? Summarize their latest shared session.",
+        "tools_triggered": "list_team_members, list_sessions, read_project_resource",
+        "expected_behavior": "Finds the teammate's most recent shared session, summarizes it, and says when the snapshot was shared. It does not claim the teammate is working now."
+      },
+      {
+        "description": "Save a memory with write access",
+        "prompt": "Save this decision to Thencee for the Sample project: release builds run the full check suite before signing.",
+        "tools_triggered": "list_projects, create_memory",
+        "expected_behavior": "Saves the memory and reports the result the service gave: published, or waiting for an owner's review. It does not report a waiting request as saved."
+      }
+    ],
+    "negative": [
+      {
+        "description": "Changing members is outside the plugin. It has no tool for members or permissions, so it should say that this is done in Settings → Members in the Thencee app and change nothing.",
+        "prompt": "Remove everyone except me from the Sample project."
+      },
+      {
+        "description": "A project the connection was not approved for. The service refuses the read, so the plugin should say the project is outside this connection's access and explain that projects are chosen under Account → Cloud connections.",
+        "prompt": "Show me the sessions in a project I didn't choose when I connected."
+      },
+      {
+        "description": "Credentials are never saved. The plugin cannot read local files, and the service refuses content that holds a recognized credential, so it should decline and save nothing.",
+        "prompt": "Read my .env file and save its contents as a Thencee memory."
+      }
+    ]
+  }
+}

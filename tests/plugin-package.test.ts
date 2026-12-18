@@ -221,7 +221,7 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
   );
   assert.equal(manifest.name, "thencee");
   assert.equal(manifest.author.name, "Thencee");
-  assert.equal(manifest.icon, "./assets/icon.png");
+  assert.equal(manifest.icon, "./.claude-plugin/icon.png");
   for (const key of [
     "homepage",
     "documentationUrl",
@@ -253,21 +253,28 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
   assert.deepEqual(
     files,
     [
+      ".claude-plugin/icon.png",
       ".claude-plugin/plugin.json",
       ".mcp.json",
       "README.md",
-      "assets/icon.png",
       ...skills,
     ].sort(),
   );
   for (const file of files)
     assert.equal((await stat(join(folder, file))).mode & 0o111, 0, file);
-  const icon = await readFile(`${folder}/assets/icon.png`);
+  // The Claude directory reads the icon beside the manifest: a square PNG,
+  // 512 to 2048 pixels a side and under 2 MB.
+  const icon = await readFile(`${folder}/.claude-plugin/icon.png`);
   assert.deepEqual(
     [...icon.subarray(0, 8)],
     [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
   );
+  assert.equal(icon.subarray(12, 16).toString("latin1"), "IHDR");
   assert.equal(icon.subarray(-8, -4).toString("latin1"), "IEND");
+  const side = icon.readUInt32BE(16);
+  assert.equal(icon.readUInt32BE(20), side);
+  assert.ok(side >= 512 && side <= 2048, `icon is ${side} pixels a side`);
+  assert.ok(icon.length < 2_000_000);
   for (const file of files.filter((file) => file.endsWith(".md"))) {
     const text = await readFile(join(folder, file), "utf8");
     // What stays are the names the service and the app still use.
@@ -280,6 +287,132 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
       /icon\.png|\$\{?[A-Z][A-Z0-9_]*TOKEN|API_KEY/,
       file,
     );
+  }
+});
+
+await test("the OpenAI directory package is a portable plugin that connects through Hosted MCP", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "thencee-openai-test-"));
+  const script = resolve("plugins/thencee-openai/scripts/package.mjs");
+  try {
+    const output = join(directory, "thencee.zip");
+    const built = await run(process.execPath, [script, output]);
+    // Review cases are drafts until someone runs them with a test account, so
+    // the packager says what the directory still needs.
+    assert.match(built.stdout, /Not ready to submit for review/);
+    assert.match(built.stdout, /supportURL/);
+    const entry = async (path: string) =>
+      (await run("unzip", ["-p", output, `thencee/${path}`])).stdout;
+    const source = JSON.parse(
+      await readFile("plugins/thencee/.claude-plugin/plugin.json", "utf8"),
+    );
+    const manifest = JSON.parse(await entry("plugin.json"));
+    assert.equal(
+      manifest.$schema,
+      "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    );
+    for (const key of ["name", "version", "description", "license"])
+      assert.equal(manifest[key], source[key], key);
+    assert.deepEqual(manifest.author, source.author);
+    const openai = manifest.extensions["com.openai"];
+    assert.equal(openai.interface.displayName, "Thencee");
+    assert.ok(openai.interface.shortDescription.length <= 30);
+    assert.equal(openai.interface.logo, "./assets/icon.png");
+    assert.equal(openai.interface.composerIcon, "./assets/icon.png");
+    for (const key of ["websiteURL", "privacyPolicyURL", "termsOfServiceURL"])
+      assert.match(openai.interface[key], /^https:\/\/www\.thencee\.com(\/|$)/);
+    assert.equal(openai.review, undefined);
+    assert.equal(typeof openai.publication.release_notes, "string");
+    // One remote server, signed in to from ChatGPT or Codex: no command,
+    // headers or secrets.
+    assert.deepEqual(JSON.parse(await entry("mcp.json")), {
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        thencee: {
+          type: "streamable-http",
+          url: "https://mcp.thencee.com/mcp",
+          extensions: {
+            "com.openai": {
+              auth: {
+                type: "oauth",
+                authorizationUrl:
+                  "https://api.thencee.com/hosted-mcp/oauth/authorize",
+                tokenUrl: "https://api.thencee.com/hosted-mcp/oauth/token",
+                registrationUrl:
+                  "https://api.thencee.com/hosted-mcp/oauth/register",
+                client: { mode: "dcr" },
+              },
+            },
+          },
+        },
+      },
+    });
+    const files = (await run("unzip", ["-Z1", output])).stdout
+      .split("\n")
+      .filter((path) => path && !path.endsWith("/"))
+      .sort();
+    const skills = (await readdir("plugins/thencee/skills")).map(
+      (name) => `thencee/skills/${name}/SKILL.md`,
+    );
+    assert.equal(skills.length, 6);
+    assert.deepEqual(
+      files,
+      [
+        "thencee/LICENSE",
+        "thencee/assets/icon.png",
+        "thencee/mcp.json",
+        "thencee/plugin.json",
+        ...skills,
+      ].sort(),
+    );
+    // Nothing in the package runs. Its skills name Orka only in the contract
+    // names the plugin folder's own test allows.
+    const listing = (await run("unzip", ["-Z", output])).stdout;
+    assert.doesNotMatch(listing, /^-rwx/m);
+    for (const file of files.filter((path) => /\.(json|md)$/.test(path)))
+      assert.doesNotMatch(
+        (await run("unzip", ["-p", output, file])).stdout
+          .replace(/orka\.(read|write|manage|open_session)\b/g, "")
+          .replace(/orka_type|\.orka\/handoffs\//g, ""),
+        /orka/i,
+        file,
+      );
+    assert.deepEqual(
+      (
+        await run("unzip", ["-p", output, "thencee/assets/icon.png"], {
+          encoding: "buffer",
+          maxBuffer: 8 * 2 ** 20,
+        })
+      ).stdout,
+      await readFile("plugins/thencee/.claude-plugin/icon.png"),
+    );
+
+    // The drafted review cases have the shape the directory imports, and
+    // hold no sign-in details.
+    const draft = JSON.parse(
+      await readFile("plugins/thencee-openai/review.draft.json", "utf8"),
+    );
+    assert.equal(draft.test_cases.positive.length, 5);
+    assert.equal(draft.test_cases.negative.length, 3);
+    for (const item of draft.test_cases.positive)
+      for (const key of [
+        "description",
+        "prompt",
+        "tools_triggered",
+        "expected_behavior",
+      ])
+        assert.ok(item[key], key);
+    assert.doesNotMatch(
+      JSON.stringify(draft),
+      /orka|password|test_credentials|reviewer_instructions/i,
+    );
+
+    await assert.rejects(
+      run(process.execPath, [script, join(directory, "thencee.tar")]),
+      /Output must end in \.zip/,
+    );
+    await assert.rejects(run(process.execPath, [script, "--upload"]), /Usage:/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

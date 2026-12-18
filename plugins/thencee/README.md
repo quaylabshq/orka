@@ -18,6 +18,22 @@ Each assistant keeps its own Hosted MCP sign-in, separate from Thencee desktop's
 
 The thencee commands that read or write account data need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
 
+## Examples
+
+Ask in your own words. These requests show what the plugin is for:
+
+- “What decisions and conventions has my team recorded for this project?” reads the project's accepted memories, instructions and plans, and names the source of each.
+- “What did my teammate last work on in this project? Summarize their latest shared session.” finds a teammate's shared sessions and reads the latest one.
+- “Search Thencee for what we decided about release checks.” searches the shared context of the projects you approved.
+- “Save this decision to Thencee: release builds run the full check suite before signing.” saves a memory when the connection has write access, and tells you whether it was published or is waiting for an owner's review.
+
+## Troubleshooting
+
+- **Claude Code asks you to sign in again.** A connection lasts 30 days. Run `/mcp`, choose `thencee`, and sign in.
+- **A project is missing.** The connection reads only the projects you chose when you approved it. Add the project with **Choose projects** under **Account → Cloud connections** in the Thencee Dashboard.
+- **Saving is refused or the write tools are missing.** The connection was approved without write access. Revoke it under **Account → Cloud connections**, then sign in again and allow writing.
+- **A tool reports a problem you can't resolve.** Report it at [github.com/quaylabshq/thencee/issues](https://github.com/quaylabshq/thencee/issues). Report a security problem privately, as the repository's [security policy](https://github.com/quaylabshq/thencee/security/policy) describes.
+
 ## Access and tools
 
 With Hosted MCP, you choose the projects, data types and permissions when you approve the connection, and the service checks them on every call. With the local connector, reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Thencee. ENV content is excluded either way.
