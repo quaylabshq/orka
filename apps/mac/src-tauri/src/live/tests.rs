@@ -64,6 +64,12 @@ pub(crate) fn reopen(
     crate::auth::test_session(&json!({"user":{"id":user},"access_token":"fixture","refresh_token":"unused","expires_at":chrono::Utc::now().timestamp()+3600})).unwrap();
     let db = db::open().unwrap();
     db::set(&db, "user", &json!(user)).unwrap();
+    crate::agent_sessions::remember_service(
+        &db,
+        origin,
+        &json!({"liveSessions":1,"liveSessionPilot":user}),
+    )
+    .unwrap();
     db::upsert(&db,"projects",&project,&project,&json!({"id":project,"name":"Integration","path":cwd,"role":"owner","folderIdentity":crate::indexer::folder_identity(cwd).unwrap()})).unwrap();
     let scope =
         Scope::from(&json!({"projectId":project,"accountId":user,"serviceOrigin":origin})).unwrap();
@@ -125,4 +131,24 @@ fn inherited_permissions_require_a_matching_user_record() {
     let mut missing = user.clone();
     missing["permissionMode"] = Value::Null;
     assert!(transcript::recorded_mode(&[user, missing], "native", directory).is_none());
+}
+
+#[test]
+fn live_requires_current_service_and_account_grant() {
+    let _fixture = crate::tests::Fixture::new();
+    let db = db::open().unwrap();
+    let origin = "http://127.0.0.1:10000";
+    let check =
+        |user: &str, service: &str| check_access(&db, &json!(user), &json!(service)).is_ok();
+    let remember =
+        |caps: Value| crate::agent_sessions::remember_service(&db, origin, &caps).unwrap();
+    assert!(!check("first", origin));
+    remember(json!({"liveSessions":1}));
+    assert!(!check("first", origin));
+    remember(json!({"liveSessions":1,"liveSessionPilot":"first"}));
+    assert!(check("first", origin));
+    assert!(!check("second", origin));
+    assert!(!check("first", "http://127.0.0.1:10001"));
+    remember(json!({}));
+    assert!(!check("first", origin));
 }

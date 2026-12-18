@@ -49,11 +49,19 @@ struct Scope {
     profile: String,
 }
 
+fn check_access(db: &Connection, user: &Value, origin: &Value) -> Result<()> {
+    if !crate::agent_sessions::live_enabled(db, user, origin)? {
+        return Err("Live is unavailable for this account.".into());
+    }
+    Ok(())
+}
+
 impl Scope {
     fn from(input: &Value) -> Result<Self> {
         let cache = db::CacheScope::current()?;
         let db = cache.open()?;
         selective_sharing::context(&db, input)?;
+        check_access(&db, &input["accountId"], &input["serviceOrigin"])?;
         Ok(Self {
             account: field(input, "accountId")?.into(),
             origin: field(input, "serviceOrigin")?.trim_end_matches('/').into(),
@@ -75,6 +83,7 @@ impl Scope {
             &db,
             &json!({"accountId":self.account,"serviceOrigin":self.origin,"projectId":self.project}),
         )?;
+        check_access(&db, &json!(self.account), &json!(self.origin))?;
         if db::device(&db)? != self.device {
             return Err("Device changed.".into());
         }
@@ -342,6 +351,9 @@ pub(crate) fn disconnect() {
 
 #[tauri::command]
 pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> {
+    if matches!(action.as_str(), "alerts" | "attention") {
+        check_access(&db::open()?, &input["accountId"], &input["serviceOrigin"])?;
+    }
     if action == "attention" {
         return relay::attention(&input);
     }

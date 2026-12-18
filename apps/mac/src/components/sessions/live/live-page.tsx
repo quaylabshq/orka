@@ -245,7 +245,7 @@ export function LivePage({
     scope.projectId,
   );
   const shared = useFeed(
-    () => live<{ rooms: Room[] }>(scope, "list"),
+    () => live<{ rooms: Room[]; eligible?: string[] }>(scope, "list"),
     "team",
     scope.projectId,
     scope.projectId,
@@ -378,6 +378,7 @@ export function LivePage({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <small>Experimental · Invited accounts only</small>
         <div className="live-list">
           {connection && !shared.error && <p role="status">{connection}</p>}
           {local.error && <p role="alert">{local.error}</p>}
@@ -413,7 +414,11 @@ export function LivePage({
           scope={scope}
           selected={selected}
           members={members
-            .filter((m) => m.id !== scope.accountId)
+            .filter(
+              (m) =>
+                m.id !== scope.accountId &&
+                shared.value?.eligible?.includes(m.id),
+            )
             .map((m) => ({
               userId: m.id,
               name: m.displayName || m.name || "Team member",

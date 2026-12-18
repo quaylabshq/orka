@@ -23,14 +23,8 @@ async function fixture(page: Page, noProject: boolean) {
       __TAURI_INTERNALS__: {
         transformCallback: () => callback++,
         unregisterCallback: () => {},
-        invoke: async (command: string, args?: { action?: string }) => {
+        invoke: async (command: string) => {
           calls.push(command);
-          if (command === "live_command") {
-            if (args?.action === "alerts") return [];
-            if (args?.action === "list") return { rooms: [] };
-            if (args?.action === "discover")
-              return { sessions: [], open: [], errors: [] };
-          }
           if (command === "snapshot")
             return {
               user: "user",
@@ -101,7 +95,6 @@ for (const noProject of [false, true]) {
         "Inbox",
         "Memories0",
         "Skills0",
-        "Live",
         "Sessions0",
         "Plans0",
       ]);
@@ -114,7 +107,7 @@ for (const noProject of [false, true]) {
         ).toBeDisabled();
         await expect(
           navigation.getByRole("button", { name: "Live", exact: true }),
-        ).toBeDisabled();
+        ).toHaveCount(0);
         await expect(
           navigation.getByRole("button", { name: "Inbox" }),
         ).toBeEnabled();
@@ -122,7 +115,6 @@ for (const noProject of [false, true]) {
         for (const name of [
           "Memories",
           "Skills",
-          "Live",
           "Sessions",
           "Plans",
           "Home",
@@ -165,6 +157,7 @@ for (const noProject of [false, true]) {
         () => (window as unknown as { invokeCalls: string[] }).invokeCalls,
       );
       expect(calls.filter((command) => command.startsWith("ai_"))).toEqual([]);
+      expect(calls).not.toContain("live_command");
       expect(calls).not.toContain("connect_project");
       expect(calls).not.toContain("disconnect_project");
       expect(

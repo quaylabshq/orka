@@ -7,6 +7,7 @@ export async function openLive(
 ) {
   await resourceLibraryFixture(page, {
     team: true,
+    liveEnabled: true,
     online: true,
     withoutRepositories: true,
   });
@@ -87,7 +88,7 @@ export async function openLive(
           return { ok: true };
         case "list":
           if (mode === "disabled") throw new Error("Unavailable");
-          return { rooms: mode === "team" ? [room] : [] };
+          return { rooms: mode === "team" ? [room] : [], eligible: ["mira"] };
         case "discover":
           return {
             open: [],

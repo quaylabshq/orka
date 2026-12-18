@@ -141,6 +141,7 @@ export interface SyncReceipt {
 }
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;
+  liveEnabled?: boolean;
   syncMinutesMigrated?: boolean;
   onboarding?: import("./components/onboarding/model.js").OnboardingInfo;
   accountProfile?:

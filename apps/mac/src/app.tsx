@@ -56,7 +56,6 @@ import {
   type PluginHost,
 } from "./components/settings/settings-plugin-updates.js";
 import type { WorkspaceResource as Resource } from "./types.js";
-import { LivePage, LiveAlerts } from "./components/sessions/live/live-page.js";
 import type { ProjectPage, ProjectResource, Snapshot } from "./types.js";
 import {
   MembersPage,
@@ -182,6 +181,14 @@ import {
   useToastNotice,
   useToasts,
 } from "./components/ui/toasts.js";
+
+const loadLive = () => import("./components/sessions/live/live-page.js");
+const LivePage = lazy(() =>
+  loadLive().then(({ LivePage }) => ({ default: LivePage })),
+);
+const LiveAlerts = lazy(() =>
+  loadLive().then(({ LiveAlerts }) => ({ default: LiveAlerts })),
+);
 
 const ResourceDetail = lazy(() =>
   import("./components/reader/resource-detail.js").then(
@@ -429,7 +436,12 @@ function WorkspaceApp({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const reducedMotion = useReducedMotion();
   const [sidebarInstant, setSidebarInstant] = useState(false);
-  const [tab, setTab] = useState<ProjectPage>("home");
+  const [requestedTab, setTab] = useState<ProjectPage>("home");
+  const liveEnabled = state.liveEnabled === true && !!inboxAccount;
+  const tab = requestedTab === "live" && !liveEnabled ? "home" : requestedTab;
+  useEffect(() => {
+    if (requestedTab === "live" && !liveEnabled) setTab("home");
+  }, [requestedTab, liveEnabled]);
   const [resource, setResource] = useState("");
   const [comparison, setComparison] = useState<{
     resourceId: string;
@@ -1273,8 +1285,10 @@ function WorkspaceApp({
         className="app"
         data-detail-kind={!settings ? selected?.kind : undefined}
       >
-        {inboxAccount && (
-          <LiveAlerts key={`live-${workspaceScope}`} account={inboxAccount} />
+        {liveEnabled && inboxAccount && (
+          <Suspense fallback={null}>
+            <LiveAlerts key={`live-${workspaceScope}`} account={inboxAccount} />
+          </Suspense>
         )}
         <motion.aside
           initial={false}
@@ -1296,7 +1310,7 @@ function WorkspaceApp({
           />
           <ProjectNavigation
             liveScope={
-              inboxAccount && selectedProject
+              liveEnabled && inboxAccount && selectedProject
                 ? { ...inboxAccount, projectId: project }
                 : undefined
             }

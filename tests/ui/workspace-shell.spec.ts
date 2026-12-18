@@ -225,7 +225,6 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
     "Inbox",
     "Memories1",
     "Skills0",
-    "Live",
     "Sessions1",
     "Plans0",
   ]);

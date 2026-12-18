@@ -1,4 +1,3 @@
-import { LiveIndicator } from "../sessions/live/live-page.js";
 import type { Scope } from "../sessions/live/session.js";
 import { productAction } from "../platform/desktop-usage.js";
 import {
@@ -33,6 +32,12 @@ import {
   type FlagScope,
   type Variant,
 } from "../platform/feature-flags.js";
+
+const LiveIndicator = React.lazy(() =>
+  import("../sessions/live/live-page.js").then(({ LiveIndicator }) => ({
+    default: LiveIndicator,
+  })),
+);
 
 const sections = [
   { kind: "home", label: "Home", icon: HouseIcon },
@@ -379,9 +384,11 @@ function Section({
       type="button"
       className="project-section"
       title={
-        collapsed
-          ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
-          : undefined
+        item.kind === "live"
+          ? "Live · Experimental"
+          : collapsed
+            ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
+            : undefined
       }
       aria-label={
         collapsed || queueCount || item.kind === "live" ? item.label : undefined
@@ -399,7 +406,9 @@ function Section({
       />
       <span>{item.label}</span>
       {item.kind === "live" && liveScope && !selected && (
-        <LiveIndicator key={JSON.stringify(liveScope)} scope={liveScope} />
+        <React.Suspense fallback={null}>
+          <LiveIndicator key={JSON.stringify(liveScope)} scope={liveScope} />
+        </React.Suspense>
       )}
       {count !== undefined && (
         <small className="project-section-total">{count}</small>
@@ -450,6 +459,7 @@ export function ProjectNavigation({
     selected = projects.find((project) => project.id === projectId);
   const visibleSections = sections.filter(
     (item) =>
+      (liveScope || item.kind !== "live") &&
       (inbox || item.kind !== "inbox") &&
       (reviewCount !== undefined || item.kind !== "reviews"),
   );

@@ -127,11 +127,28 @@ pub(crate) fn remember_service(
     {
         stored[key] = json!(u8::from(capabilities[key] == 1));
     }
-    let service = json!({"origin":origin,"capabilities":stored});
+    let mut service = json!({"origin":origin,"capabilities":stored});
+    if capabilities["liveSessions"] == 1 && capabilities["liveSessionPilot"].is_string() {
+        service["liveSessionPilot"] = capabilities["liveSessionPilot"].clone();
+    }
     if db::get(db, SERVICE)? != service {
         db::set(db, SERVICE, &service)?;
     }
     Ok(())
+}
+
+/// Only the authenticated account grant can enable Live. Older instances
+/// advertised support to everyone without granting individual access.
+pub(crate) fn live_enabled(
+    db: &rusqlite::Connection,
+    user: &Value,
+    origin: &Value,
+) -> Result<bool> {
+    if !user.is_string() || !origin.is_string() {
+        return Ok(false);
+    }
+    let service = db::get(db, SERVICE)?;
+    Ok(service["origin"] == *origin && service["liveSessionPilot"] == *user)
 }
 
 /// Whether automatic sharing includes this agent's sessions: only while the
