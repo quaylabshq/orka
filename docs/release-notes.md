@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.3.46
+
+- Invited teams can try Live to follow a session running on a teammate’s Mac.
+  The owner chooses what to share and whether teammates can send prompts.
+- Follow tool activity, review shared sources, and edit or reorder queued
+  prompts. The owner has eight seconds to cancel a teammate’s steer.
+- Find the reviewed conversation in Shared Sessions after Live ends.
+
 ## 0.3.45
 
 - Skills now lists identical copies from multiple repositories in one row.

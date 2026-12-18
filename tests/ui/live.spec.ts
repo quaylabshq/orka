@@ -140,15 +140,30 @@ test("live tools, queue order and attached context stay in the conversation", as
   await page.locator(".session-call summary").last().click();
   await expect(page.locator(".session-call pre").last()).toBeVisible();
   const prompt = page.getByRole("textbox", { name: "Message", exact: true });
+  await prompt.fill("Unsent draft");
   await page
     .getByRole("button", { name: "Attach files, skills or MCP tools" })
     .click();
   await page.getByRole("button", { name: /Project files/ }).click();
+  const search = page.getByRole("searchbox", { name: "Find project files" });
+  await search.fill("releases");
+  await search.press("Enter");
+  await expect(prompt).toHaveValue("Unsent draft");
   await page.getByRole("button", { name: "docs/releases.md" }).click();
   await prompt.fill("Review the changes");
   await prompt.press("Enter");
   const queue = page.getByLabel("Message queue");
   await expect(queue).toContainText("@docs/releases.md");
+  const dropped = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["Dropped draft"], "draft.txt"));
+    return transfer;
+  });
+  await prompt.dispatchEvent("dragover", { dataTransfer: dropped });
+  await prompt.dispatchEvent("drop", { dataTransfer: dropped });
+  await dropped.dispose();
+  await page.getByRole("button", { name: "Remove draft.txt" }).click();
+  await expect(queue).not.toContainText("Dropped draft");
   await page.locator(".session-editor input[type=file]").setInputFiles({
     name: "sample.md",
     mimeType: "text/plain",

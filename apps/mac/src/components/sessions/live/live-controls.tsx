@@ -741,6 +741,9 @@ export function Composer({
                   ref={searchBox}
                   value={query}
                   onChange={(e) => search(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
                 />
                 {filtered.map((name) => (
                   <button
