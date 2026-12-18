@@ -161,19 +161,17 @@ test("each step is done by real data and sinks to the bottom, and Try a teammate
     (await onboardingCalls(page, "onboarding_command"))
       .filter((args) => args.action === "adjust")
       .map((args) => args.input),
-  ).toContainEqual({ skillTried: true });
+  ).not.toContainEqual({ skillTried: true });
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(
     step(page, "Try a teammate’s skill").getByRole("img"),
-  ).toHaveAccessibleName("Done");
+  ).toHaveAccessibleName("To do");
   await expect(checklist(page).locator(".ob-home__progress")).toHaveText(
-    "6 of 6",
+    "5 of 6",
   );
 });
 
-test("a teammate’s skill opened on an earlier visit is still ticked", async ({
-  page,
-}) => {
+test("a previously recorded skill use is still ticked", async ({ page }) => {
   await home(page, {
     teammates: ["maya"],
     skillFrom: "maya",
@@ -195,6 +193,17 @@ test("Home ticks the skill row when a pending save finishes after returning", as
   const skill = step(page, "Try a teammate’s skill");
   await skill.getByRole("button", { name: "View" }).click();
   await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  await page.evaluate(() => {
+    const fixture = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (command: string, args: object) => Promise<unknown>;
+      };
+    };
+    void fixture.__TAURI_INTERNALS__.invoke("onboarding_command", {
+      action: "adjust",
+      input: { skillTried: true },
+    });
+  });
   await expect.poll(() => heldCalls(page)).toBe(1);
 
   await page.getByRole("button", { name: "Home", exact: true }).click();
