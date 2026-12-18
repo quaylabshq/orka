@@ -3,7 +3,7 @@ import { resourceLibraryFixture } from "./resource-library.js";
 
 export async function openLive(
   page: Page,
-  mode: "team" | "owner" | "disabled" = "team",
+  mode: "team" | "owner" | "disabled" | "questions" = "team",
 ) {
   await resourceLibraryFixture(page, {
     team: true,
@@ -79,6 +79,67 @@ export async function openLive(
     }[] = [];
     let notice = false;
     let modelsAvailable = false;
+    const requests =
+      mode === "questions"
+        ? [
+            {
+              id: "first",
+              description: "Plan questions",
+              questions: [
+                {
+                  id: "q0",
+                  header: "Release",
+                  question: "Which environment should we use?",
+                  options: [
+                    {
+                      label: "Preview",
+                      description: "Review the build before shipping.",
+                    },
+                    { label: "Production" },
+                  ],
+                  multiSelect: false,
+                  allowOther: true,
+                },
+                {
+                  id: "q1",
+                  header: "Coverage",
+                  question: "What should we verify?",
+                  options: [
+                    { label: "Payments" },
+                    { label: "Account settings" },
+                  ],
+                  multiSelect: true,
+                  allowOther: true,
+                },
+                {
+                  id: "q2",
+                  header: "Notes",
+                  question: "Any deployment constraints?",
+                  options: [],
+                  multiSelect: false,
+                  allowOther: true,
+                },
+              ],
+            },
+            {
+              id: "second",
+              description: "Plan question",
+              questions: [
+                {
+                  id: "q0",
+                  header: "Private input",
+                  question: "Which code should we use?",
+                  options: [],
+                  secret: true,
+                  multiSelect: false,
+                  allowOther: true,
+                },
+              ],
+            },
+            { id: "last", description: "Run the release checks once" },
+          ]
+        : [];
+    let failedOnce = false;
     const notes: Record<string, string>[] = [];
     const evidence: Record<string, string>[] = [];
     bridge.invoke = async (cmd, params) => {
@@ -230,7 +291,45 @@ export async function openLive(
           return {};
         case "open":
         case "local":
+          if (mode === "questions")
+            return {
+              ...local,
+              control: "redirect",
+              state: requests.length ? "approval" : "idle",
+              permissionMode: "Plan mode",
+              approval: requests[0],
+            };
           return local;
+        case "answer":
+          if (
+            input.id !== requests[0]?.id ||
+            input.localId !== local.localId ||
+            input.roomId
+          )
+            throw new Error("Wrong local request");
+          if (input.id === "first") {
+            if (
+              JSON.stringify(input.answers) !==
+              JSON.stringify({
+                q0: ["Preview"],
+                q1: ["Payments", "Account settings", "Reports"],
+                q2: ["Friday"],
+              })
+            )
+              throw new Error("Incorrect answers");
+            if (!failedOnce) {
+              failedOnce = true;
+              throw new Error("Try sending again.");
+            }
+          } else if (!input.skip || input.answers)
+            throw new Error("Expected skip");
+          requests.shift();
+          return {};
+        case "approve":
+          if (input.id !== "last" || input.allow)
+            throw new Error("Expected denial");
+          requests.shift();
+          return {};
         case "move":
           if (input.review !== "baseline") throw new Error("Missing review");
           local.control = "redirect";

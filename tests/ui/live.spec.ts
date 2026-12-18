@@ -321,3 +321,44 @@ test("slow image preparation stays with the original draft", async ({
   await message.press("Escape");
   await expect(editor.locator("img")).toHaveCount(1);
 });
+
+test("the host answers plan questions separately from the shared queue and one-time approvals", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 880, height: 660 });
+  await openLive(page, "questions");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  const open = page.getByRole("button", { name: "Answer questions" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Plan questions" });
+  const send = dialog.getByRole("button", { name: "Send answers" });
+  const preview = dialog.getByRole("radio", { name: /Preview/ });
+  await expect(preview).toBeFocused();
+  await expect(send).toBeDisabled();
+  await preview.check();
+  await dialog.getByPlaceholder("Other answer").first().fill("Sandbox");
+  await expect(preview).not.toBeChecked();
+  await preview.check();
+  await dialog.getByRole("checkbox", { name: "Payments" }).check();
+  await dialog.getByRole("checkbox", { name: "Account settings" }).check();
+  await dialog.getByPlaceholder("Other answer").last().fill("Reports");
+  await dialog.getByLabel("Any deployment constraints?").fill("Friday");
+  await send.click();
+  await expect(dialog.getByRole("alert")).toContainText("Try sending again.");
+  await expect(preview).toBeChecked();
+  await send.click();
+  await expect(dialog).toHaveCount(0);
+  await open.click();
+  const privateField = dialog.getByLabel("Which code should we use?");
+  await expect(privateField).toHaveAttribute("type", "password");
+  await expect(privateField).toHaveValue("");
+  await privateField.fill("private response");
+  await dialog.getByRole("button", { name: "Skip questions" }).click();
+  await page.getByRole("button", { name: "Review request" }).click();
+  const review = page.getByRole("dialog", { name: "Review tool request" });
+  await expect(review).toContainText("Run the release checks once");
+  await review.getByRole("button", { name: "Deny" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByText("private response")).toHaveCount(0);
+  await expect(page.getByLabel("Message queue")).toHaveCount(0);
+});

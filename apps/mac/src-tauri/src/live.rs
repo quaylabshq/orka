@@ -370,6 +370,7 @@ impl Host {
                 runtime.configure(input)?;
             }
             "interrupt" => runtime.interrupt()?,
+            "answer" => runtime.answer(field(input, "id")?, input)?,
             "approve" => runtime.approve(field(input, "id")?, input["allow"] == true)?,
             _ => return Err("Unknown local action.".into()),
         }

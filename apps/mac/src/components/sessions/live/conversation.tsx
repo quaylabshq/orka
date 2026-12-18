@@ -1,3 +1,4 @@
+import { PlanQuestions } from "./plan-questions.js";
 import { EditSession } from "./session-settings.js";
 import { Notes, Sources } from "./annotations.js";
 import { createRequestId } from "../../../lib/request-id.js";
@@ -81,6 +82,19 @@ export function Conversation({
   const [panel, show] = useState<Panel>();
   const [preview, freeze] = useState<Local>();
   const [error, setError] = useState("");
+  const approval =
+    host?.control !== "watch" && host?.state === "approval"
+      ? host.approval
+      : undefined;
+  const currentRequest =
+    approval && preview?.approval?.id === approval.id ? approval : undefined;
+  useEffect(() => {
+    if (panel === "approve" && !currentRequest) {
+      show(undefined);
+      freeze(undefined);
+      setError("");
+    }
+  }, [panel, currentRequest]);
   const [changing, setBusy] = useState(false);
   const [reading, readFiles] = useState(false);
   const busy = changing || reading;
@@ -245,6 +259,7 @@ export function Conversation({
       return true;
     } catch (e) {
       setError(String(e));
+      if (action === "answer" || action === "approve") local.refresh();
       return false;
     } finally {
       setBusy(false);
@@ -392,6 +407,9 @@ export function Conversation({
     host.state !== "offline" &&
     !host.commands?.length,
   );
+  const requestDialog =
+    panel !== "approve" ||
+    (currentRequest && !currentRequest.questions?.length);
   const ownerTools = host && (
     <>
       {controlled && host.turnId && (!canSend || text.trim()) && (
@@ -751,11 +769,13 @@ export function Conversation({
           </Button>
         </div>
       )}
-      {host?.approval && (
+      {approval && (
         <div className="live-notice">
-          A local tool needs your permission.{" "}
-          <Button size="sm" onClick={() => inspect("approve")}>
-            Review request
+          {approval.questions?.length
+            ? "The agent needs your input to continue."
+            : "A local tool needs your permission."}{" "}
+          <Button size="sm" disabled={busy} onClick={() => inspect("approve")}>
+            {approval.questions?.length ? "Answer questions" : "Review request"}
           </Button>
         </div>
       )}
@@ -974,7 +994,7 @@ export function Conversation({
                   : host?.control === "watch"
                     ? "Watching the original session. Move control here to send messages."
                     : room?.state === "approval"
-                      ? "Waiting for local approval."
+                      ? "Waiting for the owner’s input."
                       : "Watch only"}
             </p>
           )}
@@ -987,7 +1007,19 @@ export function Conversation({
           save={saveSession}
         />
       )}
-      {preview && panel && panel !== "files" && (
+      {panel === "approve" && !!currentRequest?.questions?.length && (
+        <PlanQuestions
+          key={currentRequest.id}
+          questions={currentRequest.questions}
+          busy={busy}
+          error={error}
+          onClose={closePanel}
+          respond={(reply) =>
+            void run("answer", { id: currentRequest.id, ...reply })
+          }
+        />
+      )}
+      {preview && panel && panel !== "files" && requestDialog && (
         <Modal
           size={panel === "share" || panel === "approve" ? "wide" : "default"}
           title={
@@ -1315,7 +1347,7 @@ function Recap({ snapshot, from }: { snapshot?: Snapshot; from: number }) {
       )}
       {remaining > 0 && <p>Pending or unconfirmed messages · {remaining}</p>}
       {snapshot.room.state === "approval" && (
-        <p>A tool request needs the owner’s attention.</p>
+        <p>The agent needs the owner’s input.</p>
       )}
     </div>
   );

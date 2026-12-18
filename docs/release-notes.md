@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.3.47
+
+- Answer Plan questions on the host Mac. Choose one or more options, type a
+  response, or skip a question set and let the agent continue.
+- Rename running sessions, change the agent’s mode and review requests in Live.
+- Attach images to prompts and steer an active reply from the composer or queue.
+- Inspect grouped commands and browse shared files and changes in the floating
+  Sources panel without leaving the conversation.
+
 ## 0.3.46
 
 - Invited teams can try Live to follow a session running on a teammate’s Mac.

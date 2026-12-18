@@ -79,6 +79,10 @@ fn summary(v: &Value) -> &str {
 }
 impl Tools {
     fn start(&mut self, key: &Value, position: usize, name: &str, input: &str) {
+        // Tool results echo private owner answers. Never add them to a shared timeline.
+        if matches!(name, "AskUserQuestion" | "request_user_input") {
+            return;
+        }
         let Some(id) = id(key) else { return };
         if let Some(call) = self.0.iter_mut().find(|c| c.id == id) {
             if !input.is_empty() {

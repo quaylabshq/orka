@@ -116,6 +116,7 @@ assert.deepEqual(
     "packages/server-core/migrations/063_live_events.sql",
     "packages/server-core/migrations/064_live_pilot.sql",
     "packages/server-core/migrations/065_live_timeline.sql",
+    "packages/server-core/migrations/066_live_prompt_images.sql",
   ],
 );
 assert.equal(

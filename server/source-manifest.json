@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "4bd070a0244701713caf03496840e07d32802085",
+  "commit": "15c1725c83b80b9689d4f27b2ab03a5ee6172081",
   "candidate": false,
-  "sourceTreeSha256": "e2c1f4d33bc5b9691de7538a22347956427c913208ff62d6f256378dd872033c",
+  "sourceTreeSha256": "5ead52034d347f1562108a9503b0709bc3720f58e4dacfbe3fedfddcf27a7f6b",
   "files": [
     {
       "path": ".dockerignore",
@@ -376,7 +376,7 @@
     },
     {
       "path": "internal/server/api.go",
-      "sha256": "426ff8d9d393754bf97661916c8d22f15f2c1ae25378558f0876926a0ba26373",
+      "sha256": "4d337c0cf1d042cd7f9492a78c2aeead2d5c87b9672581dbf44e3a39a4bcba6f",
       "mode": 420
     },
     {
@@ -551,7 +551,7 @@
     },
     {
       "path": "internal/server/contracts.json",
-      "sha256": "84e4a91075e35bff7a3d8c39a2a9528c68fb3a0b45b6fc5531b0c35a92d81762",
+      "sha256": "6d7d759e26832281e4b551933db8a7a9fd5d767cd061e7488926081f4203db0a",
       "mode": 420
     },
     {
@@ -941,7 +941,7 @@
     },
     {
       "path": "internal/server/live_access.go",
-      "sha256": "2e5a16eeea0d227d2249aec4511ff5c29acda79e2b23232c30fe20fca51e5ba6",
+      "sha256": "edf5c6dcd63d04a0dad1545815a161df0fd2773d120195b7d52625c04936f79a",
       "mode": 420
     },
     {
@@ -951,7 +951,7 @@
     },
     {
       "path": "internal/server/live_annotations.go",
-      "sha256": "a5f26f0b9ac1ac69c9e1d28b867403275e1a1a8b06e25cb5582cc4325cb0f7fd",
+      "sha256": "b7141365fff889e49620e6c0c789ef86bb938b30feb7eab9079be520534381e3",
       "mode": 420
     },
     {
@@ -965,28 +965,48 @@
       "mode": 420
     },
     {
+      "path": "internal/server/live_images_test.go",
+      "sha256": "0435113aab68f5f8c94bc4a375901a56dbff6421454ffb84281e6c02522b737e",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/live_images.go",
+      "sha256": "c162a831e45d2f01769112ffc6113026c4335936e5ed07fb1e14dfbc739b5df2",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/live_names_test.go",
+      "sha256": "2efe0814c3731e3a5a7ff98d440adce4034d56c62b173b817726e27113bb9571",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/live_names.go",
+      "sha256": "dbf7588c669b01cebd51a0ee6cd9abd397f819a88d76c16421d6e24e29f407a1",
+      "mode": 420
+    },
+    {
       "path": "internal/server/live_pilot.go",
       "sha256": "22b66cfb26c4336cd1bed4235e1d5634a18ae27db93bddcd946d2558ff64c1c5",
       "mode": 420
     },
     {
       "path": "internal/server/live_queue.go",
-      "sha256": "a7ec0183df1ed889df82f2d78fed87c314e97bc015c4314d2af420b7ad68b89e",
+      "sha256": "3d0965d2ed22b85bf36d897e14141928981b1eee0cbe8f95759084a5db14de3c",
       "mode": 420
     },
     {
       "path": "internal/server/live_test.go",
-      "sha256": "60b09677f6ac77420fbe48f6d8f1ef21a76a8dc1920990ce823c162982d6234d",
+      "sha256": "33b67708e49f8f0d100c8f7fcdcce2f0e429b8c2cb9e374b4176cd5d69190779",
       "mode": 420
     },
     {
       "path": "internal/server/live_transcript.go",
-      "sha256": "6c625207c7949e766d50c69adda8c68a0475265a79f8bb2ff59b5d475b85fb7c",
+      "sha256": "28cab251b1f2c296e87569f6623c226b0bf224c0bdf8ddbac25195124caff056",
       "mode": 420
     },
     {
       "path": "internal/server/live.go",
-      "sha256": "d86ad2208b6f010e179f3e28843164645dbec8c581da3b571e7dea75410ad630",
+      "sha256": "278d070ab371bbe3f1e59d571ac2d6a6040ec98b05ab7c83155095dbbb3ee7c6",
       "mode": 420
     },
     {
@@ -1626,7 +1646,7 @@
     },
     {
       "path": "packages/protocol/src/live.ts",
-      "sha256": "a54cf92c69830f5a051068d36402edf271f576ddc1920de1754b4e0da623cc5d",
+      "sha256": "bb8f540d6d0a53a1f0201db003cb2eacf4fc08665165f75079db2e70a4d4f48a",
       "mode": 420
     },
     {
@@ -1960,8 +1980,13 @@
       "mode": 420
     },
     {
+      "path": "packages/server-core/migrations/066_live_prompt_images.sql",
+      "sha256": "348e986219091281112955a03ff06db9bfcc1a12888c582b3e763038b981d123",
+      "mode": 420
+    },
+    {
       "path": "packages/server-core/migrations/assets_test.go",
-      "sha256": "7ef667390d43e0dd3775ecbbc8daf8ae6a44c96fa993d3e54468f211594cd4b7",
+      "sha256": "8d03500211b0264f43203eda88fa3fc9e022154398640c05cc692da3d21278ce",
       "mode": 420
     },
     {
@@ -1991,7 +2016,7 @@
     },
     {
       "path": "scripts/check-repository.ts",
-      "sha256": "e61695cde922dbfc5d2ebe494e90e892e6db3f563e06a72a1ba17dc8c88ae771",
+      "sha256": "c482a191070e70dabb531fc560aa0c2f61a2e1bbbe12d029782c2a65b3a25e8e",
       "mode": 420
     },
     {

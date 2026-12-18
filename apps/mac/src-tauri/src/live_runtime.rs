@@ -6,6 +6,7 @@ mod approvals;
 pub(crate) mod images;
 mod pipe;
 mod preferences;
+mod questions;
 mod stream;
 pub(crate) mod tools;
 
@@ -422,15 +423,15 @@ impl Runtime {
     pub(crate) fn approve(&self, id: &str, allow: bool) -> Result<()> {
         let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
         c.verify_control()?;
-        if c.session
-            .approvals
-            .front()
-            .is_none_or(|request| request.id() != id)
-        {
-            return Err(STALE.into());
-        }
-        let req = c.session.approvals.pop_front().ok_or(STALE)?;
-        c.write(req.answer(allow))
+        let response = c.session.reply(id, approvals::Reply::Permission(allow))?;
+        c.write(response)
+    }
+
+    pub(crate) fn answer(&self, id: &str, input: &Value) -> Result<()> {
+        let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
+        c.verify_control()?;
+        let response = c.session.reply(id, approvals::Reply::Questions(input))?;
+        c.write(response)
     }
 }
 

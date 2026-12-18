@@ -13,7 +13,7 @@ const (
 )
 
 var liveContracts = map[string]string{
-	"hide": "liveHide", "events": "liveEvents", "lease": "liveLease", "note": "liveNote", "evidence": "liveEvidence",
+	"rename": "liveRename", "hide": "liveHide", "events": "liveEvents", "lease": "liveLease", "note": "liveNote", "evidence": "liveEvidence",
 	"list": "liveList", "read": "liveRead", "queue": "liveQueue", "edit": "liveEdit", "cancel": "liveCancel", "steer": "liveSteer", "reorder": "liveMove",
 	"create": "liveCreate", "publish": "livePublish", "configure": "liveConfigure", "claim": "liveClaim", "receipt": "liveReceipt", "end": "liveEnd",
 }
@@ -38,6 +38,9 @@ func (a *API) liveRequest(w http.ResponseWriter, req *http.Request, user, action
 		return nil, &HTTPError{Status: 404, Message: "Not found"}
 	}
 	limit := int64(128 * 1024)
+	if action == "queue" || action == "edit" {
+		limit += livePromptImageLimit
+	}
 	if action == "create" || action == "publish" {
 		limit = privateCloudMaxBytes
 	}
@@ -56,6 +59,9 @@ func (a *API) liveRequest(w http.ResponseWriter, req *http.Request, user, action
 	input := object(value)
 	if action == "events" {
 		return nil, a.streamLive(w, req, user, strings.ToLower(text(input["projectId"])))
+	}
+	if err := validateLiveImages(stringsOf(input["images"])); err != nil {
+		return nil, err
 	}
 	if t := object(input["timeline"]); t != nil {
 		fields := []string{text(t["model"]), text(t["effort"])}
@@ -117,7 +123,7 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 	}
 	project, id := text(input["projectId"]), text(input["roomId"])
 	lock := " for share"
-	if action == "create" || action == "hide" || (action == "publish" && len(array(input["messages"])) > 0) {
+	if action == "create" || action == "rename" || action == "hide" || (action == "publish" && len(array(input["messages"])) > 0) {
 		lock = " for update"
 	}
 	rev := number(q.One("select revision from orka.projects where id=$1"+lock, project)["revision"])
@@ -171,7 +177,10 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 			return nil
 		}
 		result := r.snapshot(true)
-		result["messages"] = r.messages(cursor)
+		messages := r.messages(cursor)
+		r.resolveNames(messages)
+		r.attachImages(messages)
+		result["messages"] = messages
 		if t := q.One("select payload from orka.live_timeline where project_id=$1 and room_id=$2", r.project, r.id); t != nil {
 			result["timeline"] = t["payload"]
 		}
@@ -199,6 +208,14 @@ func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
 	switch action {
 	case "note", "evidence":
 		return r.annotate(action, input)
+	case "rename":
+		title := trim(text(input["title"]))
+		if r.resource["title"] != title {
+			next := merge(r.resource, Object{"title": title, "revision": rev + 1, "updatedAt": stamp(), "updatedBy": user})
+			s.saveChange(q, user, Object{"projectId": project}, rev+1, r.resource, next, []any{}, nil, nil)
+			q.Exec("select pg_notify('orka_live',json_build_object('project',$1::uuid)::text)", project)
+		}
+		return Object{"ok": true}
 	case "publish":
 		return r.publish(input, rev+1)
 	case "hide":
@@ -224,9 +241,10 @@ const liveRows = `select l.*,res.payload,
 	exists(select 1 from orka.devices d where d.owner=l.owner_id and d.id=l.device_id) as registered,
 	not exists(select 1 from orka.project_sources s where s.project_id=l.project_id
 		and s.id=(res.payload->>'sourceId')::uuid and s.removed_at is not null) as active_source,
-	coalesce(p.display_name,'Member ' || left(l.owner_id::text,8)) as owner_name
+	p.display_name,e.label,e.email,e.email_verified
 	from orka.live_rooms l join orka.resources res on res.project_id=l.project_id and res.id=l.room_id
 	left join orka.profiles p on p.user_id=l.owner_id
+	left join orka.env_profiles e on e.user_id=l.owner_id
 	where l.project_id=$1 and res.payload->>'deleted'='false' and not (` + liveExpired + `)`
 
 func (r *liveRoom) reload() {
@@ -307,9 +325,12 @@ func (r *liveRoom) view(members bool) Object {
 	}
 	result := Object{
 		"projectId": r.project, "roomId": r.id, "resourceId": r.id, "source": r.resource["source"], "title": r.resource["title"],
-		"ownerId": row["owner_id"], "ownerName": row["owner_name"], "owner": row["owner_id"] == r.user,
+		"ownerId": row["owner_id"], "ownerName": liveDisplayName(text(row["owner_id"]), row), "owner": row["owner_id"] == r.user,
 		"createdAt": row["created_at"], "updatedAt": row["updated_at"], "endedAt": row["ended"],
 		"state": state, "control": row["control"], "turnId": row["turn_id"], "collaborate": row["collaborate"], "canPrompt": r.canPrompt(r.user),
+	}
+	if flag(row["supports_images"]) {
+		result["supportsImages"] = true
 	}
 	result["accountMode"], result["permissionMode"] = row["account_mode"], row["permission_mode"]
 	result["activity"] = ""

@@ -11,6 +11,7 @@ const turn = z.string().min(1).max(256);
 const blocked = z.array(z.uuid()).max(1000);
 const contextSources = z.array(z.uuid()).max(100);
 const details = {
+  supportsImages: z.boolean().optional(),
   permissionMode: z.string().max(100).optional(),
   accountMode: z
     .enum(["Subscription", "API key", "Managed", "Local", "Unknown", ""])
@@ -55,6 +56,7 @@ const command = { ...room, id: z.uuid() };
 const revision = z.int().min(1);
 const pending = { ...command, revision };
 const prompt = z.string().min(1).max(16_384);
+const images = z.array(z.string().min(1).max(524_288)).max(4).optional();
 const outcome = z.enum(["sent", "failed", "unknown"]);
 
 export const liveList = z.strictObject(project);
@@ -76,9 +78,10 @@ export const liveRead = z.strictObject({ ...room, cursor: cursor.optional() });
 export const liveQueue = z.strictObject({
   ...command,
   text: prompt,
+  images,
   turnId: turn.optional(),
 });
-export const liveEdit = z.strictObject({ ...pending, text: prompt });
+export const liveEdit = z.strictObject({ ...pending, text: prompt, images });
 export const liveMove = z.strictObject({
   ...pending,
   direction: z.enum(["up", "down"]),
@@ -96,6 +99,10 @@ export const liveCreate = z.strictObject({
   messages: messages.min(1),
   collaborate: z.boolean(),
   blocked: blocked.optional(),
+});
+export const liveRename = z.strictObject({
+  ...host,
+  title: liveCreate.shape.title,
 });
 export const livePublish = z.strictObject({
   ...host,
@@ -164,6 +171,7 @@ const liveCommand = z.strictObject({
   ...author,
   id: z.uuid(),
   text: prompt,
+  images,
   revision,
   status: z.enum([
     "queued",
@@ -187,6 +195,7 @@ export const liveSnapshot = liveHeartbeat.extend({
   timeline,
   messages: z.array(
     message.extend({
+      images,
       authorId: author.authorId.optional(),
       authorName: author.authorName.optional(),
     }),

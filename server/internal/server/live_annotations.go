@@ -22,6 +22,7 @@ func (r *liveRoom) annotations() ([]Object, []Object) {
 			evidence = append(evidence, entry)
 		}
 	}
+	r.resolveNames(notes)
 	return notes, evidence
 }
 
@@ -57,7 +58,7 @@ func (r *liveRoom) annotate(action string, input Object) Object {
 		}
 	} else {
 		entry["authorId"] = r.user
-		entry["authorName"] = q.One("select coalesce((select display_name from orka.profiles where user_id=$1),'Member '||left($1::uuid::text,8)) as name", r.user)["name"]
+		entry["authorName"] = r.authorName(r.user)
 	}
 	n := q.One("select count(*) as total from orka.live_annotations where project_id=$1 and room_id=$2 and (kind='note')=$3", r.project, r.id, kind == "note")
 	if !q.Require(number(n["total"]) < limit, 429, "Live annotation limit reached") {

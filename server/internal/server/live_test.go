@@ -462,7 +462,7 @@ func TestLivePilotRequiresVerifiedAccount(t *testing.T) {
 	f.exec("update orka.env_profiles set email='outside@example.test' where user_id=$1", f.reader)
 	for _, user := range []string{f.writer, f.reader} {
 		caps := f.request(t, http.MethodGet, "/v2/projects/capabilities", user, nil, 200)
-		if caps["liveSessions"] != nil || caps["liveSessionPilot"] != nil {
+		if caps["liveSessions"] != nil || caps["liveSessionPilot"] != nil || caps["liveSessionImages"] != nil || caps["liveSessionRename"] != nil {
 			t.Fatal("Pilot disclosed", caps)
 		}
 		f.call(user, "list", project, 404)

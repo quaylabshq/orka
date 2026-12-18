@@ -78,6 +78,15 @@ export type Snapshot = {
   commands: Command[];
   cursor: number;
 };
+export type PlanQuestion = {
+  id: string;
+  header: string;
+  question: string;
+  options: { label: string; description?: string }[];
+  multiSelect: boolean;
+  allowOther: boolean;
+  secret?: boolean;
+};
 export type Local = Connection & {
   timeline?: import("./live-controls.js").Timeline;
   integrations?: boolean;
@@ -91,7 +100,7 @@ export type Local = Connection & {
   review: string;
   messages: Message[];
   partial?: string;
-  approval?: { id: string; description: string };
+  approval?: { id: string; description: string; questions?: PlanQuestion[] };
   warning?: string;
   error?: string;
 };

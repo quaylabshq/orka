@@ -535,3 +535,125 @@ fn plan_only_turn_replaces_progress_with_final_text() {
     assert_eq!(s.messages.len(), 1);
     assert_eq!(s.messages[0]["text"], "Review the draft");
 }
+
+#[test]
+fn plan_questions_validate_keys_cancel_and_distinguish_permission_requests() {
+    use approvals::Reply;
+    let mut s = session(Protocol::Server);
+    let ask = json!({"id":81,"method":"item/tool/requestUserInput","params":{
+        "threadId":"example","turnId":"active","questions":[
+            {"id":"format","header":"Format","question":"Choose a format","isOther":false,"isSecret":false,"options":[{"label":"CSV","description":"Spreadsheet"},{"label":"HTML","description":"Web"}]},
+            {"id":"label","question":"Enter the label","isSecret":true,"options":null}
+        ]
+    }});
+    assert!(app_server::event(&mut s, &ask).unwrap().is_none());
+    let view = s.snapshot();
+    assert_eq!(view["state"], "approval");
+    let prompt = &view["approval"];
+    assert_eq!(prompt["questions"][1]["secret"], true);
+    assert_eq!(prompt["questions"][1]["allowOther"], true);
+    let id = prompt["id"].as_str().unwrap();
+    let answer = json!({"answers":{"q0":["CSV"],"q1":["synthetic value"]}});
+    assert!(s.reply(id, Reply::Permission(true)).is_err());
+    for invalid in [
+        json!({"answers":{"q0":["CSV"]}}),
+        json!({"answers":{"q0":["other"],"q1":["test"]}}),
+        json!({"answers":{"q0":["CSV","HTML"],"q1":["test"]}}),
+        json!({"answers":{"q0":["CSV"],"q1":["x".repeat(4097)]}}),
+        json!({"answers":{"q0":["CSV"],"unexpected":["test"]}}),
+    ] {
+        assert!(s.reply(id, Reply::Questions(&invalid)).is_err());
+        assert_eq!(s.snapshot()["approval"], *prompt);
+    }
+    let resolved =
+        json!({"method":"serverRequest/resolved","params":{"threadId":"example","requestId":81}});
+    app_server::event(&mut s, &resolved).unwrap();
+    assert!(s.approvals.is_empty());
+    app_server::event(&mut s, &ask).unwrap();
+    assert!(s.reply(id, Reply::Questions(&answer)).is_err());
+    let view = s.snapshot();
+    let id = view["approval"]["id"].as_str().unwrap();
+    assert_eq!(
+        s.reply(id, Reply::Questions(&answer)).unwrap(),
+        json!({"id":81,"result":{"answers":{"format":{"answers":["CSV"]},"label":{"answers":["synthetic value"]}}}})
+    );
+    assert!(!s.snapshot().to_string().contains("synthetic value"));
+    assert!(s.reply(id, Reply::Questions(&answer)).is_err());
+    app_server::event(&mut s, &ask).unwrap();
+    let view = s.snapshot();
+    let id = view["approval"]["id"].as_str().unwrap();
+    assert_eq!(
+        s.reply(id, Reply::Questions(&json!({"skip":true})))
+            .unwrap(),
+        json!({"id":81,"result":{"answers":{}}})
+    );
+}
+
+#[test]
+fn streaming_questions_join_selections_and_keep_owner_answers_private() {
+    use approvals::Reply;
+    let mut s = session(Protocol::Stream);
+    let rows = json!([{"question":"Which colors?","header":"Colors","options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cool"}],"multiSelect":true}]);
+    let ask = json!({"type":"control_request","request_id":"abcd","request":{
+        "subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":rows,"answers":{"untrusted":"old"}},"permission_suggestions":[{"type":"setMode","mode":"acceptEdits"}]}});
+    assert!(stream::event(&mut s, &ask).unwrap().is_none());
+    let view = s.snapshot();
+    assert_eq!(view["approval"]["questions"][0]["multiSelect"], true);
+    let id = view["approval"]["id"].as_str().unwrap();
+    let answer = json!({"answers":{"q0":["Red","Blue","Grey"]}});
+    assert!(s.reply("wrong", Reply::Questions(&answer)).is_err());
+    assert!(s
+        .reply(
+            id,
+            Reply::Questions(&json!({"answers":{"q0":["Red","Red"]}}))
+        )
+        .is_err());
+    assert_eq!(
+        s.reply(id, Reply::Questions(&answer)).unwrap(),
+        json!({"type":"control_response","response":{"subtype":"success","request_id":"abcd","response":{"behavior":"allow","updatedInput":{"questions":rows,"answers":{"Which colors?":"Red, Blue, Grey"}}}}})
+    );
+    let history = [
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"plan","name":"AskUserQuestion","input":{"questions":rows}}]}}),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"plan","content":"Red, Blue, Grey"}]}}),
+    ];
+    for event in &history {
+        stream::event(&mut s, event).unwrap();
+    }
+    assert!(tools::observed(&history).is_empty());
+    assert!(!s.snapshot().to_string().contains("Grey"));
+    stream::event(&mut s, &ask).unwrap();
+    let view = s.snapshot();
+    let id = view["approval"]["id"].as_str().unwrap();
+    stream::event(
+        &mut s,
+        &json!({"type":"control_cancel_request","request_id":"abcd"}),
+    )
+    .unwrap();
+    assert!(s.reply(id, Reply::Questions(&answer)).is_err());
+    stream::event(&mut s, &ask).unwrap();
+    let view = s.snapshot();
+    let id = view["approval"]["id"].as_str().unwrap();
+    assert_eq!(
+        s.reply(id, Reply::Questions(&json!({"skip":true})))
+            .unwrap()["response"]["response"]["behavior"],
+        "deny"
+    );
+}
+
+#[test]
+fn invalid_or_ambiguous_questions_are_skipped_instead_of_hanging() {
+    let duplicate = json!({"id":"same","question":"Title?"});
+    for rows in [
+        json!([]),
+        json!([duplicate, duplicate]),
+        json!([{"id":"x","question":"\u{202e}bad"}]),
+    ] {
+        let mut s = session(Protocol::Server);
+        let request = json!({"id":13,"method":"item/tool/requestUserInput","params":{"threadId":"example","turnId":"active","questions":rows}});
+        assert_eq!(
+            app_server::event(&mut s, &request).unwrap().unwrap()["result"]["answers"],
+            json!({})
+        );
+        assert!(s.approvals.is_empty());
+    }
+}

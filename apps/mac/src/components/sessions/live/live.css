@@ -629,3 +629,53 @@
 .live-code [data-change="removed"] {
   color: var(--red-text);
 }
+
+.live-question {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+.live-question legend {
+  max-width: 100%;
+  padding: 0 0 8px;
+  font-weight: 500;
+  white-space: pre-wrap;
+}
+.live-question legend span,
+.live-question small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--body-xs-font-size);
+  font-weight: 400;
+}
+.live-question > label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  margin: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-size: var(--body-sm-font-size);
+  cursor: pointer;
+}
+.live-question > label:hover {
+  background: var(--state-hover);
+}
+.live-question > label:has(:checked) {
+  background: var(--state-pressed);
+  border-color: var(--border-focus);
+}
+.live-question input[type="radio"] {
+  min-height: 0;
+  height: 16px;
+  width: 16px;
+  padding: 0;
+  accent-color: var(--text-primary);
+}

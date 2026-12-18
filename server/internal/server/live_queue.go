@@ -1,7 +1,7 @@
 package server
 
 const liveCommandFields = `id,author_id as "authorId",author_name as "authorName",prompt as text,revision,status,
-	due_at as "dueAt",turn_id as "turnId"`
+	due_at as "dueAt",turn_id as "turnId", case when status in ('queued','steering','claimed','unknown') then images end as images`
 
 func (r *liveRoom) snapshot(includeMembers bool) Object {
 	// Keep in-flight work and recent outcomes. The saved transcript contains
@@ -11,6 +11,12 @@ func (r *liveRoom) snapshot(includeMembers bool) Object {
 		or id in (select id from orka.live_commands where project_id=$1 and room_id=$2
 			and status not in ('queued','steering','claimed','unknown') order by position desc limit 32))
 		order by coalesce(sort_key,position)`, r.project, r.id)
+	for _, command := range commands {
+		if len(array(command["images"])) == 0 {
+			delete(command, "images")
+		}
+	}
+	r.resolveNames(commands)
 	return Object{"room": r.view(includeMembers), "commands": commands, "cursor": r.row["cursor"],
 		"serverTime": r.q.One("select clock_timestamp() as t")["t"]}
 }
@@ -23,13 +29,13 @@ func (r *liveRoom) expireCommands() {
 		q.Exec(`update orka.live_commands set status='unknown',revision=revision+1
 			where project_id=$1 and room_id=$2 and status='claimed'`, r.project, r.id)
 	}
-	q.Exec(`update orka.live_commands set status='expired',revision=revision+1
+	q.Exec(`update orka.live_commands set status='expired',images='{}',revision=revision+1
 		where project_id=$1 and room_id=$2 and status='steering' and
 			(not $3 or turn_id is distinct from $4)`, r.project, r.id,
 		r.online() && r.row["state"] == "working", r.row["turn_id"])
 	for _, row := range q.Rows("select distinct author_id from orka.live_commands where project_id=$1 and room_id=$2 and status in ('queued','steering')", r.project, r.id) {
 		if r.ended() || !r.hostReady() || r.row["control"] == "watch" || !r.writer(text(row["author_id"])) {
-			q.Exec(`update orka.live_commands set status='expired',revision=revision+1
+			q.Exec(`update orka.live_commands set status='expired',images='{}',revision=revision+1
 				where project_id=$1 and room_id=$2 and author_id=$3 and status in ('queued','steering')`, r.project, r.id, row["author_id"])
 		}
 	}
@@ -51,7 +57,9 @@ func (r *liveRoom) command(action string, in Object) Object {
 		if !q.Require(current["status"] == "claimed" || current["status"] == "unknown", 409, "Prompt is no longer in flight") {
 			return nil
 		}
-		q.Exec("update orka.live_commands set status=$4,revision=revision+1 where project_id=$1 and room_id=$2 and id=$3", r.project, r.id, id, in["status"])
+		q.Exec(`update orka.live_commands set status=$4,revision=revision+1,
+            images=case when $4='failed' then '{}' else images end
+            where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["status"])
 		// Wait for an observed idle heartbeat before sending a second input.
 		if current["turnId"] == nil && in["status"] == "sent" {
 			q.Exec("update orka.live_rooms set state='working',turn_id=null where project_id=$1 and room_id=$2 and state='idle'", r.project, r.id)
@@ -71,9 +79,13 @@ func (r *liveRoom) command(action string, in Object) Object {
 		if !q.Require(number(counts["pending"]) < 64 && number(counts["total"]) < 50000, 429, "Live queue is full") {
 			return nil
 		}
-		q.Exec(`insert into orka.live_commands(project_id,room_id,id,author_id,author_name,prompt,initial_hash)
-			values($1,$2,$3,$4,coalesce((select display_name from orka.profiles where user_id=$4),'Member '||left($4::uuid::text,8)),$5,$6)`,
-			r.project, r.id, id, r.user, in["text"], Hash(in))
+		images := stringsOf(in["images"])
+		if !r.allowImages(id, images) {
+			return nil
+		}
+		q.Exec(`insert into orka.live_commands(project_id,room_id,id,author_id,author_name,prompt,initial_hash,images)
+			values($1,$2,$3,$4,$5,$6,$7,$8)`,
+			r.project, r.id, id, r.user, r.authorName(r.user), in["text"], Hash(in), images)
 		// A keyboard steer is one transaction. A changed turn or competing
 		// steer must roll back the insert as well as the promotion.
 		if in["turnId"] != nil {
@@ -104,10 +116,17 @@ func (r *liveRoom) command(action string, in Object) Object {
 		q.Exec(`update orka.live_commands set sort_key=case when id=$3 then $5::bigint else $6::bigint end, revision=revision+1
             where project_id=$1 and room_id=$2 and id in ($3,$4)`, r.project, r.id, id, next["id"], next["k"], key["k"])
 	case "edit":
-		q.Exec(`update orka.live_commands set prompt=$4,status='queued',turn_id=null,due_at=null,revision=revision+1
-			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["text"])
+		images := stringsOf(current["images"])
+		if in["images"] != nil {
+			images = stringsOf(in["images"])
+			if !r.allowImages(id, images) {
+				return nil
+			}
+		}
+		q.Exec(`update orka.live_commands set prompt=$4,images=$5,status='queued',turn_id=null,due_at=null,revision=revision+1
+			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["text"], images)
 	case "cancel":
-		q.Exec(`update orka.live_commands set status='canceled',revision=revision+1
+		q.Exec(`update orka.live_commands set status='canceled',images='{}',revision=revision+1
 			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id)
 	case "steer":
 		return r.steer(id, in["turnId"], owner)
@@ -159,5 +178,9 @@ func (r *liveRoom) claim(in, current Object) Object {
 	if !q.Require(claimed != nil, 409, "Prompt is not ready for delivery") {
 		return nil
 	}
+	if len(array(claimed["images"])) == 0 {
+		delete(claimed, "images")
+	}
+	r.resolveNames([]Object{claimed})
 	return Object{"command": claimed}
 }

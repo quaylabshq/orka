@@ -71,6 +71,7 @@ assert.deepEqual(
     "063_live_events.sql",
     "064_live_pilot.sql",
     "065_live_timeline.sql",
+    "066_live_prompt_images.sql",
   ],
 );
 const forbidden = files.filter((path) => {

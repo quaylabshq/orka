@@ -6,7 +6,7 @@ import (
 )
 
 const liveMemberRows = `select m.user_id,project.governed,m.role,
-	coalesce(p.display_name,'Member '||left(m.user_id::text,8)) as name,
+	p.display_name,e.label,
 	a.rule,mp.rule as member_rule,e.email,e.email_verified
 	from orka.members m join orka.projects project on project.id=m.project_id
 	left join orka.profiles p on p.user_id=m.user_id
@@ -34,7 +34,7 @@ func (r *liveRoom) loadPeople() {
 	// always resolve policy and context access for the individual member.
 	resources := map[string]Object{r.id: {"payload": r.resource}}
 	hiddenIDs := stringsOf(r.row["hidden"])
-	for _, member := range q.Rows(liveMemberRows+" order by name,m.user_id", r.project, r.id) {
+	for _, member := range q.Rows(liveMemberRows+" order by coalesce(p.display_name,e.label),m.user_id", r.project, r.id) {
 		if !flag(member["email_verified"]) || !r.store.livePilot.allows(text(member["email"])) {
 			continue
 		}
@@ -51,7 +51,7 @@ func (r *liveRoom) loadPeople() {
 			q.pullPermissions = cache
 			r.modes[user] = text(r.store.memberAccess(q, user, r.project, r.resource)["mode"])
 		}
-		person := Object{"userId": user, "name": member["name"]}
+		person := Object{"userId": user, "name": liveDisplayName(user, member)}
 		visible := accessRanks[r.modes[user]] > 0
 		if visible {
 			r.people = append(r.people, person)

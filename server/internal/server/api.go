@@ -548,6 +548,8 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 				capabilities["teamCompactSessions"] = 1
 				if a.Settings.liveSessions && cli == nil && s.liveMember(q, user) {
 					capabilities["liveSessions"] = 1
+					capabilities["liveSessionImages"] = 1
+					capabilities["liveSessionRename"] = 1
 					capabilities["liveSessionPilot"] = user
 				}
 				capabilities["sessionFiles"] = 1
