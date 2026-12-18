@@ -17,8 +17,6 @@ if (menuBar) document.documentElement.classList.add("menu-bar-window");
 if (trayPlatform !== null)
   document.documentElement.dataset.systemTray = trayPlatform;
 
-// Let editors consume File objects in the webview. A stray file drop
-// anywhere else must never navigate the desktop window away from the app.
 if (!menuBar) {
   window.addEventListener("drop", (event) => {
     if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
