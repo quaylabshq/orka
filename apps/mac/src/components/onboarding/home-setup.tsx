@@ -17,7 +17,11 @@ import {
   BackgroundSyncModal,
   type BackgroundModalState,
 } from "./background-modal.js";
-import { HomeChecklist, type HomeStep } from "./home-checklist.js";
+import {
+  HomeChecklist,
+  type HomeStep,
+  type HomeStepAction,
+} from "./home-checklist.js";
 import {
   nothingShared,
   promptActivity,
@@ -39,7 +43,6 @@ export interface HomeActions {
   settings: (section: "connections" | "sync" | "members") => void;
   projectSettings: (section: "sharing" | "folder") => void;
   repository: () => void;
-  sessions: () => void;
   open: (resource: ProjectResource) => void;
 }
 
@@ -298,38 +301,27 @@ function HomeSetupBody({
       Boolean(item.owner) &&
       item.owner !== state.user,
   );
-  const view = (go: () => void) => () => {
-    onboardingEvents.control("home", "view");
-    go();
-  };
   const step = (
     id: HomeStep["id"],
     title: string,
     done: boolean,
-    todo: Pick<HomeStep, "label" | "icon" | "onAction">,
-    review: () => void,
+    todo: HomeStepAction,
   ): HomeStep =>
     done
-      ? { id, title, state: "done", label: "View", onAction: view(review) }
+      ? { id, title, state: "done" }
       : copied === id
         ? { id, title, state: "todo", ...todo, label: "Copied", icon: "copied" }
         : { id, title, state: "todo", ...todo };
   const steps: HomeStep[] = [
     ...(sharingOff
       ? [
-          step(
-            "sharing",
-            "Turn on sharing",
-            shared,
-            {
-              label: "Turn on",
-              onAction: () => {
-                onboardingEvents.control("home", "type_toggle", "on");
-                actions.projectSettings("sharing");
-              },
+          step("sharing", "Turn on sharing", shared, {
+            label: "Turn on",
+            onAction: () => {
+              onboardingEvents.control("home", "type_toggle", "on");
+              actions.projectSettings("sharing");
             },
-            () => actions.projectSettings("sharing"),
-          ),
+          }),
         ]
       : []),
     step(
@@ -337,49 +329,30 @@ function HomeSetupBody({
       "Run your first prompt",
       Boolean(agents?.activity && promptWorked(set, agents.activity)),
       { label: "Copy", icon: "copy", onAction: copyPrompt },
-      actions.sessions,
     ),
-    step(
-      "background",
-      "Turn on background sync",
-      backgroundOn,
-      {
-        label: "Turn on",
-        onAction: () => {
-          onboardingEvents.control("home", "background_on");
-          setModal("ask");
-        },
+    step("background", "Turn on background sync", backgroundOn, {
+      label: "Turn on",
+      onAction: () => {
+        onboardingEvents.control("home", "background_on");
+        setModal("ask");
       },
-      () => actions.settings("sync"),
-    ),
-    step(
-      "invite",
-      "Invite a teammate",
-      invited || members > 1,
-      {
-        label: "Copy link",
-        icon: "link",
-        onAction: () => void copyLink(),
-      },
-      () => actions.settings("members"),
-    ),
+    }),
+    step("invite", "Invite a teammate", invited || members > 1, {
+      label: "Copy link",
+      icon: "link",
+      onAction: () => void copyLink(),
+    }),
     ...(github === false && !repository
       ? []
       : [
-          step(
-            "github",
-            "Connect a GitHub repo",
-            repository,
-            {
-              label: "Connect",
-              icon: "link",
-              onAction: () => {
-                onboardingEvents.control("home", "github");
-                actions.repository();
-              },
+          step("github", "Connect a GitHub repo", repository, {
+            label: "Connect",
+            icon: "link",
+            onAction: () => {
+              onboardingEvents.control("home", "github");
+              actions.repository();
             },
-            () => actions.projectSettings("folder"),
-          ),
+          }),
         ]),
     teammateSkill
       ? {
@@ -387,7 +360,10 @@ function HomeSetupBody({
           title: "Try a teammate’s skill",
           state: "todo",
           label: "View",
-          onAction: view(() => actions.open(teammateSkill)),
+          onAction: () => {
+            onboardingEvents.control("home", "view");
+            actions.open(teammateSkill);
+          },
         }
       : {
           id: "skill",
@@ -396,19 +372,13 @@ function HomeSetupBody({
           label: "Invite",
           onAction: () => {},
         },
-    step(
-      "agent",
-      "Connect a second agent",
-      (agents?.count ?? 0) >= 2,
-      {
-        label: "Connect",
-        onAction: () => {
-          onboardingEvents.control("home", "agent_connect");
-          actions.settings("connections");
-        },
+    step("agent", "Connect a second agent", (agents?.count ?? 0) >= 2, {
+      label: "Connect",
+      onAction: () => {
+        onboardingEvents.control("home", "agent_connect");
+        actions.settings("connections");
       },
-      () => actions.settings("connections"),
-    ),
+    }),
   ];
 
   const turnOn = async (done?: () => void) => {

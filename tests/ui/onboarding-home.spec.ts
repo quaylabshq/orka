@@ -61,11 +61,13 @@ test("first run lists the six steps with the one already done last, counts it, a
     "Copy link",
     "Connect",
     "Invite",
-    "View",
   ]);
   await expect(
     step(page, "Try a teammate’s skill").getByRole("button"),
   ).toBeDisabled();
+  await expect(
+    step(page, "Connect a second agent").getByRole("button"),
+  ).toHaveCount(0);
   await expect(
     step(page, "Connect a second agent").getByRole("img"),
   ).toHaveAccessibleName("Done");
@@ -144,14 +146,8 @@ test("each step is done by real data and sinks to the bottom, and Try a teammate
     "Connect a GitHub repo",
     "Connect a second agent",
   ]);
-  await expect(steps(page).locator(".ob-home__action")).toHaveText([
-    "View",
-    "View",
-    "View",
-    "View",
-    "View",
-    "View",
-  ]);
+  await expect(steps(page).locator(".ob-home__action")).toHaveText(["View"]);
+  await expect(steps(page).getByRole("img", { name: "Done" })).toHaveCount(5);
   await step(page, "Try a teammate’s skill").getByRole("button").click();
   await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
 });
@@ -265,14 +261,14 @@ test("a server that can’t link GitHub repositories leaves that step out", asyn
 test("the step buttons record what was pressed without names, emails or links", async ({
   page,
 }) => {
-  await home(page);
+  await home(page, { skillFrom: "maya" });
   await step(page, "Run your first prompt")
     .getByRole("button", { name: "Copy" })
     .click();
   await step(page, "Invite a teammate")
     .getByRole("button", { name: "Copy link" })
     .click();
-  await step(page, "Connect a second agent")
+  await step(page, "Try a teammate’s skill")
     .getByRole("button", { name: "View" })
     .click();
   await expect
