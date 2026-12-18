@@ -198,7 +198,8 @@ function HomeSetupBody({
   );
   const github = useGitHub(state);
   const [copied, setCopied] = useState<string | null>(null);
-  const [tried, setTried] = useState(Boolean(home.skillTried));
+  const [triedHere, setTriedHere] = useState(false);
+  const tried = triedHere || Boolean(home.skillTried);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const backgroundOn = state.background === true;
   const [modal, setModal] = useState<BackgroundModalState | null>(() =>
@@ -390,7 +391,7 @@ function HomeSetupBody({
           {
             label: "View",
             onAction: view(() => {
-              setTried(true);
+              setTriedHere(true);
               void onboardingCommand(
                 "adjust",
                 { skillTried: true },

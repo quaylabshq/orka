@@ -1,8 +1,11 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import {
   drawnAt,
+  heldCalls,
   onboardingCalls,
   onboardingCopied,
+  release,
+  savedDraft,
   signedOut,
   type SignedOutOptions,
 } from "./fixtures/onboarding-2.js";
@@ -179,6 +182,28 @@ test("a teammate’s skill opened on an earlier visit is still ticked", async ({
   await expect(
     step(page, "Try a teammate’s skill").getByRole("img"),
   ).toHaveAccessibleName("Done");
+});
+
+test("Home ticks the skill row when a pending save finishes after returning", async ({
+  page,
+}) => {
+  await home(
+    page,
+    { teammates: ["maya"], skillFrom: "maya" },
+    { hold: ["adjust"], keep: true },
+  );
+  const skill = step(page, "Try a teammate’s skill");
+  await skill.getByRole("button", { name: "View" }).click();
+  await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  await expect.poll(() => heldCalls(page)).toBe(1);
+
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(skill.getByRole("img")).toHaveAccessibleName("To do");
+  await release(page);
+  await expect
+    .poll(async () => (await savedDraft(page))?.skillTried)
+    .toBe(true);
+  await expect(skill.getByRole("img")).toHaveAccessibleName("Done");
 });
 
 test("an invite already sent counts Invite a teammate as done", async ({
