@@ -15,7 +15,7 @@ With the local connector, whose tools include `get_connection_status`, start wit
 
 Never switch accounts, supply credentials, or change IDs to bypass a refusal. Thencee derives the account and service from the connection. Supply project/repository IDs returned by tools, not account IDs, session tokens or proofs. The connection's approved access and the user's existing project authority both apply. With the local connector, reads need `orka.read`, writes need `orka.write`, and permission changes and reviews need `orka.manage`. Missing access requires a new, explicitly approved connection; do not silently escalate.
 
-For local session discovery, Markdown export or a browser link, follow `thencee-local-handoff`. Local preview and export work signed out. Commands that use account data need thencee signed in to the same account. If it isn't, `create_cli_login`, when Hosted MCP offers it, returns a single-use sign-in command; follow its instructions.
+Finding a session that is only on this computer and making a handoff link for it are done in the Thencee app.
 
 ## Shared resources and revisions
 
@@ -48,7 +48,7 @@ When asked to assign a handoff, read its full details for the latest `revision` 
 
 ## Skills
 
-With Hosted MCP, find accepted shared skills with `list_skills` and read their files with `get_skill_file`. To install them in the checkout, sync the project as the Synchronization section below describes. Never approve a skill's scripts yourself: the user reviews them and runs `thencee approve <skill>` in their own terminal.
+With Hosted MCP, find accepted shared skills with `list_skills` and read their files with `get_skill_file`. To install them on this Mac, sync the project as the Synchronization section below describes. Never approve a skill's scripts yourself: the user reviews and approves them in the Thencee app.
 
 With the local connector, `list_skills` discovers accepted shared skills and `list_local_skills` discovers local, global and available shared install packages on this Mac. Use `install_skill` only for a user-requested skill and destination. Pass the selected local discovery entry’s exact `skillId`, `origin` and `snapshotHash`, plus `expectedRevision` for a shared entry. Select the supported project or agent target. It installs the complete package, including supporting files and executable modes. Explain a conflicting destination and preserve its files; do not replace it manually to bypass an installation refusal. Installing a skill does not authorize running its scripts or sharing local content.
 
@@ -62,7 +62,7 @@ With the local connector, use `list_requests` to discover requests and `review_r
 
 ## Synchronization
 
-With Hosted MCP, `get_sync_status` reports the service's record: this account's Thencee apps and thencee machines with their latest runs, and each project's open session conflicts, pending reviews and held memories. When the user asks to sync, retry or repair, call `sync` and follow the instructions it returns. It asks this account's running Thencee apps to sync and, when the service offers one, returns a thencee command for this machine. If the connection doesn't offer `sync`, which needs write access, or `thencee sync` refuses its sign-in, the user chooses **Sync now** on the project in the Thencee app. The service's record cannot confirm local file changes. The user resolves conflicts in the Thencee app, under **Needs you** in its sync status.
+With Hosted MCP, `get_sync_status` reports the service's record: this account's Thencee apps and thencee machines with their latest runs, and each project's open session conflicts, pending reviews and held memories. When the user asks to sync, retry or repair, call `sync`. It asks this account's running Thencee apps to sync. If the connection doesn't offer `sync`, which needs write access, the user chooses **Sync now** on the project in the Thencee app. The service's record cannot confirm local file changes. The user resolves conflicts in the Thencee app, under **Needs you** in its sync status.
 
 With the local connector, `get_sync_status`, `retry_sync` and `repair_sync` operate on this Mac through the running Thencee desktop and require an approved connector session. Do not switch accounts or services to bypass an error.
 

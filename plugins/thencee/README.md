@@ -1,10 +1,10 @@
 # Thencee plugin 0.4.0
 
-The plugin gives Claude Code Thencee's tools and six workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Installed on its own, it connects to Thencee Cloud through Hosted MCP, and you sign in from Claude Code. It holds no account details and reads none from this Mac.
+The plugin gives Claude Code Thencee's tools and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and operations. Installed on its own, it connects to Thencee Cloud through Hosted MCP, and you sign in from Claude Code. It holds no account details and reads none from this Mac.
 
-Hosted MCP can't act on files on this Mac, so for those actions the skills point to thencee or the Thencee app. [Access and tools](#access-and-tools) lists where each one is.
+Hosted MCP can't act on files on this Mac, so for those actions the skills point to the Thencee app. [Access and tools](#access-and-tools) lists where each one is.
 
-Thencee desktop installs the same skills for Codex, Claude Code, OpenCode, Pi and Antigravity. It can also connect an assistant through the running app, as its local connector, and it sets up a self-hosted service's own Hosted MCP address. The [desktop guide](../thencee-desktop/README.md) covers that setup.
+Thencee desktop installs its own copy of these skills, with a local handoff skill, for Codex, Claude Code, OpenCode, Pi and Antigravity. It can also connect an assistant through the running app, as its local connector, and it sets up a self-hosted service's own Hosted MCP address. The [desktop guide](../thencee-desktop/README.md) covers that setup.
 
 ## Connect
 
@@ -15,8 +15,6 @@ Thencee desktop installs the same skills for Codex, Claude Code, OpenCode, Pi an
 ### Hosted MCP
 
 Each assistant keeps its own Hosted MCP sign-in, separate from Thencee desktop's, so it works while Thencee desktop is closed. A connection lasts 30 days, then the assistant asks you to sign in again. To give it another project, use **Choose projects** under **Account → Cloud connections** in the Thencee Dashboard, or on a self-hosted service's `/hosted-mcp/connections` page. Revoke it in the same place. In Thencee desktop, **Settings → Connections** shows which assistants use Hosted MCP and how each one signs in, and lists the account's hosted connections with their last use and expiry. **Manage** opens the page above.
-
-The thencee commands that read or write account data need thencee signed in to the same account. With Hosted MCP, `create_cli_login` returns a single-use sign-in command when the service and the connection allow it.
 
 ## Examples
 
@@ -38,7 +36,7 @@ Ask in your own words. These requests show what the plugin is for:
 
 With Hosted MCP, you choose the projects, data types and permissions when you approve the connection, and the service checks them on every call. With the local connector, reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Thencee. ENV content is excluded either way.
 
-Hosted MCP always lists its read tools and refuses a call outside the connection's access. It lists the write, inbox, browser handoff, feedback, `sync` and `create_cli_login` tools only when the connection allows them. Its reads can include your Only me items, and its `get_sync_status` reports the service's record of your Thencee apps and thencee machines, not this Mac's sync queue.
+Hosted MCP always lists its read tools and refuses a call outside the connection's access. It lists the write, inbox, browser handoff, feedback and `sync` tools only when the connection allows them. Its reads can include your Only me items, and its `get_sync_status` reports the service's record of your Thencee apps and thencee machines, not this Mac's sync queue.
 
 | Area                      | Local connector                                                                                                                                             | Hosted MCP                                                     |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -54,21 +52,20 @@ Hosted MCP always lists its read tools and refuses a call outside the connection
 | Cloud inbox               | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `list_inbox_replies`, `reply_to_inbox_message`, `update_inbox_message`                   | The same                                                       |
 | Browser handoffs          | `list_handoffs`, `create_handoff`                                                                                                                           | The same                                                       |
 | Sync                      | `get_sync_status`, `retry_sync`, `repair_sync`, `resolve_conflict`                                                                                          | `get_sync_status`, `sync`                                      |
-| thencee sign-in           | None                                                                                                                                                        | `create_cli_login`                                             |
 
-With Hosted MCP, the actions that only the local connector offers are in thencee or the Thencee app:
+With Hosted MCP, the actions that only the local connector offers are in the Thencee app:
 
-| Action                        | With Hosted MCP                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check the connection          | `get_profile` names the account. The assistant's own MCP settings, such as `/mcp` in Claude Code, show the connection.                                                                                                                                                                                                                            |
-| Find items on this Mac        | `search_resources` and `list_sessions` can include your Only me items. Everything else is in the Thencee app.                                                                                                                                                                                                                                     |
-| Share a selected item         | `thencee share <path> --project <project ID>` shares an instruction file, a Claude memory file, a Codex or Claude plan, or a skill folder at once, without a preview. Anything else, including a session, is shared with **Share with team…** on the item in the Thencee app.                                                                     |
-| Install a shared skill        | `list_skills` and `get_skill_file` read it. Syncing the project installs it, as in the next row.                                                                                                                                                                                                                                                  |
-| Retry or repair sync          | `sync`, offered to connections with write access, asks your running Thencee apps to sync. `thencee sync` starts the app's sync from the terminal when its sign-in can write and covers sessions, skills, memories, plans and Only me items. Otherwise, choose **Sync now** on the project in the Thencee app. `get_sync_status` shows the result. |
-| Open a session                | `thencee open <session ID> --project <project ID>` prints a Markdown handoff of a Team session, or saves it with `--out <file>`. **Continue or fork in…** on the session in Sessions in the Thencee app opens it, or **Start in Antigravity…** for an Antigravity session.                                                                        |
-| Change members or permissions | **Settings → Members** and **Settings → Permissions** in the Thencee app.                                                                                                                                                                                                                                                                         |
-| Approve or reject a request   | **Reviews** in the Thencee app.                                                                                                                                                                                                                                                                                                                   |
-| Resolve a sync conflict       | **Needs you** in the Thencee app's sync status.                                                                                                                                                                                                                                                                                                   |
+| Action                        | With Hosted MCP                                                                                                                                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check the connection          | `get_profile` names the account. The assistant's own MCP settings, such as `/mcp` in Claude Code, show the connection.                                                                                            |
+| Find items on this Mac        | `search_resources` and `list_sessions` can include your Only me items. Everything else is in the Thencee app.                                                                                                     |
+| Share a selected item         | **Share with team…** on the item in the Thencee app.                                                                                                                                                              |
+| Install a shared skill        | `list_skills` and `get_skill_file` read it. Syncing the project installs it, as in the next row.                                                                                                                  |
+| Retry or repair sync          | `sync`, offered to connections with write access, asks your running Thencee apps to sync. Otherwise, choose **Sync now** on the project in the Thencee app. `get_sync_status` shows the result.                   |
+| Open a session                | **Continue or fork in…** on the session in Sessions in the Thencee app opens it, or **Start in Antigravity…** for an Antigravity session. `prepare_claude_handoff` prepares a Markdown handoff of a Team session. |
+| Change members or permissions | **Settings → Members** and **Settings → Permissions** in the Thencee app.                                                                                                                                         |
+| Approve or reject a request   | **Reviews** in the Thencee app.                                                                                                                                                                                   |
+| Resolve a sync conflict       | **Needs you** in the Thencee app's sync status.                                                                                                                                                                   |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
 skills. Sessions expose only their latest complete shared snapshot, including
@@ -103,7 +100,7 @@ For sends and replies, Thencee uses the recognized desktop assistant when it can
 
 ## Selected sharing and handoffs
 
-Ask “Create a handoff for the session ‘Search indexing’” or paste the session row. The [local handoff workflow](skills/thencee-local-handoff/SKILL.md) starts with `npx -y thencee@0.2.0 handoff preview --session 'Search indexing' --json` in your checkout, including when connected through Hosted MCP. npm may need network access to fetch the package. Review and private export work signed out. You choose the audience before publishing a link.
+To hand off a session that is only on this computer, by its title or a pasted session row, use the Thencee app: on the session in Sessions, choose **Create handoff link** to share it or **Continue or fork in…** to continue it. The plugin reads shared and teammate sessions, not files on this Mac.
 
 On a compatible Thencee Cloud service, `list_handoffs` lists active browser handoffs you created or that were shared with projects you can access. Pass `nextCursor` as `cursor` to see older handoffs. Links in the list require sign-in as the creator or a current project member. Unlisted bearer links are returned when created.
 
@@ -111,7 +108,7 @@ Open **Advanced permissions** when approving a connection and select the permiss
 
 Use `create_handoff` only when the user explicitly asks to publish a reviewed, redacted snapshot and chooses the audience. The tool uses the supplied turns and selected attachments. Set `projectId` for a members-only project link. Omit it only when the user wants anyone with the link to have access. Use a new `requestId` for a new submission and repeat it only to retry the same snapshot after an unconfirmed result. Retrying a successful unlisted create replaces the previous link.
 
-Only an explicit request authorizes publishing one selected frozen snapshot. With the local connector, use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. With Hosted MCP, share it with thencee or the Thencee app, as [Access and tools](#access-and-tools) describes. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.
+Only an explicit request authorizes publishing one selected frozen snapshot. With the local connector, use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. With Hosted MCP, share it from the Thencee app, as [Access and tools](#access-and-tools) describes. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.
 
 `prepare_claude_handoff` returns selected shared excerpts, source revisions and URLs plus supplied current-chat context as Markdown and a starter prompt. With the local connector, when preparing a handoff for one confirmed repository, pass `decisionSourceId` and, for a confirmed folder, `decisionScope`. The desktop connector can add up to two accepted decision memories whose full decision and rationale fit in the service's context preview. The handoff includes their source revisions alongside the sources you selected. It does not transfer unseen history, credentials, local changes or executable agent state, and does not publish a resource.
 

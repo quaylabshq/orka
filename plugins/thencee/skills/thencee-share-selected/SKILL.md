@@ -5,16 +5,16 @@ description: Share or update one explicitly selected local session, memory, plan
 
 # Share a selected snapshot
 
-Use this workflow only when the user asks to share or update particular content. Reading project context, finishing a turn, or preparing a handoff is not a sharing request. Creating new shared memories and updating plans have their own tools. Only the local connector can preview and share a snapshot from this Mac. With Hosted MCP, the item is shared with thencee or from the Thencee app.
+Use this workflow only when the user asks to share or update particular content. Reading project context, finishing a turn, or preparing a handoff is not a sharing request. Creating new shared memories and updating plans have their own tools. Only the local connector can preview and share a snapshot from this Mac. With Hosted MCP, the item is shared from the Thencee app.
 
-For a local transcript export or browser link, use `thencee-local-handoff`. That flow leaves Team sharing unchanged.
+A browser link for a session on this computer is made in the Thencee app, with **Create handoff link** on the session. That leaves Team sharing unchanged.
 
 ## With Hosted MCP
 
 Hosted MCP can't read files on this Mac. Call `get_profile` to confirm the account, and resolve the project ID with `list_projects`. Then:
 
-- For an instruction file, a Claude memory file, a Codex or Claude plan, or a skill folder, confirm the exact path with the user, then run `thencee share <path> --project <project ID>` in the checkout. It shares at once, without a preview. It needs thencee signed in with write access; see `thencee-operate`. Report the answer it prints: published, waiting for an owner's review, a conflict, held aside, rejected, a review that is already closed, or already up to date. Running the same command again after an uncertain result is safe.
-- Anything else, including a session, is shared from the Thencee app: the user chooses **Share with team…** on the item there. `thencee share` cannot publish a session to Team. If automatic Only me saving includes sessions, Thencee may already have saved this one in a connected project as an Only me item, which only the user can read.
+- A session, memory, plan, instruction file or skill on this Mac is shared from the Thencee app: the user chooses **Share with team…** on the item there. Tell the user which item and project you mean, and stop there.
+- If automatic Only me saving includes sessions, Thencee may already have saved this one in a connected project as an Only me item, which only the user can read.
 
 Never claim that a Hosted MCP tool shared a local item.
 
@@ -29,4 +29,4 @@ Sharing existing local snapshots requires the running Thencee desktop app and a 
 5. If the user authorized the identified snapshot, call `share_selected` with its `previewToken`. For a Pi preview with `piScope`, also pass that same token as `acknowledgedPiPreviewToken`. Automatic sharing being off does not require extra confirmation. Follow the host's actual permission prompts. If the user requested only a preview, stop at the preview. Never enable automatic category sharing.
 6. Report the actual status. `published` means the service accepted the snapshot; `approval_required` means an existing project policy requires owner review; `queued` means the frozen snapshot is saved locally for retry; `conflict` requires resolution before claiming an update. For `held`, the service has retained the disputed memory separately, without publishing it or requiring an owner decision. For `review_closed`, report the recovered `result.request.status` (approved, rejected or stale). The request is in Reviews → History. A queued request is not a completed share. Keep the request ID for safe retries; repeating the same preview token must not create another publication.
 
-For “update the shared session”, preview its current local snapshot again and submit that new token. Sharing once does not authorize future turns. Ordinary automatic sharing continues only for categories the user has enabled in the app. Existing permissions, source provenance, account isolation, and review requirements always apply. If local tools or the desktop app are unavailable, explain that this sharing action requires the desktop integration or thencee; do not claim remote tools uploaded this local snapshot.
+For “update the shared session”, preview its current local snapshot again and submit that new token. Sharing once does not authorize future turns. Ordinary automatic sharing continues only for categories the user has enabled in the app. Existing permissions, source provenance, account isolation, and review requirements always apply. If local tools or the desktop app are unavailable, explain that this sharing action requires the Thencee app; do not claim remote tools uploaded this local snapshot.

@@ -24,9 +24,16 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
   const directory = await mkdtemp(join(tmpdir(), "thencee-plugin-test-"));
   const script = resolve("plugins/thencee-desktop/scripts/package.mjs");
   try {
-    const manifest = JSON.parse(
-      await readFile("plugins/thencee/.claude-plugin/plugin.json", "utf8"),
-    );
+    // The packages that carry the local handoff describe themselves with
+    // listing.json, not the Claude directory manifest's description.
+    const manifest = {
+      ...JSON.parse(
+        await readFile("plugins/thencee/.claude-plugin/plugin.json", "utf8"),
+      ),
+      ...JSON.parse(
+        await readFile("plugins/thencee-desktop/listing.json", "utf8"),
+      ),
+    };
     const codexInterface = JSON.parse(
       await readFile("plugins/thencee-desktop/codex.json", "utf8"),
     );
@@ -99,7 +106,7 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
     assert.ok(!inventory.split("\n").includes("orka/mcp.json"));
     assert.equal(
       (await run("unzip", ["-p", output, "orka/README.md"])).stdout,
-      await readFile("plugins/thencee/README.md", "utf8"),
+      await readFile("plugins/thencee-desktop/PACKAGE_README.md", "utf8"),
     );
     // Thencee desktop installs these files as OpenCode's context plugin and
     // Pi's context extension.
@@ -230,10 +237,15 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
   ])
     assert.match(manifest[key], /^https:\/\/www\.thencee\.com(\/|$)/, key);
   // Sign-in happens in the assistant, so the server entry is a public address
-  // and nothing else: no command, headers or environment.
+  // with no command, environment or secret. Its one header names this listing,
+  // and the service leaves the thencee sign-in tool and its commands out for it.
   assert.deepEqual(JSON.parse(await readFile(`${folder}/.mcp.json`, "utf8")), {
     mcpServers: {
-      thencee: { type: "http", url: "https://mcp.thencee.com/mcp" },
+      thencee: {
+        type: "http",
+        url: "https://mcp.thencee.com/mcp",
+        headers: { "X-Thencee-Surface": "claude-directory" },
+      },
     },
   });
   const files = (
@@ -242,9 +254,10 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1))
     .sort();
+  // The local handoff runs a command on this computer, so it ships only in the
+  // packages Thencee desktop and the other directories carry.
   const skills = [
     "claude-handoff",
-    "local-handoff",
     "operate",
     "project-context",
     "share-selected",
@@ -287,6 +300,13 @@ await test("the plugin folder connects through Hosted MCP alone and carries noth
       /icon\.png|\$\{?[A-Z][A-Z0-9_]*TOKEN|API_KEY/,
       file,
     );
+    // Nothing here tells the assistant to run a command: no npm or npx, no
+    // thencee command, and no tool that returns one.
+    assert.doesNotMatch(
+      text,
+      /\bnpx\b|\bnpm\b|`thencee |thencee@|\bthencee (share|sync|open|approve|pull|link|status|handoff)\b|create_cli_login|local-handoff/,
+      file,
+    );
   }
 });
 
@@ -302,9 +322,14 @@ await test("the OpenAI directory package is a portable plugin that connects thro
     assert.match(built.stdout, /supportURL/);
     const entry = async (path: string) =>
       (await run("unzip", ["-p", output, `thencee/${path}`])).stdout;
-    const source = JSON.parse(
-      await readFile("plugins/thencee/.claude-plugin/plugin.json", "utf8"),
-    );
+    const source = {
+      ...JSON.parse(
+        await readFile("plugins/thencee/.claude-plugin/plugin.json", "utf8"),
+      ),
+      ...JSON.parse(
+        await readFile("plugins/thencee-desktop/listing.json", "utf8"),
+      ),
+    };
     const manifest = JSON.parse(await entry("plugin.json"));
     assert.equal(
       manifest.$schema,
@@ -350,7 +375,7 @@ await test("the OpenAI directory package is a portable plugin that connects thro
       .split("\n")
       .filter((path) => path && !path.endsWith("/"))
       .sort();
-    const skills = (await readdir("plugins/thencee/skills")).map(
+    const skills = (await readdir("plugins/thencee-desktop/skills")).map(
       (name) => `thencee/skills/${name}/SKILL.md`,
     );
     assert.equal(skills.length, 6);
@@ -422,7 +447,7 @@ await test("plugin packaging rejects symlinks inside the package", async () => {
     await cp("plugins", join(directory, "plugins"), { recursive: true });
     await symlink(
       resolve("README.md"),
-      join(directory, "plugins/thencee/skills/linked-file"),
+      join(directory, "plugins/thencee-desktop/skills/linked-file"),
     );
     await assert.rejects(
       run(process.execPath, [

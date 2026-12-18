@@ -1,6 +1,6 @@
 # Thencee desktop plugin package
 
-Thencee desktop installs the [Thencee plugin](../thencee/README.md) for Codex, Claude Code, OpenCode, Pi and Antigravity, and chooses how each assistant connects:
+Thencee desktop installs the [Thencee plugin](PACKAGE_README.md) for Codex, Claude Code, OpenCode, Pi and Antigravity, and chooses how each assistant connects:
 
 - **Hosted MCP.** The assistant connects to the service itself, and you sign in from the assistant. Codex and Claude Code connect this way when the service offers Hosted MCP for them, as Thencee Cloud does, and so do OpenCode, Pi and Antigravity when the service offers it for that assistant.
 - **Local connector.** The assistant connects through the running Thencee desktop and uses the account signed in there. Any assistant that the service doesn't offer Hosted MCP for connects this way.

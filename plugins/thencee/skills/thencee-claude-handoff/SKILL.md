@@ -1,11 +1,11 @@
 ---
 name: thencee-claude-handoff
-description: Prepare a continuation from the current conversation and explicitly shared team sessions. For a named session or pasted session row use thencee-local-handoff.
+description: Prepare a continuation from the current conversation and explicitly shared team sessions. A session that is only on this computer is handed off from the Thencee app.
 ---
 
 # Prepare a Claude Code handoff
 
-For a handoff by session title or pasted row, use `thencee-local-handoff` first unless the user specifies a shared or teammate session. This also applies with Hosted MCP.
+This workflow covers the current conversation and shared or teammate sessions. To hand off a session that is only on this computer, by its title or a pasted session row, use the Thencee app: on the session in Sessions, choose **Create handoff link** to share it or **Continue or fork in…** to continue it.
 
 With Hosted MCP, call `get_profile` first to confirm the account. The user signs in to Thencee from the assistant, for example with `/mcp` in Claude Code. With the local connector, whose tools include `get_connection_status`, call that tool first instead. It uses the account signed in to Thencee desktop: if a request is pending, ask the user to approve it in Thencee Settings → Connections, and if Thencee is signed out, to sign in there. A stale, denied or revoked connection requires reconnecting from the assistant.
 

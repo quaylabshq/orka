@@ -1,6 +1,6 @@
 # Thencee plugin for OpenAI's plugin directory
 
-OpenAI lists a plugin once for ChatGPT and Codex. This folder builds the ZIP that is uploaded there from the [Thencee plugin](../thencee/README.md): the same skills and icon, with a root `plugin.json` in the Agent Plugins format and an `mcp.json` that names Hosted MCP. It connects to Thencee Cloud, and the person signs in from ChatGPT or Codex. The package holds nothing that runs.
+OpenAI lists a plugin once for ChatGPT and Codex. This folder builds the ZIP that is uploaded there from the [Thencee plugin](../thencee/README.md): its icon and the skills in [the desktop package](../thencee-desktop/skills), which include the local handoff, with a root `plugin.json` in the Agent Plugins format and an `mcp.json` that names Hosted MCP. It connects to Thencee Cloud, and the person signs in from ChatGPT or Codex. The package holds nothing that runs.
 
 ```sh
 node plugins/thencee-openai/scripts/package.mjs

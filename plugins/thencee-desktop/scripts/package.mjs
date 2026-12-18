@@ -15,9 +15,10 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-// The plugin as the Claude directory lists it: its manifest, icon, skills and
-// README. It connects to Hosted MCP. This folder adds what Thencee desktop
-// installs: the local connector and the files for the other assistants.
+// The plugin as the Claude directory lists it. The desktop package takes its
+// manifest and icon from there. This folder holds what Thencee desktop
+// installs: its own skills, which include the local handoff, the package's
+// README, the local connector and the files for the other assistants.
 const plugin = resolve(root, "../thencee");
 // The name assistants have registered the desktop package and its server
 // under. Thencee desktop finds, updates and signs out its installs by it, so it
@@ -42,9 +43,14 @@ if (
 const profile = args[2];
 if (profile && !/^[a-z][a-z0-9-]{0,47}$/.test(profile))
   throw new Error("Use a valid Thencee profile name");
-const manifest = JSON.parse(
-  await readFile(join(plugin, ".claude-plugin", "plugin.json"), "utf8"),
-);
+// listing.json holds the description of the packages that carry the local
+// handoff. The Claude directory's manifest describes a plugin without it.
+const manifest = {
+  ...JSON.parse(
+    await readFile(join(plugin, ".claude-plugin", "plugin.json"), "utf8"),
+  ),
+  ...JSON.parse(await readFile(join(root, "listing.json"), "utf8")),
+};
 const codexInterface = JSON.parse(
   await readFile(join(root, "codex.json"), "utf8"),
 );
@@ -88,14 +94,14 @@ try {
   await mkdir(staged);
   // opencode/ and pi/ hold the context plugins Thencee desktop installs for
   // OpenCode and Pi.
-  for (const [folder, name] of [
-    [plugin, "README.md"],
-    [plugin, "skills"],
-    [root, "libexec"],
-    [root, "opencode"],
-    [root, "pi"],
+  for (const [source, name] of [
+    ["PACKAGE_README.md", "README.md"],
+    ["skills", "skills"],
+    ["libexec", "libexec"],
+    ["opencode", "opencode"],
+    ["pi", "pi"],
   ])
-    await cp(join(folder, name), join(staged, name), {
+    await cp(join(root, source), join(staged, name), {
       recursive: true,
       filter: async (path) => {
         const entry = await lstat(path);

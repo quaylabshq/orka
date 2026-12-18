@@ -1,7 +1,7 @@
 {
   "name": "thencee",
   "version": "0.4.0",
-  "description": "Create handoffs for named sessions with a local npm preview, search Thencee context, manage project knowledge and reviews, install complete skills, and check synchronization.",
+  "description": "Search shared Thencee context, read teammate sessions, prepare handoffs from shared work, manage project knowledge, and check synchronization.",
   "author": {
     "name": "Thencee",
     "url": "https://www.thencee.com"
