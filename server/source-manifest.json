@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "1e92f300cf9ae758eabe9333ac6bab9cea0269cf",
+  "commit": "c2be44a18c4b66489a57c3211d03b183a090db14",
   "candidate": false,
-  "sourceTreeSha256": "4b80f3f8a30cf46ed1792707c86dda67023b83d890d67245eb652c3f65c86971",
+  "sourceTreeSha256": "97f5eb1c02e37324a52631b6453be9412b42aa6216bbfe500677dbe5e082f460",
   "files": [
     {
       "path": ".dockerignore",
@@ -11,7 +11,7 @@
     },
     {
       "path": ".env.example",
-      "sha256": "7c4f9cb1e825ca39d7b1127b54299407b12492d1b8ebd67c2517844c13d7719a",
+      "sha256": "f8db8ced2cb0ab2b588dfa3a012ce61f8cf4c071787b65f7335702de6df1bf1f",
       "mode": 420
     },
     {
@@ -86,7 +86,7 @@
     },
     {
       "path": "deploy/ec2/.env.example",
-      "sha256": "c4854682c92908180f846b85b6dc1818ee2d0bf025955b83030dba94f1c854c5",
+      "sha256": "99df20898eb1bfd1f582015c1f75a53a7a0f60e29c362ed3f1f0707d75ae2aff",
       "mode": 420
     },
     {
@@ -121,7 +121,7 @@
     },
     {
       "path": "deploy/ec2/compose.yml",
-      "sha256": "0bf45b4418aa5b0ea5f1f66ccf1a1081efa4b3b41fec51aa455c364f38432620",
+      "sha256": "2ee95569d1a5515961b72da596ecb44bb7edbf8ce593026410281aaca106f2b8",
       "mode": 420
     },
     {
@@ -151,7 +151,7 @@
     },
     {
       "path": "deploy/self-hosted/.env.example",
-      "sha256": "8d3c993d39b45f094458460e587749bfe586a42f8e053a47b0bc025e2b2729d9",
+      "sha256": "a44564f144e2e301619945a6e199a3de657aefa49a277dee38f5ca9945e4c1da",
       "mode": 420
     },
     {
@@ -176,7 +176,7 @@
     },
     {
       "path": "docs/compatibility.md",
-      "sha256": "a0ad532daf9e65aeecd56be13901f3ded651cb9dcc0f45b756beab79454785f0",
+      "sha256": "961fa91712474b41af4443c7c988e62432a1151d473f3fd6fe1b54e2bf409338",
       "mode": 420
     },
     {
@@ -376,7 +376,7 @@
     },
     {
       "path": "internal/server/api.go",
-      "sha256": "d0ff804e79a602da4eca071938fb886fc8e0274b1d29204a680a198167088aba",
+      "sha256": "426ff8d9d393754bf97661916c8d22f15f2c1ae25378558f0876926a0ba26373",
       "mode": 420
     },
     {
@@ -401,7 +401,7 @@
     },
     {
       "path": "internal/server/artifacts.go",
-      "sha256": "0f3e7ac25c53cf76a5d5e940743ec38bc8f15c376ecaa33ee58d728d591d0969",
+      "sha256": "bbbb0f013425c7ada2f668d156516bf4a9251de33844daed67eb1c39e61eb3e3",
       "mode": 420
     },
     {
@@ -416,7 +416,7 @@
     },
     {
       "path": "internal/server/auth.go",
-      "sha256": "c47d2473fd40c7358943cf81bc489c5f5747868c6d405359f7220d7bdabdb7e9",
+      "sha256": "69be3306a318273aea504ca2cd1a60d43cf23766780122cf2cf925bc9c2bc602",
       "mode": 420
     },
     {
@@ -566,7 +566,7 @@
     },
     {
       "path": "internal/server/dashboard_access.go",
-      "sha256": "47eea3e041498ddf2fb946e538ba9deb031ded1355ce008ec295ffb0b1b61592",
+      "sha256": "29b2a5f3aaa6b972ed3d23a83b39287abc8c6a470163dedb5643a510ff646aec",
       "mode": 420
     },
     {
@@ -581,7 +581,7 @@
     },
     {
       "path": "internal/server/database.go",
-      "sha256": "d328ef91a3e5930816c991f21caf8e2a3e3b0cd3879d6084a7da20c32a19c51d",
+      "sha256": "2b9bee125e9ed09795b27ebaf524950a50956ea9f87c6001d5ae38fd1d4eed74",
       "mode": 420
     },
     {
@@ -641,7 +641,7 @@
     },
     {
       "path": "internal/server/governance.go",
-      "sha256": "678d118f27d1cf23b673bda2bb815648af98a61e6f2101df195350c8dbd89365",
+      "sha256": "d3829fedd8d90fc257cb67de84f40fb0e912301021646520076d985eb991f557",
       "mode": 420
     },
     {
@@ -941,7 +941,7 @@
     },
     {
       "path": "internal/server/live_access.go",
-      "sha256": "fbdecdbc5e0888464d57b4588fd9bd0133981c1021a4142036565a8b6ac30703",
+      "sha256": "2e5a16eeea0d227d2249aec4511ff5c29acda79e2b23232c30fe20fca51e5ba6",
       "mode": 420
     },
     {
@@ -956,12 +956,17 @@
     },
     {
       "path": "internal/server/live_events_test.go",
-      "sha256": "e21ddaf711c909f3e85a682a37bf416ce44316eb1d04ff341e1b6bafaa53f77a",
+      "sha256": "f0efee3d2f35f2c8fac48ac77b91093238006d706efb2c4ab4e207d09458dd2a",
       "mode": 420
     },
     {
       "path": "internal/server/live_events.go",
-      "sha256": "a77331f20d9203a40dff9905db6e2293f7bda9cbe28016c11c3a557226e22851",
+      "sha256": "e9faeef923d5103f4f496b9a834543cee253881dbfbe11ce906e4ed6fa13f968",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/live_pilot.go",
+      "sha256": "22b66cfb26c4336cd1bed4235e1d5634a18ae27db93bddcd946d2558ff64c1c5",
       "mode": 420
     },
     {
@@ -971,17 +976,17 @@
     },
     {
       "path": "internal/server/live_test.go",
-      "sha256": "9b51e9d9736fdd8e5c9055c7524a0f4fdd86b02bd45248b2f499a27c745e9bd7",
+      "sha256": "5b2150d0a6bd74ef7237667055efba2153d153235f588408e8116953714f544a",
       "mode": 420
     },
     {
       "path": "internal/server/live_transcript.go",
-      "sha256": "05cf9f363e792f756a835b643936486479a5b1e90a0d31fc86550ab6ef5aab59",
+      "sha256": "803a811a1fa0cd2c4233cf8b1503049ecd6d9330f2b2cc330e906fc37756eb38",
       "mode": 420
     },
     {
       "path": "internal/server/live.go",
-      "sha256": "07fa8b6d61fb55f934e57935bd670ac188d91b9f9fb300095a5ace57647a4ce6",
+      "sha256": "3335491b6c3163b6e8783f186300417298c9c69d744264681df7639ef091101e",
       "mode": 420
     },
     {
@@ -1131,7 +1136,7 @@
     },
     {
       "path": "internal/server/permissions.go",
-      "sha256": "c723eeaa37cdfce47164afcb4202e401723b746d99bfe68be04a51ae14b57c59",
+      "sha256": "fe97b860c3a79b59f4c37c4b39ea928e5e10f7fff1967d43c0df8e5f53535445",
       "mode": 420
     },
     {
@@ -1201,7 +1206,7 @@
     },
     {
       "path": "internal/server/projects.go",
-      "sha256": "7a7e48d1f796c145f646cf824cd6c6fc5a8f8efdcfa3b2690364e6ef84747b47",
+      "sha256": "53ae57921a84996133f00afaf5550e77f5448ea68b22c016bf434ac607064206",
       "mode": 420
     },
     {
@@ -1256,7 +1261,7 @@
     },
     {
       "path": "internal/server/resource_retention.go",
-      "sha256": "f130bfafc9a63326c6a41fbf0b4b671c28b34373606a26fc69966a67e5811401",
+      "sha256": "177de08a1f8332a4202434bde99c6e84dae0d2f17b450070a68a7ecf9b9891b1",
       "mode": 420
     },
     {
@@ -1381,7 +1386,7 @@
     },
     {
       "path": "internal/server/sync.go",
-      "sha256": "cbbd889f1c4fef0ddfe323a05af70cea6b95dbe6cfce642a9577c494ca964c28",
+      "sha256": "ca20fa01f5efd847722f85343cd0fd8c166ec4ad0ae89b933edcb0c28eb5ec87",
       "mode": 420
     },
     {
@@ -1945,8 +1950,13 @@
       "mode": 420
     },
     {
+      "path": "packages/server-core/migrations/064_live_pilot.sql",
+      "sha256": "e91c9a545c4bbbd8e551bdd757c23faa14fa58e7e1157fd1618485161dd93a50",
+      "mode": 420
+    },
+    {
       "path": "packages/server-core/migrations/assets_test.go",
-      "sha256": "fdc9bb70305d3c4311685abb7bdde77c1b995d55396c5502595161c9ad2c57bb",
+      "sha256": "65cb5751cf01aeeec69302b04c4eead38efb34b89bdbe4d8aed4405d14064ce8",
       "mode": 420
     },
     {
@@ -1976,7 +1986,7 @@
     },
     {
       "path": "scripts/check-repository.ts",
-      "sha256": "6f90c79b16f4baac39431720d218bc42bdd03d6541328db2f57fda82ae506411",
+      "sha256": "ee15e9a8487f750f53fd98e97f806d7879cf779250e2d87ab202c5b6cbad592d",
       "mode": 420
     },
     {
@@ -2316,7 +2326,7 @@
     },
     {
       "path": "tests/migrations.integration.ts",
-      "sha256": "71f1a6a90d590a0f23c3c7842cd782bb8d55fb19ea7f90be79d0143b5f0e916d",
+      "sha256": "e76652d6995622dee63acb15bc6bc0e4a8cfcb4bc84c047993c1de70d318d28f",
       "mode": 420
     },
     {

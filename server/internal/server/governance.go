@@ -738,7 +738,7 @@ func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision in
 		case when d.owner=$2 then coalesce(d.private_name,d.name) when d.name in ('Linux','Windows') then d.name else 'Mac' end as name
 		from orka.presence p join orka.devices d on d.id=p.device_id
 		left join orka.resources r on r.project_id=p.project_id and r.id=p.resource_id
-		where p.project_id=$1 and p.last_seen>now()-interval '3 minutes' and r.payload->>'deleted' is distinct from 'true'`, project, user) {
+		where p.project_id=$1 and p.last_seen>now()-interval '3 minutes' and r.payload->>'deleted' is distinct from 'true' and r.payload->>'liveSession' is distinct from 'true'`, project, user) {
 		if !flag(p["governed"]) && q.cliCaller(user) == nil || s.canRead(q, user, project, text(row["resource_id"])) {
 			presence = append(presence, row)
 		}

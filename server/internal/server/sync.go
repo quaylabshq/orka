@@ -148,6 +148,9 @@ func (s *Store) saveChange(q *Queries, user string, input Object, revision int64
 	if !s.requireActiveSource(q, project, resource["sourceId"]) {
 		return nil
 	}
+	if flag(previous["liveSession"]) {
+		resource["liveSession"] = true
+	}
 	if flag(previous["deleted"]) && !allowDeletedResourceChange(q, project, id, flag(resource["deleted"])) {
 		return nil
 	}

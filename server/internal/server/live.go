@@ -89,6 +89,9 @@ type liveRoom struct {
 // host claims with edits, revocation and deletion without blocking other rooms.
 // Only an archived change advances the project's revision.
 func (s *Store) liveAction(q *Queries, user, action string, input Object) any {
+	if !q.Require(s.liveMember(q, user), 404, "Not found") {
+		return nil
+	}
 	project, id := text(input["projectId"]), text(input["roomId"])
 	lock := " for share"
 	if action == "create" || action == "hide" || (action == "publish" && len(array(input["messages"])) > 0) {
@@ -215,7 +218,13 @@ func (s *Store) liveDirectory(q *Queries, user, project string) Object {
 			rooms = append(rooms, r.view(false))
 		}
 	}
-	return Object{"rooms": rooms}
+	eligible := []string{}
+	for _, row := range q.Rows("select m.user_id,e.email from orka.members m join orka.env_profiles e on e.user_id=m.user_id where m.project_id=$1 and e.email_verified", project) {
+		if s.livePilot.allows(text(row["email"])) {
+			eligible = append(eligible, text(row["user_id"]))
+		}
+	}
+	return Object{"rooms": rooms, "eligible": eligible}
 }
 
 // A revoked writer is ineligible, not a failed request by the reader. Check

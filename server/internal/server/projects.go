@@ -140,8 +140,10 @@ func (s *Store) projectTombstones(q *Queries, user string) []Object {
 	return rows
 }
 
+const projectWindowSQL = `coalesce(nullif(current_setting('orka.project_restore_window_days',true),'')::int,7)`
+
 func projectRestoreWindowDays(q *Queries) int64 {
-	days := number(q.One("select coalesce(nullif(current_setting('orka.project_restore_window_days',true),'')::int,7) as days")["days"])
+	days := number(q.One("select " + projectWindowSQL + " as days")["days"])
 	q.Require(days > 0, 500, "Project restore window must be positive")
 	return days
 }

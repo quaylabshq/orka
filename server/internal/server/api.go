@@ -43,6 +43,9 @@ type API struct {
 
 func NewAPI(store *Store, settings AuthSettings, authURL string) *API {
 	a := &API{Store: store, Settings: settings, AuthURL: authURL, Environment: processEnv(), selfHostedConsentKey: randomBytes(32)}
+	if store != nil {
+		store.livePilot = settings.livePilot
+	}
 	a.Authenticate = a.accountAuthenticate
 	a.Repositories = &GitHub{Store: store}
 	if settings.Mode == "cloud" && len(settings.desktopUpdateKey) > 0 {
@@ -196,9 +199,6 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		}
 		if a.Settings.teamCompactSessions {
 			instance["teamCompactSessions"] = 1
-			if a.Settings.liveSessions {
-				instance["liveSessions"] = 1
-			}
 		}
 		if a.Settings.hostedMCP != nil {
 			origin, err := canonicalOrigin(a.Settings.PublicURL)
@@ -531,9 +531,13 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		return tx(func(q *Queries) any { return s.putProfile(q, user, input) })
 	case path == "/v2/projects/capabilities" && method == http.MethodGet:
 		return read(func(q *Queries) any {
-			capabilities := Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": projectRestoreWindowDays(q), "governance": 1, "sources": 1, "sourcesRemoval": 1, "sourceRemoteKey": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "privateDeviceNames": 1, "selectedSharing": 1, "selectedSessionReconcile": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1, "piSessions": 1, "openCodeSessions": 1, "antigravitySessions": 1, "assistantSources": 1, "memoryDecisionPush": 1, "memoryHold": 1, "knowledgeRoles": 1}
+			// Fetch both settings together so that account eligibility doesn't
+			// add a database round trip to device registration.
+			windows := q.One("select " + projectWindowSQL + " as project, " + resourceWindowSQL + " as resource")
+			q.Require(number(windows["project"]) > 0 && number(windows["resource"]) > 0, 500, "Restore windows must be positive")
+			capabilities := Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": windows["project"], "governance": 1, "sources": 1, "sourcesRemoval": 1, "sourceRemoteKey": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "privateDeviceNames": 1, "selectedSharing": 1, "selectedSessionReconcile": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1, "piSessions": 1, "openCodeSessions": 1, "antigravitySessions": 1, "assistantSources": 1, "memoryDecisionPush": 1, "memoryHold": 1, "knowledgeRoles": 1}
 			capabilities["sourcesMerge"] = 1
-			capabilities["resourceRestoreWindowDays"] = resourceRetentionDays(q)
+			capabilities["resourceRestoreWindowDays"] = windows["resource"]
 			if a.analytics != nil {
 				capabilities["desktopAnalytics"] = 1
 			}
@@ -542,8 +546,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			}
 			if a.Settings.teamCompactSessions {
 				capabilities["teamCompactSessions"] = 1
-				if a.Settings.liveSessions {
+				if a.Settings.liveSessions && cli == nil && s.liveMember(q, user) {
 					capabilities["liveSessions"] = 1
+					capabilities["liveSessionPilot"] = user
 				}
 				capabilities["sessionFiles"] = 1
 			}

@@ -197,6 +197,9 @@ func (s *Store) access(q *Queries, user, project string, r Object) Object {
 // memberAccess is the account's own access. The pull cache holds these
 // decisions, and a CLI grant narrows them as they are returned.
 func (s *Store) memberAccess(q *Queries, user, project string, r Object) Object {
+	if flag(r["liveSession"]) && !s.liveMember(q, user) {
+		return Object{"mode": "hidden", "canShare": false, "create": "hidden"}
+	}
 	p := s.projectAccess(q, project, user)
 	if q.err != nil {
 		return Object{}
@@ -302,7 +305,7 @@ func (s *Store) canReadContext(q *Queries, user, project string, current, policy
 			return false
 		}
 		source := s.resource(q, project, id)
-		if source == nil {
+		if source == nil || flag(source["liveSession"]) && !s.liveMember(q, user) {
 			return false
 		}
 		input := resourceAccessInput(source, user)
@@ -496,7 +499,8 @@ func (s *Store) blobReadable(q *Queries, user, project, hash string) bool {
 	// private variants still belong to the uploader and the authorized owner.
 	// A CLI reads only the kinds its grant allows, so it checks each resource.
 	heldFiles := "(content->'resource'->'files' @> $2::jsonb or content->'keepResource'->'files' @> $2::jsonb or content->'change'->'resource'->'files' @> $2::jsonb)"
-	retained := q.One("select 1 from orka.deleted_resources where project_id=$1 and hashes @> array[$2::text] limit 1", project, hash) != nil
+	retained := q.One(`select 1 from orka.deleted_resources where project_id=$1 and hashes @> array[$2::text]
+        union all select 1 from orka.session_blob_candidates where project_id=$1 and hash=$2 and live_session limit 1`, project, hash) != nil
 	if !retained && !governed && q.cliCaller(user) == nil && q.One("select 1 from orka.review_requests where project_id=$1 and payload->>'decisionKind'='memory_conflict' and "+heldFiles+" limit 1", project, pattern) == nil {
 		return q.err == nil
 	}

@@ -13,7 +13,7 @@ func (r *liveRoom) create(input Object, revision int64) {
 		return
 	}
 	target := Object{"resourceId": r.id, "kind": "session", "source": input["source"], "owner": r.user,
-		"logicalPath": text(input["source"]) + "/" + r.id, "title": input["title"], "sessionFormat": cloudTranscriptFormat, "deleted": false}
+		"liveSession": true, "logicalPath": text(input["source"]) + "/" + r.id, "title": input["title"], "sessionFormat": cloudTranscriptFormat, "deleted": false}
 	if input["sourceId"] != nil {
 		target["sourceId"] = input["sourceId"]
 	}
@@ -182,7 +182,7 @@ func (r *liveRoom) archive(resource, previous Object, messages []Object, revisio
 	q.Exec(`insert into orka.blobs(project_id,hash,size) values($1,$2,$3)
 		on conflict(project_id,hash) do update set created_at=now()`, r.project, hash, len(compressed))
 	q.Exec("insert into orka.blob_uploads values($1,$2,$3) on conflict do nothing", r.project, hash, r.user)
-	q.Exec("insert into orka.session_blob_candidates values($1,$2) on conflict do nothing", r.project, hash)
+	q.Exec("insert into orka.session_blob_candidates(project_id,hash,live_session) values($1,$2,true) on conflict(project_id,hash) do update set live_session=true", r.project, hash)
 	resource["files"] = []Object{{"path": teamSessionFilePath, "hash": hash, "size": len(compressed), "executable": false}}
 	resource["projectId"], resource["revision"], resource["updatedBy"], resource["updatedAt"] = r.project, revision, r.user, stamp()
 	s.saveChange(q, r.user, Object{"projectId": r.project}, revision, previous, resource, []any{}, nil, nil)

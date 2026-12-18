@@ -7,15 +7,16 @@ import (
 
 const liveMemberRows = `select m.user_id,project.governed,m.role,
 	coalesce(p.display_name,'Member '||left(m.user_id::text,8)) as name,
-	a.rule,mp.rule as member_rule
+	a.rule,mp.rule as member_rule,e.email,e.email_verified
 	from orka.members m join orka.projects project on project.id=m.project_id
 	left join orka.profiles p on p.user_id=m.user_id
+	left join orka.env_profiles e on e.user_id=m.user_id
 	left join orka.resource_access a on a.project_id=m.project_id and a.user_id=m.user_id and a.resource_id=$2
 	left join orka.member_policy mp on mp.project_id=m.project_id and mp.user_id=m.user_id and mp.class='session'
 	where m.project_id=$1 and not exists(select 1 from orka.agent_seats s where s.id=m.user_id and s.project_id=m.project_id)`
 
 func (r *liveRoom) canHide(member Object, hidden bool) bool {
-	return !r.ended() && flag(member["governed"]) && member["role"] != "owner" && member["user_id"] != r.user &&
+	return !r.ended() && flag(member["email_verified"]) && r.store.livePilot.allows(text(member["email"])) && flag(member["governed"]) && member["role"] != "owner" && member["user_id"] != r.user &&
 		r.resource["owner"] == r.user && (hidden || member["rule"] == nil)
 }
 
@@ -34,7 +35,14 @@ func (r *liveRoom) loadPeople() {
 	resources := map[string]Object{r.id: {"payload": r.resource}}
 	hiddenIDs := stringsOf(r.row["hidden"])
 	for _, member := range q.Rows(liveMemberRows+" order by name,m.user_id", r.project, r.id) {
+		if !flag(member["email_verified"]) || !r.store.livePilot.allows(text(member["email"])) {
+			continue
+		}
 		user := text(member["user_id"])
+		if q.liveMembers == nil {
+			q.liveMembers = map[string]bool{}
+		}
+		q.liveMembers[user] = true
 		if _, known := r.modes[user]; !known {
 			cache := newPermissionCache(user, r.project)
 			cache.resources = resources

@@ -88,7 +88,7 @@ func (s liveFrames) quiet() {
 
 func TestLiveEventsAcrossServers(t *testing.T) {
 	f := newLiveFixture(t)
-	f.call(newID(), "events", Object{"projectId": f.project}, 403)
+	f.call(newID(), "events", Object{"projectId": f.project}, 404)
 	f.call(f.reader, "events", f.room, 400)
 	other := NewAPI(f.store, f.api.Settings, "")
 	other.Authenticate = f.api.Authenticate

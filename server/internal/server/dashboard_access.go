@@ -218,11 +218,15 @@ func saveDashboardGrant(q *Queries, email string, permissions dashboardPermissio
 }
 
 func (a *API) dashboardAccessState(email string, permissions dashboardPermissions) Object {
-	return Object{
+	state := Object{
 		"permissions": permissions,
 		"owner":       isDashboardOwner(email),
 		"available":   Object{"releases": len(a.Settings.desktopUpdateKey) == ed25519.PublicKeySize, "health": a.healthKey != "", "metrics": a.metricsAvailable()},
 	}
+	if a.Settings.liveSessions && a.Settings.livePilot.allows(email) {
+		object(state["available"])["liveSessions"] = true
+	}
+	return state
 }
 
 func (a *API) dashboardPeopleState(q *Queries, actor dashboardPerson, revision int64) Object {

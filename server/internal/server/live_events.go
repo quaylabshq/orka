@@ -229,6 +229,7 @@ func (a *API) streamLive(w http.ResponseWriter, req *http.Request, user, project
 	ctx := req.Context()
 	member := func() error {
 		_, err := a.Store.read(ctx, func(q *Queries) any {
+			q.Require(a.Store.liveMember(q, user), 404, "Not found")
 			a.Store.member(q, user, project)
 			return nil
 		})
@@ -247,6 +248,7 @@ func (a *API) streamLive(w http.ResponseWriter, req *http.Request, user, project
 	// already active before this server had a subscriber.
 	var rows []Object
 	_, err = a.Store.read(ctx, func(q *Queries) any {
+		q.Require(a.Store.liveMember(q, user), 404, "Not found")
 		a.Store.member(q, user, project)
 		rows = q.Rows(`select room_id,ended_at is not null as ended,
 			floor(extract(epoch from clock_timestamp()-coalesce(ended_at,updated_at))*1000)::bigint as age

@@ -28,6 +28,12 @@ func newLiveFixture(t *testing.T) liveFixture {
 		create: merge(merge(host, state), Object{"sourceResourceId": newID(), "source": cloudTranscriptProviders[0], "title": "Test history", "contextSources": []string{},
 			"messages": []Object{{"role": "user", "text": "Inspect a sample file."}}, "collaborate": true}),
 		publish: merge(merge(host, state), Object{"messages": []Object{}, "cursor": 1})}
+	f.api.Settings.livePilot = pilotForServer(false, "", "owner@example.test,writer@example.test,reader@example.test")
+	f.store.livePilot = f.api.Settings.livePilot
+	f.exec("insert into orka.env_profiles(user_id,label,email,email_verified) values ($1,'O','owner@example.test',true),($2,'W','writer@example.test',true),($3,'R','reader@example.test',true)", f.owner, f.writer, f.reader)
+	t.Cleanup(func() {
+		f.exec("delete from orka.env_profiles where user_id in ($1,$2,$3)", f.owner, f.writer, f.reader)
+	})
 	f.exec("update orka.projects set governed=true,role_policies=$2 where id=$1", f.project, defaultRolePolicies())
 	f.exec("insert into orka.members(project_id,user_id,role) values($1,$2,'admin'),($1,$3,'member')", f.project, f.writer, f.reader)
 	f.exec("insert into orka.profiles(user_id,display_name,source) values($1,'Sam','user')", f.writer)
@@ -254,10 +260,13 @@ func TestLiveSessionAccess(t *testing.T) {
 		t.Fatal("unexpected capability")
 	}
 	f.api.Settings.liveSessions = true
-	if number(f.request(t, http.MethodGet, "/v2/instance", f.owner, nil, 200)["liveSessions"]) != 1 {
+	if f.request(t, http.MethodGet, "/v2/instance", f.owner, nil, 200)["liveSessions"] != nil {
+		t.Fatal("public pilot capability")
+	}
+	if f.request(t, http.MethodGet, "/v2/projects/capabilities", f.owner, nil, 200)["liveSessionPilot"] != f.owner {
 		t.Fatal("missing capability")
 	}
-	f.call(newID(), "list", project, 403)
+	f.call(newID(), "list", project, 404)
 	f.call(f.owner, "create", merge(f.create, Object{"sourceId": newID()}), 400)
 	f.call(f.owner, "create", merge(f.create, Object{"deviceId": newID()}), 403)
 	f.call(f.owner, "create", merge(f.create, Object{"contextSources": []string{newID()}}), 403)
@@ -397,7 +406,7 @@ func TestLiveSessionFeatureGate(t *testing.T) {
 		live, compact string
 		enabled       bool
 	}{{"", "", false}, {"0", "true", false}, {"1", "false", false}, {"1", "", true}} {
-		settings, err := SettingsFromEnv(map[string]string{"ORKA_LIVE_SESSIONS": example.live, "ORKA_TEAM_COMPACT_SESSIONS": example.compact}, false)
+		settings, err := SettingsFromEnv(map[string]string{"ORKA_LIVE_SESSIONS": example.live, "ORKA_LIVE_SESSION_EMAILS": "owner@example.test", "ORKA_TEAM_COMPACT_SESSIONS": example.compact}, false)
 		if err != nil || settings.liveSessions != example.enabled {
 			t.Fatal(example, err)
 		}
@@ -421,5 +430,54 @@ func TestLiveLargeArchiveAfterDirectoryExpiry(t *testing.T) {
 		return f.store.artifactContent(q, f.store.resource(q, f.project, id), false)
 	}); err == nil {
 		t.Fatal("Public limit must still apply")
+	}
+}
+
+func TestLivePilotRequiresVerifiedAccount(t *testing.T) {
+	settings, err := SettingsFromEnv(map[string]string{"ORKA_LIVE_SESSIONS": "1"}, false)
+	if err != nil || settings.liveSessions {
+		t.Fatal("empty audience must disable Live", err)
+	}
+	f := newLiveFixture(t)
+	f.call(f.owner, "create", f.create, 200)
+	cmd := f.queue(f.writer, "Pending before loss of access")
+	project := Object{"projectId": f.project}
+	f.exec("update orka.env_profiles set email_verified=false where user_id=$1", f.writer)
+	f.exec("update orka.env_profiles set email='outside@example.test' where user_id=$1", f.reader)
+	for _, user := range []string{f.writer, f.reader} {
+		caps := f.request(t, http.MethodGet, "/v2/projects/capabilities", user, nil, 200)
+		if caps["liveSessions"] != nil || caps["liveSessionPilot"] != nil {
+			t.Fatal("Pilot disclosed", caps)
+		}
+		f.call(user, "list", project, 404)
+		f.call(user, "events", project, 404)
+		f.call(user, "read", f.room, 404)
+		f.call(user, "queue", merge(f.room, Object{"id": newID(), "text": "not eligible"}), 404)
+	}
+	snapshot := f.call(f.owner, "read", f.room, 200)
+	if len(array(snapshot["participants"])) != 1 || field(array(snapshot["commands"])[0], "status") != "expired" {
+		t.Fatal("Audience or pending work retained", cmd)
+	}
+	f.call(f.owner, "end", f.host, 200)
+	f.exec("update orka.projects set governed=false where id=$1", f.project)
+	_, err = f.store.read(t.Context(), func(q *Queries) any {
+		id := text(f.room["roomId"])
+		resource := f.store.resource(q, f.project, id)
+		hash := text(field(array(resource["files"])[0], "hash"))
+		if hash == "" || f.store.blobReadable(q, f.writer, f.project, hash) || !f.store.blobReadable(q, f.owner, f.project, hash) {
+			t.Error("Direct download must follow pilot access")
+		}
+		if !f.store.canRead(q, f.owner, f.project, id) || f.store.canRead(q, f.writer, f.project, id) || f.store.artifactLinkAllowed(q, f.owner, f.store.resource(q, f.project, id)) {
+			t.Error("Archive must stay private to the pilot")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec("update orka.env_profiles set email_verified=true,email='WRITER@example.test' where user_id=$1", f.writer)
+	f.call(f.writer, "read", f.room, 200)
+	if field(f.api.dashboardAccessState("writer@example.test", dashboardNoPermissions)["available"], "liveSessions") != true || field(f.api.dashboardAccessState("outside@example.test", dashboardOwnerPermissions)["available"], "liveSessions") != nil {
+		t.Fatal("Dashboard pilot must be independent of staff access")
 	}
 }

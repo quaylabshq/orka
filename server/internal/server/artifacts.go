@@ -320,6 +320,9 @@ func (s *Store) artifactDetail(ctx context.Context, user, project, id string) (a
 }
 
 func (s *Store) artifactLinkAllowed(q *Queries, user string, resource Object) bool {
+	if flag(resource["liveSession"]) {
+		return false
+	}
 	project := text(resource["projectId"])
 	member := q.One(`select m.role from orka.members m join orka.projects p on p.id=m.project_id
 		where m.project_id=$1 and m.user_id=$2 and p.archived_at is null and p.deleted_at is null`, project, user)
