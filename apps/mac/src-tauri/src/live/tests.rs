@@ -135,8 +135,9 @@ fn inherited_permissions_require_a_matching_user_record() {
 
 #[test]
 fn live_requires_current_service_and_account_grant() {
-    let _fixture = crate::tests::Fixture::new();
-    let db = db::open().unwrap();
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        .unwrap();
     let origin = "http://127.0.0.1:10000";
     let check =
         |user: &str, service: &str| check_access(&db, &json!(user), &json!(service)).is_ok();
