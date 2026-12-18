@@ -1,5 +1,18 @@
 # Release notes
 
+## 0.3.49
+
+- Live formats tables, lists and code as replies arrive. Copy code from a
+  reply or open Sources to inspect shared changes and jump to the message.
+- Find session settings and access in the session menu. Hover over a message
+  or right-click to add a team note. Steer a queued prompt from the queue.
+- New local sessions select full access or bypass mode and enable local skills
+  and MCP tools. You can change the mode before starting.
+- Sharing a controllable session lets project writers prompt by default.
+  They use your account and local tools, even when you are away. You can
+  choose watch-only access for the project or individual teammates.
+- Keep sharing while new replies arrive without repeating the review.
+
 ## 0.3.48
 
 - Answer Plan questions on the host Mac. Choose one or more options, type a
