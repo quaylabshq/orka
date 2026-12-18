@@ -327,7 +327,7 @@ impl Host {
             .ok_or("Move control to this Mac first.")?;
         match action {
             "send" => {
-                if state.outbox.pending() {
+                if state.outbox.pending() && !input["turnId"].is_string() {
                     return Err("Send through the local queue.".into());
                 }
                 if state.ending || (state.room.is_some() && runtime.shareable()) {

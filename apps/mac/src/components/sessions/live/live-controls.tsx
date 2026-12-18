@@ -266,7 +266,10 @@ type Menu = "add" | "files" | "skills" | "connectors" | "permission" | "model";
 type Props = {
   text: string;
   write: (text: string) => void;
-  send: (text: string) => Promise<boolean>;
+  send: (text: string, immediate?: boolean) => Promise<boolean>;
+  working: boolean;
+  editLast?: () => void;
+  discard?: () => void;
   busy: boolean;
   stale?: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -296,6 +299,9 @@ export function Composer({
   text,
   write,
   send,
+  working,
+  editLast,
+  discard,
   field,
   busy,
   stale,
@@ -417,6 +423,14 @@ export function Composer({
       load(false);
     }
   }
+  async function deliver(immediate: boolean) {
+    if (!payload.trim() || disabled || full) return;
+    close();
+    if (await send(payload, immediate)) {
+      if (!edit) attach([]);
+      warn("");
+    }
+  }
   function browse(type: typeof kind.current) {
     kind.current = type;
     picker.current?.click();
@@ -438,14 +452,7 @@ export function Composer({
         ref={form}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!payload.trim() || disabled || full) return;
-          close();
-          void send(payload).then((ok) => {
-            if (ok) {
-              if (!edit) attach([]);
-              warn("");
-            }
-          });
+          void deliver(false);
         }}
       >
         {edit && <div className="session-edit">{edit}</div>}
@@ -496,6 +503,11 @@ export function Composer({
             }
           }}
           aria-label={label}
+          title={
+            working && !edit
+              ? "Enter to queue · ⌘/Ctrl Enter to steer · Shift Enter for a new line"
+              : "Enter to send · Shift Enter for a new line"
+          }
           ref={field}
           value={text}
           rows={2}
@@ -512,9 +524,31 @@ export function Composer({
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            const modifier = e.metaKey || e.ctrlKey;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!stale) e.currentTarget.form?.requestSubmit();
+              if (!stale && !e.repeat)
+                void deliver(modifier && working && !edit);
+            }
+            if (disabled || menu) return;
+            if (e.key === "Escape" && edit) {
+              e.preventDefault();
+              discard?.();
+            }
+            if (modifier && e.key.toLowerCase() === "u") {
+              e.preventDefault();
+              if (!e.repeat) browse("files");
+            }
+            if (
+              e.key === "ArrowUp" &&
+              !payload &&
+              !edit &&
+              editLast &&
+              !modifier &&
+              !e.shiftKey
+            ) {
+              e.preventDefault();
+              editLast();
             }
             if (
               (e.key === "@" || e.key === "/") &&

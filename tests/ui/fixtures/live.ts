@@ -201,7 +201,7 @@ export async function openLive(
             text: input.text,
             id: input.id,
             revision: 1,
-            status: "queued",
+            status: input.turnId === "active" ? "steering" : "queued",
             authorName: "Alex",
             authorId: "user",
           });

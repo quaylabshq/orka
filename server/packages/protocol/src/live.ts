@@ -73,7 +73,11 @@ const evidence = {
 export const liveNote = z.strictObject({ ...room, ...note });
 export const liveEvidence = z.strictObject({ ...host, ...evidence });
 export const liveRead = z.strictObject({ ...room, cursor: cursor.optional() });
-export const liveQueue = z.strictObject({ ...command, text: prompt });
+export const liveQueue = z.strictObject({
+  ...command,
+  text: prompt,
+  turnId: turn.optional(),
+});
 export const liveEdit = z.strictObject({ ...pending, text: prompt });
 export const liveMove = z.strictObject({
   ...pending,

@@ -129,6 +129,22 @@ func TestLiveSessionHistory(t *testing.T) {
 	}
 }
 
+func TestLiveQueueAndSteer(t *testing.T) {
+	f := newLiveFixture(t)
+	f.call(f.owner, "create", f.create, 200)
+	immediate := merge(f.room, Object{"id": newID(), "text": "Review the test.", "turnId": "turn-A"})
+	f.call(f.writer, "queue", merge(immediate, Object{"turnId": "stale"}), 409)
+	f.call(f.reader, "queue", immediate, 403)
+	f.call(f.writer, "queue", immediate, 200)
+	first := f.command(immediate["id"])
+	f.call(f.writer, "queue", immediate, 200)
+	f.call(f.writer, "queue", merge(immediate, Object{"id": newID()}), 409)
+	rows := array(f.call(f.reader, "read", f.room, 200)["commands"])
+	if len(rows) != 1 || first["status"] != "steering" || first["dueAt"] == nil || field(rows[0], "dueAt") != first["dueAt"] || first["authorId"] != f.writer {
+		t.Fatal("A retry duplicated the command, lost its author, or reset the veto")
+	}
+}
+
 func TestLiveSessionVeto(t *testing.T) {
 	f := newLiveFixture(t)
 	f.call(f.owner, "create", f.create, 200)

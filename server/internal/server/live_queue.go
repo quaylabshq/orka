@@ -74,6 +74,11 @@ func (r *liveRoom) command(action string, in Object) Object {
 		q.Exec(`insert into orka.live_commands(project_id,room_id,id,author_id,author_name,prompt,initial_hash)
 			values($1,$2,$3,$4,coalesce((select display_name from orka.profiles where user_id=$4),'Member '||left($4::uuid::text,8)),$5,$6)`,
 			r.project, r.id, id, r.user, in["text"], Hash(in))
+		// A keyboard steer is one transaction. A changed turn or competing
+		// steer must roll back the insert as well as the promotion.
+		if in["turnId"] != nil {
+			return r.steer(id, in["turnId"], owner)
+		}
 		return ok
 	}
 	if !q.Require(current != nil, 404, "No such live prompt") ||
@@ -105,20 +110,27 @@ func (r *liveRoom) command(action string, in Object) Object {
 		q.Exec(`update orka.live_commands set status='canceled',revision=revision+1
 			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id)
 	case "steer":
-		if !q.Require(r.row["state"] == "working" && r.row["turn_id"] == in["turnId"], 409, "Turn has changed") ||
-			!q.Require(q.One(`select 1 from orka.live_commands where project_id=$1 and room_id=$2
-				and status in ('steering','claimed','unknown')`, r.project, r.id) == nil, 409, "Resolve the current prompt first") {
-			return nil
-		}
-		// A null deadline on a steer records an owner promotion. Preserve
-		// the prompt author for attribution even when the owner promoted it.
-		q.Exec(`update orka.live_commands set status='steering',turn_id=$4,revision=revision+1,
-			due_at=case when $5 then null else clock_timestamp()+interval '8 seconds' end
-			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, in["turnId"], owner)
+		return r.steer(id, in["turnId"], owner)
 	case "claim":
 		return r.claim(in, current)
 	}
 	return ok
+}
+
+func (r *liveRoom) steer(id string, turn any, owner bool) Object {
+	q := r.q
+
+	if !q.Require(r.row["state"] == "working" && r.row["turn_id"] == turn, 409, "Turn has changed") ||
+		!q.Require(q.One(`select 1 from orka.live_commands where project_id=$1 and room_id=$2
+				and status in ('steering','claimed','unknown')`, r.project, r.id) == nil, 409, "Resolve the current prompt first") {
+		return nil
+	}
+	// A null deadline on a steer records an owner promotion. Preserve
+	// the prompt author for attribution even when the owner promoted it.
+	q.Exec(`update orka.live_commands set status='steering',turn_id=$4,revision=revision+1,
+			due_at=case when $5 then null else clock_timestamp()+interval '8 seconds' end
+			where project_id=$1 and room_id=$2 and id=$3`, r.project, r.id, id, turn, owner)
+	return Object{"ok": true}
 }
 
 // The room row is still locked. Mark the winner before returning the one

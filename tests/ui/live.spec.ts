@@ -18,6 +18,11 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await message.fill("Check the fallback.");
   await page.getByRole("button", { name: "Queue", exact: true }).click();
+  await expect(message).toHaveValue("");
+  await message.press("ArrowUp");
+  await expect(message).toHaveValue("Check the fallback.");
+  await message.press("Escape");
+  await expect(message).toHaveValue("");
   await page.getByRole("button", { name: "Edit Check the fallback." }).click();
   await message.fill("Check the rollback command in the release script.");
   await page.getByRole("button", { name: "Save edit" }).click();
@@ -30,6 +35,12 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   await expect(page.getByText(/Alex · steering/)).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText(/Alex · steering/)).toHaveCount(0);
+  await message.fill("Check for a failing test.");
+  await message.press("Meta+Enter");
+  await expect(page.getByText(/Alex · steering/)).toBeVisible();
+  const picker = page.waitForEvent("filechooser");
+  await message.press("Meta+u");
+  await (await picker).setFiles([]);
 });
 
 test("an owner reviews history, hands over control, and can veto outside Live", async ({

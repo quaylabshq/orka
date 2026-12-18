@@ -252,8 +252,30 @@ export function Conversation({
       setBusy(false);
     }
   }
-  async function submit(text: string) {
+  function startEdit(c: Command) {
+    saved.current = text;
+    edit(c);
+    write(c.text);
+    setIntent(undefined);
+    requestAnimationFrame(() => field.current?.focus());
+  }
+  function discardEdit() {
+    edit(undefined);
+    write(saved.current);
+    setIntent(undefined);
+  }
+  async function submit(text: string, immediate = false) {
     if (!text.trim() || busy || !canSend) return false;
+    if (
+      immediate &&
+      (!current?.turnId ||
+        queue.some((c) =>
+          ["steering", "claimed", "unknown"].includes(c.status),
+        ))
+    ) {
+      setError("Wait for the current action to finish before steering.");
+      return false;
+    }
     const id = intent?.text === text ? intent.id : createRequestId();
     setIntent({ id, text });
     const ok = editing
@@ -263,10 +285,14 @@ export function Conversation({
           text,
         })
       : direct
-        ? (host?.turnId || queue.length) && !roomId
+        ? !immediate && (host?.turnId || queue.length) && !roomId
           ? await run("local-queue", { id, text })
           : await run("send", { text, turnId: host?.turnId })
-        : await run("queue", { id, text });
+        : await run("queue", {
+            id,
+            text,
+            ...(immediate ? { turnId: current?.turnId } : {}),
+          });
     if (ok) {
       write(editing ? saved.current : "");
       edit(undefined);
@@ -293,6 +319,10 @@ export function Conversation({
       </div>
     );
   const pendingCommands = queue.filter((c) => c.status === "queued");
+  const latestMine = pendingCommands.reduce<Command | undefined>(
+    (last, c) => (c.authorId === scope.accountId ? c : last),
+    undefined,
+  );
   const steering = current.control === "redirect" ? "Redirect" : "Steer";
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
@@ -606,15 +636,7 @@ export function Conversation({
                       last={pendingCommands[pendingCommands.length - 1] === c}
                       edit={
                         mine && pending && !editing
-                          ? () => {
-                              saved.current = text;
-                              edit(c);
-                              write(c.text);
-                              setIntent(undefined);
-                              requestAnimationFrame(() =>
-                                field.current?.focus(),
-                              );
-                            }
+                          ? () => startEdit(c)
                           : undefined
                       }
                       cancel={manage ? () => change("cancel") : undefined}
@@ -684,6 +706,9 @@ export function Conversation({
                 setIntent(undefined);
               }}
               send={submit}
+              working={current.state === "working"}
+              editLast={latestMine ? () => startEdit(latestMine) : undefined}
+              discard={discardEdit}
               busy={busy}
               label="Message"
               placeholder={
@@ -731,14 +756,7 @@ export function Conversation({
                 editing && (
                   <>
                     Editing queued prompt
-                    <button
-                      type="button"
-                      onClick={() => {
-                        edit(undefined);
-                        write(saved.current);
-                        setIntent(undefined);
-                      }}
-                    >
+                    <button type="button" onClick={discardEdit}>
                       Discard edit
                     </button>
                   </>

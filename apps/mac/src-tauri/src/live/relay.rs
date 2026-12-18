@@ -26,7 +26,7 @@ pub(super) async fn client(scope: &Scope, action: &str, input: &Value) -> Result
     let keys: &[&str] = match action {
         "list" => &[],
         "read" => &["roomId", "cursor"],
-        "queue" => &["roomId", "id", "text"],
+        "queue" => &["roomId", "id", "text", "turnId"],
         "note" => &["roomId", "id", "position", "text"],
         "edit" => &["roomId", "id", "revision", "text"],
         "cancel" => &["roomId", "id", "revision"],

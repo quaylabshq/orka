@@ -184,7 +184,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
           "select count(*) from pg_tables where schemaname='orka'",
         )
       ).rows[0].count,
-      "87",
+      "88",
     );
     const project = randomUUID(),
       owner = randomUUID();
