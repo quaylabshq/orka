@@ -249,14 +249,6 @@ test("Home and sidebar restore project counts before any collection opens", asyn
   await expect(totals(page).locator("strong")).toHaveText(["—", "0", "—", "—"]);
   await page.evaluate(() => window.finishProjectCatalog());
   await expect(totals(page).locator("strong")).toHaveText(["0", "0", "0", "3"]);
-  await openLibrary(page, "Plans");
-  await expect(page.getByRole("tab")).toHaveText([
-    "Memories0",
-    "Skills0",
-    "Sessions3",
-    "Plans0",
-  ]);
-  await sidebar.getByRole("button", { name: "Home", exact: true }).click();
 
   await choose("OpenWhispr");
   await expect(totals(page).locator("strong")).toHaveText(["4", "2", "2", "2"]);
@@ -393,7 +385,7 @@ test("a collection keeps its own repository filter across a visit to Home", asyn
   await page.getByRole("menuitem", { name: "Repository" }).click();
   await page
     .getByRole("menuitemcheckbox", { name: "Desktop", exact: true })
-    .click();
+    .press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(

@@ -545,7 +545,7 @@ const pickFilter = async (
   await page.getByRole("menuitem", { name: category }).click();
   await page
     .getByRole("menuitemcheckbox", { name: option, exact: true })
-    .click();
+    .press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 };

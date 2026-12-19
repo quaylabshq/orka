@@ -1551,7 +1551,7 @@ test("switching project clears the index filters", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Agent" }).click();
   await page
     .getByRole("menuitemcheckbox", { name: "Claude", exact: true })
-    .click();
+    .press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(rows).toHaveCount(1);
@@ -2257,7 +2257,7 @@ test("forks list flat with a marker, filter, and restore focus on nested session
   await page.getByRole("menuitem", { name: "Type" }).click();
   await page
     .getByRole("menuitemcheckbox", { name: "Originals", exact: true })
-    .click();
+    .press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("img", { name: "Forked session" })).toHaveCount(

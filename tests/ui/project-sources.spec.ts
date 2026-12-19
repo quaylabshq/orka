@@ -120,7 +120,9 @@ async function fixture(page: Page, names = ["desktop", "backend"]) {
 const pickRepository = async (page: Page, name: string) => {
   await page.getByRole("button", { name: /^Filter/ }).click();
   await page.getByRole("menuitem", { name: "Repository" }).click();
-  await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+  await page
+    .getByRole("menuitemcheckbox", { name, exact: true })
+    .press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
 };

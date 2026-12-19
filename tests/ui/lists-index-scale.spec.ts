@@ -371,7 +371,7 @@ test("the headings stay under a wrapped toolbar with filter chips", async ({
   await page.getByRole("menuitem", { name: "Agent" }).click();
   await page
     .getByRole("menuitemcheckbox", { name: "Claude", exact: true })
-    .click();
+    .press("Enter");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(page.locator(".index-filter-chip")).toHaveCount(1);
