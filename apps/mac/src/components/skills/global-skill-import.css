@@ -351,7 +351,7 @@
   width: 62%;
   height: 8px;
   border-radius: var(--radius-detail);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .add-skills-loading > span:nth-child(even) {

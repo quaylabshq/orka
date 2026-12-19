@@ -454,7 +454,7 @@
   overflow: hidden;
   margin-top: 12px;
   border-radius: var(--radius-full);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .resource-command-progress-track > span {

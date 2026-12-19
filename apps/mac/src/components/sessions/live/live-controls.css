@@ -14,7 +14,7 @@
 }
 .session-dock {
   --session-reference: var(--blue-11);
-  --session-highlight: var(--bg-pressed);
+  --session-highlight: var(--bg-tint-strong);
   position: relative;
   flex-shrink: 0;
   container-type: inline-size;
@@ -419,7 +419,7 @@
   color: var(--session-quiet);
   font-size: var(--body-sm-font-size);
   overflow-wrap: anywhere;
-  background: var(--bg-raised);
+  background: var(--bg-card);
   border: 1px solid var(--live-input);
   margin: 4px 0 10px;
   padding: 12px 14px;

@@ -92,20 +92,6 @@
     align-self: stretch;
     min-height: calc(2 * var(--body-sm-line-height));
   }
-  .connector-action-button {
-    background: var(--surface-tertiary);
-    box-shadow: inset 0 0 0 1px var(--border-subtle);
-  }
-  .connector-action-button:hover:not(:disabled) {
-    box-shadow:
-      inset 0 0 0 1px var(--border-subtle),
-      inset 0 0 0 100vmax var(--bg-control-hover);
-  }
-  .connector-action-button:active:not(:disabled) {
-    box-shadow:
-      inset 0 0 0 1px var(--border-subtle),
-      inset 0 0 0 100vmax var(--bg-control-pressed);
-  }
   .connector-plugin-update-header,
   .connector-plugin-sign-out {
     display: flex;

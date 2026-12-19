@@ -252,14 +252,6 @@
   width: 100%;
 }
 
-.index-access-panel .ui-button--secondary {
-  box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
-}
-
-.index-access-panel .ui-button--secondary:hover:not(:disabled) {
-  box-shadow: inset 0 0 0 100vmax var(--bg-control-pressed);
-}
-
 .index-toolbar-actions .resource-access-request,
 .index-access-panel .resource-access-request {
   margin: 0;

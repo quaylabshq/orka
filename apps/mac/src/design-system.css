@@ -15,12 +15,12 @@
     --radius-list: var(--radius-lg);
     --surface-primary: var(--bg-app);
     --surface-secondary: var(--bg-content);
-    --surface-tertiary: var(--bg-control);
+    --surface-tertiary: var(--bg-tint);
     --live-canvas: var(--bg-content);
-    --live-inset: var(--bg-hover);
-    --live-queue: var(--bg-current);
-    --live-message: var(--bg-control-pressed);
-    --live-input: var(--bg-control-pressed);
+    --live-inset: var(--bg-tint);
+    --live-queue: var(--bg-tint);
+    --live-message: var(--bg-tint-strong);
+    --live-input: var(--bg-tint-strong);
     --live-input-glass: color-mix(in srgb, var(--live-input) 88%, transparent);
     --live-input-filter: blur(16px);
     --live-edge: var(--border-subtle);
@@ -33,8 +33,8 @@
     --text-tertiary: var(--fg-muted);
     --text-disabled: var(--gray-9);
     --text-on-solid: var(--fg-inverse);
-    --state-hover: var(--bg-hover);
-    --state-pressed: var(--bg-pressed);
+    --state-hover: var(--bg-tint);
+    --state-pressed: var(--bg-tint-strong);
     --state-scrim: var(--scrim);
     --action-solid: var(--bg-inverse);
     --consent-dark-tile: #292929;
@@ -300,8 +300,8 @@
       rgb(24 42 58 / 24%) 79.945%,
       rgb(26 54 50 / 24%) 100%
     );
-    --onboarding-hover-overlay: inset 0 0 0 100vmax var(--bg-control-hover);
-    --onboarding-pressed-overlay: inset 0 0 0 100vmax var(--bg-control-pressed);
+    --onboarding-hover-overlay: inset 0 0 0 100vmax var(--bg-tint);
+    --onboarding-pressed-overlay: inset 0 0 0 100vmax var(--bg-tint-strong);
     --onboarding-modal-scrim: var(--scrim);
     --onboarding-background-visual: linear-gradient(
       180deg,
@@ -349,12 +349,9 @@
     inset: 0;
     border: 0;
     border-radius: var(--radius-full);
-    background: var(--surface-tertiary);
-    box-shadow: inset 0 0 0 100vmax var(--bg-control-pressed);
+    background: var(--bg-tint-strong);
     pointer-events: none;
-    transition:
-      background-color var(--switch-color-duration) ease-out,
-      box-shadow var(--switch-color-duration) ease-out;
+    transition: background-color var(--switch-color-duration) ease-out;
   }
   .ui-switch-thumb {
     position: absolute;
@@ -369,7 +366,6 @@
   }
   .ui-switch:checked + .ui-switch-track {
     background: var(--action-solid);
-    box-shadow: inset 0 0 0 100vmax transparent;
   }
   .ui-switch:checked + .ui-switch-track .ui-switch-thumb {
     background: var(--text-on-solid);
@@ -456,11 +452,11 @@
     box-shadow: none;
   }
   .ui-button--secondary:hover:not(:disabled) {
-    box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
+    background: var(--bg-tint-strong);
   }
   .ui-button--secondary:active:not(:disabled),
   .ui-button--secondary[aria-pressed="true"] {
-    box-shadow: inset 0 0 0 100vmax var(--bg-control-pressed);
+    background: var(--bg-tint-strong);
   }
   .ui-button--tertiary {
     color: var(--text-primary);
@@ -639,7 +635,7 @@
     transition: box-shadow 120ms ease;
   }
   .ui-field:not([data-disabled]):not([data-readonly]) .ui-field__control:hover {
-    box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
+    background: var(--bg-tint-strong);
   }
   .ui-field:not([data-disabled]) .ui-field__control:focus-within {
     outline: var(--focus-width) solid var(--border-focus);

@@ -54,7 +54,7 @@
   display: block;
   height: 10px;
   border-radius: var(--radius-md);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   filter: blur(0.75px);
 }
 
@@ -177,7 +177,7 @@
     transition: box-shadow 120ms ease;
   }
   select:hover:not(:disabled) {
-    box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
+    background: var(--bg-tint-strong);
   }
   select:focus-visible {
     outline: var(--focus-width) solid var(--border-focus);
@@ -339,7 +339,7 @@
     position: relative;
     overflow: hidden;
     white-space: nowrap;
-    background: var(--bg-control);
+    background: var(--bg-tint);
     color: var(--text-primary);
   }
   .project-selector-copy {
@@ -406,7 +406,7 @@
   }
   .sidebar .project-selector:hover:not(:disabled),
   .sidebar .project-selector[data-state="open"] {
-    box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
+    background: var(--bg-tint-strong);
   }
   .project-sections {
     @apply relative grid overflow-y-auto;
@@ -420,7 +420,7 @@
     z-index: 0;
     height: var(--sidebar-item-height);
     border-radius: var(--radius-sm);
-    background: var(--bg-current);
+    background: var(--bg-tint);
     pointer-events: none;
     top: calc(
       var(--active-index) *
@@ -670,7 +670,7 @@
     content: "";
     height: 10px;
     border-radius: var(--radius-md);
-    background: var(--bg-control);
+    background: var(--bg-tint);
   }
   .session-launcher-skeleton span[aria-hidden]::before {
     width: 14px;
@@ -1508,10 +1508,10 @@
   gap: 16px;
   padding: 16px;
   text-align: left;
-  background: var(--bg-raised);
+  background: var(--bg-card);
 }
 .member-row:hover {
-  background: var(--bg-control-hover);
+  background: var(--bg-tint-strong);
 }
 .member-row > span:first-of-type {
   display: grid;
@@ -1527,7 +1527,7 @@
   padding: 20px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--bg-raised);
+  background: var(--bg-card);
 }
 @media (max-width: 999px) {
   .management-content {
@@ -1624,7 +1624,7 @@
 .project-hover-highlight {
   z-index: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg-hover);
+  background: var(--bg-tint);
 }
 .project-menu-options {
   min-height: 0;
@@ -1733,7 +1733,7 @@
   color: var(--text-primary);
 }
 .workspace-header .sync-status:hover {
-  box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
+  background: var(--bg-tint-strong);
 }
 .sidebar-collapsed .project-selector {
   flex: 1 1 auto;

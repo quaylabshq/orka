@@ -179,7 +179,7 @@
 
 .sync-menu .ui-button.sync-now-action,
 .sync-menu .ui-button.sync-row-action {
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .sync-menu .sync-row-action:focus-visible,
@@ -193,7 +193,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .sync-now-track > span {
@@ -264,7 +264,7 @@
 .sync-tab-count {
   padding: 1px 6px;
   border-radius: var(--radius-full);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -442,7 +442,7 @@
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   color: var(--text-secondary);
   font-size: var(--label-caption-font-size);
   font-weight: var(--label-caption-font-weight);

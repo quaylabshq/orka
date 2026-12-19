@@ -357,7 +357,7 @@
   display: block;
   height: 8px;
   border-radius: var(--radius-detail);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .index-table-peek-loading > span:nth-child(2) {

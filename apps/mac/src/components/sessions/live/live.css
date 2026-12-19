@@ -198,7 +198,7 @@
 .live-form pre,
 .live-review {
   padding: 12px;
-  background: var(--bg-field);
+  background: var(--bg-tint);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   max-height: 34vh;
@@ -670,7 +670,7 @@
   line-height: 1.6;
   font-family: var(--font-mono);
   font-size: var(--body-xs-font-size);
-  background: var(--bg-field);
+  background: var(--bg-tint);
   padding: 6px 0;
 }
 .live-code > span {

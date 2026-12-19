@@ -34,7 +34,7 @@
   padding: 8px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   font-size: var(--body-xs-font-size);
   color: var(--text-secondary);
 }
@@ -65,7 +65,7 @@ label.project-picker__row {
   padding: 10px 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   cursor: pointer;
   text-align: left;
   transition:
@@ -79,12 +79,12 @@ label.project-picker__row > input {
 }
 
 .project-picker__row:hover:not(.project-picker__row--disabled) {
-  background: var(--bg-control-hover);
+  background: var(--bg-tint-strong);
 }
 
 .project-picker__row--selected {
   border-color: var(--border-focus);
-  background: var(--bg-control-hover);
+  background: var(--bg-tint-strong);
 }
 
 .project-picker__row--disabled {
@@ -150,7 +150,7 @@ label.project-picker__row > input {
   border-radius: var(--radius-full);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   white-space: nowrap;
 }
 

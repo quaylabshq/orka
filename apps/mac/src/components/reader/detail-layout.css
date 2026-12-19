@@ -602,7 +602,7 @@
   background: var(--surface-tertiary);
 }
 .source-card--file {
-  background: var(--bg-raised);
+  background: var(--bg-card);
 }
 .source-card--plain .source-plain {
   white-space: pre-wrap;
@@ -715,7 +715,7 @@
   font-size: 12px;
   line-height: 20px;
   color: var(--text-tertiary);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   user-select: none;
 }
 .source-line {
@@ -1133,7 +1133,7 @@
   padding: 4px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--bg-raised);
+  background: var(--bg-card);
   color: var(--text-secondary);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);

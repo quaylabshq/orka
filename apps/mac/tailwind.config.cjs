@@ -33,8 +33,8 @@ module.exports = {
       sidebar: "var(--bg-subtle)",
       panel: "var(--bg-panel)",
       content: "var(--bg-content)",
-      raised: "var(--bg-control)",
-      hover: "var(--bg-hover)",
+      raised: "var(--bg-tint)",
+      hover: "var(--bg-tint)",
       line: "var(--border-subtle)",
       edge: "var(--border-edge)",
       strong: "var(--border-strong)",
@@ -42,9 +42,9 @@ module.exports = {
       secondary: "var(--fg-muted)",
       muted: "var(--fg-muted)",
       inverse: "var(--fg-inverse)",
-      selected: "var(--bg-pressed)",
+      selected: "var(--bg-tint-strong)",
       surface: {
-        tertiary: "var(--bg-control)",
+        tertiary: "var(--bg-tint)",
       },
     },
     extend: {
