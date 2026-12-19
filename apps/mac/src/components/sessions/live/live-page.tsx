@@ -19,7 +19,6 @@ import { PermissionSelect } from "../../access/permission-select.js";
 import { TextField } from "../../ui/text-field.js";
 import { SourceLabel, sourceName } from "../../projects/source-label.js";
 import { ModePicker, modeDescription } from "./session-settings.js";
-import { SharedDesktop } from "./shared-desktop.js";
 import { memberInitials } from "./sender.js";
 import { Conversation } from "./conversation.js";
 import {
@@ -575,9 +574,6 @@ export function LivePage({
               <p>{query ? "No matching sessions." : "No running sessions."}</p>
             )}
         </div>
-        {connected && local.value?.sharedDesktop && (
-          <SharedDesktop key={scope.projectId} scope={scope} />
-        )}
       </aside>
       {selected ? (
         <Conversation

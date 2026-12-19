@@ -309,19 +309,8 @@ impl State {
 // A native interruption pauses automatic delivery even though the writer
 // still owns the session. A later turn resumes automatic delivery.
 fn interrupted(records: &[Value]) -> bool {
-    records
-        .iter()
-        .rev()
-        .filter(|r| r["type"] == "event_msg")
-        .find_map(|r| {
-            let event = &r["payload"];
-            match event["type"].as_str()? {
-                "turn_aborted" => Some(event["reason"] == "interrupted"),
-                "task_started" | "task_complete" => Some(false),
-                _ => None,
-            }
-        })
-        .unwrap_or(false)
+    super::transcript::last_turn_event(records)
+        .is_some_and(|e| e["type"] == "turn_aborted" && e["reason"] == "interrupted")
 }
 
 // The visible response and its native item-completed mirror describe one

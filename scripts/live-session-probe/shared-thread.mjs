@@ -86,12 +86,14 @@ async function run(name, mode, exercise) {
     await writeFile(file, "fixture-body");
     if (name === "exercise_shared_thread")
       local.options.steps = { 2: { editFile: file, requestAccess: true } };
+    if (mode === "finished")
+      local.options.steps = { 3: { editFile: file, requestAccess: true } };
     await writeFile(
       join(env.CODEX_HOME, "config.toml"),
       `model_provider = "fixture"
 model = "gpt-5.4"
-sandbox_mode = "read-only"
-approval_policy = "on-request"
+sandbox_mode = "${mode === "stopped" ? "danger-full-access" : "read-only"}"
+approval_policy = "${mode === "stopped" ? "never" : "on-request"}"
 check_for_update_on_startup = false
 [model_providers.fixture]
 name = "Local fixture"
@@ -104,20 +106,22 @@ stream_max_retries = 0
 enabled = false
 `,
     );
-    const started = ready(dir);
-    const args = ["app-server", "--listen", "unix://"];
-    if (mode === "restricted") {
-      args.push("-c", "notify=[]");
-      for (const feature of ["hooks", "plugins", "apps", "computer_use"])
-        args.push("--disable", feature);
+    if (name !== "exercise_private_continue") {
+      const started = ready(dir);
+      const args = ["app-server", "--listen", "unix://"];
+      if (mode === "restricted") {
+        args.push("-c", "notify=[]");
+        for (const feature of ["hooks", "plugins", "apps", "computer_use"])
+          args.push("--disable", feature);
+      }
+      server = spawn(binary, args, {
+        env,
+        cwd,
+        stdio: "inherit",
+        timeout: 50000,
+      });
+      await started;
     }
-    server = spawn(binary, args, {
-      env,
-      cwd,
-      stdio: "inherit",
-      timeout: 50000,
-    });
-    await started;
     client = spawn(
       executable,
       [
@@ -131,7 +135,7 @@ enabled = false
     const result = once(client, "close").then(([code]) =>
       assert.equal(code, 0, "Native control failed"),
     );
-    await Promise.all([result, exercise(local)]);
+    await Promise.all([result, exercise(local, cwd)]);
   } finally {
     for (const process of [client, server]) {
       if (process && process.exitCode === null && process.signalCode === null) {
@@ -216,3 +220,44 @@ void test("move after Stop resumes in place with both clients still open", async
     next.release();
   });
 });
+
+for (const mode of ["active", "stopped", "finished", "finishing"]) {
+  void test(
+    "continue from a private " + mode + " turn without a shared server",
+    async () => {
+      await run("exercise_private_continue", mode, async (local, cwd) => {
+        const complete = mode === "finished" || mode === "finishing";
+        if (mode === "finishing") {
+          for await (const event of watch(cwd, {
+            signal: AbortSignal.timeout(10000),
+          })) {
+            if (event.filename === "handoff-ready") break;
+          }
+        }
+        const first = await local.request(0);
+        if (complete) first.release();
+        else await first.untilClosed();
+        const next = await local.request(1);
+        const input = JSON.stringify(next.input);
+        assert.match(input, /probe-private.*probe-controlled/);
+        if (complete) assert.match(input, /Reply-1/);
+        assert.match(input, /data:image\/jpeg;base64,/);
+        await next.untilClosed();
+        const resumed = await local.request(2);
+        const history = JSON.stringify(resumed.input);
+        assert.match(
+          history,
+          /probe-private.*probe-controlled.*probe-immediate/,
+        );
+        assert.equal(history.match(/probe-immediate/g)?.length, 1);
+        resumed.release();
+        if (mode === "finished") {
+          const review = await local.request(3);
+          assert.match(JSON.stringify(review.input), /probe-review/);
+          review.release();
+          (await local.request(4)).release();
+        }
+      });
+    },
+  );
+}

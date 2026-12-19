@@ -290,6 +290,7 @@ impl Host {
                     context: Vec::new(),
                     stamps: Vec::new(),
                     observed: false,
+                    turn_running: false,
                     mode: None,
                 },
                 room: None,
@@ -377,7 +378,6 @@ impl Host {
         view["commands"] = json!(state.outbox.rows(&self.scope.account));
         drop(state);
         view["folder"] = self.source["path"].clone();
-        view["sharedDesktop"] = json!(cfg!(target_os = "macos"));
         view.as_object_mut()
             .unwrap()
             .extend(self.summary()?.as_object().unwrap().clone());
@@ -455,7 +455,14 @@ impl Host {
             if self.lock()?.room.as_deref() != input["roomId"].as_str() {
                 return Err("Sharing changed. Reopen the session before moving it.".into());
             }
-            self.takeover(field(input, "review")?, action == "fork")?;
+            let intent = if action == "fork" {
+                handover::Intent::Fork
+            } else if self.tool == "codex" && input["allowContinuation"] == true {
+                handover::Intent::Continue
+            } else {
+                handover::Intent::Original
+            };
+            self.connect_original(field(input, "review")?, intent, None)?;
             return self.view();
         }
         if matches!(action, "send" | "cancel-delivery")
@@ -574,15 +581,6 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
     }
     let scope = Scope::from(&input)?;
     match action.as_str() {
-        #[cfg(target_os = "macos")]
-        "launch-desktop" => {
-            return blocking(move || {
-                scope.open()?;
-                crate::session_launcher::launch_with_endpoint(live_runtime::desktop_endpoint)?;
-                Ok(json!({"ok":true}))
-            })
-            .await;
-        }
         "subscribe" => return events::listen(scope, &input),
         "discover" => return directory::discover(scope, input["refresh"] == true).await,
         "start" | "open" => {
@@ -658,7 +656,9 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
                 let value = host.local_action(&action, &input)?;
                 if matches!(action.as_str(), "move" | "fork") {
                     if value["waitingForRelease"] == true {
-                        handover::on_change(&host);
+                        #[cfg(target_os = "macos")]
+                        handover::watch_reply(&host)?;
+                        handover::on_change(&host, false);
                     } else {
                         events::observe(&host)?;
                     }

@@ -213,25 +213,11 @@ fn exercise_shared_start() {
 #[ignore = "requires the isolated installed-provider fixture"]
 fn exercise_private_release() {
     let cwd = workspace();
-    let home = native::codex_home().unwrap();
-    let session = Session::new(Protocol::Server, cwd.clone(), None);
-    let mut native = initialize(session, private_pipe(&cwd, &home).unwrap(), &home).unwrap();
-    let result = rpc(&mut native, "thread/start", json!({"cwd":cwd})).unwrap();
-    let id = result["thread"]["id"].as_str().unwrap().to_owned();
-    native.session.id = id.clone();
-    native.session.joined = true;
-    let account = read_account(&mut native).unwrap();
-    bind_settings(&mut native.session, &result, &account).unwrap();
+    let mut native = private_writer(&cwd);
+    let id = native.session.id.clone();
     prompt(&mut native, "probe-before-stop");
     wait(&mut native, |s| !s.partial.is_empty());
-    let turn = native.session.turn.clone().unwrap();
-    rpc(
-        &mut native,
-        "turn/interrupt",
-        json!({"threadId":id,"turnId":turn}),
-    )
-    .unwrap();
-    wait(&mut native, |s| s.turn.is_none());
+    stop_private(&mut native);
     crate::live::tests::recover_queued(&id, &cwd, || drop(native));
 }
 
@@ -239,10 +225,6 @@ fn exercise_private_release() {
 #[ignore = "requires the isolated installed-provider fixture"]
 fn exercise_moved_stop() {
     let cwd = workspace();
-    #[cfg(target_os = "macos")]
-    assert!(desktop_endpoint()
-        .unwrap()
-        .starts_with("ws+unix://localhost/"));
     let mut owner = original(&cwd);
     let id = owner.session.id.clone();
     prompt(&mut owner, "probe-before-move");
@@ -296,4 +278,62 @@ fn exercise_moved_stop() {
         rpc(&mut owner, "thread/loaded/list", json!({})).unwrap()["data"],
         json!([id])
     );
+}
+
+fn private_writer(cwd: &Path) -> Connection {
+    let home = native::codex_home().unwrap();
+    let session = Session::new(Protocol::Server, cwd.into(), None);
+    let mut native = initialize(session, private_pipe(cwd, &home).unwrap(), &home).unwrap();
+    let result = rpc(&mut native, "thread/start", json!({"cwd":cwd})).unwrap();
+    let id = result["thread"]["id"].as_str().unwrap().to_owned();
+    native.session.id = id.clone();
+    native.session.joined = true;
+    let account = read_account(&mut native).unwrap();
+    bind_settings(&mut native.session, &result, &account).unwrap();
+    native
+}
+
+fn stop_private(native: &mut Connection) {
+    let turn = native.session.turn.clone().unwrap();
+    let id = native.session.id.clone();
+    rpc(
+        native,
+        "turn/interrupt",
+        json!({"threadId":id,"turnId":turn}),
+    )
+    .unwrap();
+    wait(native, |s| s.turn.is_none());
+}
+
+#[test]
+#[ignore = "requires the isolated installed-provider fixture"]
+fn exercise_private_continue() {
+    let cwd = workspace();
+    let mut owner = private_writer(&cwd);
+    let id = owner.session.id.clone();
+    prompt(&mut owner, "probe-private");
+    let mode = std::env::var("TEST_SERVER").unwrap();
+    if mode == "finished" {
+        wait(&mut owner, |s| s.turn.is_none());
+    } else {
+        wait(&mut owner, |s| !s.partial.is_empty());
+        if mode == "stopped" {
+            stop_private(&mut owner);
+        }
+    }
+    crate::live::tests::continue_private(&id, &cwd, || {
+        if mode == "active" {
+            stop_private(&mut owner);
+        } else if mode == "finishing" {
+            std::fs::write(cwd.join("handoff-ready"), []).unwrap();
+            wait(&mut owner, |s| s.turn.is_none());
+        }
+    });
+    owner.drain().unwrap();
+    assert!(owner.session.turn.is_none());
+    assert!(!owner
+        .session
+        .messages
+        .iter()
+        .any(|m| m["text"] == "probe-immediate"));
 }

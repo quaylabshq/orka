@@ -191,31 +191,21 @@ On an upgraded server with a public service URL, **Invite member** copies a brow
 
 ## Continue a running session in Live
 
-If Live is enabled for your account, open the running session on the Mac that
-started it and choose **Move session**. Keep reading while Live moves the
-same conversation here. Your history and team access stay the same. If the
-original app still has exclusive control, Live finishes the move automatically
-once it can take over. **Cancel move** stops the wait.
+Open the running session on its Mac and choose **Continue here**. If Live can
+control the original session, it keeps the same thread. If the original app
+holds exclusive control, Live opens a **Fork** with the saved history in the
+same folder. The original stays open. Further messages in the two sessions
+are independent, and both sessions can edit the same files.
 
-With a shared server, you can send messages from either window, even while
-a reply is in progress. Closing Live leaves the original window running.
-With a local inbox, review requests, interrupt replies and change settings
-in the original window. Some inboxes accept only text.
+Live waits for an active private reply to finish before continuing. To move
+sooner, stop that reply in the original app. **Cancel move** leaves the session
+there. Once the composer is ready, you can change settings, review requests
+and send messages in Live. After **Stop** in Live, send the next message here.
 
-**Stop** interrupts a reply. It leaves the conversation open. With a shared
-server, send your next message in Live to continue the same thread immediately.
-To use shared control on Mac, choose **Launch with Live** when the desktop app
-is closed. This starts the local server if needed and applies to that launch.
-Some desktop-only tools may be unavailable. This does not share a chat with your team.
-
-If the original app still holds exclusive control after **Stop**, you can send
-your next message in Live. It waits until that app releases the session, then
-starts automatically if the message is unchanged and access still matches.
-Live never quits the original app. You can write your next draft while you wait
-or choose **Cancel message** to withdraw a private message that is still queued.
-
-To start a separate conversation, open the session menu before moving and
-confirm **Fork session**. Both conversations can edit files in the same folder.
+For agents with a text inbox, choose **Move session** to send messages to
+the original window. Review requests and change settings there. To start a
+separate conversation explicitly, choose **Fork session** from the session
+menu before moving.
 
 ## Sync
 

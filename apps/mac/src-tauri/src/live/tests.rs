@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn only_native_turn_boundaries_release_a_pending_continuation() {
+    let mut events = vec![
+        json!({"type":"event_msg","payload":{"type":"task_complete"}}),
+        json!({"type":"event_msg","payload":{"type":"task_started"}}),
+        json!({"type":"response_item","payload":{"type":"turn_aborted"}}),
+        json!({"type":"event_msg","payload":{"type":"item_completed"}}),
+    ];
+    assert!(transcript::turn_running(&events));
+    for end in ["turn_aborted", "task_complete"] {
+        events.push(json!({"type":"event_msg","payload":{"type":end}}));
+        assert!(!transcript::turn_running(&events));
+        events.pop();
+    }
+}
+
+#[test]
 fn after_stop_recheck_the_room_claim_and_sender_before_starting() {
     let mut snapshot = json!({
         "room": {"roomId":"same","owner":true,"ownerId":"owner","canPrompt":true,
@@ -284,6 +300,108 @@ fn stopped_host(session: &str, cwd: &std::path::Path) -> Host {
     host
 }
 
+pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: impl FnOnce()) {
+    let host = Arc::new(watched("codex", session, cwd));
+    let before = host.view().unwrap();
+    events::observe(&host).unwrap();
+    let input = json!({"review":before["review"],"allowContinuation":true});
+    let moving = host.local_action("move", &input).unwrap();
+    let mode = std::env::var("TEST_SERVER").unwrap();
+    let active = matches!(mode.as_str(), "active" | "finishing");
+    assert_eq!(moving["waitingForRelease"], active);
+    if active {
+        assert_eq!(moving["control"], "watch");
+        #[cfg(target_os = "macos")]
+        handover::watch_reply(&host).unwrap();
+        host.cancel_connection().unwrap();
+        assert_eq!(
+            host.local_action("move", &input).unwrap()["waitingForRelease"],
+            true
+        );
+        // Only the transcript watcher can finish this handoff. The writer stays open.
+        #[cfg(target_os = "macos")]
+        handover::watch_reply(&host).unwrap();
+    } else {
+        events::observe(&host).unwrap();
+    }
+    finish();
+    let until = |ready: fn(&Value) -> bool| {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let changed = host.changed.notified();
+                    let view = host.view().unwrap();
+                    assert!(view["warning"].is_null(), "{}", view["warning"]);
+                    assert!(view["error"].is_null(), "{}", view["error"]);
+                    if ready(&view) {
+                        return view;
+                    }
+                    changed.await;
+                }
+            })
+            .await
+            .expect("missing session event")
+        })
+    };
+    let ready = until(|v| v["control"] == "steer");
+    assert_eq!(ready["localId"], before["localId"]);
+    assert_eq!(ready["continued"], true);
+    assert_eq!(ready["state"], "idle");
+    assert_eq!(ready["pendingDelivery"], false);
+    assert_eq!(ready["integrations"], true);
+    assert_eq!(ready["permissionMode"], before["permissionMode"]);
+    assert!(ready["messages"].to_string().contains("probe-private"));
+    if mode == "finishing" {
+        assert!(ready["messages"].to_string().contains("Reply-1"));
+    }
+    if mode == "stopped" {
+        assert_eq!(ready["permissionMode"], "Full access · Never ask");
+    }
+    assert!(live_runtime::active("codex", session).unwrap());
+    let child = host.controlled_id().unwrap();
+    assert_ne!(child, session);
+    assert!(host.local_action("move", &input).is_err());
+    host.local_action(
+        "setting",
+        &json!({"setting":"permission","confirmed":true,"value":"Read only"}),
+    )
+    .unwrap();
+    host.local_action(
+        "send",
+        &json!({"text":"probe-controlled","images":[live_runtime::images::PIXEL]}),
+    )
+    .unwrap();
+    until(|v| v["partial"].as_str().is_some_and(|s| !s.is_empty()));
+    host.local_action("interrupt", &json!({})).unwrap();
+    host.local_action("send", &json!({"text":"probe-immediate"}))
+        .unwrap();
+    let done = until(|v| v["state"] == "idle" && v["messages"].to_string().contains("Reply-3"));
+    assert_eq!(
+        done["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["text"] == "probe-immediate")
+            .count(),
+        1
+    );
+    if mode == "finished" {
+        host.local_action("send", &json!({"text":"probe-review"}))
+            .unwrap();
+        let request = until(|v| v["state"] == "approval");
+        let file = cwd.join("fixture.txt");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fixture-body");
+        host.local_action(
+            "approve",
+            &json!({"id": request["approval"]["id"],"allow":true}),
+        )
+        .unwrap();
+        until(|v| v["state"] == "idle" && v["messages"].to_string().contains("Reply-5"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "reviewed change");
+    }
+    assert_eq!(host.controlled_id().unwrap(), child);
+}
+
 pub(crate) fn recover_queued(session: &str, cwd: &std::path::Path, release: impl FnOnce()) {
     let host = Arc::new(stopped_host(session, cwd));
     events::observe(&host).unwrap();
@@ -336,10 +454,7 @@ pub(crate) fn reopen(
     assert!(!preview["messages"].to_string().contains("data:image/"));
     assert!(!preview["messages"].to_string().contains("[Image: source:"));
     let pending = host
-        .local_action(
-            "move",
-            &json!({"review":preview["review"],"allowContinuation":true}),
-        )
+        .local_action("move", &json!({"review":preview["review"]}))
         .unwrap();
     assert_eq!(pending["continued"], false);
     let host = if pending["connection"] == "peer" {
@@ -351,7 +466,11 @@ pub(crate) fn reopen(
         let released = Arc::new(transcript::external(host.scope.clone(), &host.resource).unwrap());
         let before = released.view().unwrap();
         released
-            .takeover(before["review"].as_str().unwrap(), false)
+            .connect_original(
+                before["review"].as_str().unwrap(),
+                handover::Intent::Original,
+                None,
+            )
             .expect("resume original");
         released
     } else {
@@ -369,6 +488,7 @@ pub(crate) fn reopen(
             state.waiting = Some(handover::Waiting::new(
                 preview["review"].as_str().unwrap(),
                 None,
+                handover::Intent::Original,
             ));
         };
         arm(&host);
@@ -376,9 +496,15 @@ pub(crate) fn reopen(
         host.cancel_connection().unwrap();
         assert_eq!(host.summary().unwrap()["waitingForRelease"], false);
         assert!(host
-            .connect_original(preview["review"].as_str().unwrap(), false, Some(&stale))
+            .connect_original(
+                preview["review"].as_str().unwrap(),
+                handover::Intent::Original,
+                Some(&stale)
+            )
             .is_err());
-        assert!(host.takeover("stale-review", true).is_err());
+        assert!(host
+            .connect_original("stale-review", handover::Intent::Fork, None)
+            .is_err());
         let host = Arc::new(host);
         events::observe(&host).unwrap();
         arm(&host);
@@ -416,7 +542,11 @@ pub(crate) fn reopen(
             Some(watch.native.as_str())
         );
         assert!(watch
-            .takeover(before["review"].as_str().unwrap(), true)
+            .connect_original(
+                before["review"].as_str().unwrap(),
+                handover::Intent::Fork,
+                None
+            )
             .is_err());
         let child = watch.lock().unwrap().runtime.clone().unwrap();
         child

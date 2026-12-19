@@ -92,7 +92,9 @@ test("moving an active session keeps the same transcript and focuses the compose
   await openLive(page, "moving");
   await page.getByRole("button", { name: /Review the migration/ }).click();
   await expect(page.getByText(/The release job/)).toBeVisible();
-  await page.getByRole("button", { name: "Move session", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Continue here", exact: true })
+    .click();
   await expect(page.getByRole("button", { name: "Moving…" })).toBeDisabled();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText(/The release job/)).toBeVisible();
@@ -112,7 +114,9 @@ test("a pending move keeps the shared room open and can be canceled", async ({
   const move = page.getByRole("button", { name: "Move session", exact: true });
   await move.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText(/move will finish automatically/)).toBeVisible();
+  await expect(page.locator(".live-byline")).toContainText(
+    "Waiting for control",
+  );
   await expect(page.locator(".live-byline")).toContainText("Sharing");
   const cancel = page.getByRole("button", { name: "Cancel move" });
   await expect(cancel).toBeFocused();
@@ -126,7 +130,9 @@ test("a pending move keeps the shared room open and can be canceled", async ({
   await page.keyboard.press("Escape");
   await cancel.click();
   await expect(move).toBeEnabled();
-  await expect(page.getByText(/move will finish automatically/)).toHaveCount(0);
+  await expect(page.locator(".live-byline")).not.toContainText(
+    "Waiting for control",
+  );
 });
 
 test("a failed move can be retried and resumes in place automatically", async ({
@@ -140,7 +146,9 @@ test("a failed move can be retried and resumes in place automatically", async ({
     "Couldn’t move this session.",
   );
   await move.click();
-  await expect(page.locator(".live-byline")).toContainText("Moving session");
+  await expect(page.locator(".live-byline")).toContainText(
+    "Waiting for control",
+  );
   const share = page.getByRole("button", { name: "Share live" });
   await expect(share).toBeDisabled();
   await page.evaluate(() => window.dispatchEvent(new Event("writerClosed")));
@@ -160,7 +168,6 @@ for (const mode of ["queue", "shared-queue"] as const) {
   }) => {
     await openLive(page, mode);
     await page.getByRole("button", { name: /Review the migration/ }).click();
-    await page.getByRole("button", { name: "Move session" }).click();
     const prompt = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(
       page.getByText(/Review requests and change settings/),
@@ -212,38 +219,72 @@ for (const mode of ["queue", "shared-queue"] as const) {
   });
 }
 
-test("after Stop a private draft can be canceled without navigating away", async ({
-  page,
-}) => {
-  await openLive(page, "paused");
-  await page.getByRole("button", { name: /Review the migration/ }).click();
-  await page.getByRole("button", { name: "Move session" }).click();
-  const prompt = page.getByRole("textbox", { name: "Message", exact: true });
-  await expect(page.getByText(/After Stop/)).toBeVisible();
-  await prompt.fill("Review this change");
-  await prompt.press("Enter");
-  await expect(page.getByText(/Queued. Live will continue/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open original" })).toHaveCount(
-    0,
-  );
-  await page.getByRole("button", { name: "Shared control" }).click();
-  await expect(page.getByRole("dialog")).toContainText("same local server");
-  await expect(page.getByRole("dialog")).toContainText("until it quits");
-  await expect(
-    page.getByRole("button", { name: "Launch with Live" }),
-  ).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await prompt.fill("Next draft");
-  await page.getByRole("button", { name: "Cancel message" }).click();
-  await expect(page.getByText(/After Stop/)).toBeVisible();
-  await expect(prompt).toHaveValue("Next draft");
-  await expect(page.getByRole("button", { name: "Share live" })).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: "Send", exact: true }),
-  ).toBeEnabled();
-});
+for (const mode of ["paused", "private-active"] as const) {
+  test(`continue with full controls from a ${mode} session`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 880, height: 640 });
+    await openLive(page, mode);
+    await expect(
+      page.getByRole("button", { name: /Launch .* with Live/ }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: /Review the migration/ }).click();
+    const transcript = page.locator(".live-transcript");
+    const button = page.getByRole("button", { name: "Continue here" });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await expect(
+      page
+        .locator(".live-heading")
+        .getByRole("button", { name: "Continue here" }),
+    ).toHaveCount(0);
+    await expect(page.locator(".live-dock-wrap")).toBeHidden();
+    const pane = await page.locator(".live-chat").boundingBox();
+    const action = await button.boundingBox();
+    expect(action!.x + action!.width / 2).toBeCloseTo(
+      pane!.x + pane!.width / 2,
+      0,
+    );
+    expect(pane!.y + pane!.height - action!.y - action!.height).toBe(24);
+    if (mode === "private-active") {
+      await transcript.evaluate((node) => node.scrollTo(0, 0));
+      await expect(
+        transcript.locator(".live-message").first(),
+      ).toBeInViewport();
+      await expect(
+        transcript.locator(".live-message").last(),
+      ).not.toBeInViewport();
+      expect(await button.boundingBox()).toEqual(action);
+    }
+    await button.click();
+    if (mode === "private-active") {
+      const cancel = page.getByRole("button", { name: "Cancel move" });
+      await expect(cancel).toBeFocused();
+      expect(await cancel.boundingBox()).toEqual(action);
+      await expect(page.locator(".live-byline")).toContainText(
+        "Waiting for reply",
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("finishTurn")));
+    }
+    const prompt = page.getByRole("textbox", { name: "Message", exact: true });
+    await expect(prompt).toBeFocused();
+    await expect(page.locator(".live-byline")).toContainText("Fork");
+    await expect(page.locator(".session-model")).toBeEnabled();
+    await expect(page.locator(".session-permission")).toBeEnabled();
+    await expect(
+      page.getByText(/Review requests and change settings|After Stop/),
+    ).toHaveCount(0);
+    await prompt.fill("Review this change");
+    await prompt.press("Enter");
+    await expect(
+      page.getByText("Review this change", { exact: true }),
+    ).toHaveCount(1);
+    await expect(page.getByText(/Queued in the original session/)).toHaveCount(
+      0,
+    );
+  });
+}
 
-test("only an explicit fork starts a separate conversation", async ({
+test("the session menu can explicitly start a separate conversation", async ({
   page,
 }) => {
   await openLive(page, "owner");
@@ -866,18 +907,4 @@ test("a new session prepares live sharing and can stay local before the first pr
   await dialog.getByRole("button", { name: "Start session" }).click();
   await page.getByRole("button", { name: "Cancel live sharing" }).click();
   await expect(page.getByRole("button", { name: "Share live" })).toBeVisible();
-});
-
-test("shared control launches only by an explicit local choice", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 880, height: 640 });
-  await openLive(page, "owner");
-  await page.getByRole("button", { name: /Launch .* with Live/ }).click();
-  const setup = page.getByRole("dialog");
-  await expect(setup).toContainText("Your chats stay private");
-  await setup.getByRole("button", { name: "Launch with Live" }).click();
-  await expect(setup).toContainText("already running");
-  await setup.getByRole("button", { name: "Launch with Live" }).click();
-  await expect(setup).toHaveCount(0);
 });

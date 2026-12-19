@@ -412,7 +412,6 @@ type Props = {
   deliveryBlocked?: boolean;
   nativeQueue?: {
     paused: boolean;
-    help: React.ReactNode;
     cancel?: () => void;
   };
   reading: boolean;
@@ -994,7 +993,6 @@ export function Composer({
             : pendingDelivery
               ? "Queued in the original session. Delivery can take a few seconds."
               : "Review requests and change settings in the original session."}
-          {nativeQueue.paused && nativeQueue.help}
           {pendingDelivery && nativeQueue.cancel && (
             <Button size="sm" disabled={busy} onClick={nativeQueue.cancel}>
               Cancel message

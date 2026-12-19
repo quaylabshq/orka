@@ -10,6 +10,7 @@ export async function openLive(
     | "peer"
     | "queue"
     | "paused"
+    | "private-active"
     | "shared-queue"
     | "waiting"
     | "released"
@@ -69,6 +70,14 @@ export async function openLive(
         text: "Include the migration notes and check the rollback steps.",
       },
     ];
+    if (mode === "private-active") {
+      for (let n = 1; n <= 16; n++)
+        messages.push({
+          role: "assistant",
+          files: [],
+          text: `Reviewing migration step ${n}.`,
+        });
+    }
     if (mode === "formatted") {
       messages[1].text = "There are **two sessions** in `Checkout`.";
     }
@@ -82,8 +91,7 @@ export async function openLive(
       running: true,
       waitingForRelease: false,
       pendingDelivery: false,
-      deliveryPaused: mode === "paused",
-      sharedDesktop: true,
+      deliveryPaused: false,
       connection: "",
       pendingShare: false,
       timeline: {
@@ -100,11 +108,16 @@ export async function openLive(
       roomId: "",
       messages,
     };
-    const nativeQueue =
-      mode === "queue" || mode === "paused" || mode === "shared-queue";
+    const nativeQueue = mode === "queue" || mode === "shared-queue";
+    const privateWriter = mode === "paused" || mode === "private-active";
+    if (nativeQueue) {
+      local.connection = "queue";
+      local.control = "redirect";
+      local.shareable = true;
+    }
     if (mode === "waiting" || mode === "shared-queue") local.roomId = "ours";
     if (mode === "moving") local.state = "working";
-    if (mode === "moving" || nativeQueue) {
+    if (mode === "moving" || nativeQueue || privateWriter) {
       local.source = "codex";
       local.permissionMode = "Full access";
     }
@@ -189,7 +202,6 @@ export async function openLive(
         : [];
 
     let failedOnce = false;
-    let desktopRunning = true;
     const notes: Record<string, string>[] = [];
     const evidence: Record<string, string | number>[] = [];
     if (mode === "formatted") {
@@ -244,17 +256,8 @@ export async function openLive(
                   : [],
             eligible: ["mira"],
           };
-        case "launch-desktop":
-          if (input.roomId || input.localId || input.url)
-            throw new Error("Unexpected target");
-          if (desktopRunning) {
-            desktopRunning = false;
-            throw new Error("The desktop app is already running.");
-          }
-          return { ok: true };
         case "discover":
           return {
-            sharedDesktop: true,
             open: opened ? [{ ...local }] : [],
             sessions: [
               {
@@ -416,13 +419,21 @@ export async function openLive(
         case "open":
         case "local":
           opened = true;
-          if (mode === "released" && local.waitingForRelease) {
+          if (
+            (mode === "released" || mode === "private-active") &&
+            local.waitingForRelease
+          ) {
             await new Promise<void>((resolve) =>
-              window.addEventListener("writerClosed", () => resolve(), {
-                once: true,
-              }),
+              window.addEventListener(
+                privateWriter ? "finishTurn" : "writerClosed",
+                () => resolve(),
+                {
+                  once: true,
+                },
+              ),
             );
-            local.control = "redirect";
+            local.continued = privateWriter;
+            local.control = privateWriter ? "steer" : "redirect";
             local.waitingForRelease = false;
             local.shareable = true;
           }
@@ -480,8 +491,12 @@ export async function openLive(
           return {};
         case "move":
         case "fork":
-          if (input.review !== "baseline" || "allowContinuation" in input)
-            throw new Error("Missing review or implicit fork");
+          if (
+            input.review !== "baseline" ||
+            Boolean(input.allowContinuation) !==
+              (params.action === "move" && local.source === "codex")
+          )
+            throw new Error("Missing review or invalid continuation");
           if (mode === "moving") {
             await new Promise<void>((resolve) =>
               window.addEventListener("finishTurn", () => resolve(), {
@@ -500,17 +515,23 @@ export async function openLive(
             failedOnce = true;
             throw new Error("Couldn’t move this session.");
           }
-          if (mode === "waiting" || mode === "released") {
+          if (
+            mode === "waiting" ||
+            mode === "released" ||
+            mode === "private-active"
+          ) {
             local.waitingForRelease = true;
             return { ...local };
           }
-          local.continued = params.action === "fork";
+          local.continued = params.action === "fork" || privateWriter;
           if (!local.continued) {
             if (mode === "peer") local.connection = "peer";
-            if (nativeQueue) local.connection = "queue";
             if (mode === "moving") local.connection = "shared";
           }
-          local.control = local.connection === "shared" ? "steer" : "redirect";
+          local.control =
+            local.connection === "shared" || privateWriter
+              ? "steer"
+              : "redirect";
           local.shareable = true;
           return local;
         case "cancel-delivery":
@@ -533,7 +554,11 @@ export async function openLive(
             local.pendingDelivery = true;
             return {};
           }
-          if (mode !== "peer" || input.images || input.turnId)
+          if (
+            (mode !== "peer" && !privateWriter) ||
+            input.images ||
+            input.turnId
+          )
             throw new Error("Expected plain text");
           local.messages.push({
             role: "user",

@@ -9,6 +9,7 @@ import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
+  ArrowRightIcon,
   ChevronRightIcon,
   MenuIcon,
   PencilIcon,
@@ -23,7 +24,6 @@ import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
 import { ActionPopover } from "../../library/resource-actions.js";
 import { ItemMenuButton, type ItemMenuAction } from "../../ui/item-menu.js";
-import { SharedDesktop } from "./shared-desktop.js";
 import { Modal } from "../../ui/modal.js";
 import {
   Composer,
@@ -215,6 +215,7 @@ export function Conversation({
   const peer = host?.connection === "peer";
   const external = usesOriginalControls(host);
   const nativeQueue = host?.connection === "queue";
+  const canContinue = host?.source === "codex";
   const waiting = host?.control === "watch" && host.waitingForRelease;
   const direct = Boolean(
     host && host.control !== "watch" && (!roomId || !host.shareable),
@@ -440,7 +441,9 @@ export function Conversation({
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
   function activity(state: keyof typeof status) {
-    if (waiting || moving) return "Moving session";
+    if (waiting)
+      return canContinue ? "Waiting for reply" : "Waiting for control";
+    if (moving) return "Moving session";
     if (state === "idle") {
       if (host?.control === "watch") return "Watching";
       if (nativeQueue && host.deliveryPaused) return "Waiting for control";
@@ -452,16 +455,13 @@ export function Conversation({
     if (archived)
       return "Live has ended. The conversation remains in shared Sessions.";
     if (host?.state === "offline") return "The local session disconnected.";
-    if (moving) return "Moving this conversation here…";
-    if (waiting)
-      return "The original app still has control. The move will finish automatically.";
     if (room?.state === "offline")
       return "Waiting for the host Mac to reconnect.";
-    if (host?.control === "watch")
-      return "Move this session to send messages here.";
+    if (host?.control === "watch") return null;
     if (room?.state === "approval") return "Waiting for the owner’s input.";
     return "Watch only";
   }
+  const notice = canSend ? null : readOnlyReason();
   const permissions = Boolean(
     room &&
     (room.members?.some((m) => m.canHide) ||
@@ -567,28 +567,6 @@ export function Conversation({
             {host?.continued && " · Fork"}
           </span>
         </div>
-        {host && !controlled && (
-          <Button
-            ref={moveButton}
-            size="sm"
-            disabled={busy || (!waiting && !host.messages.length)}
-            title={
-              waiting
-                ? undefined
-                : host.messages.length
-                  ? "Continue this conversation here"
-                  : "Waiting for the first saved message"
-            }
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              focusMove.current = true;
-              if (waiting) void run("cancel-move");
-              else void run("move", { review: host.review });
-            }}
-          >
-            {waiting ? "Cancel move" : moving ? "Moving…" : "Move session"}
-          </Button>
-        )}
         {host?.pendingShare && !roomId && (
           <Button
             size="sm"
@@ -602,7 +580,7 @@ export function Conversation({
         {host && !roomId && !host.pendingShare && (
           <Button
             size="sm"
-            variant="primary"
+            variant={controlled ? "primary" : "secondary"}
             disabled={!canReview || busy}
             title={
               waiting
@@ -973,13 +951,6 @@ export function Conversation({
                 nativeQueue
                   ? {
                       paused: !!host.deliveryPaused,
-                      help: host.sharedDesktop ? (
-                        <SharedDesktop
-                          key={scope.projectId}
-                          scope={scope}
-                          help
-                        />
-                      ) : null,
                       cancel: !roomId
                         ? () => void run("cancel-delivery")
                         : undefined,
@@ -1054,13 +1025,45 @@ export function Conversation({
               }
               folder={host?.folder?.split("/").pop()}
             />
-          ) : (
+          ) : notice ? (
             <p className="live-notice" role="status">
-              {readOnlyReason()}
+              {notice}
             </p>
-          )}
+          ) : null}
         </div>
       </div>
+      {host && !controlled && (
+        <Button
+          ref={moveButton}
+          className="live-continue"
+          variant={waiting ? "secondary" : "primary"}
+          disabled={busy || (!waiting && !host.messages.length)}
+          title={
+            !host.messages.length
+              ? "Waiting for the first saved message"
+              : undefined
+          }
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            focusMove.current = true;
+            if (waiting) void run("cancel-move");
+            else
+              void run("move", {
+                review: host.review,
+                ...(canContinue ? { allowContinuation: true } : {}),
+              });
+          }}
+        >
+          {waiting
+            ? "Cancel move"
+            : moving
+              ? "Moving…"
+              : canContinue
+                ? "Continue here"
+                : "Move session"}
+          {!waiting && !moving && <Icon icon={ArrowRightIcon} size="sm" />}
+        </Button>
+      )}
       {host && settings && (
         <EditSession
           host={host}
