@@ -135,7 +135,7 @@
   color: var(--text-secondary);
 }
 
-.add-skills-repository-menu {
+.th-menu.add-skills-repository-menu {
   z-index: 130;
 }
 

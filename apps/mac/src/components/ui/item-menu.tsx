@@ -42,8 +42,8 @@ function separators(actions: ItemMenuAction[]) {
 function ActionLabel({ action }: { action: ItemMenuAction }) {
   return (
     <>
-      <action.icon className="item-menu-icon" size={16} aria-hidden />
-      <span className="item-menu-label">{action.label}</span>
+      <action.icon size={16} aria-hidden />
+      <span className="th-menu__label">{action.label}</span>
     </>
   );
 }
@@ -64,11 +64,11 @@ function MenuItems({
   );
   return actions.map((action, index) => (
     <React.Fragment key={action.id}>
-      {separated[index] && <Menu.Separator className="item-menu-separator" />}
+      {separated[index] && <Menu.Separator className="th-menu__separator" />}
       {action.children?.length || action.renderChildren ? (
         <Menu.Sub>
           <Menu.SubTrigger
-            className="item-menu-action"
+            className="th-menu__item"
             disabled={action.disabled}
             title={action.reason}
           >
@@ -77,7 +77,7 @@ function MenuItems({
           </Menu.SubTrigger>
           <Menu.Portal>
             <Menu.SubContent
-              className="item-menu-content"
+              className="th-menu"
               collisionPadding={10}
               sideOffset={4}
               onClick={(event) => event.stopPropagation()}
@@ -91,8 +91,11 @@ function MenuItems({
         </Menu.Sub>
       ) : (
         <Menu.Item
-          className="item-menu-action"
-          data-danger={action.danger || undefined}
+          className={
+            action.danger
+              ? "th-menu__item th-menu__item--danger"
+              : "th-menu__item"
+          }
           disabled={action.disabled}
           title={action.reason}
           onSelect={() => {
@@ -134,7 +137,7 @@ function swallowDismissingClick() {
     document.addEventListener(type, listener, true);
 }
 
-const fadingOverlays = ".item-menu-content, .resource-actions-popover";
+const fadingOverlays = ".resource-actions-popover";
 const scrollOffsets = new WeakMap<Element, number>();
 
 function fadeOutClosedOverlays(records: MutationRecord[]) {
@@ -246,7 +249,7 @@ export function ItemContextMenu({
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content
-          className="item-menu-content"
+          className="th-menu"
           aria-label={label}
           collisionPadding={10}
           onPointerDownOutside={swallowDismissingClick}
@@ -329,9 +332,7 @@ export function ItemMenuButton({
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           className={
-            contentClassName
-              ? `item-menu-content ${contentClassName}`
-              : "item-menu-content"
+            contentClassName ? `th-menu ${contentClassName}` : "th-menu"
           }
           aria-label={label}
           align="end"

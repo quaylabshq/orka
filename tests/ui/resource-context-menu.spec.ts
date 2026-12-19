@@ -416,7 +416,7 @@ test("every shared session action has an icon in both menu entry points", async 
     "Copy local path",
     "Remove from history…",
   ]);
-  await expect(ownedMenu.locator("svg.item-menu-icon")).toHaveCount(
+  await expect(ownedMenu.locator(".th-menu__item > svg")).toHaveCount(
     actions.length,
   );
   await page.keyboard.press("Escape");
@@ -430,7 +430,7 @@ test("every shared session action has an icon in both menu entry points", async 
   expect(await overflowMenu.getByRole("menuitem").allTextContents()).toEqual(
     actions,
   );
-  await expect(overflowMenu.locator("svg.item-menu-icon")).toHaveCount(
+  await expect(overflowMenu.locator(".th-menu__item > svg")).toHaveCount(
     actions.length,
   );
   await page.keyboard.press("Escape");

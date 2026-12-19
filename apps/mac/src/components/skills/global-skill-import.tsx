@@ -666,7 +666,7 @@ function AddSkills({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
-                className="item-menu-content add-skills-repository-menu"
+                className="th-menu add-skills-repository-menu"
                 onKeyDown={(event) => event.stopPropagation()}
                 align="end"
                 sideOffset={4}
@@ -680,14 +680,10 @@ function AddSkills({
                     <DropdownMenu.RadioItem
                       key={source.id}
                       value={source.id}
-                      className="item-menu-action"
+                      className="th-menu__item"
                     >
-                      <FolderIcon
-                        className="item-menu-icon"
-                        size={16}
-                        aria-hidden
-                      />
-                      <span className="item-menu-label">
+                      <FolderIcon size={16} aria-hidden />
+                      <span className="th-menu__label">
                         {repositoryLabel(project.sources ?? [], source.id)}
                       </span>
                       <DropdownMenu.ItemIndicator>

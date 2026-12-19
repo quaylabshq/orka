@@ -37,7 +37,7 @@
   max-width: min(360px, calc(100vw - 20px));
 }
 
-.index-menu-options .item-menu-label {
+.index-menu-options .th-menu__label {
   white-space: nowrap;
 }
 

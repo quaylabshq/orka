@@ -135,11 +135,11 @@ main[data-inbox] .workspace-header .sync-status-count {
   overflow-wrap: anywhere;
 }
 
-.item-menu-content.inbox-agent-menu {
+.th-menu.inbox-agent-menu {
   @apply text-body-sm;
 }
 
-.inbox-agent-menu .item-menu-label {
+.inbox-agent-menu .th-menu__label {
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
