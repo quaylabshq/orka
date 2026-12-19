@@ -53,7 +53,7 @@
 .live-markdown .markdown-table,
 .live-markdown .markdown-code-block {
   border-color: var(--live-edge);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 
 .live-markdown .markdown-table :is(th, td) {

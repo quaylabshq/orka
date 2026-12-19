@@ -211,7 +211,7 @@ button.ob-invite__project {
   overflow-y: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--onboarding-radius-toast);
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
   list-style: none;
   scrollbar-width: none;
 }

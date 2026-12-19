@@ -70,7 +70,7 @@ export function resolveHighlightSource(props: FluidHoverHighlightProps): {
 export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
   const { from, className, transition } = props;
   const { rect, session } = resolveHighlightSource(props);
-  const { reduced, transition: fadeOut } = useUiMotion("--motion-duration-150");
+  const { reduced, transition: fadeOut } = useUiMotion("--duration-base");
   return (
     <AnimatePresence>
       {rect && (

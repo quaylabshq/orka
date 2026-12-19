@@ -32,7 +32,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--surface-secondary);
   font-size: var(--body-xs-font-size);
@@ -63,7 +63,7 @@ label.project-picker__row {
   margin: 0;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--surface-secondary);
   cursor: pointer;

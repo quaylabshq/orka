@@ -35,7 +35,7 @@
   top: calc(50% - 56px);
   width: 212px;
   height: 40px;
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
 }
 
 .share-dialog-kind {
@@ -106,7 +106,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   margin: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-tertiary);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);

@@ -320,7 +320,7 @@
     --field-line: 20px;
     --field-padding-x: 12px;
     --field-padding-y: 10px;
-    --field-radius: 10px;
+    --field-radius: var(--radius-md);
     --field-gap: 8px;
   }
   .settings-panel .ui-field__input {
@@ -362,12 +362,12 @@
   .settings-update-check:hover:not(:disabled) {
     box-shadow:
       inset 0 0 0 1px var(--border-default),
-      inset 0 0 0 100vmax var(--state-hover);
+      inset 0 0 0 100vmax var(--bg-control-hover);
   }
   .settings-update-check:active:not(:disabled) {
     box-shadow:
       inset 0 0 0 1px var(--border-default),
-      inset 0 0 0 100vmax var(--state-pressed);
+      inset 0 0 0 100vmax var(--bg-control-pressed);
   }
   .settings-update-actions > [role="alert"],
   .settings-update-actions > .sidebar-update-progress {
@@ -597,7 +597,7 @@
     color: var(--red-text);
   }
   .project-lifecycle-feedback {
-    @apply rounded-xl border border-line bg-panel p-3;
+    @apply rounded-xl border border-line bg-content p-3;
   }
   .settings-lifecycle-feedback {
     @apply basis-full;
@@ -620,13 +620,13 @@
   }
   .settings-sync-group .segmented-control {
     @apply gap-1 p-1;
-    border-radius: 12px;
+    border-radius: var(--radius-md);
   }
   .settings-sync-group .segmented-control .ui-button {
     --control-height: 32px;
     --control-padding-x: 12px;
     --control-padding-y: 7px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     color: var(--text-primary);
   }
   .settings-private-cloud {
@@ -777,7 +777,7 @@
     flex-shrink: 0;
     width: 64px;
     height: 28px;
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
     background: var(--border-default);
   }
   .settings-member-row {

@@ -1,5 +1,5 @@
 .modal.toast-host-modal.ui-modal.plugin-authorization {
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
   color: var(--text-primary);
 }
 
@@ -47,7 +47,7 @@
 }
 
 .plugin-authorization--consent .ui-modal-header .ui-icon-button {
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
 }
 
 .plugin-authorization--consent .ui-modal-body {
@@ -79,7 +79,7 @@
 
 .plugin-authorization--consent .ui-modal-body > .connector-feedback {
   @apply m-2 max-h-24 shrink-0 overflow-y-auto p-3 pr-12;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-tertiary);
   color: var(--text-primary);
 }

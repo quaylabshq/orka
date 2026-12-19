@@ -19,7 +19,7 @@ registerCustomTheme("orka-dark", async () => ({
     { scope: ["comment"], settings: { foreground: "var(--text-tertiary)" } },
     {
       scope: ["string", "markup.inline"],
-      settings: { foreground: "var(--brand-copper)" },
+      settings: { foreground: "var(--copper-11)" },
     },
     {
       scope: [

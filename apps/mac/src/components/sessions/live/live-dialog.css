@@ -32,11 +32,7 @@
   content: "";
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(
-    100deg,
-    var(--surface-secondary),
-    transparent 75%
-  );
+  background: linear-gradient(100deg, var(--bg-panel), transparent 75%);
   z-index: -1;
 }
 .modal.ui-modal.live-cover .ui-modal-header h2 {
@@ -131,7 +127,7 @@
   min-height: 34px;
   padding-inline: 4px;
   list-style: none;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 .live-disclosure summary::-webkit-details-marker {
   display: none;

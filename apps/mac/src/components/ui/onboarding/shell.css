@@ -702,7 +702,7 @@
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: var(--onboarding-radius-panel);
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
   box-shadow: var(--onboarding-shadow-modal);
   translate: -50% 0;
   transform: none;

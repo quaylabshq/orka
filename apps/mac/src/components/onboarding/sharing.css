@@ -298,7 +298,7 @@
   padding: 6px;
   border: 1px solid var(--border-default);
   border-radius: var(--onboarding-radius-toast);
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
 }
 .ob-share .ob-match__menu button {
   overflow: hidden;

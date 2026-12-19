@@ -167,7 +167,7 @@ function DialogFrame({
   onOpenAutoFocus?: (event: Event) => void;
   entryScale?: number;
 }) {
-  const { transition, reduced } = useUiMotion("--motion-duration-200");
+  const { transition, reduced } = useUiMotion("--duration-slow");
   const [hostsToasts, setHostsToasts] = React.useState(
     reduced || entryScale === 1,
   );

@@ -158,7 +158,7 @@ img.ob-home__status {
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: var(--onboarding-radius-panel);
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
   box-shadow: none;
   color: var(--text-primary);
   font-family: var(--onboarding-font-family);
@@ -213,7 +213,7 @@ img.ob-home__status {
   padding: 4.356px 4px;
   border: 0.726px solid var(--border-default);
   border-radius: var(--onboarding-radius-visual-popover);
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
 }
 .ob-background__status {
   display: flex;
@@ -351,8 +351,8 @@ img.ob-home__status {
   box-shadow: var(--onboarding-hover-overlay);
 }
 .ob-background__button--primary:hover:not(:disabled) {
-  background: var(--action-solid-hover);
   box-shadow: none;
+  opacity: var(--opacity-hover);
 }
 .ob-background__button:focus-visible {
   outline: 2px solid var(--border-focus);

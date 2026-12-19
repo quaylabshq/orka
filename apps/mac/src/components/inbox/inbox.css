@@ -84,12 +84,12 @@ main[data-inbox] .workspace-header .sync-status-count {
 
 .inbox-highlight {
   @apply absolute bg-hover;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 
 .inbox-row {
   @apply relative z-10 grid w-full min-w-0 cursor-pointer gap-1 border border-transparent bg-transparent px-2.5 py-2 text-left;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 
 .inbox-row[aria-current="true"] {
@@ -325,8 +325,8 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-image-thumbnail {
-  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-panel p-2 text-left text-body-xs text-secondary;
-  border-radius: var(--radius-control);
+  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-content p-2 text-left text-body-xs text-secondary;
+  border-radius: var(--radius-md);
 }
 
 .inbox-image-thumbnail:hover {
@@ -509,7 +509,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-reply-actions > .ui-button:disabled {
-  @apply border border-line bg-panel text-muted opacity-100;
+  @apply border border-line bg-content text-muted opacity-100;
 }
 
 .inbox-image-picker {

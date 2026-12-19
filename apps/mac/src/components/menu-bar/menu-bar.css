@@ -17,7 +17,7 @@ html.menu-bar-window,
   padding: 16px 16px 12px;
   overflow: hidden;
   border: 1px solid rgb(255 255 255 / 14%);
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: linear-gradient(145deg, rgb(38 38 38 / 10%), rgb(18 18 18 / 18%));
   color: var(--text-primary);
   -webkit-backdrop-filter: blur(24px) saturate(125%);
@@ -26,11 +26,11 @@ html.menu-bar-window,
 }
 
 html[data-system-tray] {
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
 }
 
 [data-system-tray] .menu-bar-panel {
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

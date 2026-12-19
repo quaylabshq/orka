@@ -1079,9 +1079,9 @@ test("a conflict panel sits above the session content with its actions", async (
   const incoming = conflict.getByRole("button", {
     name: "View incoming version",
   });
-  await expect(conflict).toHaveCSS("background-color", "rgb(18, 18, 18)");
+  await expect(conflict).toHaveCSS("background-color", "rgb(6, 12, 11)");
   await expect(conflict).toHaveCSS("border-top-left-radius", "12px");
-  await expect(incoming).toHaveCSS("background-color", "rgb(28, 28, 28)");
+  await expect(incoming).toHaveCSS("background-color", "rgb(23, 29, 28)");
   await expect(shared).toHaveAttribute("aria-pressed", "true");
   await incoming.click();
   await expect(incoming).toHaveAttribute("aria-pressed", "true");
@@ -1489,7 +1489,7 @@ for (const size of [
         .getByRole("button", { name: "references/tokens.md" })
         .click();
       await expect(filesMenu).toHaveCount(0);
-      expect(await fadeOuts()).toContain("Files 0.05s");
+      expect(await fadeOuts()).toContain("Files 0.09s");
       await expect(files).toBeFocused();
     } else {
       await page
@@ -1518,7 +1518,7 @@ for (const size of [
     await expect(more(page)).toBeFocused();
     await expect
       .poll(async () => (await fadeOuts()).slice(exits))
-      .toEqual(["More resource actions 0.05s"]);
+      .toEqual(["More resource actions 0.09s"]);
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
     exits = (await fadeOuts()).length;
@@ -1526,7 +1526,7 @@ for (const size of [
     await expect(menu(page)).toHaveCount(0);
     await expect
       .poll(async () => (await fadeOuts()).slice(exits))
-      .toEqual(["More resource actions 0.05s"]);
+      .toEqual(["More resource actions 0.09s"]);
 
     exits = (await fadeOuts()).length;
     await page.emulateMedia({ reducedMotion: "reduce" });

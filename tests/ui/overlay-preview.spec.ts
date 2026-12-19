@@ -441,7 +441,7 @@ test.describe("one preview card per list", () => {
     await expectPreviewOf(page, title(page, third));
   });
 
-  test("enters over 100ms from 98% scale and 2px toward its row", async ({
+  test("enters over 90ms from 98% scale and 2px toward its row", async ({
     page,
   }) => {
     await timePreviews(page);
@@ -458,7 +458,7 @@ test.describe("one preview card per list", () => {
     await addSkillsButton(page).click();
     await hoverOpen(page, skill(page, "Writing guide"), null);
     const entry = {
-      motion: [`opacity, transform 100ms ${ease}`],
+      motion: [`opacity, transform 90ms ${ease}`],
       opacity: "0",
       scale: 0.98,
       towardRow: 2,

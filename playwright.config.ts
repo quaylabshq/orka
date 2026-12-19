@@ -8,6 +8,7 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     viewport: { width: 1160, height: 800 },
+    colorScheme: "dark",
     browserName:
       process.env.ORKA_UI_BROWSER === "webkit" ? "webkit" : "chromium",
     channel:

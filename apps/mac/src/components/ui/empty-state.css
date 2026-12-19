@@ -91,7 +91,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   cursor: pointer;
   list-style: none;

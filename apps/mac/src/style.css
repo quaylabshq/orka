@@ -53,7 +53,7 @@
 .skill-content-skeleton span {
   display: block;
   height: 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--border-default);
   filter: blur(0.75px);
 }
@@ -136,7 +136,6 @@
 
 @layer base {
   :root {
-    color-scheme: dark;
     font-synthesis: none;
     @apply bg-canvas font-sans text-foreground antialiased;
   }
@@ -164,8 +163,8 @@
   input:focus-visible,
   select:focus-visible,
   summary:focus-visible {
-    outline: 2px solid var(--border-focus);
-    outline-offset: 4px;
+    outline: var(--focus-width) solid var(--border-focus);
+    outline-offset: var(--focus-offset);
   }
   input:not([type="checkbox"]),
   select {
@@ -178,11 +177,11 @@
     transition: box-shadow 120ms ease;
   }
   select:hover:not(:disabled) {
-    box-shadow: inset 0 0 0 100vmax var(--state-hover);
+    box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
   }
   select:focus-visible {
-    outline: 1px solid var(--border-focus);
-    outline-offset: 2px;
+    outline: var(--focus-width) solid var(--border-focus);
+    outline-offset: var(--focus-offset);
   }
   select:disabled {
     background: var(--surface-secondary);
@@ -231,7 +230,7 @@
   ::-webkit-scrollbar-thumb {
     background: var(--text-disabled);
     border: 2px solid var(--surface-primary);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
   }
 }
 
@@ -269,9 +268,9 @@
     justify-content: center;
     gap: var(--button-sm-gap);
     transition:
-      opacity var(--motion-duration-150) var(--motion-ease),
-      filter var(--motion-duration-150) var(--motion-ease),
-      transform var(--motion-duration-150) var(--motion-ease);
+      opacity var(--duration-base) var(--motion-ease),
+      filter var(--duration-base) var(--motion-ease),
+      transform var(--duration-base) var(--motion-ease);
   }
   .copy-link-success,
   .copy-link-button[data-copied="true"] .copy-link-default {
@@ -335,11 +334,11 @@
     @apply inline-flex h-11 min-w-0 flex-1 items-center gap-2 px-2;
     width: 100%;
     border: 1px solid var(--border-default);
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
     position: relative;
     overflow: hidden;
     white-space: nowrap;
-    background: var(--surface-secondary);
+    background: var(--bg-panel);
     color: var(--text-primary);
   }
   .project-selector-copy {
@@ -358,7 +357,7 @@
   }
   .project-selector-symbol {
     @apply grid h-8 w-8 shrink-0 place-items-center bg-raised;
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
   }
   .project-selector-chevron {
     @apply shrink-0 text-muted;
@@ -388,7 +387,7 @@
     pointer-events: none;
   }
   .sidebar-toggle {
-    transition: transform var(--motion-duration-100) var(--motion-ease);
+    transition: transform var(--duration-fast) var(--motion-ease);
   }
   .sidebar-toggle:active:not(:focus-visible) {
     transform: scale(0.97);
@@ -406,7 +405,7 @@
   }
   .sidebar .project-selector:hover:not(:disabled),
   .sidebar .project-selector[data-state="open"] {
-    box-shadow: inset 0 0 0 100vmax var(--state-hover);
+    box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
   }
   .project-sections {
     @apply relative grid overflow-y-auto;
@@ -419,8 +418,8 @@
     inset: 0 0 auto;
     z-index: 0;
     height: var(--sidebar-item-height);
-    border-radius: 8px;
-    background: var(--surface-secondary);
+    border-radius: var(--radius-sm);
+    background: var(--bg-hover);
     pointer-events: none;
     top: calc(
       var(--active-index) *
@@ -429,7 +428,7 @@
   }
   .project-section {
     @apply relative inline-flex items-center justify-start gap-2 bg-transparent text-label-sm text-muted;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     z-index: 1;
     height: var(--sidebar-item-height);
     padding: 0 10px;
@@ -546,7 +545,7 @@
   .app > main {
     --index-top-inset: 20px;
     --index-inline-inset: 1.75rem;
-    @apply flex min-h-0 flex-col overflow-hidden bg-panel;
+    @apply flex min-h-0 flex-col overflow-hidden bg-content;
     margin: var(--workspace-inset);
     border-radius: var(--radius-surface);
     box-shadow: var(--shadow-workspace);
@@ -616,7 +615,7 @@
     @apply flex flex-col items-start gap-1 px-2.5 py-2 text-body-xs text-secondary;
     width: 100%;
     border: 1px solid var(--border-default);
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
     background: var(--surface-subtle, transparent);
   }
   .session-launcher-handoff-label {
@@ -669,7 +668,7 @@
   .session-launcher-skeleton span[aria-hidden]::after {
     content: "";
     height: 10px;
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
     background: var(--border-default);
   }
   .session-launcher-skeleton span[aria-hidden]::before {
@@ -707,14 +706,14 @@
   }
   .segmented-control {
     @apply inline-flex p-0.5;
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-md);
     background: var(--surface-tertiary);
   }
   .segmented-control .ui-button {
     --control-height: 28px;
     --control-padding-y: 5px;
     --control-padding-x: 10px;
-    border-radius: calc(var(--radius-control) - 2px);
+    border-radius: calc(var(--radius-md) - 2px);
     color: var(--text-secondary);
   }
   .segmented-control .ui-button[aria-pressed="true"] {
@@ -758,7 +757,7 @@
     @apply inline-flex shrink-0 items-center rounded border border-line bg-surface-tertiary px-1.5 py-0.5 text-body-2xs text-secondary;
   }
   .resource-discovery-status {
-    @apply mb-4 flex flex-col items-start gap-3 border border-line bg-panel p-4 text-body-xs text-secondary;
+    @apply mb-4 flex flex-col items-start gap-3 border border-line bg-content p-4 text-body-xs text-secondary;
     border-radius: var(--radius-surface);
     overflow-wrap: anywhere;
   }
@@ -1017,7 +1016,7 @@
       --table-rule: color-mix(
         in srgb,
         var(--border-default),
-        var(--text-secondary) 18%
+        var(--fg-muted) 18%
       );
     }
   }
@@ -1261,7 +1260,7 @@
     @apply flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-8;
   }
   .folder-connection {
-    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-strong bg-panel p-4;
+    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-strong bg-content p-4;
   }
   .connection-symbol {
     @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised;
@@ -1385,7 +1384,7 @@
   color: var(--text-primary);
   background: var(--surface-tertiary);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   padding: 8px;
 }
 .governance-dialog .changes-review-body {
@@ -1497,7 +1496,7 @@
 }
 .member-list {
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   margin-block: 16px;
   overflow: hidden;
 }
@@ -1526,7 +1525,7 @@
 .permission-card {
   padding: 20px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-secondary);
 }
 @media (max-width: 999px) {
@@ -1549,7 +1548,7 @@
   background: var(--surface-tertiary);
   color: var(--text-primary);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font: inherit;
   font-size: 14px;
@@ -1623,8 +1622,8 @@
 }
 .project-hover-highlight {
   z-index: 0;
-  border-radius: 8px;
-  background: var(--surface-secondary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
 }
 .project-menu-options {
   min-height: 0;
@@ -1636,7 +1635,7 @@
   isolation: isolate;
 }
 .project-menu-hover {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .project-menu-item > span {
   @apply truncate;
@@ -1726,14 +1725,14 @@
   padding: var(--button-sm-padding-y) 10px;
   gap: 6px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-tertiary);
   font-size: var(--button-sm-font-size);
   line-height: var(--button-sm-line-height);
   color: var(--text-primary);
 }
 .workspace-header .sync-status:hover {
-  box-shadow: inset 0 0 0 100vmax var(--state-hover);
+  box-shadow: inset 0 0 0 100vmax var(--bg-control-hover);
 }
 .sidebar-collapsed .project-selector {
   flex: 1 1 auto;

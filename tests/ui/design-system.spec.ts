@@ -25,15 +25,15 @@ test("a primary button has distinct press feedback with reduced motion", async (
   });
   await expect(button).toBeEnabled();
   await button.hover();
-  await expect(button).toHaveCSS("filter", "none");
+  await expect(button).toHaveCSS("opacity", "0.88");
   await page.mouse.down();
-  await expect(button).toHaveCSS("filter", /brightness\(0\.\d+\)/);
+  await expect(button).toHaveCSS("opacity", "0.76");
   await expect(button).toHaveCSS("transform", "none");
   // Release away from the button so the press does not approve the request.
   const away = (await dialog.getByText("morgan@example.com").boundingBox())!;
   await page.mouse.move(away.x + away.width / 2, away.y + away.height / 2);
   await page.mouse.up();
-  await expect(button).toHaveCSS("filter", "none");
+  await expect(button).toHaveCSS("opacity", "1");
   await expect(dialog).toBeVisible();
 });
 

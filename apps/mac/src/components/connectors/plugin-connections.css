@@ -99,12 +99,12 @@
   .connector-action-button:hover:not(:disabled) {
     box-shadow:
       inset 0 0 0 1px var(--border-default),
-      inset 0 0 0 100vmax var(--state-hover);
+      inset 0 0 0 100vmax var(--bg-control-hover);
   }
   .connector-action-button:active:not(:disabled) {
     box-shadow:
       inset 0 0 0 1px var(--border-default),
-      inset 0 0 0 100vmax var(--state-pressed);
+      inset 0 0 0 100vmax var(--bg-control-pressed);
   }
   .connector-plugin-update-header,
   .connector-plugin-sign-out {

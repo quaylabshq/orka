@@ -9,8 +9,8 @@
   overflow-y: auto;
   padding: 5px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
-  background: var(--surface-secondary);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.5;
@@ -18,8 +18,7 @@
 }
 
 [inert] > :is(.item-menu-content, .resource-actions-popover) {
-  animation: overlay-fade-out var(--motion-duration-50) var(--motion-ease)
-    forwards;
+  animation: overlay-fade-out var(--duration-fast) var(--motion-ease) forwards;
   pointer-events: none;
 }
 
@@ -32,7 +31,7 @@
   border-radius: var(--radius-detail);
   outline: none;
   cursor: default;
-  transition: background-color var(--motion-duration-150) var(--motion-ease);
+  transition: background-color var(--duration-base) var(--motion-ease);
 }
 
 .item-menu-action[data-highlighted],
@@ -100,7 +99,7 @@
 .artifact-link-item {
   min-width: 0;
   padding: 8px 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-tertiary);
 }
 
@@ -110,7 +109,7 @@
   height: 32px;
   place-items: center;
   border-radius: var(--radius-detail);
-  background: var(--surface-secondary);
+  background: var(--bg-panel);
 }
 
 .artifact-link-item-name {
@@ -198,8 +197,8 @@
   overflow: hidden;
   padding: 12px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
-  background: var(--surface-secondary);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
 }
 
 .resource-command-item > .ui-icon {
@@ -257,7 +256,7 @@
   min-height: 78px;
   overflow: hidden;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 
 .resource-command-manifest-heading {
@@ -335,7 +334,7 @@
   margin: 8px 0 0;
   padding: 10px 12px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
@@ -410,7 +409,7 @@
   flex: 0 0 84px;
   padding: 12px;
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   background: var(--surface-tertiary);
 }
 

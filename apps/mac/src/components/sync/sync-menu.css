@@ -53,7 +53,7 @@
   padding-inline: 6px;
   border-radius: var(--radius-full);
   background: var(--text-primary);
-  color: var(--surface-secondary);
+  color: var(--bg-panel);
   font-size: var(--label-caption-font-size);
   font-weight: var(--label-caption-font-weight);
   line-height: 18px;
@@ -179,7 +179,7 @@
 
 .sync-menu .ui-button.sync-now-action,
 .sync-menu .ui-button.sync-row-action {
-  background: color-mix(in srgb, var(--state-hover), var(--state-pressed));
+  background: var(--bg-control);
 }
 
 .sync-menu .sync-row-action:focus-visible,
@@ -350,7 +350,7 @@
   align-items: center;
   gap: 12px;
   padding: 8px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 
 .sync-needs-row:has(.sync-row-action):hover {

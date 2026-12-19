@@ -1,9 +1,9 @@
 .session-dock,
 .session-calls {
-  --session-quiet: var(--text-secondary);
-  --session-ink: var(--text-primary);
-  --session-green: var(--live-active);
-  --session-edge: var(--live-edge);
+  --session-quiet: var(--fg-muted);
+  --session-ink: var(--fg-default);
+  --session-green: var(--bg-accent);
+  --session-edge: var(--border-default);
   color: var(--session-ink);
   font-size: var(--body-sm-font-size);
   line-height: 1.5;
@@ -13,8 +13,8 @@
   max-width: 796px;
 }
 .session-dock {
-  --session-reference: var(--blue-text);
-  --session-highlight: var(--state-pressed);
+  --session-reference: var(--blue-11);
+  --session-highlight: var(--bg-pressed);
   position: relative;
   flex-shrink: 0;
   container-type: inline-size;
@@ -30,7 +30,7 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   min-height: 28px;
   padding: 0 6px;
   text-align: left;
@@ -108,7 +108,7 @@
   background: var(--live-inset);
   flex: 1 0 100%;
   padding: 8px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 .session-actions span {
   display: block;
@@ -251,8 +251,7 @@
   padding: 0;
 }
 .session-dock .session-buttons .session-send:hover:enabled {
-  color: var(--live-inset);
-  background: var(--action-solid-hover);
+  opacity: var(--opacity-hover);
 }
 .session-chips,
 .session-edit {
@@ -351,7 +350,7 @@
   color: inherit;
   background: var(--live-inset);
   border: none;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
 }
 .session-dock .session-editor .session-pop button {
   min-height: 33px;
@@ -506,7 +505,7 @@
   width: 52px;
   height: 52px;
   border: 1px solid var(--live-edge);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-md);
   padding: 0;
   overflow: hidden;
   cursor: pointer;
