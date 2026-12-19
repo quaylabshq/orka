@@ -1,7 +1,7 @@
 import { ArrowLeftIcon } from "lucide-react";
 import React from "react";
 import { Button, type ButtonProps } from "../button.js";
-import { Modal } from "../modal.js";
+import { IconButton } from "../icon-button.js";
 import type { IconGlyph } from "../icons.js";
 import { OnboardingToastSlot } from "./toast.js";
 import "./shell.css";
@@ -134,15 +134,14 @@ export function OnboardingFooter({
   return (
     <footer className="ob-shell__footer">
       {onBack && (
-        <button
-          type="button"
+        <IconButton
+          icon={ArrowLeftIcon}
+          size="lg"
           className="ob-back"
           aria-label="Back"
           disabled={backDisabled}
           onClick={onBack}
-        >
-          <ArrowLeftIcon size={16} strokeWidth={1.75} aria-hidden="true" />
-        </button>
+        />
       )}
       <OnboardingToastSlot />
       {note ? (
@@ -230,51 +229,6 @@ export function OnboardingMark() {
     <span className="ob-centred__mark" aria-hidden="true">
       <img src={onboardingArt("app-mark.svg")} width={64} height={64} alt="" />
     </span>
-  );
-}
-
-export function OnboardingStepModal({
-  icon: Glyph,
-  title,
-  body,
-  onClose,
-  busy,
-  className = "",
-  fields,
-  children,
-}: {
-  icon: IconGlyph;
-  title: string;
-  body?: React.ReactNode;
-  onClose: () => void;
-  busy?: boolean;
-  className?: string;
-  fields?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <Modal
-      legacyFrame
-      title={title}
-      onClose={onClose}
-      className={`ob-modal ${className}`.trim()}
-      backdropClassName="ob-scrim"
-      onEscapeKeyDown={(event) => {
-        if (busy) event.preventDefault();
-      }}
-    >
-      <div className="ob-modal__head">
-        <span className="ob-modal__tile" aria-hidden="true">
-          <Glyph strokeWidth={1.75} />
-        </span>
-        <div className="ob-modal__text">
-          <h2 className="ob-modal__title">{title}</h2>
-          {body && <p className="ob-modal__body">{body}</p>}
-        </div>
-      </div>
-      {fields}
-      <div className="ob-modal__buttons">{children}</div>
-    </Modal>
   );
 }
 

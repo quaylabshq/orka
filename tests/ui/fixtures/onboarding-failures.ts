@@ -8,7 +8,7 @@ import {
   type SignedOutOptions,
 } from "./onboarding-2.js";
 
-export type Layout = "footer" | "floating" | "dialog" | "modal";
+export type Layout = "footer" | "floating" | "dialog";
 export interface Failure {
   name: string;
   event: string;
@@ -482,7 +482,7 @@ export const failures: Failure[] = [
     name: "background sync modal · not turned on",
     event: "background_sync:background_on",
     message: "Couldn’t turn on background sync.",
-    layout: "modal",
+    layout: "dialog",
     input: false,
     action: true,
     calls: (page) => counter(page, "onboarding_command", "background")(),

@@ -50,9 +50,7 @@ test("the modal opens over Home once, keeps focus inside, and has no accessibili
   await expect(modal(page)).toContainText(
     "Shared updates sync without opening Thencee",
   );
-  await expect(modal(page)).toContainText(
-    "See status and pause from the menu bar",
-  );
+  await expect(modal(page)).toContainText("See sync status in the menu bar");
   await expect
     .poll(() => actions(page, "adjust"))
     .toEqual([{ backgroundAsked: true }]);
@@ -65,12 +63,8 @@ test("the modal opens over Home once, keeps focus inside, and has no accessibili
     ).toBe(true);
   }
   expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[role="dialog"]')
-        .exclude(".ob-background__visual")
-        .analyze()
-    ).violations,
+    (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
+      .violations,
   ).toEqual([]);
 });
 
@@ -146,12 +140,8 @@ test("when macOS has the login item off it asks to allow Thencee in System Setti
     allow.getByRole("button", { name: "Open System Settings" }),
   ).toBeFocused();
   expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[role="dialog"]')
-        .exclude(".ob-background__visual")
-        .analyze()
-    ).violations,
+    (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
+      .violations,
   ).toEqual([]);
   await allow.getByRole("button", { name: "Open System Settings" }).click();
   expect(await actions(page, "open-settings")).toEqual([{ kind: "login" }]);

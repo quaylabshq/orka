@@ -1,6 +1,10 @@
-import { CloudOffIcon, LoaderIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CloudOffIcon,
+  LoaderIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import { onboardingArt } from "./shell.js";
 
 export type SyncPillState = "syncing" | "synced" | "offline" | "attention";
 export const SYNCED_PILL_MS = 4000;
@@ -40,11 +44,11 @@ export function SyncPill({
       {state === "syncing" ? (
         <LoaderIcon {...props} className="ob-spin" />
       ) : state === "synced" ? (
-        <img
-          src={onboardingArt("check-12.svg")}
-          width={12}
-          height={12}
-          alt=""
+        <CircleCheckIcon
+          className="ob-check"
+          size={12}
+          strokeWidth={1.75}
+          aria-hidden="true"
         />
       ) : state === "offline" ? (
         <CloudOffIcon {...props} />

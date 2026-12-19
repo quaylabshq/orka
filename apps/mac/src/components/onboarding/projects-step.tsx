@@ -3,7 +3,6 @@ import {
   CheckIcon,
   FolderIcon,
   FolderLockIcon,
-  FolderPlusIcon,
   FolderSearchIcon,
   FolderXIcon,
   LoaderIcon,
@@ -17,11 +16,12 @@ import {
   useOnboardingStep,
 } from "../platform/onboarding-events.js";
 import type { IconGlyph } from "../ui/icons.js";
+import { Button } from "../ui/button.js";
+import { Modal } from "../ui/modal.js";
 import {
   OnboardingButton,
   OnboardingFooter,
   OnboardingShell,
-  OnboardingStepModal,
   OnboardingWindow,
   onboardingArt,
 } from "../ui/onboarding/shell.js";
@@ -140,72 +140,67 @@ function CreateDialog({
 }) {
   const id = useId();
   return (
-    <OnboardingStepModal
-      icon={FolderPlusIcon}
+    <Modal
       title="Create a project"
-      body={
-        "Thencee makes this folder on your Mac\nand names the project after it."
-      }
+      description="Thencee makes this folder on your Mac and names the project after it."
       className="ob-create"
-      busy={busy}
       onClose={onClose}
-      fields={
-        <form
-          id={`${id}-form`}
-          className="ob-create__fields"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (name.trim() && place) onCreate();
-          }}
-        >
-          <div className="ob-create__field">
-            <label htmlFor={`${id}-name`}>Name</label>
-            <input
-              id={`${id}-name`}
-              value={name}
-              maxLength={255}
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              onChange={(event) => onName(event.target.value)}
-            />
-          </div>
-          <div className="ob-create__field">
-            <span id={`${id}-where`}>Where</span>
-            <button
-              type="button"
-              aria-labelledby={`${id}-where ${id}-place`}
-              id={`${id}-place`}
-              className="ob-create__place"
-              title={place}
-              disabled={busy}
-              onClick={onPlace}
-            >
-              {folderName(place)}
-            </button>
-          </div>
-        </form>
+      onEscapeKeyDown={(event) => {
+        if (busy) event.preventDefault();
+      }}
+      footer={
+        <>
+          <Button disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={`${id}-form`}
+            variant="primary"
+            disabled={busy || !name.trim() || !place}
+          >
+            Create
+          </Button>
+        </>
       }
     >
-      <OnboardingButton
-        wide
-        type="submit"
-        form={`${id}-form`}
-        variant="primary"
-        disabled={busy || !name.trim() || !place}
+      <form
+        id={`${id}-form`}
+        className="ob-create__fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (name.trim() && place) onCreate();
+        }}
       >
-        Create
-      </OnboardingButton>
-      <OnboardingButton
-        wide
-        variant="secondary"
-        disabled={busy}
-        onClick={onClose}
-      >
-        Cancel
-      </OnboardingButton>
-    </OnboardingStepModal>
+        <div className="ob-create__field">
+          <label htmlFor={`${id}-name`}>Name</label>
+          <input
+            id={`${id}-name`}
+            value={name}
+            maxLength={255}
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(event) => onName(event.target.value)}
+          />
+        </div>
+        <div className="ob-create__field">
+          <span id={`${id}-where`}>Where</span>
+          <button
+            type="button"
+            aria-labelledby={`${id}-where ${id}-place`}
+            id={`${id}-place`}
+            className="ob-create__place"
+            title={place}
+            disabled={busy}
+            onClick={onPlace}
+          >
+            {folderName(place)}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

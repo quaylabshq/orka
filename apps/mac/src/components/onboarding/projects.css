@@ -267,13 +267,6 @@
   pointer-events: none;
 }
 
-.modal.toast-host-modal.ob-modal.ob-create {
-  top: 110px;
-}
-.ob-create .ob-modal__title {
-  position: relative;
-  top: 1px;
-}
 .ob-create__fields {
   display: flex;
   flex-direction: column;
@@ -297,17 +290,17 @@
   font-weight: var(--font-weight-regular);
   color: var(--text-tertiary);
 }
-.ob-modal.ob-create input,
+.ob-create input,
 .ob-create__place {
   flex: 1 1 0;
   min-width: 0;
   height: 36px;
   min-height: 36px;
-  padding: 7px 10px;
+  padding: 7px 14px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-digit);
-  background: var(--surface-primary);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-control);
+  background: var(--bg-tint);
   font-family: inherit;
   font-size: var(--onboarding-item-font-size);
   line-height: var(--onboarding-item-line-height);
@@ -322,10 +315,14 @@
 .ob-create__place {
   cursor: pointer;
 }
-.ob-modal.ob-create input:focus-visible,
+.ob-create input:hover,
+.ob-create__place:hover:not(:disabled) {
+  background: var(--bg-tint-strong);
+}
+.ob-create input:focus-visible,
 .ob-create__place:focus-visible {
-  border-color: var(--border-focus);
-  outline: none;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
 .ob-folders {
@@ -383,9 +380,6 @@
 }
 
 @media (min-width: 1440px) and (min-height: 900px) {
-  .modal.toast-host-modal.ob-modal.ob-create {
-    top: 150px;
-  }
   .ob-folders {
     top: 221px;
     left: 56px;

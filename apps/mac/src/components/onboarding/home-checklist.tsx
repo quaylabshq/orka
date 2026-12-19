@@ -1,6 +1,11 @@
-import { CheckIcon, CopyIcon, LinkIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  CopyIcon,
+  LinkIcon,
+  XIcon,
+} from "lucide-react";
 import { IconButton } from "../ui/icon-button.js";
-import { onboardingArt } from "../ui/onboarding/shell.js";
 import type { HomeStepId, VisibleStep } from "./home-steps.js";
 
 export interface HomeStepAction {
@@ -90,12 +95,12 @@ export function HomeChecklist({
               data-step={step.id}
             >
               {step.done ? (
-                <img
-                  className="ob-home__status"
-                  src={onboardingArt("home/done-18.svg")}
-                  width={18}
-                  height={18}
-                  alt="Done"
+                <CircleCheckIcon
+                  className="ob-home__status ob-home__status--done"
+                  size={18}
+                  strokeWidth={1.75}
+                  role="img"
+                  aria-label="Done"
                 />
               ) : (
                 <span

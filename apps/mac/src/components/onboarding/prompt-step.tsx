@@ -1,6 +1,8 @@
 import {
+  ArrowUpIcon,
   BookMarkedIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
   CopyIcon,
   LoaderIcon,
   MessagesSquareIcon,
@@ -52,12 +54,9 @@ export function PromptVisual() {
               <i />
               <ChevronDownIcon {...icon} />
             </span>
-            <img
-              src={onboardingArt("agents/send.svg")}
-              width={32}
-              height={32}
-              alt=""
-            />
+            <span className="ob-prompt-visual__send">
+              <ArrowUpIcon size={16} strokeWidth={1.5} aria-hidden="true" />
+            </span>
           </div>
         </div>
       </div>
@@ -69,11 +68,11 @@ function Status({ state, set }: { state: PromptState; set: PromptSet }) {
   if (state === "worked")
     return (
       <span className="ob-state ob-state--synced" role="status">
-        <img
-          src={onboardingArt("check-12.svg")}
-          width={12}
-          height={12}
-          alt=""
+        <CircleCheckIcon
+          className="ob-check"
+          size={12}
+          strokeWidth={1.75}
+          aria-hidden="true"
         />
         {set === "c" ? "Saved to your library" : "Agent connected"}
       </span>
@@ -224,11 +223,11 @@ export function PromptStep({
                   </button>
                   {copied === index && (
                     <span className="ob-agents__done" role="status">
-                      <img
-                        src={onboardingArt("check-14.svg")}
-                        width={14}
-                        height={14}
-                        alt=""
+                      <CircleCheckIcon
+                        className="ob-check"
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
                       />
                       Copied
                     </span>

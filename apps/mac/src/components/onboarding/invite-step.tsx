@@ -1,11 +1,16 @@
 import {
+  BookMarkedIcon,
   CheckIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
   FolderIcon,
   LinkIcon,
   LoaderIcon,
+  MessagesSquareIcon,
   UserIcon,
+  UserRoundIcon,
   XIcon,
+  ZapIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -17,7 +22,6 @@ import {
   OnboardingButton,
   OnboardingFooter,
   OnboardingShell,
-  onboardingArt,
 } from "../ui/onboarding/shell.js";
 import { SyncPill, type SyncPillState } from "../ui/onboarding/sync-pill.js";
 import { useOnboardingToast } from "../ui/onboarding/toast.js";
@@ -65,15 +69,10 @@ export function InviteVisual() {
         </div>
         <div className="ob-team__rule" />
         <ul>
-          {(["book-marked", "zap", "messages-square"] as const).map((name) => (
-            <li key={name}>
+          {[BookMarkedIcon, ZapIcon, MessagesSquareIcon].map((Glyph) => (
+            <li key={Glyph.displayName}>
               <span>
-                <img
-                  src={onboardingArt(`invite/${name}.svg`)}
-                  width={14}
-                  height={14}
-                  alt=""
-                />
+                <Glyph size={14} strokeWidth={1.75} aria-hidden="true" />
               </span>
               <i />
             </li>
@@ -97,21 +96,14 @@ export function InviteVisual() {
                   />
                 </svg>
               )}
-              <img
-                src={onboardingArt(
-                  `invite/user-${joined ? "joined" : "pending"}.svg`,
-                )}
-                width={22}
-                height={22}
-                alt=""
-              />
+              <UserRoundIcon size={22} strokeWidth={1.5} aria-hidden="true" />
               {joined && (
                 <b>
-                  <img
-                    src={onboardingArt("invite/check-16.svg")}
-                    width={16}
-                    height={16}
-                    alt=""
+                  <CircleCheckIcon
+                    className="ob-check"
+                    size={16}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
                   />
                 </b>
               )}
@@ -496,11 +488,11 @@ export function InviteStep({
             <div className="ob-invite__actions">
               {copied ? (
                 <span className="ob-invite__copied" role="status">
-                  <img
-                    src={onboardingArt("check-14.svg")}
-                    width={14}
-                    height={14}
-                    alt=""
+                  <CircleCheckIcon
+                    className="ob-check"
+                    size={14}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
                   />
                   Link copied
                 </span>
@@ -546,11 +538,11 @@ export function InviteStep({
                     </span>
                     <span className="ob-invited__email">{email}</span>
                     <span className="ob-invited__state">
-                      <img
-                        src={onboardingArt("check-14.svg")}
-                        width={14}
-                        height={14}
-                        alt=""
+                      <CircleCheckIcon
+                        className="ob-check"
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
                       />
                       Invited
                     </span>

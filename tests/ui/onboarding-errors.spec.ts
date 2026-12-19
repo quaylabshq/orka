@@ -176,18 +176,13 @@ for (const size of [
         if (failure.layout === "dialog") {
           const dialog = await box(page.getByRole("dialog"));
           const buttons = await box(
-            page.getByRole("dialog").locator(".ob-modal__buttons"),
+            page.getByRole("dialog").locator(".ui-modal-footer"),
           );
           expect(placed.x).toBeGreaterThanOrEqual(dialog.x);
           expect(placed.x + placed.width).toBeLessThanOrEqual(
             dialog.x + dialog.width,
           );
           expect(placed.y + placed.height).toBeLessThanOrEqual(buttons.y);
-        }
-        if (failure.layout === "modal") {
-          const canvas = await box(page.locator(".project-home"));
-          expect(placed.x).toBe(canvas.x + 16);
-          expect(placed.y + placed.height).toBe(size.height - 28);
         }
         expect(
           await covered(
@@ -372,7 +367,7 @@ test("a failed agent connection has no Try again in its toast; its row keeps Ret
   await expect.poll(() => failure.calls!(page)).toBe(2);
 });
 
-for (const layout of ["footer", "floating", "dialog", "modal"] as const)
+for (const layout of ["footer", "floating", "dialog"] as const)
   test(`the ${layout} toast is announced by an assertive live region that is in place before the error`, async ({
     page,
   }) => {
@@ -381,9 +376,7 @@ for (const layout of ["footer", "floating", "dialog", "modal"] as const)
     )!;
     await failure.open(page);
     const region = (
-      layout === "dialog" || layout === "modal"
-        ? page.getByRole("dialog")
-        : page
+      layout === "dialog" ? page.getByRole("dialog") : page
     ).locator(".ob-toast-region");
     await expect(region).toHaveCount(1);
     await expect(region).toHaveAttribute("role", "alert");

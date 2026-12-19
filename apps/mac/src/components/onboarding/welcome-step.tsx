@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowLeftIcon, RefreshCwIcon, UserRoundIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import {
   onboardingEvents,
@@ -18,7 +18,7 @@ function Profile({ mark }: { mark: string }) {
     <div className="ob-welcome__profile">
       <div>
         <span className="ob-welcome__avatar">
-          <Mark name="user-14.svg" size={14} />
+          <UserRoundIcon size={14} strokeWidth={1.75} aria-hidden="true" />
         </span>
         <Mark name={mark} size={12} />
       </div>

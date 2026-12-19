@@ -1,4 +1,4 @@
-import { LoaderIcon, TimerOffIcon, UserPlusIcon } from "lucide-react";
+import { LoaderIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import {
@@ -6,10 +6,8 @@ import {
   useOnboardingStep,
 } from "../platform/onboarding-events.js";
 import { parseProjectInvite } from "../projects/project-invite.js";
-import {
-  OnboardingButton,
-  OnboardingStepModal,
-} from "../ui/onboarding/shell.js";
+import { Button } from "../ui/button.js";
+import { Modal } from "../ui/modal.js";
 import {
   OnboardingToastSlot,
   useOnboardingToast,
@@ -121,17 +119,18 @@ export function JoinLink({
   };
   if (expired)
     return (
-      <OnboardingStepModal
-        icon={TimerOffIcon}
+      <Modal
+        size="compact"
         title="This invite can’t be used"
-        body={`It has expired, was already used, or the link is wrong. Ask ${preview.invitedBy || "your teammate"} for a new link.`}
+        description={`It has expired, was already used, or the link is wrong. Ask ${preview.invitedBy || "your teammate"} for a new link.`}
         className="ob-join ob-join--expired"
         onClose={cancel}
-      >
-        <OnboardingButton wide ref={back} variant="primary" onClick={cancel}>
-          Back to setup
-        </OnboardingButton>
-      </OnboardingStepModal>
+        footer={
+          <Button ref={back} variant="primary" onClick={cancel}>
+            Back to setup
+          </Button>
+        }
+      />
     );
   const invited =
     preview.status === "available" && preview.invitedBy
@@ -139,43 +138,44 @@ export function JoinLink({
           preview.teammates
             ? ` · ${preview.teammates} ${preview.teammates === 1 ? "teammate" : "teammates"}`
             : ""
-        }.\n`
+        }. `
       : "";
   return (
-    <OnboardingStepModal
-      icon={UserPlusIcon}
+    <Modal
+      size="compact"
       title={name ? `Join ${name}?` : "Join this project?"}
-      body={`${invited}Joining takes you to Connect agents.`}
+      description={`${invited}Joining takes you to Connect agents.`}
       className="ob-join"
       onClose={cancel}
-      fields={<OnboardingToastSlot />}
+      footer={
+        <>
+          <Button onClick={cancel}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={joining}
+            className={joining ? "ob-join__busy" : undefined}
+            onClick={join}
+          >
+            {joining ? (
+              <>
+                <LoaderIcon
+                  className="ob-spin ob-join__loader"
+                  size={12}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                Joining
+              </>
+            ) : name ? (
+              `Join ${name}`
+            ) : (
+              "Join"
+            )}
+          </Button>
+        </>
+      }
     >
-      <OnboardingButton
-        wide
-        variant="primary"
-        disabled={joining}
-        className={joining ? "ob-join__busy" : undefined}
-        onClick={join}
-      >
-        {joining ? (
-          <>
-            <LoaderIcon
-              className="ob-spin ob-join__loader"
-              size={12}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            Joining
-          </>
-        ) : name ? (
-          `Join ${name}`
-        ) : (
-          "Join"
-        )}
-      </OnboardingButton>
-      <OnboardingButton wide variant="secondary" onClick={cancel}>
-        Cancel
-      </OnboardingButton>
-    </OnboardingStepModal>
+      <OnboardingToastSlot />
+    </Modal>
   );
 }

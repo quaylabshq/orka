@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, LoaderIcon } from "lucide-react";
+import { ArrowUpRightIcon, CircleCheckIcon, LoaderIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import {
   onboardingEvents,
@@ -83,7 +83,12 @@ export function AgentsVisual() {
 function Done({ children }: { children: string }) {
   return (
     <span className="ob-agents__done" role="status">
-      <img src={onboardingArt("check-14.svg")} width={14} height={14} alt="" />
+      <CircleCheckIcon
+        className="ob-check"
+        size={14}
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
       {children}
     </span>
   );
@@ -126,11 +131,11 @@ function Control({
         >
           {copied ? (
             <>
-              <img
-                src={onboardingArt("check-14.svg")}
-                width={14}
-                height={14}
-                alt=""
+              <CircleCheckIcon
+                className="ob-check"
+                size={14}
+                strokeWidth={1.75}
+                aria-hidden="true"
               />
               Prompt copied
             </>

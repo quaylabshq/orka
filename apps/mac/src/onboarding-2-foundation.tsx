@@ -1,5 +1,4 @@
 import "./lib/webkit-compat.js";
-import { UsersIcon } from "lucide-react";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -8,9 +7,10 @@ import {
   OnboardingCentred,
   OnboardingFooter,
   OnboardingShell,
-  OnboardingStepModal,
 } from "./components/ui/onboarding/shell.js";
 import { SyncPill } from "./components/ui/onboarding/sync-pill.js";
+import { Button } from "./components/ui/button.js";
+import { Modal } from "./components/ui/modal.js";
 import {
   OnboardingToastProvider,
   useOnboardingToast,
@@ -66,19 +66,18 @@ function Foundation() {
       >
         {state === "toast" && <Toast />}
         {state === "modal" && (
-          <OnboardingStepModal
-            icon={UsersIcon}
+          <Modal
+            size="compact"
             title="Join Acme Web?"
-            body="Maya Chen invited you to this project."
+            description="Maya Chen invited you to this project."
             onClose={() => {}}
-          >
-            <OnboardingButton variant="primary" wide>
-              Join project
-            </OnboardingButton>
-            <OnboardingButton variant="secondary" wide>
-              Not now
-            </OnboardingButton>
-          </OnboardingStepModal>
+            footer={
+              <>
+                <Button>Cancel</Button>
+                <Button variant="primary">Join project</Button>
+              </>
+            }
+          />
         )}
       </OnboardingShell>
     </OnboardingToastProvider>

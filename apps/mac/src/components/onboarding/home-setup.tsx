@@ -418,28 +418,11 @@ function BackgroundSync({
   onClose: () => void;
 }) {
   const step = useOnboardingStep("background_sync");
-  const [left, setLeft] = useState<number | null>(null);
-  useEffect(() => {
-    const place = () => {
-      const canvas = document.querySelector(".project-home");
-      setLeft(canvas ? canvas.getBoundingClientRect().left + 16 : null);
-    };
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, []);
   return (
     <BackgroundSyncModal
       state={state}
       solo={solo}
-      toast={
-        <div
-          className="ob-background__toast"
-          style={left === null ? undefined : { left }}
-        >
-          <OnboardingToastSlot />
-        </div>
-      }
+      toast={<OnboardingToastSlot />}
       onTurnOn={() => {
         onboardingEvents.control("background_sync", "background_on");
         onTurnOn(step.completed);
