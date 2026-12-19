@@ -136,7 +136,6 @@ export function useSessionTitles(
   }, [initial, cache, attempt]);
 
   const current = loaded?.initial === initial ? loaded : undefined;
-  // Failures aren't cached, so a changed list would forget them until they fail again.
   const previews =
     current?.previews ??
     Object.fromEntries(
