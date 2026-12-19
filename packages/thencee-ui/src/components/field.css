@@ -25,18 +25,19 @@
   color: var(--fg-danger);
 }
 
-/* Text input. Put the class on an <input>, or on a wrapper around an icon and .th-input__control. */
+/* Text input. Put the class on an <input>, or on a wrapper around an icon and .th-input__control.
+   A field is a filled well with no outline; only an error draws an edge. */
 .th-input,
 .th-textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-edge);
   background: var(--bg-field);
   color: var(--fg-default);
   font: var(--text-body);
   letter-spacing: var(--text-body-tracking);
-  transition-property: border-color, opacity;
+  transition-property: background-color, border-color, opacity;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-out);
 }
@@ -86,17 +87,19 @@
 }
 
 :is(.th-input, .th-textarea):is(:hover, [data-force~="hover"]) {
-  border-color: var(--border-strong);
+  background: var(--bg-control);
 }
 
+/* A wrapper shows focus when its input does. Text inputs match :focus-visible on click too,
+   because the browser treats them as keyboard targets. */
 :is(.th-input, .th-textarea):is(
   :focus-visible,
-  :focus-within,
+  :has(:focus-visible),
   [data-force~="focus"]
 ) {
-  border-color: var(--border-focus);
-  outline: 1px solid var(--border-focus);
-  outline-offset: -1px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  box-shadow: var(--focus-halo);
 }
 
 :is(.th-input, .th-textarea):is(

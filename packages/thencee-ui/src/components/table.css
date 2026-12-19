@@ -1,4 +1,5 @@
-/* Table. Fixed layout and single-line cells, so long names truncate instead of widening columns. */
+/* Table. Fixed layout and single-line cells, so long names truncate instead of widening columns.
+   Rows separate by height and tone. The header keeps one rule, since a hovered or selected first row can take any tone. */
 
 .th-table {
   width: 100%;
@@ -13,7 +14,6 @@
   height: var(--control-md);
   padding: 0 var(--space-3);
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-subtle);
   color: var(--fg-muted);
   font: var(--text-caption);
   letter-spacing: var(--text-caption-tracking);
@@ -24,7 +24,6 @@
   height: var(--row-height);
   overflow: hidden;
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--border-subtle);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -54,6 +53,7 @@
 }
 
 .th-table__row:is(:focus-visible, [data-force~="focus"]) {
-  outline: var(--focus-width) solid var(--border-focus);
-  outline-offset: calc(var(--focus-width) * -1);
+  outline: none;
+  background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
+  box-shadow: var(--focus-row);
 }

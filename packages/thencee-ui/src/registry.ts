@@ -152,8 +152,6 @@ export const foundations = {
     lg: 18,
     xl: 24,
   },
-  /** Keyboard focus ring, thin and close. Offset is the gap outside a control; rows draw it inside. */
-  focus: { width: 1.5, offset: 1 },
   motion: {
     fast: 90,
     base: 150,
@@ -298,8 +296,8 @@ export const semanticTokens = {
   },
   "border-info": { ref: ["blue", 7], use: "Info edge, when one is allowed" },
   "border-focus": {
-    ref: { light: ["verdigris", 11], dark: ["verdigris", 8] },
-    use: "Keyboard focus ring. Darker in light and dimmer in dark, so it stays 3:1 on selected rows",
+    ref: ["gray", 9],
+    use: "Neutral focus color: the text color at reduced strength, as an opaque step. The focus tokens below draw it",
   },
 } as const satisfies Record<string, Token>;
 
@@ -410,6 +408,120 @@ export const contrastPairs: readonly {
   { fg: "border-focus", bg: "bg-selected", min: 3 },
   { fg: "border-focus", bg: "bg-selected-hover", min: 3 },
 ];
+
+/** A scale step at an opacity. */
+export type Ink = { readonly ref: Ref; readonly alpha: number };
+
+/**
+ * How keyboard focus looks. Components read five tokens: `--focus-ring` and `--focus-halo`
+ * around controls, outside their edge after a `--focus-offset` gap, and `--focus-row` and
+ * `--focus-fill` inside rows and sidebar items, as an inset line and a tone laid over the
+ * row's own fill. Focus shows only for :focus-visible, so pointer clicks never draw it.
+ */
+export type FocusStyle = {
+  readonly label: string;
+  readonly summary: string;
+  readonly ring?: {
+    readonly ink: Ink;
+    readonly width: number;
+    readonly gap: number;
+  };
+  readonly halo?: {
+    readonly ink: Ink;
+    readonly blur: number;
+    readonly spread: number;
+  };
+  readonly row?: {
+    readonly ink: Ink;
+    readonly width: number;
+    readonly blur?: number;
+  };
+  readonly fill?: Ink;
+};
+
+const text: Ref = ["gray", 12];
+
+/** Four quieter focus styles for the operator to choose from. The default ships in tokens.css. */
+export const focusStyles = {
+  hairline: {
+    label: "A. Neutral hairline",
+    summary:
+      "A 1px ring in the text color at half strength, 1px out from controls and inside rows.",
+    ring: { ink: { ref: text, alpha: 0.5 }, width: 1, gap: 1 },
+    row: { ink: { ref: text, alpha: 0.5 }, width: 1 },
+  },
+  surface: {
+    label: "B. Surface shift",
+    summary:
+      "Rows and sidebar items step one tone, with no ring. Buttons and fields get a soft 1px ring.",
+    ring: { ink: { ref: text, alpha: 0.3 }, width: 1, gap: 1 },
+    fill: { ref: ["gray-a", 3], alpha: 1 },
+  },
+  halo: {
+    label: "C. Soft halo",
+    summary:
+      "No hard ring: a faint edge and a blurred glow in the verdigris-tinted gray, outside controls and inside rows.",
+    halo: { ink: { ref: text, alpha: 0.18 }, blur: 6, spread: 2 },
+    row: { ink: { ref: text, alpha: 0.16 }, width: 1, blur: 8 },
+  },
+  tone: {
+    label: "D. Tone and hairline",
+    summary:
+      "Two quiet cues instead of one loud one. Rows take the hover tone plus a faint inner line, so focus still reads on selected rows and never looks like a stray hover. Controls take a 1px ring at 40%.",
+    ring: { ink: { ref: text, alpha: 0.4 }, width: 1, gap: 1 },
+    row: { ink: { ref: text, alpha: 0.22 }, width: 1 },
+    fill: { ref: ["gray-a", 2], alpha: 1 },
+  },
+} as const satisfies Record<string, FocusStyle>;
+export type FocusName = keyof typeof focusStyles;
+export const defaultFocus: FocusName = "tone";
+
+/** Under more contrast, focus is a solid 2px ring in the text color everywhere. */
+export const moreContrastFocus: FocusStyle = {
+  label: "More contrast",
+  summary: "A solid 2px ring in the text color.",
+  ring: { ink: { ref: text, alpha: 1 }, width: 2, gap: 1 },
+  row: { ink: { ref: text, alpha: 1 }, width: 2 },
+};
+
+const inkCss = ({ ref, alpha }: Ink) =>
+  alpha === 1
+    ? `var(${stepVar(ref)})`
+    : `color-mix(in srgb, var(${stepVar(ref)}) ${Math.round(alpha * 100)}%, transparent)`;
+const none = "0 0 0 0 transparent";
+
+/** The five focus tokens as CSS declarations. */
+export function focusCss({
+  ring,
+  halo,
+  row,
+  fill,
+}: FocusStyle): Record<string, string> {
+  return {
+    "--focus-width": `${ring?.width ?? row?.width ?? 0}px`,
+    "--focus-offset": `${ring?.gap ?? 0}px`,
+    "--focus-ring": ring ? `${ring.width}px solid ${inkCss(ring.ink)}` : "none",
+    "--focus-halo": halo
+      ? `0 0 0 1px ${inkCss(halo.ink)}, 0 0 ${halo.blur}px ${halo.spread}px ${inkCss(halo.ink)}`
+      : none,
+    "--focus-row": row
+      ? [
+          `inset 0 0 0 ${row.width}px ${inkCss(row.ink)}`,
+          ...(row.blur ? [`inset 0 0 ${row.blur}px ${inkCss(row.ink)}`] : []),
+        ].join(", ")
+      : none,
+    "--focus-fill": fill ? inkCss(fill) : "transparent",
+  };
+}
+
+/** An ink as the eye sees it over an opaque surface. */
+export const inkOver = (theme: Theme, { ref, alpha }: Ink, surface: Hex) => {
+  const color = composite(resolve(theme, ref), surface);
+  const opacity = Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, "0");
+  return composite(`${color}${opacity}` as Hex, surface);
+};
 
 /** Contrast of a mark or text painted on a background, itself painted over `on`. */
 export function pairContrast(

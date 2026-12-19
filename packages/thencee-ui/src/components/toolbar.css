@@ -7,7 +7,7 @@
   box-sizing: border-box;
   height: var(--layout-toolbar-height);
   padding: 0 var(--space-3) 0 var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-edge);
   background: var(--bg-app);
   color: var(--fg-default);
 }
@@ -25,8 +25,10 @@
   flex: 1;
 }
 
+/* A break between groups: space by default, a line only under more contrast. */
 .th-toolbar__divider {
   width: 1px;
   height: var(--space-5);
-  background: var(--border-subtle);
+  margin: 0 var(--space-1);
+  background: var(--border-edge);
 }

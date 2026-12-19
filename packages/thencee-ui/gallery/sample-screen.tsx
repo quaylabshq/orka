@@ -45,6 +45,10 @@ export function SampleScreen() {
   return (
     <section id="sample" className="g-section">
       <h2 className="g-section__title">Sample screen</h2>
+      <p className="g-muted">
+        Keyboard focus rests on the second memory, drawn in the focus style
+        chosen in the header.
+      </p>
       <div className="g-window" data-sample-screen>
         <nav className="th-sidebar" aria-label="Thencee">
           <div className="g-window__brand">Thencee</div>
@@ -156,6 +160,7 @@ export function SampleScreen() {
                   className="th-list__item th-list__item--multiline"
                   role="option"
                   aria-selected={index === 0}
+                  data-force={index === 1 ? "focus" : undefined}
                 >
                   <span className="th-list__title">{memory.title}</span>
                   {memory.shared ? (

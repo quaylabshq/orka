@@ -74,8 +74,6 @@
   --radius-full: 999px;
   --radius-control: var(--radius-full);
   --radius-block: var(--radius-md);
-  --focus-width: 1.5px;
-  --focus-offset: 1px;
   --duration-fast: 90ms;
   --duration-base: 150ms;
   --duration-slow: 240ms;
@@ -200,7 +198,6 @@
     0 0 1px rgb(0 0 0 / 0.2), 0 4px 12px rgb(0 0 0 / 0.06),
     0 24px 56px rgb(0 0 0 / 0.16);
   --bg-panel: var(--gray-1);
-  --border-focus: var(--verdigris-11);
   --switch-thumb: var(--gray-1);
   --segmented-thumb: var(--gray-1);
 }
@@ -319,7 +316,6 @@
     0 0 1px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4),
     0 24px 64px rgb(0 0 0 / 0.6);
   --bg-panel: var(--gray-4);
-  --border-focus: var(--verdigris-8);
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-5);
 }
@@ -439,13 +435,12 @@
       0 0 1px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4),
       0 24px 64px rgb(0 0 0 / 0.6);
     --bg-panel: var(--gray-4);
-    --border-focus: var(--verdigris-8);
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-5);
   }
 }
 
-/* Tiers 2 and 3: semantic and component tokens that point at the same step in both themes. */
+/* Tiers 2 and 3: semantic and component tokens that point at the same step in both themes, and the focus style. */
 
 :root,
 [data-theme],
@@ -498,6 +493,14 @@
   --border-warning: var(--amber-7);
   --border-danger: var(--red-8);
   --border-info: var(--blue-7);
+  --border-focus: var(--gray-9);
+  --focus-width: 1px;
+  --focus-offset: 1px;
+  --focus-ring: 1px solid color-mix(in srgb, var(--gray-12) 40%, transparent);
+  --focus-halo: 0 0 0 0 transparent;
+  --focus-row: inset 0 0 0 1px
+    color-mix(in srgb, var(--gray-12) 22%, transparent);
+  --focus-fill: var(--gray-a2);
 }
 
 /* More contrast draws the edges that tone carries by default. data-contrast forces either mode. */
@@ -506,6 +509,12 @@
 [data-contrast="more"] [data-theme] {
   --border-subtle: var(--gray-8);
   --border-edge: var(--gray-9);
+  --focus-width: 2px;
+  --focus-offset: 1px;
+  --focus-ring: 2px solid var(--gray-12);
+  --focus-halo: 0 0 0 0 transparent;
+  --focus-row: inset 0 0 0 2px var(--gray-12);
+  --focus-fill: transparent;
 }
 
 @media (prefers-contrast: more) {
@@ -513,6 +522,12 @@
   :root:not([data-contrast="standard"]) [data-theme]:not([data-contrast]) {
     --border-subtle: var(--gray-8);
     --border-edge: var(--gray-9);
+    --focus-width: 2px;
+    --focus-offset: 1px;
+    --focus-ring: 2px solid var(--gray-12);
+    --focus-halo: 0 0 0 0 transparent;
+    --focus-row: inset 0 0 0 2px var(--gray-12);
+    --focus-fill: transparent;
   }
 }
 

@@ -9,7 +9,7 @@
   min-width: 0;
   height: var(--control-md);
   padding: 0 calc(var(--space-2) + var(--curve-inset));
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
   background: var(--bg-field);
   color: var(--fg-default);
@@ -17,7 +17,7 @@
   letter-spacing: var(--text-body-tracking);
   text-align: start;
   cursor: default;
-  transition-property: border-color, opacity;
+  transition-property: background-color, border-color, opacity;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-out);
 }
@@ -42,13 +42,17 @@
 }
 
 .th-select:is(:hover, [data-force~="hover"]) {
-  border-color: var(--border-strong);
+  background: var(--bg-control);
 }
 
-.th-select:is(:focus-visible, [data-state="open"], [data-force~="focus"]) {
-  border-color: var(--border-focus);
-  outline: 1px solid var(--border-focus);
-  outline-offset: -1px;
+.th-select[data-state="open"] {
+  background: var(--bg-control-hover);
+}
+
+.th-select:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  box-shadow: var(--focus-halo);
 }
 
 .th-select[aria-invalid="true"] {

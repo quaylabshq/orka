@@ -17,20 +17,30 @@ body {
   gap: var(--space-4);
   height: var(--layout-toolbar-height);
   padding: 0 var(--space-6);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-edge);
   background: var(--bg-subtle);
+}
+
+.g-header__choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-small);
 }
 
 .g-header__title {
   margin: 0;
+  white-space: nowrap;
   font: var(--text-title);
   letter-spacing: var(--text-title-tracking);
 }
 
 .g-header__nav {
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-3);
   margin-left: auto;
+  font: var(--text-small);
+  white-space: nowrap;
 }
 
 .g-header__nav a {
@@ -64,9 +74,8 @@ body {
   gap: var(--space-3);
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-block);
-  background: var(--bg-subtle);
+  background: var(--bg-raised);
   color: var(--fg-muted);
 }
 
@@ -83,8 +92,6 @@ body {
 
 .g-section__title {
   margin: 0 0 var(--space-3);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-subtle);
   font: var(--text-heading);
   letter-spacing: var(--text-heading-tracking);
 }
@@ -261,7 +268,6 @@ body {
 .g-radius {
   width: var(--space-12);
   height: var(--space-12);
-  border: 1px solid var(--border-default);
   background: var(--bg-control);
 }
 
@@ -355,6 +361,67 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.g-edges {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-edges__select {
+  width: calc(var(--space-16) * 3);
+}
+
+/* Focus */
+
+.g-focus-grid {
+  display: grid;
+  grid-template-columns: calc(var(--space-16) * 3) 1fr 1fr;
+  gap: var(--space-4);
+  align-items: start;
+  margin-top: var(--space-6);
+}
+
+.g-focus-grid__about p {
+  margin: var(--space-1) 0 0;
+}
+
+.g-focus-grid__name {
+  margin: 0;
+  font: var(--text-title);
+  letter-spacing: var(--text-title-tracking);
+}
+
+.g-focus-grid__cell {
+  display: grid;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-focus-grid__numbers {
+  display: grid;
+  gap: var(--space-half);
+  margin: 0;
+  padding: 0 var(--space-4);
+  font: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.g-focus-grid__numbers div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.g-focus-grid__numbers dt {
+  color: var(--fg-muted);
+}
+
+.g-focus-grid__numbers dd {
+  margin: 0;
+}
+
 /* Shape */
 
 .g-shape__list {
@@ -409,8 +476,8 @@ body {
   justify-self: stretch;
   height: calc(var(--space-16) * 4.5);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background: var(--bg-raised);
   transform: translateZ(0);
 }
 
@@ -432,8 +499,8 @@ body {
   justify-self: stretch;
   gap: var(--space-3);
   padding: var(--space-4);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background: var(--bg-raised);
 }
 
 .g-loading__row {
@@ -444,8 +511,8 @@ body {
 .g-frame {
   justify-self: stretch;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background: var(--bg-raised);
 }
 
 .g-frame--table {
@@ -468,7 +535,6 @@ body {
 /* Pill items sit 8px in, so the frame takes their 16px half height plus the gap. */
 .g-sidebar-specimen {
   height: auto;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
 }
 
@@ -481,7 +547,8 @@ body {
   width: 1160px;
   height: 800px;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  /* The window frame macOS draws around every window, not part of the interface. */
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
   background: var(--bg-app);
   box-shadow: var(--shadow-lg);
@@ -596,12 +663,6 @@ body {
   padding: var(--space-4);
 }
 
-.g-island {
-  justify-self: stretch;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-}
-
 .g-focus__list {
   padding: 0;
 }
@@ -609,15 +670,14 @@ body {
 .g-detail__body code {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-control);
+  background: var(--bg-field);
 }
 
 .g-code {
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-block);
-  background: var(--bg-subtle);
+  background: var(--bg-field);
 }
 
 .g-detail__body .g-code code {

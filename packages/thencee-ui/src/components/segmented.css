@@ -6,7 +6,7 @@
   box-sizing: border-box;
   height: var(--control-md);
   padding: var(--space-half);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
   background: var(--bg-control);
 }
@@ -49,8 +49,16 @@
 }
 
 .th-segmented__item:is(:focus-visible, [data-force~="focus"]) {
-  outline: var(--focus-width) solid var(--border-focus);
+  outline: var(--focus-ring);
   outline-offset: 0;
+  box-shadow: var(--focus-halo);
+}
+
+.th-segmented__item:is([data-state="on"], [aria-checked="true"]):is(
+    :focus-visible,
+    [data-force~="focus"]
+  ) {
+  box-shadow: var(--focus-halo), var(--shadow-sm);
 }
 
 .th-segmented[aria-invalid="true"] {

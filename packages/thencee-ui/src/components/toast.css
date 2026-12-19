@@ -17,7 +17,7 @@
   gap: var(--space-3);
   box-sizing: border-box;
   padding: var(--space-3);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
   box-shadow: var(--shadow-md);
