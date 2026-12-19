@@ -177,7 +177,7 @@ test("the switch track preserves its starting appearance when the color transiti
         if (context.fillStyle === "#010203")
           throw new Error(`The canvas cannot paint ${color}`);
         context.fillRect(0, 0, 1, 1);
-        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        return Array.from(context.getImageData(0, 0, 1, 1).data.subarray(0, 3));
       });
     const appearance = () => {
       const { backgroundColor, boxShadow } = getComputedStyle(track);

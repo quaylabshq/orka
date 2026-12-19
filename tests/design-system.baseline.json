@@ -51,7 +51,7 @@
   },
   "apply-usage": {
     "apps/mac/src/components/connectors/plugin-authorization.css": 29,
-    "apps/mac/src/components/inbox/inbox.css": 126,
+    "apps/mac/src/components/inbox/inbox.css": 125,
     "apps/mac/src/components/library/index-menus.css": 1,
     "apps/mac/src/components/library/index-table.css": 6,
     "apps/mac/src/components/menu-bar/menu-bar.css": 1,

@@ -60,7 +60,7 @@ test("a field hover deepens its fill without drawing an edge", async ({
             throw new Error(`The canvas cannot paint ${color}`);
           context.fillRect(0, 0, 1, 1);
         }
-        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        return Array.from(context.getImageData(0, 0, 1, 1).data.subarray(0, 3));
       };
       let surface = element.parentElement!;
       const opaque = (color: string) =>
