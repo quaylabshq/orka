@@ -221,7 +221,7 @@ for (const viewport of [
       ["Plans", "plan"],
       ["Sessions", "session"],
     ]) {
-      await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
+      await openLibrary(page, tab);
       await expect(
         page.getByRole("combobox", { name: /Filter.*repository/ }),
       ).toHaveCount(0);
@@ -274,7 +274,7 @@ test("each collection keeps its own repository pick until the project changes", 
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("backend");
   for (const tab of ["Skills", "Sessions", "Plans"]) {
-    await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
+    await openLibrary(page, tab);
     await expect(rows).toHaveCount(2);
   }
   await openLibrary(page, "Memories");

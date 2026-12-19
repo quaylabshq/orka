@@ -5,6 +5,7 @@ import {
   previewCard as peek,
   tab,
 } from "./fixtures/preview-card.js";
+import { openLibrary } from "./support/library.js";
 
 const title = (page: Page, name: string) =>
   page.locator(".index-table").getByRole("button", { name, exact: true });
@@ -23,7 +24,7 @@ const reveal = async (page: Page, row: Locator) => {
 
 const open = async (page: Page, label: string, scene: ListsScene = {}) => {
   await listsIndexFixture(page, scene);
-  await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  await openLibrary(page, label);
   await expect(page.locator(".index-table tbody th").first()).toBeVisible();
 };
 

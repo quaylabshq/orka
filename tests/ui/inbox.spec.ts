@@ -9,6 +9,7 @@ import {
 } from "./fixtures/inbox.js";
 import { settled } from "./fixtures/preview-card.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 const sampleImageUpload = {
   name: inboxChart.name,
@@ -437,7 +438,7 @@ for (const viewport of [
     const memories = await context.newPage();
     await memories.setViewportSize(viewport);
     await resourceLibraryFixture(memories);
-    await memories.getByRole("button", { name: /^Memories/ }).click();
+    await openLibrary(memories, "Memories");
     const memoryToolbar = memories.getByRole("group", {
       name: "memories tools",
     });

@@ -9,6 +9,7 @@ import { settled } from "./fixtures/preview-card.js";
 import type { SessionLaunchOption } from "../../apps/mac/src/components/library/use-resource-actions.js";
 import type { AccessMode } from "@portable/protocol";
 import type { Snapshot, SyncProgress } from "../../apps/mac/src/types.js";
+import { openLibrary } from "./support/library.js";
 
 interface MenuControls {
   shareStatus: string;
@@ -211,7 +212,7 @@ async function collection(
   page: Page,
   label: "Memories" | "Sessions" | "Plans" | "Skills",
 ) {
-  await page.getByRole("button", { name: new RegExp("^" + label) }).click();
+  await openLibrary(page, label);
   await expect(page.getByRole("table")).toBeVisible();
 }
 

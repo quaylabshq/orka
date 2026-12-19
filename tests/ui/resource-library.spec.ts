@@ -75,7 +75,7 @@ for (const width of [1160, 900]) {
     await page.setViewportSize({ width, height: 800 });
     await resourceLibraryFixture(page);
     for (const { kind, label } of kinds) {
-      await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+      await openLibrary(page, label);
       const toolbar = page.getByRole("group", {
         name: `${label.toLowerCase()} tools`,
       });
@@ -215,7 +215,7 @@ for (const { kind, label } of kinds)
     }) => {
       await page.clock.install();
       await resourceLibraryFixture(page);
-      await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+      await openLibrary(page, label);
       const item = page.getByRole("button", {
         name: `Private ${kind} notes`,
         exact: true,
@@ -301,7 +301,7 @@ for (const { kind, label } of kinds)
     page,
   }) => {
     await resourceLibraryFixture(page);
-    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await openLibrary(page, label);
     const table = page.getByRole("table");
     await expect(
       table.getByRole("button", { name: `Private ${kind} notes`, exact: true }),
@@ -343,7 +343,7 @@ for (const { kind, label } of kinds) {
     page,
   }) => {
     await resourceLibraryFixture(page);
-    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await openLibrary(page, label);
     await page
       .getByRole("button", { name: `Private ${kind} notes`, exact: true })
       .click();
@@ -444,7 +444,7 @@ for (const [kind, label] of [
       cachedLocal: true,
       defer: true,
     });
-    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await openLibrary(page, label);
     await expect(
       page.getByRole("button", {
         name: `Private ${kind} notes`,
@@ -507,7 +507,7 @@ for (const { kind, label } of kinds) {
     }) => {
       await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
       await resourceLibraryFixture(page);
-      await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+      await openLibrary(page, label);
       const item = page.getByRole("button", {
         name: `Private ${kind} notes`,
         exact: true,
@@ -874,8 +874,8 @@ test("configured sync timing refreshes local-only rows without clearing collecti
 }) => {
   await page.clock.install();
   await resourceLibraryFixture(page);
-  const sessions = page.getByRole("button", { name: /^Sessions/ });
-  await sessions.click();
+  await openLibrary(page, "Sessions");
+  const sessions = page.getByRole("tab", { name: /^Sessions/ });
   const table = page.getByRole("table");
   await expect(table.locator("tbody tr")).toHaveCount(4);
   await expect(sessions).toContainText("4");
@@ -928,7 +928,7 @@ for (const { kind, label } of kinds)
       emptyLocal: true,
       defer: true,
     });
-    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await openLibrary(page, label);
     const table = page.getByRole("table");
     const rows = table.locator("tbody tr");
     await expect(table).toHaveAttribute("aria-rowcount", "53");
@@ -967,7 +967,7 @@ for (const { label, total } of [
       extraRows: total - 2,
       emptyLocal: true,
     });
-    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await openLibrary(page, label);
     const table = page.getByRole("table");
     await expect(table).toHaveAttribute("aria-rowcount", String(total + 1));
 

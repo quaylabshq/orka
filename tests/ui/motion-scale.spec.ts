@@ -201,7 +201,7 @@ for (const motion of ["no-preference", "reduce"] as const)
           (window as unknown as { log: { opacity: string; exit: unknown } })
             .log,
       );
-    await nav.getByRole("button", { name: /^Memories/ }).hover();
+    await nav.getByRole("button", { name: "Library", exact: true }).hover();
     // Two frames after it appears, an 80ms fade-in would still be part way.
     await expect.poll(async () => (await log()).opacity).toBe("1");
     await page.mouse.move(600, 400);

@@ -937,9 +937,7 @@ for (const [width, height, memberCatalog] of [
       ["Sessions", "Shared planning", "Mira Shah"],
       ["Plans", "Claude release plan", "Saket Rao (you)"],
     ]) {
-      await page
-        .getByRole("button", { name: new RegExp(`^${collection} \\d`) })
-        .click();
+      await openLibrary(page, collection);
       if (collection !== "Skills") {
         const row = page.getByRole("row").filter({
           has: page.getByRole("button", { name: title, exact: true }),
@@ -1209,7 +1207,9 @@ test("Plans supports both providers, Markdown, editor actions, and search", asyn
   page,
 }) => {
   await detailFixture(page);
-  await expect(page.getByRole("button", { name: /^Plans/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Library", exact: true }),
+  ).toBeVisible();
   await openLibrary(page, "Plans");
   await expect(heading(page)).toHaveText("Plans");
   const index = page.getByRole("region", { name: "plans", exact: true });
@@ -3252,7 +3252,9 @@ for (const width of [1160, 900])
       });
     });
     await detailFixture(page);
-    await expect(page.getByRole("button", { name: /^Memories/ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Library", exact: true }),
+    ).toBeVisible();
     expect(diagramRequests).toEqual([]);
     const source =
       "# Architecture\n\n```mermaid\nflowchart LR\n  A[Shared context] --> B[Native tools]\n```\n\n```js\nconst unchanged = true;\n```";
@@ -3827,7 +3829,7 @@ test("reduced motion keeps navigation aligned and Settings keyboard focus intact
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await detailFixture(page);
-  const memories = page.getByRole("button", { name: /^Memories/ });
+  const memories = page.getByRole("button", { name: "Library", exact: true });
   await memories.focus();
   await page.keyboard.press("Enter");
   const highlight = page.locator(".project-section-highlight");

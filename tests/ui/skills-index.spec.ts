@@ -424,9 +424,7 @@ test("matching packages share one row and count, while a changed script stays se
 }) => {
   await skillsIndexFixture(page, copies);
   await expect(names(page)).toHaveText(["code-review", "code-review"]);
-  await expect(
-    page.getByRole("button", { name: "Skills 2", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Skills\s*2$/ })).toBeVisible();
   await expect(page.locator(".index-table-repository-label")).toHaveText([
     "backend, desktop, docs",
     "website",
@@ -652,8 +650,8 @@ test("clearing Skills search and filters preserves the Plans repository", async 
   page,
 }) => {
   await skillsIndexFixture(page, { repositories: true, plans: true });
-  const plans = page.getByRole("button", { name: /^Plans/ });
-  const skills = page.getByRole("button", { name: /^Skills/ });
+  const plans = page.getByRole("tab", { name: /^Plans/ });
+  const skills = page.getByRole("tab", { name: /^Skills/ });
   const repository = page
     .getByRole("group", { name: "Active filters" })
     .filter({ hasText: "Repository" });
@@ -685,7 +683,7 @@ test("navigation to Skills and its readers preserves the Plans repository", asyn
   page,
 }) => {
   await skillsIndexFixture(page, { repositories: true, count: 3, plans: true });
-  const plans = page.getByRole("button", { name: /^Plans/ });
+  const plans = page.getByRole("tab", { name: /^Plans/ });
   const repository = page
     .getByRole("group", { name: "Active filters" })
     .filter({ hasText: "Repository" });

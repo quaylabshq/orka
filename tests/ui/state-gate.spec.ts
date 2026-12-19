@@ -62,7 +62,7 @@ const recording = process.env.ORKA_DESIGN_BASELINE === "write";
 
 const collection = async (page: Page, label: string, scene: ListsScene) => {
   await listsIndexFixture(page, scene);
-  await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  await openLibrary(page, label);
   return page.locator(".empty-state");
 };
 const skills = (page: Page, scene: SkillsScene = {}) =>

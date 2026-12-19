@@ -11,6 +11,7 @@ import {
   shot,
   type Scene,
 } from "./fixtures/reviews-scene.js";
+import { openLibrary } from "./support/library.js";
 
 const items = [
   shared("res-m1", "memory", "Desktop interaction guidelines"),
@@ -289,7 +290,7 @@ test("40 entry: Settings pending work opens Open from History", async ({
 test("41 no tab without permissions", async ({ page }) => {
   await start(page, { governed: false });
   await expect(
-    page.getByRole("button", { name: /^Plans/ }).first(),
+    page.getByRole("button", { name: "Library", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /^Reviews/ })).toHaveCount(0);
   await shot(page, "41-no-permissions", "Permissions off: no Reviews tab.");
@@ -1283,11 +1284,7 @@ test("a failed sync refresh leaves a Retry button that restores the list", async
   ).toBeVisible();
   await expect(error).toHaveCount(0);
 });
-const leaveReviews = (page: Page) =>
-  page
-    .getByRole("button", { name: /^Skills/ })
-    .first()
-    .click();
+const leaveReviews = (page: Page) => openLibrary(page, "Skills");
 test("Retry keeps a failed load in view, and a later visit says it is loading", async ({
   page,
 }) => {
@@ -1596,10 +1593,7 @@ test("a decision stays locked through Settings and another tab", async ({
   await expect(
     detail(page).getByRole("button", { name: "Approve" }),
   ).toBeDisabled();
-  await page
-    .getByRole("button", { name: /^Skills/ })
-    .first()
-    .click();
+  await openLibrary(page, "Skills");
   await toReviews(page);
   await openRow(page, /release-checklist/);
   await expect(

@@ -168,9 +168,7 @@ for (const size of [
     await expect(page.locator(".workspace-header")).toHaveCSS("height", "52px");
     await expect(page.locator(".sidebar")).toHaveCSS("width", "240px");
     for (const section of ["Skills", "Sessions"]) {
-      await page
-        .getByRole("button", { name: new RegExp(`^${section}`) })
-        .click();
+      await openLibrary(page, section);
       const frame = await page.locator(".workspace-header").boundingBox();
       const sync = await page
         .locator(".workspace-header .sync-status")
@@ -224,10 +222,7 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   await expect(nav.getByRole("button")).toHaveText([
     "Home",
     "Inbox",
-    "Memories1",
-    "Skills0",
-    "Sessions1",
-    "Plans0",
+    "Library",
   ]);
   const boxes = await nav.getByRole("button").evaluateAll((buttons) =>
     buttons.map((button) => {
@@ -243,31 +238,31 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
       height: 36,
     }),
   );
-  const skill = boxes[3];
-  await page.mouse.move(skill.x + 30, skill.y - 1);
+  const library = boxes[2];
+  await page.mouse.move(library.x + 30, library.y - 1);
   const hover = nav.locator('[data-slot="fluid-hover-highlight"]');
   await expect(hover).toHaveCount(1);
   await expect
     .poll(async () => Math.round((await hover.boundingBox())!.y))
-    .toBe(skill.y);
-  await page.mouse.click(skill.x + 30, skill.y - 1);
-  await expect(nav.getByRole("button", { name: /^Skills/ })).toHaveAttribute(
+    .toBe(library.y);
+  await page.mouse.click(library.x + 30, library.y - 1);
+  await expect(nav.getByRole("button", { name: "Library" })).toHaveAttribute(
     "aria-current",
     "page",
   );
   await page.mouse.move(400, 400);
   await expect(hover).toHaveCount(0);
-  const memory = nav.getByRole("button", { name: /^Memories/ });
-  await memory.focus();
-  await memory.press("Enter");
-  await expect(memory).toHaveAttribute("aria-current", "page");
+  const home = nav.getByRole("button", { name: "Home" });
+  await home.focus();
+  await home.press("Enter");
+  await expect(home).toHaveAttribute("aria-current", "page");
   await expect
     .poll(async () =>
       Math.round(
         (await nav.locator(".project-section-highlight").boundingBox())!.y,
       ),
     )
-    .toBe(boxes[2].y);
+    .toBe(boxes[0].y);
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();

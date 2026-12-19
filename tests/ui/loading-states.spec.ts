@@ -29,7 +29,7 @@ for (const width of [1160, 900]) {
     }, info) => {
       await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
       await resourceLibraryFixture(page, { emptyShared: true, defer: true });
-      await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+      await openLibrary(page, label);
       const collection = page.getByRole("region", {
         name: new RegExp(`^${label}$`, "i"),
       });
@@ -99,7 +99,7 @@ for (const label of ["Sessions", "Memories", "Plans"])
       defer: true,
       team: true,
     });
-    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await openLibrary(page, label);
     const collection = page.getByRole("region", {
       name: new RegExp(`^${label}$`, "i"),
     });

@@ -5,6 +5,7 @@ import { listsIndexFixture } from "./fixtures/lists-index.js";
 import { settingsFixture } from "./fixtures/settings.js";
 import { skillsIndexFixture } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
+import { openLibrary } from "./support/library.js";
 
 const baselinePath = new URL("design-audit.baseline.json", import.meta.url);
 const readBaseline = () =>
@@ -17,9 +18,7 @@ const scenes: Record<string, (page: Page) => Promise<void>> = {
   },
   memories: async (page) => {
     await listsIndexFixture(page);
-    await page
-      .getByRole("button", { name: "Memories 16", exact: true })
-      .click();
+    await openLibrary(page, "Memories");
     await expect(page.getByRole("searchbox")).toBeVisible();
   },
   skills: async (page) => {

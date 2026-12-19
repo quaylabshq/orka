@@ -17,7 +17,7 @@ const pick = async (page: Page, category: string, option: string) => {
 };
 const open = async (page: Page, label: string, scene: ListsScene = {}) => {
   await listsIndexFixture(page, scene);
-  await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  await openLibrary(page, label);
   await expect(rows(page).first()).toBeVisible();
 };
 
@@ -721,7 +721,7 @@ const tools = (page: Page, noun: string) =>
   page.getByRole("group", { name: `${noun} tools` });
 const visit = async (page: Page, label: string, scene: ListsScene) => {
   await listsIndexFixture(page, scene);
-  await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+  await openLibrary(page, label);
 };
 
 for (const platform of ["macos", "linux", "windows"] as const) {

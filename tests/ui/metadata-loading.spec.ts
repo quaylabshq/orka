@@ -346,8 +346,8 @@ test("Sessions reuses ready and in-flight Home titles and retries failed reads",
     page.getByRole("button", { name: /^Session decisions 1/ }),
   ).toBeVisible();
 
-  const sessions = page.getByRole("button", { name: /^Sessions/ });
-  await sessions.click();
+  await openLibrary(page, "Sessions");
+  const sessions = page.getByRole("tab", { name: /^Sessions/ });
   const table = page.getByRole("table");
   await expect(
     table.getByRole("button", { name: "Session decisions 1", exact: true }),

@@ -798,9 +798,7 @@ for (const viewport of [
     await expect(
       page.getByRole("columnheader", { name: "Shared by" }),
     ).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Skills/ })).toContainText(
-      "1",
-    );
+    await expect(page.getByRole("tab", { name: /^Skills/ })).toContainText("1");
     expect(
       (await new AxeBuilder({ page }).include(".resource-index").analyze())
         .violations,
@@ -941,7 +939,7 @@ test("adding locks the popover until the one request finishes", async ({
   page,
 }) => {
   await fixture(page, "add-wait");
-  const plans = page.getByRole("button", { name: /^Plans/ });
+  const plans = page.getByRole("tab", { name: /^Plans/ });
   const plansBounds = (await plans.boundingBox())!;
   await trigger(page).click();
   const dialog = popover(page);
