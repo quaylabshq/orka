@@ -61,3 +61,25 @@
 .th-badge--live {
   background: var(--bg-accent);
 }
+
+/* On a text badge a status tone tints the pill; on a dot it fills it. */
+.th-badge:is(.th-badge--success, .th-badge--warning, .th-badge--danger):not(
+    .th-badge--dot
+  ) {
+  border-color: transparent;
+}
+
+.th-badge--success:not(.th-badge--dot) {
+  background: var(--bg-success-subtle);
+  color: var(--fg-success);
+}
+
+.th-badge--warning:not(.th-badge--dot) {
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
+}
+
+.th-badge--danger:not(.th-badge--dot) {
+  background: var(--bg-danger-subtle);
+  color: var(--fg-danger);
+}
