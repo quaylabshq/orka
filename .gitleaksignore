@@ -30,3 +30,6 @@ f723d60c0ba2b630e43b596b1bc05347b3b2b00a:pr-406/88d1e01e852b55f9e2ee677b5edefe94
 # The exported rejection test contains two empty PEM headers with only
 # test assertions between them. Restrict the exception to that revision.
 92ff1c63278978e8a373e65bc7d2849dea7e7a51:server/internal/server/live_annotations_test.go:private-key:18
+
+# Verified SHA-256 digests of the two GitHub access screenshots for PR #595.
+8315fe960d5571825965ee26e64e9645f2288a9f:pr-595/31b01d15799aa2df090570556b9e9472927aeac4/eb9e5d12c8cc/capture.json:generic-api-key:1
