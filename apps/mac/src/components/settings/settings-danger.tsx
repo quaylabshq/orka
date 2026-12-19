@@ -16,6 +16,7 @@ import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { TextField } from "../ui/text-field.js";
 import { Icon } from "../ui/icon.js";
+import { EmptyState } from "../ui/empty-state.js";
 import {
   changeProjectArchive,
   inactiveReason,
@@ -536,7 +537,12 @@ export function SettingsDanger({
               ),
           )
         ) : (
-          <p>No projects yet.</p>
+          <EmptyState
+            size="compact"
+            heading="h3"
+            title="No projects yet"
+            description="Create or join a project to see it here."
+          />
         ))}
       {notice && (
         <p className="project-lifecycle-feedback" role="status">

@@ -969,6 +969,13 @@
     flex-direction: column;
     gap: var(--space-4);
   }
+  /* These stacks became flex columns; a button in one keeps its own width. */
+  .settings-content > .ui-button,
+  .settings-notice > .ui-button,
+  .settings-service-setup > .ui-button,
+  .settings-page-status > .ui-button {
+    align-self: flex-start;
+  }
   .settings-inline-actions {
     display: flex;
     flex-wrap: wrap;
