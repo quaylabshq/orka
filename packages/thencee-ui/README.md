@@ -6,6 +6,7 @@ Thencee's design system: tokens and component stylesheets in plain CSS. It impor
 
 Run these from the repository root.
 
+- `bun run gallery` regenerates the tokens and opens the gallery at `http://127.0.0.1:5180/`. Add `?direction=a|b|c&theme=light|dark` to pin a direction and a theme.
 - `bun packages/thencee-ui/scripts/build-tokens.ts` writes `src/tokens.css` from `src/registry.ts` and prints contrast pairs below WCAG AA. Add `--check` to fail when `tokens.css` is stale.
 
 ## Tokens

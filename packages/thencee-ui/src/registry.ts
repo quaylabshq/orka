@@ -154,7 +154,7 @@ type Token = { readonly ref: TokenValue; readonly use: string };
 
 export const semanticTokens = {
   "bg-app": { ref: ["gray", 1], use: "Window content" },
-  "bg-subtle": { ref: ["gray", 2], use: "Sidebar, toolbar, table header" },
+  "bg-subtle": { ref: ["gray", 2], use: "Sidebar, table header" },
   "bg-panel": {
     ref: { light: ["gray", 1], dark: ["gray", 2] },
     use: "Menus, popovers, dialogs, toasts",

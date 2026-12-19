@@ -1,0 +1,298 @@
+import { useState } from "react";
+import {
+  componentTokens,
+  foundations,
+  isThemed,
+  scaleNames,
+  semanticTokens,
+  stepRoles,
+  steps,
+  type Direction,
+  type Ref,
+  type Theme,
+} from "../src/registry.js";
+
+const refLabel = ([scale, step]: Ref) => `${scale} ${step}`;
+
+function Scales({ direction, theme }: { direction: Direction; theme: Theme }) {
+  return (
+    <div className="g-scales">
+      <div className="g-scales__row">
+        <span />
+        {stepRoles.map(({ steps: roleSteps, role }) => (
+          <span
+            key={role}
+            className="g-scales__role"
+            style={{ gridColumn: `span ${roleSteps.length}` }}
+          >
+            {role}
+          </span>
+        ))}
+      </div>
+      <div className="g-scales__row">
+        <span />
+        {steps.map((step) => (
+          <span key={step} className="g-scales__step">
+            {step}
+          </span>
+        ))}
+      </div>
+      {scaleNames.map((name) => (
+        <div key={name} className="g-scales__row">
+          <span className="g-scales__name">{name}</span>
+          {steps.map((step) => (
+            <span key={step} className="g-swatch" title={`--${name}-${step}`}>
+              <span
+                className="g-swatch__color"
+                style={{ background: `var(--${name}-${step})` }}
+              />
+              {direction.tokens[theme][name].steps[step - 1]}
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TokenTable({
+  tokens,
+}: {
+  tokens: typeof semanticTokens | typeof componentTokens;
+}) {
+  return (
+    <table className="g-table">
+      <thead>
+        <tr>
+          <th>Token</th>
+          <th>Maps to</th>
+          <th>Use</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(tokens).map(([name, { ref, use }]) => (
+          <tr key={name}>
+            <td>
+              <code className="g-token">
+                <span
+                  className="g-chip"
+                  style={{ background: `var(--${name})` }}
+                />
+                --{name}
+              </code>
+            </td>
+            <td>
+              {isThemed(ref)
+                ? `${refLabel(ref.light)} light, ${refLabel(ref.dark)} dark`
+                : refLabel(ref)}
+            </td>
+            <td className="g-muted">{use}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function MotionDemo({ direction }: { direction: Direction }) {
+  const [moved, setMoved] = useState(false);
+  const { motion } = direction.dials;
+  const tracks = [
+    ["fast", "out", motion.fast],
+    ["base", "out", motion.base],
+    ["slow", "out", motion.slow],
+    ["base", "in-out", motion.base],
+  ] as const;
+  return (
+    <div className="g-motion">
+      <button
+        type="button"
+        className="th-button th-button--sm"
+        onClick={() => setMoved(!moved)}
+      >
+        <span className="th-button__content">Play</span>
+      </button>
+      {tracks.map(([duration, ease, ms]) => (
+        <div key={`${duration}-${ease}`} className="g-motion__track">
+          <span className="g-muted">
+            --duration-{duration}, --ease-{ease}, {ms}ms
+          </span>
+          <span className="g-motion__rail">
+            <span
+              className="g-motion__dot"
+              data-moved={moved}
+              style={{
+                transitionDuration: `var(--duration-${duration})`,
+                transitionTimingFunction: `var(--ease-${ease})`,
+              }}
+            />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Foundations({
+  direction,
+  theme,
+}: {
+  direction: Direction;
+  theme: Theme;
+}) {
+  const { density } = direction.dials;
+  return (
+    <section id="foundations" className="g-section">
+      <h2 className="g-section__title">Foundations</h2>
+
+      <h3 className="g-subtitle">Color scales, {theme}</h3>
+      <Scales direction={direction} theme={theme} />
+
+      <h3 className="g-subtitle">Semantic tokens</h3>
+      <TokenTable tokens={semanticTokens} />
+
+      <h3 className="g-subtitle">Component tokens</h3>
+      <TokenTable tokens={componentTokens} />
+
+      <div className="g-columns">
+        <div>
+          <h3 className="g-subtitle">Type</h3>
+          <div className="g-stack">
+            {Object.entries(foundations.text).map(
+              ([name, [size, line, weight]]) => (
+                <div key={name} className="g-type">
+                  <span
+                    style={{
+                      font: `var(--text-${name})`,
+                      letterSpacing: `var(--text-${name}-tracking)`,
+                    }}
+                  >
+                    Memories follow you to every Mac
+                  </span>
+                  <span className="g-muted">
+                    --text-{name}, {size}/{line}, {weight}
+                  </span>
+                </div>
+              ),
+            )}
+          </div>
+        </div>
+        <div>
+          <h3 className="g-subtitle">Spacing, 4px base</h3>
+          <div className="g-stack">
+            {Object.entries(foundations.space)
+              .sort(([, a], [, b]) => a - b)
+              .map(([name, value]) => (
+                <div key={name} className="g-bar-row">
+                  <code>--space-{name}</code>
+                  <span
+                    className="g-bar"
+                    style={{ width: `var(--space-${name})` }}
+                  />
+                  <span className="g-muted">{value}px</span>
+                </div>
+              ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="g-columns">
+        <div>
+          <h3 className="g-subtitle">Radius</h3>
+          <div className="g-row">
+            {(["sm", "md", "lg", "xl", "full"] as const).map((name) => (
+              <div key={name} className="g-tile">
+                <span
+                  className="g-radius"
+                  style={{ borderRadius: `var(--radius-${name})` }}
+                />
+                <code>--radius-{name}</code>
+                <span className="g-muted">
+                  {name === "full"
+                    ? "pill"
+                    : `${direction.dials.radius[name]}px`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div>
+          <h3 className="g-subtitle">Elevation</h3>
+          <div className="g-row">
+            {(["sm", "md", "lg"] as const).map((name) => (
+              <div key={name} className="g-tile">
+                <span
+                  className="g-elevation"
+                  style={{ boxShadow: `var(--shadow-${name})` }}
+                />
+                <code>--shadow-{name}</code>
+                <span className="g-muted">
+                  {
+                    {
+                      sm: "Raised controls",
+                      md: "Menus, toasts",
+                      lg: "Dialogs",
+                    }[name]
+                  }
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="g-columns">
+        <div>
+          <h3 className="g-subtitle">
+            Motion, {direction.dials.motion.name.toLowerCase()}
+          </h3>
+          <MotionDemo direction={direction} />
+        </div>
+        <div>
+          <h3 className="g-subtitle">
+            Control heights, {density.name.toLowerCase()}
+          </h3>
+          <div className="g-row g-row--end">
+            {(["sm", "md", "lg"] as const).map((size) => (
+              <div key={size} className="g-tile">
+                <button
+                  type="button"
+                  className={`th-button th-button--${size}`}
+                >
+                  <span className="th-button__content">Share</span>
+                </button>
+                <code>--control-{size}</code>
+              </div>
+            ))}
+            <div className="g-tile">
+              <span
+                className="g-row-height"
+                style={{ height: "var(--row-height)" }}
+              />
+              <code>--row-height</code>
+            </div>
+          </div>
+          <h3 className="g-subtitle">Layout and layers</h3>
+          <dl className="g-pairs">
+            {Object.entries(foundations.layout).map(([name, value]) => (
+              <div key={name}>
+                <dt>
+                  <code>--layout-{name}</code>
+                </dt>
+                <dd>{value}px</dd>
+              </div>
+            ))}
+            {Object.entries(foundations.z).map(([name, value]) => (
+              <div key={name}>
+                <dt>
+                  <code>--z-{name}</code>
+                </dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </section>
+  );
+}

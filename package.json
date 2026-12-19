@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "bun run --cwd apps/mac dev",
+    "gallery": "bun run --cwd packages/thencee-ui gallery",
     "dev:profile": "bun scripts/dev-profile.ts",
     "build": "bun run --cwd apps/mac build",
     "native:test": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml -- --test-threads=1",
