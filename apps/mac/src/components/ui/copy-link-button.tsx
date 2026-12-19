@@ -79,7 +79,7 @@ export function CopyLinkButton({
       <Button
         variant={variant ?? (iconOnly ? "tertiary" : "secondary")}
         size="sm"
-        className={`copy-link-button${iconOnly ? " ui-icon-button" : ""}`}
+        className={`copy-link-button${iconOnly ? " th-button--icon" : ""}`}
         disabled={disabled}
         aria-disabled={pending || undefined}
         data-copied={copied}
