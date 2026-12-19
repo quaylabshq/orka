@@ -33,7 +33,6 @@ export interface ModalProps extends DialogEvents {
   closeDisabled?: boolean;
   className?: string;
   children?: React.ReactNode;
-  legacyFrame?: boolean;
 }
 
 export function Modal({
@@ -52,7 +51,6 @@ export function Modal({
   closeDisabled,
   className = "",
   children,
-  legacyFrame = false,
   ...events
 }: ModalProps) {
   const actions =
@@ -67,17 +65,6 @@ export function Modal({
       </Button>
     ) : undefined);
   const hasFooter = Boolean(actions || error);
-  if (legacyFrame)
-    return (
-      <DialogFrame
-        {...events}
-        onClose={onClose}
-        className={`modal toast-host-modal ${className}`.trim()}
-      >
-        <Dialog.Title className="sr-only">{title}</Dialog.Title>
-        {children}
-      </DialogFrame>
-    );
   return (
     <DialogFrame
       {...events}
