@@ -126,11 +126,12 @@ export function ResourceIndex({
   const refreshFailed = Boolean(discoveryResult?.failed);
   const [refreshRequest, setRefreshRequest] = useState<{
     result: typeof discoveryResult;
+    reported?: boolean;
   } | null>(null);
   const refreshing = discovering || refreshRequest !== null;
-  const refreshLocal = () => {
+  const refreshLocal = (options?: { reported: boolean }) => {
     if (!onRefreshLocal || refreshing) return;
-    setRefreshRequest({ result: discoveryResult });
+    setRefreshRequest({ result: discoveryResult, reported: options?.reported });
     onRefreshLocal();
   };
   useEffect(() => {
@@ -142,7 +143,7 @@ export function ResourceIndex({
     )
       return;
     setRefreshRequest(null);
-    if (!discoveryResult?.errors.length)
+    if (!discoveryResult?.errors.length && !refreshRequest.reported)
       notify({
         kind: "success",
         title: `Local ${collectionNoun(kind)} refreshed`,
@@ -526,7 +527,7 @@ export function ResourceIndex({
                   size="sm"
                   variant="primary"
                   disabled={refreshing}
-                  onClick={refreshLocal}
+                  onClick={() => refreshLocal()}
                 >
                   <Icon icon={RefreshCwIcon} size="sm" />
                   Try again

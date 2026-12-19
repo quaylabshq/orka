@@ -449,6 +449,9 @@ test("two warnings share one pill, and Try all keeps the dialog open and says wh
   await expect(titles.getByRole("alert")).toHaveText(
     "Local sessions refreshed. Trying again didn’t fix this.",
   );
+  await expect(
+    page.getByText("Local sessions refreshed", { exact: true }),
+  ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(titles).toHaveCount(0);
   await expect(

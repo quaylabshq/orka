@@ -14,7 +14,7 @@ export interface HeadingWarning {
   action?: {
     label: string;
     busy?: boolean;
-    onAction: () => void;
+    onAction: (options?: { reported: boolean }) => void;
     retry?: { fixed: string };
   };
 }
@@ -143,7 +143,7 @@ function HeadingWarnings({
         fixed: warning.action!.retry!.fixed,
       })),
     );
-    for (const warning of retries) warning.action!.onAction();
+    for (const warning of retries) warning.action!.onAction({ reported: true });
   };
   return (
     <>
