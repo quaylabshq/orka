@@ -189,6 +189,11 @@ const checks: Check[] = [
       occurrences(/<button\b/g),
     ),
   },
+  {
+    id: "inline-style",
+    description: "Move style={{...}} into a CSS class that uses tokens.",
+    count: perFile(tsx, occurrences(/\bstyle=\{\s*\{/g)),
+  },
 ];
 
 function total(counts: Counts) {

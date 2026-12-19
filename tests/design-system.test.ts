@@ -114,6 +114,12 @@ const samples: {
     violation: 'export const raw = <button type="button" />;\n',
     allowed: 'export const shared = <Button variant="primary" />;\n',
   },
+  {
+    check: "inline-style",
+    file: "apps/mac/src/components/sample/sample.tsx",
+    violation: "export const inline = <div style={{ width: 1 }} />;\n",
+    allowed: 'export const styled = <div className="sample" />;\n',
+  },
 ];
 
 const report = (check: string, file: string, allowed: number, found: number) =>

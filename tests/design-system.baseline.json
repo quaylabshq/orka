@@ -117,5 +117,27 @@
     "apps/mac/src/components/workspace/project-home.tsx": 2,
     "apps/mac/src/components/workspace/project-navigation.tsx": 3,
     "apps/mac/src/components/workspace/sidebar-quick-access.tsx": 1
+  },
+  "inline-style": {
+    "apps/mac/src/components/access/governance-dialog.tsx": 1,
+    "apps/mac/src/components/dev/design-system.tsx": 2,
+    "apps/mac/src/components/library/collection-skeleton.tsx": 3,
+    "apps/mac/src/components/library/index-table.tsx": 1,
+    "apps/mac/src/components/library/resource-menu.tsx": 1,
+    "apps/mac/src/components/onboarding/profile-step.tsx": 5,
+    "apps/mac/src/components/onboarding/projects-step.tsx": 1,
+    "apps/mac/src/components/onboarding/sharing-step.tsx": 2,
+    "apps/mac/src/components/sessions/session-launcher.tsx": 1,
+    "apps/mac/src/components/sessions/session-view.tsx": 2,
+    "apps/mac/src/components/sessions/transcript-reader.tsx": 4,
+    "apps/mac/src/components/sharing/request-review.tsx": 1,
+    "apps/mac/src/components/skills/global-skill-import.tsx": 1,
+    "apps/mac/src/components/skills/skill-detail.tsx": 1,
+    "apps/mac/src/components/sync/sync-menu.tsx": 1,
+    "apps/mac/src/components/ui/onboarding/toast.tsx": 1,
+    "apps/mac/src/components/ui/switch.tsx": 2,
+    "apps/mac/src/components/ui/toasts.tsx": 1,
+    "apps/mac/src/components/workspace/project-home.tsx": 1,
+    "apps/mac/src/components/workspace/project-navigation.tsx": 1
   }
 }
