@@ -251,9 +251,4 @@ label.project-picker__row > input {
   .create-project-modal--discovery .project-picker__list {
     min-height: 32px;
   }
-
-  .create-project-modal--discovery .project-sharing-choices {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

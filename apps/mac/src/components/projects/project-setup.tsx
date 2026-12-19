@@ -120,7 +120,7 @@ export function ProjectSetupDialog({
     <Modal
       onClose={() => dismiss?.()}
       title={title}
-      size="wide"
+      size={creating ? "default" : "wide"}
       className={
         showLocalPicker
           ? "create-project-modal create-project-modal--discovery"
@@ -130,15 +130,9 @@ export function ProjectSetupDialog({
         (problem && (creating ? problem : joinErrorMessage(problem))) ||
         undefined
       }
+      progress={status || undefined}
       footer={
         <>
-          <p
-            className="create-project-status"
-            role="status"
-            aria-label="Project setup progress"
-          >
-            {status}
-          </p>
           <Button
             ref={cancel}
             size="sm"

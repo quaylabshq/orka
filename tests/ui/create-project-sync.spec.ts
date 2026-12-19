@@ -148,7 +148,7 @@ async function fixture(
 
 const invite = `orka://join/${"ab".repeat(24)}`;
 const progress = (dialog: ReturnType<Page["getByRole"]>) =>
-  dialog.getByRole("status", { name: "Project setup progress" });
+  dialog.locator(".ui-modal-progress");
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as Fixture).setupCalls);

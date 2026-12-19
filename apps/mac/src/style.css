@@ -1187,9 +1187,6 @@
   .source-folder-name {
     @apply min-w-0 flex-1 truncate;
   }
-  .modal.ui-modal .create-project-status {
-    @apply m-0 min-w-0 flex-1 text-body-xs text-secondary;
-  }
   .setup-error.create-project-connection-error {
     @apply mt-2 max-h-24 shrink-0 overflow-y-auto;
   }
@@ -1212,8 +1209,10 @@
   .project-invite-role [data-placeholder] {
     @apply text-muted;
   }
-  .create-project-fields > .ui-field + .ui-field {
-    @apply mt-4;
+  .create-project-fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
   }
   .project-sharing-choices {
     @apply overflow-hidden rounded-lg bg-tint;
