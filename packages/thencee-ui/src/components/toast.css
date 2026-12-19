@@ -52,6 +52,10 @@
   color: var(--fg-danger);
 }
 
+.th-toast--warning > svg {
+  color: var(--fg-warning);
+}
+
 .th-toast__title {
   font: var(--text-label);
   letter-spacing: var(--text-label-tracking);
