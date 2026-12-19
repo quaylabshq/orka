@@ -152,17 +152,9 @@ for (const width of [1160, 900])
     expect(
       (await calls(page)).filter((call) => call.action === "clone"),
     ).toHaveLength(0);
-    const heading = await picker(page)
-      .locator(".ui-modal-header h2")
-      .boundingBox();
-    const close = await picker(page)
-      .getByRole("button", { name: "Close repository connection" })
-      .boundingBox();
-    expect(heading).not.toBeNull();
-    expect(close).not.toBeNull();
-    expect(
-      Math.abs(heading!.y + heading!.height / 2 - close!.y - close!.height / 2),
-    ).toBeLessThanOrEqual(1);
+    await expect(picker(page).locator(".ui-modal-header button")).toHaveCount(
+      0,
+    );
     await capture(page, info, `destination-after-${width}`);
     await picker(page)
       .getByRole("button", { name: "Connect repository", exact: true })
@@ -770,7 +762,7 @@ test("GitHub authorization is shown only when needed and can be canceled", async
     picker(page).getByRole("button", { name: "Open GitHub", exact: true }),
   ).not.toHaveCSS("background-color", surface);
   await picker(page)
-    .getByRole("button", { name: "Close repository connection" })
+    .getByRole("button", { name: "Cancel", exact: true })
     .click();
   await expect(picker(page)).toHaveCount(0);
   expect(

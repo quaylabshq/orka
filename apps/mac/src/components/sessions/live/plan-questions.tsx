@@ -46,6 +46,9 @@ export function PlanQuestions({
       error={error}
       footer={
         <>
+          <Button disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
           <Button disabled={busy} onClick={() => respond({ skip: true })}>
             Skip questions
           </Button>

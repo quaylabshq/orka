@@ -88,14 +88,19 @@ function InboxAttachment({
           size="wide"
           onClose={() => setPreviewMode(null)}
           footer={
-            <Button
-              size="sm"
-              onClick={() =>
-                setPreviewMode(previewMode === "fit" ? "actual" : "fit")
-              }
-            >
-              {previewMode === "fit" ? "Actual size" : "Fit to window"}
-            </Button>
+            <>
+              <Button
+                size="sm"
+                onClick={() =>
+                  setPreviewMode(previewMode === "fit" ? "actual" : "fit")
+                }
+              >
+                {previewMode === "fit" ? "Actual size" : "Fit to window"}
+              </Button>
+              <Button size="sm" onClick={() => setPreviewMode(null)}>
+                Close
+              </Button>
+            </>
           }
         >
           <div

@@ -964,7 +964,7 @@ test("closing local review restores focus without dismissing or publishing priva
 }) => {
   await fixture(page, true, false, "draft-publisher");
   const trigger = draftRow(page);
-  for (const close of ["Cancel", "Close review changes", "Escape"]) {
+  for (const close of ["Cancel", "Escape"]) {
     await trigger.click();
     const dialog = page.getByRole("dialog", {
       name: "Review changes",

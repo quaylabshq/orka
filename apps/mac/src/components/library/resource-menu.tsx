@@ -1246,16 +1246,21 @@ function SessionLaunchDialog({
       }
       footer={
         project && (
-          <SessionLauncher
-            resource={resource}
-            project={project}
-            scope={context.scope}
-            busy={context.busy || stale}
-            resumeStale={!context.isCurrent(resource)}
-            actions={actions}
-            sessionSelection={sessionSelection}
-            onError={context.onError}
-          />
+          <>
+            <Button disabled={context.busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <SessionLauncher
+              resource={resource}
+              project={project}
+              scope={context.scope}
+              busy={context.busy || stale}
+              resumeStale={!context.isCurrent(resource)}
+              actions={actions}
+              sessionSelection={sessionSelection}
+              onError={context.onError}
+            />
+          </>
         )
       }
     >

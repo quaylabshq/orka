@@ -2855,7 +2855,7 @@ test("Warp falls back to a copyable command without claiming the session opened"
     .click();
   const dialog = page.getByRole("dialog", { name: "Continue in Warp" });
   await expect(
-    dialog.getByRole("button", { name: "Close resume command" }),
+    dialog.getByRole("button", { name: "Close", exact: true }),
   ).toBeVisible();
   await expect(
     dialog.getByRole("textbox", { name: "Resume command" }),

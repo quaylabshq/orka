@@ -165,6 +165,9 @@ export function PrivateCloudDialog({
       fullWidthError
       footer={
         <>
+          <Button disabled={saving} onClick={onClose}>
+            Cancel
+          </Button>
           {onChooseTeam && (
             <Button disabled={saving || !canChooseTeam} onClick={onChooseTeam}>
               Share with team…

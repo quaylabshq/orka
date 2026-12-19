@@ -186,7 +186,7 @@ test("consent remains fixed while loading and fits a compact window", async ({
   expect(await dialog.boundingBox()).toEqual(initial);
   expect(await dialog.locator("footer").boundingBox()).toEqual(initialActions);
   await expect(
-    dialog.getByRole("button", { name: "Close connection" }),
+    dialog.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeInViewport();
   const advanced = dialog.getByRole("button", { name: "Advanced permissions" });
   const triggerBox = await advanced.boundingBox();
@@ -275,7 +275,7 @@ test("a verified first connection opens consent from Home", async ({
   await expect(confirmation).toBeInViewport({ ratio: 1 });
   await expect(confirmation).toHaveCSS("color-scheme", "light");
   await capture(page, "consent-approved-first-connection");
-  await confirmation.getByRole("button", { name: "Close connection" }).click();
+  await confirmation.getByRole("button", { name: "Done" }).click();
   await expect(confirmation).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Settings", exact: true }),

@@ -494,7 +494,7 @@ test("the session launcher stays compact while checking apps and keeps its split
     exact: true,
   });
   const close = dialog.getByRole("button", {
-    name: "Close session launcher",
+    name: "Cancel",
     exact: true,
   });
   const choose = dialog.getByRole("button", {
@@ -602,7 +602,7 @@ test("a pending session launch keeps its manual continuation available", async (
   });
   await launcher.getByRole("button", { name: "Open in Pi" }).click();
   await expect(
-    launcher.getByRole("button", { name: "Close session launcher" }),
+    launcher.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(launcher).toBeVisible();
@@ -615,7 +615,7 @@ test("a pending session launch keeps its manual continuation available", async (
   ).toHaveValue("pi --resume example");
   await page.keyboard.press("Escape");
   await expect(
-    launcher.getByRole("button", { name: "Close session launcher" }),
+    launcher.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeEnabled();
 });
 

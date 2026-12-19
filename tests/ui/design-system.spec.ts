@@ -105,9 +105,10 @@ test("a compact modal opens at its fixed width with one title row", async ({
     name: "Connection approved",
   });
   await expect(confirmation).toBeVisible();
-  expect((await confirmation.boundingBox())!.width).toBeCloseTo(340, 0);
+  expect((await confirmation.boundingBox())!.width).toBeCloseTo(380, 0);
   await expect(confirmation.locator("h2")).toHaveCount(1);
+  await expect(confirmation.locator(".ui-modal-header button")).toHaveCount(0);
   await expect(
-    confirmation.getByRole("button", { name: "Close connection" }),
-  ).toBeVisible();
+    confirmation.getByRole("button", { name: "Done" }),
+  ).toBeFocused();
 });
