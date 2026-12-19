@@ -10,7 +10,7 @@ const RECORD: &str = "plugin-bridge";
 
 /// Records this app's executable, best effort, and only for a packaged app:
 /// a development build would leave a path that stops working. macOS keeps
-/// the record `libexec/orka-mcp` reads. Linux and Windows write the same
+/// the record `libexec/thencee-mcp` reads. Linux and Windows write the same
 /// one-line record to the profile's data folder.
 pub(crate) fn record() {
     #[cfg(unix)]

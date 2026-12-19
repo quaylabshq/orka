@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 
-const folder = "plugins/orka/skills";
-const skills = await Promise.all(
-  (await readdir(folder, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map(async ({ name }) => ({
-      name,
-      text: await readFile(`${folder}/${name}/SKILL.md`, "utf8"),
-    })),
-);
+// The skills Thencee desktop and the other packages carry, and the set the
+// Claude directory's folder carries, which leaves out the local handoff.
+const read = async (folder: string) =>
+  Promise.all(
+    (await readdir(folder, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map(async ({ name }) => ({
+        name: `${folder}/${name}`,
+        text: await readFile(`${folder}/${name}/SKILL.md`, "utf8"),
+      })),
+  );
+const packaged = await read("plugins/thencee-desktop/skills");
+const directory = await read("plugins/thencee/skills");
+const skills = [...packaged, ...directory];
 
 // hostedMCPToolContract in the exported server's protocol package
 // (server/packages/protocol/src/hosted-mcp-tools.ts), as generated for Go.
@@ -36,7 +41,7 @@ const declared = /const EXPECTED: \[\(&str, &str, &str\); (\d+)\]/.exec(native);
 
 // Backticked values in the skills that are named like tools but aren't tools.
 const values = new Set([
-  ...skills.map(({ name }) => name),
+  ...skills.map(({ name }) => name.slice(name.lastIndexOf("/") + 1)),
   "approval_required",
   "review_closed",
   "save-candidate",
@@ -58,7 +63,8 @@ const sentences = (text: string) =>
   );
 
 await test("each tool a plugin skill names is served by Hosted MCP or the local connector", () => {
-  assert.equal(skills.length, 6);
+  assert.equal(packaged.length, 6);
+  assert.equal(directory.length, 5);
   assert.ok(hosted.includes("get_profile"));
   assert.ok(declared, "plugin_mcp_tests.rs no longer declares EXPECTED");
   assert.equal(local.length, Number(declared[1]));

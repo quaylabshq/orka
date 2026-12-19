@@ -85,7 +85,7 @@ bun run dev:profile
 - `scripts/ci-checks.sh` runs the same checks as CI. The pre-push hook runs them too, without CI’s time limits.
 - `bun run mac` builds the app and the DMG.
 
-[Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/orka/README.md)
+[Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/thencee/README.md)
 
 ---
 

@@ -1,0 +1,35 @@
+{
+  "repository": "https://github.com/quaylabshq/thencee",
+  "interface": {
+    "displayName": "Thencee",
+    "shortDescription": "Project context across agents",
+    "longDescription": "Thencee keeps a team's project context in one place: accepted decisions and other memories, instruction files, plans, shared skills and shared coding sessions. With this plugin you can search that context, read a teammate's shared session, check a project's sync status, and, when the connection has write access, save a memory or update a plan. Thencee is for software teams who already use it. You sign in to Thencee Cloud and choose the projects, data types and permissions this connection can use, and the service checks them on every call. The plugin cannot read files on your computer, change project members or permissions, or approve review requests. Those stay in the Thencee app.",
+    "developerName": "Thencee",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "websiteURL": "https://www.thencee.com",
+    "privacyPolicyURL": "https://www.thencee.com/privacy",
+    "termsOfServiceURL": "https://www.thencee.com/terms",
+    "defaultPrompt": [
+      "Find the shared context and skills relevant to my project.",
+      "Save this decision to Thencee and update the project plan.",
+      "Check this project's sync status and pending requests."
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  },
+  "publication": {
+    "release_notes": "First release. Search a project's shared memories, instructions, plans, skills and sessions, read a teammate's shared session, check sync status, and save a memory or update a plan when the connection has write access."
+  },
+  "mcp": {
+    "name": "thencee",
+    "url": "https://mcp.thencee.com/mcp",
+    "auth": {
+      "type": "oauth",
+      "authorizationUrl": "https://api.thencee.com/hosted-mcp/oauth/authorize",
+      "tokenUrl": "https://api.thencee.com/hosted-mcp/oauth/token",
+      "registrationUrl": "https://api.thencee.com/hosted-mcp/oauth/register",
+      "client": { "mode": "dcr" }
+    }
+  }
+}

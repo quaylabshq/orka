@@ -153,7 +153,7 @@ impl Antigravity {
         let mut manifest = json!({
             "$schema": SCHEMA,
             "name": SERVER,
-            "displayName": "Orka",
+            "displayName": "Thencee",
             "version": version.to_string(),
             "logo": "assets/icon.png",
         });
@@ -363,16 +363,17 @@ impl Assistant for Antigravity {
     /// another plugin when its `plugin.json` isn't Orka's, such as Orka's
     /// package for Claude Code that `agy plugin install` copied there.
     /// Without a `plugin.json`, a folder that holds only names Orka writes,
-    /// `orka-*` skill folders and Finder's `.DS_Store` is Orka's.
+    /// its skill folders, named `thencee-*` or, up to plugin 0.3.8, `orka-*`,
+    /// and Finder's `.DS_Store` is Orka's.
     fn plugin_folder(&self, base: &Path) -> Option<PluginFolder> {
         let folder = base.join(PLUGIN);
         let orkas = match std::fs::read_to_string(folder.join("plugin.json")) {
             Ok(manifest) => jsonc(&manifest).is_some_and(|manifest| {
                 manifest["$schema"] == SCHEMA
                     && manifest["name"] == SERVER
-                    && manifest["displayName"] == "Orka"
+                    && named(&manifest["displayName"])
                     && manifest["logo"] == "assets/icon.png"
-                    && manifest["author"]["name"] == "Orka"
+                    && named(&manifest["author"]["name"])
             }),
             Err(_) => {
                 // The connector's file counts even while a global server
@@ -390,7 +391,9 @@ impl Assistant for Antigravity {
                         || (ours.contains(&name.as_str())
                             && (name != "skills"
                                 || names(&folder.join("skills")).all(|skill| {
-                                    skill == ".DS_Store" || skill.starts_with("orka-")
+                                    skill == ".DS_Store"
+                                        || skill.starts_with("thencee-")
+                                        || skill.starts_with("orka-")
                                 })))
                 })
             }
@@ -451,6 +454,12 @@ fn connector(path: &Path) -> Option<Option<Connector>> {
 }
 
 /// The names in `folder`, or none when it can't be read.
+/// Whether a manifest's display or author name is this app's: Thencee, or
+/// Orka in a manifest written up to plugin 0.3.8.
+fn named(name: &Value) -> bool {
+    name == "Thencee" || name == "Orka"
+}
+
 fn names(folder: &Path) -> impl Iterator<Item = String> {
     std::fs::read_dir(folder)
         .into_iter()

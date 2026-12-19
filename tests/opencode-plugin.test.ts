@@ -11,7 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import plugin, { type Context } from "../plugins/orka/opencode/index.js";
+import plugin, {
+  type Context,
+} from "../plugins/thencee-desktop/opencode/index.js";
 
 type Handler = (event: never) => unknown;
 type Session = { parentID?: string; fork?: unknown; time: { busy?: unknown } };
@@ -289,7 +291,10 @@ await test("the installed plugin reads its command and profile from the sidecar"
     await import("node:fs/promises").then(({ mkdir }) =>
       mkdir(folder, { recursive: true }),
     );
-    await copyFile("plugins/orka/opencode/index.ts", join(folder, "index.ts"));
+    await copyFile(
+      "plugins/thencee-desktop/opencode/index.ts",
+      join(folder, "index.ts"),
+    );
     const installed = (
       await import(pathToFileURL(join(folder, "index.ts")).href)
     ).default as typeof plugin;

@@ -1248,8 +1248,8 @@ for (const viewport of [
         ],
         removeDelay: 600,
         removeKept: [
-          "~/.config/opencode/skills/orka-operate",
-          "~/.config/opencode/skills/orka-share-selected",
+          "~/.config/opencode/skills/thencee-operate",
+          "~/.config/opencode/skills/thencee-share-selected",
         ],
       },
     });
@@ -1286,7 +1286,7 @@ for (const viewport of [
     await expect(removing).toHaveText("Removing…");
     await expect(update).toBeDisabled();
     const removed =
-      "Removed Thencee’s plugin and skills from OpenCode, except ~/.config/opencode/skills/orka-operate and ~/.config/opencode/skills/orka-share-selected, which differ from Thencee’s copies. The orka connector stays in OpenCode’s configuration until you delete it there.";
+      "Removed Thencee’s plugin and skills from OpenCode, except ~/.config/opencode/skills/thencee-operate and ~/.config/opencode/skills/thencee-share-selected, which differ from Thencee’s copies. The orka connector stays in OpenCode’s configuration until you delete it there.";
     await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
     await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
     await expect(plugins).toContainText("OpenCodeNot installed");
@@ -1395,8 +1395,8 @@ for (const viewport of [
         ],
         removeDelay: 600,
         removeKept: [
-          "~/.pi/agent/skills/orka-operate",
-          "~/.pi/agent/skills/orka-share-selected",
+          "~/.pi/agent/skills/thencee-operate",
+          "~/.pi/agent/skills/thencee-share-selected",
         ],
         removeConnector: true,
       },
@@ -1441,7 +1441,7 @@ for (const viewport of [
     await expect(removeOpenCode).toHaveText("Remove");
     await expect(update).toBeDisabled();
     const removed =
-      "Removed Thencee’s extension, skills and connector from Pi, except ~/.pi/agent/skills/orka-operate and ~/.pi/agent/skills/orka-share-selected, which differ from Thencee’s copies.";
+      "Removed Thencee’s extension, skills and connector from Pi, except ~/.pi/agent/skills/thencee-operate and ~/.pi/agent/skills/thencee-share-selected, which differ from Thencee’s copies.";
     await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
     await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
     await expect(plugins).toContainText("PiNot installed");
@@ -1675,7 +1675,7 @@ for (const viewport of [
           ),
         ],
         removeDelay: 600,
-        removeKept: ["~/.gemini/config/plugins/orka/skills/orka-operate"],
+        removeKept: ["~/.gemini/config/plugins/orka/skills/thencee-operate"],
         removeConnector: true,
       },
     });
@@ -1709,7 +1709,7 @@ for (const viewport of [
     await expect(removing).toHaveText("Removing…");
     await expect(update).toBeDisabled();
     const removed =
-      "Removed Thencee’s plugin, skills and connector from Antigravity, except ~/.gemini/config/plugins/orka/skills/orka-operate, which differs from Thencee’s copy.";
+      "Removed Thencee’s plugin, skills and connector from Antigravity, except ~/.gemini/config/plugins/orka/skills/thencee-operate, which differs from Thencee’s copy.";
     await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
     await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
     await expect(plugins).toContainText("AntigravityNot installed");
@@ -1934,7 +1934,7 @@ test("explains why the OpenCode setup couldn’t install and what it kept", asyn
         { host: "opencode", status: "not_installed", installedVersion: null },
       ),
       installError: { message },
-      installKept: ["~/.config/opencode/skills/orka-operate"],
+      installKept: ["~/.config/opencode/skills/thencee-operate"],
     },
   });
   await settings
@@ -1960,7 +1960,7 @@ test("explains why the OpenCode setup couldn’t install and what it kept", asyn
   await expect(plugins.getByRole("alert")).toHaveCount(0);
   await expect(plugins).toContainText("Reopen OpenCode to use the plugin.");
   await expect(plugins).toContainText(
-    "Kept ~/.config/opencode/skills/orka-operate, which differs from Thencee’s copy.",
+    "Kept ~/.config/opencode/skills/thencee-operate, which differs from Thencee’s copy.",
   );
   await expect(
     plugins.getByRole("button", {
@@ -1995,7 +1995,7 @@ test("connector installation instructions open the maintained guide and recover 
     )
     .toBeGreaterThanOrEqual(12);
   const url =
-    "https://github.com/quaylabshq/orka/blob/main/plugins/orka/README.md#connect";
+    "https://github.com/quaylabshq/thencee/blob/main/plugins/thencee-desktop/README.md#connect";
   await instructions.click();
   expect(
     (await settingsCalls(page)).find((call) => call.command === "open_web_link")

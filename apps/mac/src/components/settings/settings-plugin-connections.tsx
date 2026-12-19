@@ -79,7 +79,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
   }, []);
   const [setupError, setSetupError] = useState("");
   const installationUrl =
-    "https://github.com/quaylabshq/orka/blob/main/plugins/orka/README.md#connect";
+    "https://github.com/quaylabshq/thencee/blob/main/plugins/thencee-desktop/README.md#connect";
   const identity: ConnectionIdentity | null =
     result ??
     (error
