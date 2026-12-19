@@ -148,20 +148,7 @@ async function fixture(
             ...(mode === "names" ? { name: "Mira Shah" } : {}),
           },
         ],
-        memberRules:
-          mode === "mixed" || mode === "partial"
-            ? [
-                {
-                  userId: "member",
-                  class: "instructions",
-                  rule: {
-                    mode: "read",
-                    create: "hidden",
-                    canShare: false,
-                  } as ClassRule,
-                },
-              ]
-            : ([] as { userId: string; class: string; rule: ClassRule }[]),
+        memberRules: [] as { userId: string; class: string; rule: ClassRule }[],
         resourceRules: [
           {
             resourceId: "skill",
@@ -350,43 +337,6 @@ async function fixture(
                       ],
                     };
                   return catalog;
-                case "policy": {
-                  const input = args.input!;
-                  if (input.expectedPolicyRevision !== catalog.policyRevision)
-                    throw new Error(
-                      "Permissions changed; refresh and review again",
-                    );
-                  if (mode === "partial" && input.class === "memory")
-                    throw new Error("Permissions changed during save");
-                  if (input.userId) {
-                    const existing = catalog.memberRules.find(
-                      (item) =>
-                        item.class === input.class &&
-                        item.userId === input.userId,
-                    );
-                    if (existing) existing.rule = input.rule as ClassRule;
-                    else
-                      catalog.memberRules.push({
-                        userId: String(input.userId),
-                        class: String(input.class),
-                        rule: input.rule as ClassRule,
-                      });
-                  } else
-                    catalog.policy[input.class as keyof ProjectRules] =
-                      input.rule as ClassRule;
-                  catalog.policyRevision++;
-                  return { policyRevision: catalog.policyRevision };
-                }
-                case "inherit":
-                  catalog.memberRules = catalog.memberRules.filter(
-                    (item) =>
-                      !(
-                        item.userId === args.input!.userId &&
-                        item.class === args.input!.class
-                      ),
-                  );
-                  catalog.policyRevision++;
-                  return { policyRevision: catalog.policyRevision };
                 case "request-access":
                   return { status: "pending" };
                 case "draft":
@@ -768,12 +718,6 @@ test("switching projects keeps Reviews open and returns to Settings Members", as
     await expect(
       rowButton(section(page, "To decide"), requestTitle),
     ).toBeVisible();
-    await expect(
-      screen.getByRole("button", {
-        name: "Default member permissions",
-        exact: true,
-      }),
-    ).toHaveCount(0);
   }
   await toMembers(page);
   await expect(

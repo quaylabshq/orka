@@ -410,9 +410,6 @@
     }
   },
   "tests/ui/governance.spec.ts": {
-    "typescript/no-base-to-string": {
-      "count": 1
-    },
     "unicorn/no-array-fill-with-reference-type": {
       "count": 1
     }
