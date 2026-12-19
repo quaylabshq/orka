@@ -6,12 +6,13 @@ import {
   FileIcon,
   FolderIcon,
   HouseIcon,
+  InboxIcon,
   LayersIcon,
+  ListChecksIcon,
   MessagesSquareIcon,
   RadioIcon,
   ScrollTextIcon,
 } from "lucide-react";
-import { ChecklistIcon, InboxIcon } from "@primer/octicons-react";
 import React from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "motion/react";
@@ -47,7 +48,7 @@ const sections = [
   { kind: "live", label: "Live", icon: RadioIcon },
   { kind: "session", label: "Sessions", icon: MessagesSquareIcon },
   { kind: "plan", label: "Plans", icon: ScrollTextIcon },
-  { kind: "reviews", label: "Reviews", icon: ChecklistIcon },
+  { kind: "reviews", label: "Reviews", icon: ListChecksIcon },
 ] as const;
 type NavigationSection = (typeof sections)[number];
 type SidebarPage = ProjectPage | "inbox";

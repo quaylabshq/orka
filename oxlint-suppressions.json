@@ -29,11 +29,6 @@
       "count": 4
     }
   },
-  "apps/mac/src/components/inbox/inbox-icons.tsx": {
-    "react/no-children-prop": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/inbox/inbox-thread.tsx": {
     "react/purity": {
       "count": 1

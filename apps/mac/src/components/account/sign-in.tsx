@@ -1,4 +1,3 @@
-import { MarkGithubIcon } from "@primer/octicons-react";
 import {
   ArrowLeftIcon,
   KeyRoundIcon,
@@ -36,7 +35,7 @@ import {
   useOnboardingToast,
   useOnboardingToastKind,
 } from "../ui/onboarding/toast.js";
-import type { IconGlyph } from "../ui/icons.js";
+import { GithubMarkIcon } from "../ui/icons.js";
 import { LegalLink } from "../ui/web-link.js";
 import { SignInVisual } from "./sign-in-visual.js";
 import type { Account } from "./use-account.js";
@@ -53,9 +52,6 @@ export type SignInProblem =
 const codeLength = 6;
 const positions = [0, 1, 2, 3, 4, 5] as const;
 const emailShape = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const GitHubGlyph: IconGlyph = ({ size }) => (
-  <MarkGithubIcon size={Number(size) || 16} />
-);
 
 async function problemOf(error: unknown): Promise<SignInProblem> {
   try {
@@ -513,7 +509,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
   if (screen === "github")
     return shell(
       <OnboardingCentred
-        mark={<OnboardingTile icon={GitHubGlyph} />}
+        mark={<OnboardingTile icon={GithubMarkIcon} />}
         title="Finish in your browser"
         titleRef={heading}
         lines={status("GitHub sign-in is open in your browser.")}
@@ -527,7 +523,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
             begin("github");
           }}
         >
-          <MarkGithubIcon size={16} aria-hidden="true" />
+          <GithubMarkIcon size={16} aria-hidden="true" />
           Reopen GitHub
         </OnboardingButton>
         <OnboardingGhost
@@ -684,7 +680,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
                 begin("github");
               }}
             >
-              <MarkGithubIcon size={16} aria-hidden="true" />
+              <GithubMarkIcon size={16} aria-hidden="true" />
               Continue with GitHub
             </OnboardingButton>
           )}
