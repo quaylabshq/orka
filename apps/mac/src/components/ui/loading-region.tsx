@@ -5,16 +5,15 @@ import { Skeleton, SkulletProvider, type SkeletonProps } from "skullet/react";
 import { clearPermissionDrafts } from "../settings/settings-permission-model.js";
 
 const LoadingScope = createContext("");
+// Skullet draws its own shapes, so it takes the colors and radius of the package's th-skeleton.
+const shape = {
+  base: "var(--bg-control)",
+  highlight: "var(--bg-control-pressed)",
+};
 const theme = {
-  light: {
-    base: "var(--border-default)",
-    highlight: "var(--state-pressed)",
-  },
-  dark: {
-    base: "var(--border-default)",
-    highlight: "var(--state-pressed)",
-  },
-  radius: "var(--radius-detail)",
+  light: shape,
+  dark: shape,
+  radius: "var(--radius-sm)",
   animation: "pulse" as const,
   speed: "slow" as const,
 };
