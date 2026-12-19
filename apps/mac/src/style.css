@@ -1409,23 +1409,6 @@
 .permission-activation-details p {
   margin-block: 12px 0;
 }
-.governance-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-block: 12px;
-  border-bottom: 1px solid var(--border-default);
-}
-.governance-row > span {
-  flex: 1;
-  min-width: 160px;
-  overflow-wrap: anywhere;
-}
-.governance-row small {
-  display: block;
-  color: var(--text-secondary);
-}
 .governance-files {
   display: grid;
   gap: 16px;
@@ -1479,12 +1462,10 @@
   overscroll-behavior: contain;
   padding: 28px 32px 76px;
 }
-.management-content > *,
-.member-permissions > * {
+.management-content > * {
   margin-bottom: 20px;
 }
-.management-heading,
-.permission-card-heading {
+.management-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -1498,23 +1479,13 @@
   @apply text-heading-xs;
   margin-top: 0;
 }
-.members-page h4 {
-  @apply text-label-sm;
-}
 .members-page p,
-.reviews-page .permission-card p,
-.members-page small,
-.management-meta,
-.management-note {
+.reviews-page .permission-card p {
   color: var(--text-secondary);
 }
 .members-page p,
 .reviews-page .permission-card p {
   margin-block: 8px;
-}
-.management-meta,
-.management-note {
-  @apply text-body-xs;
 }
 .member-list {
   border: 1px solid var(--border-default);
@@ -1544,55 +1515,21 @@
 .member-row strong {
   @apply text-label-sm;
 }
-.permission-card,
-.permission-review {
+.permission-card {
   padding: 20px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-secondary);
 }
-.permission-review > div {
-  margin-block: 16px;
-}
 @media (max-width: 999px) {
   .management-content {
     padding: 20px 20px 68px;
   }
-  .member-row > .management-meta {
-    display: none;
-  }
 }
 @media (max-width: 720px) {
-  .management-heading,
-  .permission-card-heading {
+  .management-heading {
     flex-wrap: wrap;
   }
-}
-
-.permission-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-.permission-grid .permission-card {
-  padding: 16px;
-}
-.permission-grid .permission-card-heading {
-  align-items: center;
-  min-height: 28px;
-  margin-bottom: 12px;
-}
-.permission-grid h4 {
-  margin: 0;
-}
-.permission-grid .check {
-  display: flex;
-  flex-direction: row;
-  margin-bottom: 0;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-  font-size: 12px;
 }
 .permission-select-trigger {
   display: flex;
@@ -1632,19 +1569,6 @@
   outline-offset: -1px;
   margin-left: auto;
 }
-.member-list-entry {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-right: 12px;
-}
-.member-list-entry + .member-list-entry {
-  border-top: 1px solid var(--border-default);
-}
-.member-list-entry .member-row {
-  flex: 1;
-  min-width: 0;
-}
 .management-danger {
   color: var(--red-text);
 }
@@ -1673,11 +1597,6 @@
 .management-log-entry time {
   font-size: 12px;
   color: var(--text-secondary);
-}
-@media (max-width: 1099px) {
-  .permission-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .resource-index-body > .resource-access-request {
