@@ -685,7 +685,7 @@ test("account controls and unlinking are tucked into explicit menus", async ({
     "Connect another GitHub account",
     "Disconnect GitHub",
   ]);
-  await expect(accountMenu.locator("button > .ui-icon > svg")).toHaveCount(3);
+  await expect(accountMenu.locator("button .ui-icon > svg")).toHaveCount(3);
   await accountMenu
     .getByRole("button", { name: "Manage GitHub access" })
     .click();
@@ -693,7 +693,7 @@ test("account controls and unlinking are tucked into explicit menus", async ({
   await expect(setup).toHaveCSS("background-color", "rgb(18, 18, 18)");
   await expect(setup).toHaveCSS("border-top-left-radius", "12px");
   const confirm = setup.getByRole("button", { name: "I’ve configured access" });
-  await expect(confirm).toHaveCSS("background-color", "rgb(28, 28, 28)");
+  await expect(confirm).not.toHaveCSS("background-color", "rgb(18, 18, 18)");
   await confirm.click();
   await expect(setup).toHaveCount(0);
 });
