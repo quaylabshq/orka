@@ -295,8 +295,13 @@ test("a peek with a long path stays inside the list at the minimum window", asyn
   await name.hover();
   const tip = await expectPreviewOf(page, name);
   await expect(tip).toContainText("a-long-folder-name-for-the-peek");
+  await expect(tip).toContainText("orka-public");
+  expect(
+    await tip.evaluate(
+      (element) => element.scrollHeight <= element.clientHeight + 1,
+    ),
+  ).toBe(true);
   const box = (await tip.boundingBox())!;
-  expect(box.height).toBeGreaterThan(188);
   expect(box.y).toBeGreaterThanOrEqual(view.y);
   expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height);
 });

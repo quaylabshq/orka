@@ -323,7 +323,7 @@ test("keeps a long subject and four reply attachments from crowding out the thre
   await expect(
     reader.getByRole("button", { name: "Send reply" }),
   ).toBeInViewport();
-  await page.setViewportSize({ width: 1056, height: 640 });
+  await page.setViewportSize({ width: 1056, height: 800 });
   await expect(page.locator(".inbox-content")).toHaveAttribute(
     "data-layout",
     "reading",

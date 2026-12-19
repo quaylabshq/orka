@@ -346,7 +346,6 @@ test("Sessions reuses ready and in-flight Home titles and retries failed reads",
   ).toBeVisible();
 
   await openLibrary(page, "Sessions");
-  const sessions = page.getByRole("tab", { name: /^Sessions/ });
   const table = page.getByRole("table");
   await expect(
     table.getByRole("button", { name: "Session decisions 1", exact: true }),
@@ -383,7 +382,7 @@ test("Sessions reuses ready and in-flight Home titles and retries failed reads",
   await expect(pill).toHaveCount(0);
 
   await page.getByRole("button", { name: /^Home/ }).click();
-  await sessions.click();
+  await openLibrary(page, "Sessions");
   await expect(table).toHaveAttribute("aria-busy", "false");
   expect((await titleCalls()).sort()).toEqual([
     "session-1",
