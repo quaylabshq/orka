@@ -135,17 +135,17 @@
   text-align: left;
 }
 .ob-chip[aria-pressed="true"] {
-  border-color: var(--brand-accent);
+  border-color: var(--bg-accent);
   background:
     linear-gradient(
-      var(--onboarding-selected-surface),
-      var(--onboarding-selected-surface)
+      var(--bg-accent-subtle),
+      var(--bg-accent-subtle)
     ),
     var(--surface-secondary);
   color: var(--text-primary);
 }
 .ob-shell input.ob-input--strong {
-  color: var(--onboarding-strong-text);
+  color: var(--fg-default);
 }
 
 .ob-setup,
@@ -222,7 +222,7 @@
 }
 .ob-choice[aria-checked="true"] .ob-choice__radio {
   border: 0;
-  background: var(--brand-accent);
+  background: var(--bg-accent);
 }
 .ob-choice__text {
   display: flex;
@@ -242,7 +242,7 @@
   line-height: var(--onboarding-item-line-height);
   letter-spacing: var(--onboarding-item-letter-spacing);
   font-weight: var(--font-weight-semibold);
-  color: var(--onboarding-strong-text);
+  color: var(--fg-default);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

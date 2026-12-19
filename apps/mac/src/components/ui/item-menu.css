@@ -45,7 +45,7 @@
 }
 
 .item-menu-action[data-danger]:not([data-disabled]) {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .item-menu-label {
@@ -175,7 +175,7 @@
 }
 
 .artifact-link-dialog p[role="alert"] {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .artifact-link-status:empty {
@@ -485,7 +485,7 @@
 }
 
 .modal.resource-command-dialog p[role="alert"] {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .modal.resource-command-dialog .resource-command-confirm {

@@ -11,7 +11,7 @@ main[data-inbox] .workspace-header .sync-status {
 }
 
 main[data-inbox] .workspace-header .sync-status-count {
-  @apply rounded-none border-l border-line bg-transparent pl-2 pr-0 text-[var(--amber-text)];
+  @apply rounded-none border-l border-line bg-transparent pl-2 pr-0 text-[var(--fg-warning)];
 }
 
 @container inbox-window (max-width: 36rem) {
@@ -166,7 +166,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-row-status {
-  @apply w-fit shrink-0 border border-line bg-raised px-1.5 text-label-xs;
+  @apply w-fit shrink-0 border border-line bg-tint px-1.5 text-label-xs;
   border-radius: var(--radius-detail);
 }
 
@@ -325,7 +325,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-image-thumbnail {
-  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-raised p-2 text-left text-body-xs text-secondary;
+  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-tint p-2 text-left text-body-xs text-secondary;
   border-radius: var(--radius-md);
 }
 
@@ -354,7 +354,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-image-placeholder {
-  @apply h-20 w-28 max-w-full bg-raised;
+  @apply h-20 w-28 max-w-full bg-tint;
   border-radius: var(--radius-detail);
 }
 
@@ -461,7 +461,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-reply-form {
-  @apply my-2.5 grid min-w-0 gap-1 border border-line bg-raised p-1.5;
+  @apply my-2.5 grid min-w-0 gap-1 border border-line bg-tint p-1.5;
   border-radius: var(--radius-surface);
 }
 
@@ -545,7 +545,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-action-error {
-  @apply m-0 rounded-lg border border-line bg-raised p-2 text-body-xs text-secondary;
+  @apply m-0 rounded-lg border border-line bg-tint p-2 text-body-xs text-secondary;
 }
 
 .inbox-compose {
@@ -583,7 +583,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-metadata-json {
-  @apply m-0 mt-2 whitespace-pre-wrap bg-raised p-3 text-body-sm text-secondary;
+  @apply m-0 mt-2 whitespace-pre-wrap bg-tint p-3 text-body-sm text-secondary;
   border-radius: var(--radius-detail);
   overflow-wrap: anywhere;
 }

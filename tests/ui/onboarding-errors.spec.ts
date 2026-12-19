@@ -32,7 +32,7 @@ test.use({ viewport: { width: 1160, height: 800 } });
 const redText = (page: Page) =>
   page.evaluate(() => {
     const probe = document.createElement("span");
-    probe.style.color = "var(--red-text)";
+    probe.style.color = "var(--fg-danger)";
     document.body.append(probe);
     const red = getComputedStyle(probe).color;
     probe.remove();
@@ -42,7 +42,7 @@ const redText = (page: Page) =>
 const redOutsideToast = (page: Page, allowed: string[]) =>
   page.evaluate((allowed) => {
     const probe = document.createElement("span");
-    probe.style.color = "var(--red-text)";
+    probe.style.color = "var(--fg-danger)";
     document.body.append(probe);
     const red = getComputedStyle(probe).color;
     probe.remove();

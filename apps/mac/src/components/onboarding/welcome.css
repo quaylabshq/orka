@@ -63,7 +63,7 @@
   width: 978px;
   height: 282px;
   overflow: hidden;
-  border: 1px solid var(--onboarding-welcome-card-border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-welcome-card);
   background: var(--surface-secondary);
   transform: translateX(-50%);
@@ -201,7 +201,7 @@
   border-radius: var(--radius-full);
 }
 .ob-welcome__knowledge > div:first-child b {
-  background: var(--green-text);
+  background: var(--fg-success);
 }
 .ob-welcome__knowledge i {
   width: 140px;

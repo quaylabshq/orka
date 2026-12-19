@@ -198,7 +198,7 @@
 .index-table-fork {
   flex-shrink: 0;
   margin-left: -2px;
-  color: var(--blue-text);
+  color: var(--fg-info);
 }
 
 .index-table-repository-label {
@@ -285,18 +285,18 @@
 }
 
 .index-status-pill[data-tone="red"] {
-  background: var(--red-surface);
-  color: var(--red-text);
+  background: var(--bg-danger-subtle);
+  color: var(--fg-danger);
 }
 
 .index-status-pill[data-tone="amber"] {
-  background: var(--amber-surface);
-  color: var(--amber-text);
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
 }
 
 .index-status-pill[data-tone="blue"] {
-  background: var(--blue-surface);
-  color: var(--blue-text);
+  background: var(--bg-info-subtle);
+  color: var(--fg-info);
 }
 
 .index-table-actions {

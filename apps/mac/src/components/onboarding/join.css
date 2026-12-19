@@ -9,7 +9,7 @@
 }
 .ob-join__loader {
   flex-shrink: 0;
-  color: var(--blue-text);
+  color: var(--fg-info);
 }
 
 .ob-join .ob-toast {

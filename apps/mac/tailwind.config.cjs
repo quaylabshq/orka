@@ -33,7 +33,9 @@ module.exports = {
       sidebar: "var(--bg-subtle)",
       panel: "var(--bg-panel)",
       content: "var(--bg-content)",
-      raised: "var(--bg-tint)",
+      tint: "var(--bg-tint)",
+      card: "var(--bg-card)",
+      "card-edge": "var(--border-card)",
       hover: "var(--bg-tint)",
       line: "var(--border-subtle)",
       edge: "var(--border-edge)",
@@ -43,9 +45,6 @@ module.exports = {
       muted: "var(--fg-muted)",
       inverse: "var(--fg-inverse)",
       selected: "var(--bg-tint-strong)",
-      surface: {
-        tertiary: "var(--bg-tint)",
-      },
     },
     extend: {
       fontWeight: {

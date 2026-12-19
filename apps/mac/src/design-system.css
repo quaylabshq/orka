@@ -16,16 +16,8 @@
     --surface-primary: var(--bg-app);
     --surface-secondary: var(--bg-content);
     --surface-tertiary: var(--bg-tint);
-    --live-canvas: var(--bg-content);
-    --live-inset: var(--bg-tint);
-    --live-queue: var(--bg-tint);
-    --live-message: var(--bg-tint-strong);
-    --live-input: var(--bg-tint-strong);
-    --live-input-glass: color-mix(in srgb, var(--live-input) 88%, transparent);
+    --live-input-glass: color-mix(in srgb, var(--bg-tint) 88%, transparent);
     --live-input-filter: blur(16px);
-    --live-edge: var(--border-subtle);
-    --live-active: var(--bg-accent);
-    --live-bypass: var(--fg-warning);
     --live-editor-radius: var(--radius-xl);
     --motion-duration-spin: var(--duration-spin);
     --text-primary: var(--fg-default);
@@ -60,14 +52,6 @@
     --brand-copper: var(--copper-9);
     --brand-copper-deep: var(--copper-7);
     --brand-copper-light: var(--copper-11);
-    --green-text: var(--fg-success);
-    --green-surface: var(--bg-success-subtle);
-    --red-text: var(--fg-danger);
-    --red-surface: var(--bg-danger-subtle);
-    --amber-text: var(--fg-warning);
-    --amber-surface: var(--bg-warning-subtle);
-    --blue-text: var(--fg-info);
-    --blue-surface: var(--bg-info-subtle);
     --field-radius: var(--radius-md);
     --field-lg-icon-gap: var(--space-3);
     --field-md-icon-gap: var(--space-3);
@@ -184,7 +168,6 @@
     --label-2xs-font-weight: var(--font-weight-medium);
     --label-2xs-letter-spacing: var(--body-2xs-letter-spacing);
 
-    --brand-accent: var(--bg-accent);
     --onboarding-font-family: var(--font-display);
     --onboarding-radius-pill: var(--radius-full);
     --onboarding-radius-panel: var(--radius-lg);
@@ -193,7 +176,6 @@
     --onboarding-radius-toast: var(--radius-md);
     --onboarding-radius-tile: var(--radius-md);
     --onboarding-radius-check: var(--radius-sm);
-    --onboarding-scrim: var(--scrim);
     --onboarding-shadow-toast: var(--shadow-md);
     --onboarding-shadow-modal: var(--shadow-lg);
     --onboarding-shadow-choice-selected: inset 0 0 0 1px var(--border-subtle);
@@ -246,8 +228,6 @@
       rgb(115, 115, 115) 60%,
       rgb(115, 115, 115) 100%
     );
-    --onboarding-selected-surface: var(--bg-accent-subtle);
-    --onboarding-strong-text: var(--fg-default);
     --onboarding-card-wash: linear-gradient(
       180deg,
       rgb(26 54 50 / 20%) 0%,
@@ -262,7 +242,6 @@
       rgb(18 18 18 / 90%) 70%,
       #121212 100%
     );
-    --onboarding-quiet-text: var(--fg-muted);
     --onboarding-sync-shimmer: linear-gradient(
       to right,
       rgb(96 165 250 / 45%) 0%,
@@ -291,7 +270,6 @@
     --onboarding-welcome-stroke: 0.4px rgb(255 255 255 / 0.36);
     --onboarding-welcome-font-size: 52px;
     --onboarding-welcome-letter-spacing: -0.26px;
-    --onboarding-welcome-card-border: var(--border-subtle);
     --onboarding-radius-welcome-card: var(--radius-xl);
     --onboarding-checklist-wash: linear-gradient(
       180deg,
@@ -302,7 +280,6 @@
     );
     --onboarding-hover-overlay: inset 0 0 0 100vmax var(--bg-tint);
     --onboarding-pressed-overlay: inset 0 0 0 100vmax var(--bg-tint-strong);
-    --onboarding-modal-scrim: var(--scrim);
     --onboarding-background-visual: linear-gradient(
       180deg,
       rgb(26 54 50) 0%,
@@ -806,7 +783,7 @@
   }
   @media (prefers-reduced-transparency: reduce) {
     .session-dock .session-editor {
-      background: var(--live-input);
+      background: var(--bg-tint);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }

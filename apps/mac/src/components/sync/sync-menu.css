@@ -30,11 +30,11 @@
 }
 
 .sync-status-indicator[data-tone="amber"] {
-  color: var(--amber-text);
+  color: var(--fg-warning);
 }
 
 .sync-status-indicator[data-tone="green"] {
-  color: var(--green-text);
+  color: var(--fg-success);
 }
 
 .sync-status-dot {
@@ -174,7 +174,7 @@
 }
 
 .sync-now-icon[data-tone="amber"] {
-  color: var(--amber-text);
+  color: var(--fg-warning);
 }
 
 .sync-menu .ui-button.sync-now-action,
@@ -451,13 +451,13 @@
 }
 
 .sync-pill[data-tone="amber"] {
-  background: var(--amber-surface);
-  color: var(--amber-text);
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
 }
 
 .sync-pill[data-tone="blue"] {
-  background: var(--blue-surface);
-  color: var(--blue-text);
+  background: var(--bg-info-subtle);
+  color: var(--fg-info);
 }
 
 .sync-next-cancel.ui-button {

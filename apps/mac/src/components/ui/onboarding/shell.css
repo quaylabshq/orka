@@ -69,7 +69,7 @@
 }
 .ob-dots > li[aria-current] {
   width: 24px;
-  background: var(--brand-accent);
+  background: var(--bg-accent);
 }
 .ob-shell__content {
   position: relative;
@@ -292,7 +292,7 @@
   border-color: var(--border-focus);
 }
 .ob-shell input.ob-input[aria-invalid="true"] {
-  border-color: var(--red-text);
+  border-color: var(--fg-danger);
 }
 .ob-shell input.ob-input--muted {
   color: var(--text-tertiary);
@@ -384,10 +384,10 @@
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .ob-toast--success .ob-toast__icon {
-  color: var(--green-text);
+  color: var(--fg-success);
 }
 .ob-toast--neutral .ob-toast__icon {
   color: var(--text-primary);
@@ -484,20 +484,20 @@
   height: 12px;
 }
 .ob-state--syncing {
-  background: var(--blue-surface);
-  color: var(--blue-text);
+  background: var(--bg-info-subtle);
+  color: var(--fg-info);
 }
 .ob-state--synced {
-  background: var(--green-surface);
-  color: var(--green-text);
+  background: var(--bg-success-subtle);
+  color: var(--fg-success);
 }
 .ob-state--offline {
   background: var(--surface-tertiary);
   color: var(--text-secondary);
 }
 .ob-state--attention {
-  background: var(--red-surface);
-  color: var(--red-text);
+  background: var(--bg-danger-subtle);
+  color: var(--fg-danger);
 }
 .ob-spin {
   animation: ob-spin var(--onboarding-spin-duration) linear infinite;
@@ -685,7 +685,7 @@
 }
 
 .overlay-backdrop.ob-scrim {
-  background: var(--onboarding-scrim);
+  background: var(--scrim);
 }
 .modal.toast-host-modal.ob-modal {
   inset: 131px auto auto 50%;

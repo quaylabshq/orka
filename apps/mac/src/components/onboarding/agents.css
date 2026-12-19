@@ -136,10 +136,10 @@
   height: 12px;
 }
 .ob-agents__done {
-  background: var(--green-surface);
+  background: var(--bg-success-subtle);
   line-height: var(--onboarding-small-line-height);
   letter-spacing: var(--onboarding-small-letter-spacing);
-  color: var(--green-text);
+  color: var(--fg-success);
 }
 .ob-agents__missing {
   flex-shrink: 0;
@@ -171,7 +171,7 @@
   line-height: var(--onboarding-body-line-height);
   letter-spacing: var(--onboarding-body-letter-spacing);
   font-weight: var(--font-weight-medium);
-  color: var(--onboarding-quiet-text);
+  color: var(--fg-muted);
   cursor: pointer;
 }
 .ob-skip:hover {
@@ -370,7 +370,7 @@
 .ob-chat__composer > p > span > b {
   width: 2px;
   height: 25px;
-  background: var(--brand-accent);
+  background: var(--bg-accent);
 }
 .ob-chat__composer > div {
   display: flex;

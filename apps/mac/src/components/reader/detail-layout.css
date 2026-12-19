@@ -137,12 +137,12 @@
   gap: 8px;
 }
 .detail-status--info {
-  background: var(--blue-surface);
-  color: var(--blue-text);
+  background: var(--bg-info-subtle);
+  color: var(--fg-info);
 }
 .detail-status--warning {
-  background: var(--amber-surface);
-  color: var(--amber-text);
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
 }
 .detail-status--neutral {
   background: var(--surface-tertiary);
@@ -269,9 +269,9 @@
 .detail-comparison-timeline > span {
   width: 24px;
   height: 24px;
-  border: 7px solid var(--green-surface);
+  border: 7px solid var(--bg-success-subtle);
   border-radius: 50%;
-  background: var(--green-text);
+  background: var(--fg-success);
   background-clip: content-box;
 }
 .detail-comparison-timeline::after {
@@ -357,7 +357,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--blue-text);
+  background: var(--fg-info);
   pointer-events: none;
 }
 .detail-facts {
@@ -401,7 +401,7 @@
   margin-top: -10px;
 }
 .detail-info-note.detail-info-note--error {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .detail-info-note {
   display: flex;
@@ -663,15 +663,15 @@
   white-space: nowrap;
 }
 .diff-count--removed {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .diff-count--added {
-  color: var(--green-text);
+  color: var(--fg-success);
 }
 .diff-card-removed {
   font-family: var(--font-body);
   font-size: 12px;
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .diff-card-summary-status {
   font-family: var(--font-body);
@@ -740,7 +740,7 @@
 }
 .code-heading,
 .code-key {
-  color: var(--blue-text);
+  color: var(--fg-info);
 }
 .code-string {
   color: var(--copper-11);
@@ -932,7 +932,7 @@
   margin: 0;
 }
 .review-drawer .detail-status--warning {
-  color: var(--amber-text);
+  color: var(--fg-warning);
 }
 .review-files:has(.diff-lines) {
   padding-bottom: 48px;
@@ -1005,12 +1005,12 @@
   color: var(--text-primary);
 }
 .access-pill--suggest {
-  background: var(--blue-surface);
-  color: var(--blue-text);
+  background: var(--bg-info-subtle);
+  color: var(--fg-info);
 }
 .access-pill--read {
-  background: var(--amber-surface);
-  color: var(--amber-text);
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
 }
 .access-pill--hidden {
   background: var(--surface-tertiary);

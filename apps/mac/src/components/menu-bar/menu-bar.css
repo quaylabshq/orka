@@ -152,7 +152,7 @@ html[data-system-tray] {
   max-height: 36px;
   overflow-y: auto;
   margin: 0;
-  color: var(--red-text);
+  color: var(--fg-danger);
   font-size: 12px;
   line-height: 18px;
   overflow-wrap: anywhere;

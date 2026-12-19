@@ -255,7 +255,7 @@
 
 .add-skills-failed {
   flex-shrink: 0;
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .add-skills-agents {
@@ -305,11 +305,11 @@
   height: 20px;
   flex-shrink: 0;
   align-items: center;
-  color: var(--amber-text);
+  color: var(--fg-warning);
 }
 
 .add-skills-note[data-tone="error"] .add-skills-note-icon {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .add-skills-message {
@@ -420,7 +420,7 @@
 }
 
 .add-skills-peek-error {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .add-skills-peek-meta[data-agents] > svg,

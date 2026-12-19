@@ -373,14 +373,14 @@
 }
 
 .live-page {
-  background: var(--live-canvas);
+  background: var(--bg-content);
   color: var(--text-primary);
 }
 .live-page .live-directory {
   background: var(--surface-secondary);
   gap: 6px;
   flex-shrink: 0;
-  border-color: var(--live-queue);
+  border-color: var(--bg-tint);
 }
 @container (min-width:801px) {
   .live-directory {
@@ -404,7 +404,7 @@
   flex-direction: row;
   margin: 0;
   color: var(--text-secondary);
-  background: var(--live-inset);
+  background: var(--bg-tint);
   cursor: text;
   height: 36px;
   flex-shrink: 0;
@@ -447,13 +447,13 @@
 }
 .live-create:hover:enabled,
 .live-option:hover {
-  background: var(--live-inset);
+  background: var(--bg-tint);
 }
 .live-create:disabled {
   opacity: 0.45;
 }
 .live-option[aria-current] {
-  background: var(--live-queue);
+  background: var(--bg-tint);
 }
 .live-list h3 {
   font-size: var(--body-xs-font-size);
@@ -472,7 +472,7 @@
 }
 .live-chat .live-heading {
   padding: 12px 18px;
-  border-color: var(--live-queue);
+  border-color: var(--bg-tint);
 }
 .live-turn,
 .live-message,
@@ -488,7 +488,7 @@
   max-width: 88%;
   min-width: 0;
   border-radius: var(--radius-overlay);
-  background: var(--live-message);
+  background: var(--bg-tint);
   padding: 11px 16px;
 }
 .live-sender {
@@ -505,7 +505,7 @@
   border: 0;
   border-radius: var(--radius-full);
   cursor: pointer;
-  background: var(--live-edge);
+  background: var(--border-subtle);
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
   font-size: var(--body-2xs-font-size);
@@ -531,9 +531,9 @@
   max-width: min(280px, 38vw);
   overflow-wrap: anywhere;
   padding: 5px 9px;
-  background: var(--live-inset);
+  background: var(--bg-tint);
   color: var(--text-primary);
-  border: 1px solid var(--live-edge);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
@@ -578,8 +578,8 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-overlay);
-  border: 1px solid var(--live-edge);
-  background: var(--live-queue);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-tint);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
   box-shadow: var(--shadow-workspace);
@@ -630,7 +630,7 @@
 .live-source-heading {
   margin: 6px 8px 0;
   padding: 10px 0 4px;
-  border-top: 1px solid var(--live-edge);
+  border-top: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
 }
@@ -656,7 +656,7 @@
 }
 .live-file-review {
   margin: 4px 0 8px;
-  background: var(--live-inset);
+  background: var(--bg-tint);
   border-radius: var(--radius-md);
   padding: 4px 8px 12px;
 }
@@ -689,11 +689,11 @@
 }
 .live-diff-count span:first-child,
 .live-code [data-change="added"] {
-  color: var(--green-text);
+  color: var(--fg-success);
 }
 .live-diff-count span:last-child,
 .live-code [data-change="removed"] {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 
 .live-question {

@@ -52,20 +52,20 @@
 
 .live-markdown .markdown-table,
 .live-markdown .markdown-code-block {
-  border-color: var(--live-edge);
+  border-color: var(--border-subtle);
   border-radius: var(--radius-md);
 }
 
 .live-markdown .markdown-table :is(th, td) {
   font-size: var(--body-sm-font-size);
   line-height: var(--body-sm-line-height);
-  border-color: var(--live-edge);
+  border-color: var(--border-subtle);
 }
 
 .live-markdown .markdown-table thead th,
 .live-markdown .markdown-code-header {
-  background: var(--live-inset);
-  border-color: var(--live-edge);
+  background: var(--bg-tint);
+  border-color: var(--border-subtle);
 }
 
 .live-markdown .markdown-code-header > span {

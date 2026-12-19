@@ -54,7 +54,7 @@
 }
 .session-dock .session-tray {
   border: 1px solid var(--session-edge);
-  background: var(--live-queue);
+  background: var(--bg-tint);
   border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
   padding: 1px 8px 18px 11px;
   margin: 0 13px -17px;
@@ -105,7 +105,7 @@
   text-overflow: ellipsis;
 }
 .session-line .session-actions {
-  background: var(--live-inset);
+  background: var(--bg-tint);
   flex: 1 0 100%;
   padding: 8px;
   border-radius: var(--radius-md);
@@ -121,7 +121,7 @@
 }
 .session-editor {
   position: relative;
-  background: var(--live-input);
+  background: var(--bg-tint);
   border: 1px solid var(--session-edge);
   border-radius: var(--live-editor-radius);
   padding: 13px 10px 9px;
@@ -229,7 +229,7 @@
   max-width: 40%;
 }
 .session-dock .session-editor .session-permission[data-full="true"] {
-  color: var(--live-bypass);
+  color: var(--fg-warning);
 }
 .session-dock .session-buttons .session-model {
   margin-left: auto;
@@ -264,8 +264,8 @@
 }
 .session-dock .session-editor .session-chips button {
   max-width: 90%;
-  background: var(--live-edge);
-  border: 1px solid var(--live-edge);
+  background: var(--border-subtle);
+  border: 1px solid var(--border-subtle);
 }
 .session-edit {
   justify-content: space-between;
@@ -273,7 +273,7 @@
 }
 .session-warning {
   padding: 0 5px 8px;
-  color: var(--amber-text);
+  color: var(--fg-warning);
   font-size: var(--body-sm-font-size);
 }
 .session-foot {
@@ -301,9 +301,9 @@
   gap: 2px;
   max-height: min(320px, 40vh);
   overflow: auto;
-  border: 1px solid var(--live-edge);
+  border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-workspace);
-  background: var(--live-queue);
+  background: var(--bg-tint);
   color: var(--text-primary);
   border-radius: var(--radius-list);
   padding: 6px;
@@ -348,7 +348,7 @@
   font: inherit;
   padding: 8px;
   color: inherit;
-  background: var(--live-inset);
+  background: var(--bg-tint);
   border: none;
   border-radius: var(--radius-md);
 }
@@ -399,7 +399,7 @@
   gap: 4px;
   align-items: center;
   font-weight: inherit;
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .session-group[open] > summary > svg:last-child,
 .session-call[open] > summary > svg:last-child {
@@ -420,7 +420,7 @@
   font-size: var(--body-sm-font-size);
   overflow-wrap: anywhere;
   background: var(--bg-card);
-  border: 1px solid var(--live-input);
+  border: 1px solid var(--bg-tint);
   margin: 4px 0 10px;
   padding: 12px 14px;
   border-radius: var(--radius-surface);
@@ -485,7 +485,7 @@
   height: 6px;
   border-radius: var(--radius-full);
   content: "";
-  background: var(--live-active);
+  background: var(--bg-accent);
   margin-right: 5px;
   vertical-align: middle;
 }
@@ -504,7 +504,7 @@
   display: block;
   width: 52px;
   height: 52px;
-  border: 1px solid var(--live-edge);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 0;
   overflow: hidden;
@@ -527,7 +527,7 @@
   min-height: 24px;
   padding: 2px;
   border-radius: var(--radius-full);
-  background: var(--live-inset);
+  background: var(--bg-tint);
   color: var(--text-primary);
 }
 .session-preview {
@@ -545,7 +545,7 @@
   padding: 8px 8px 10px;
 }
 .session-effort strong {
-  color: var(--blue-text);
+  color: var(--fg-info);
   font-size: var(--body-md-font-size);
   padding: 0;
   font-weight: 500;
@@ -571,7 +571,7 @@
   padding: 0 13px;
   height: 26px;
   border-radius: var(--radius-full);
-  background: var(--live-edge);
+  background: var(--border-subtle);
 }
 .session-slider:focus-within {
   outline: 2px solid var(--border-focus);
@@ -602,7 +602,7 @@
   content: "";
   position: absolute;
   inset: 0 0 0 -13px;
-  background: var(--blue-text);
+  background: var(--fg-info);
   border-radius: var(--radius-full) 0 0 var(--radius-full);
 }
 .session-slider span::after {

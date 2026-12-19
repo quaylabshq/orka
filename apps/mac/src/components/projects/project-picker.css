@@ -155,14 +155,14 @@ label.project-picker__row > input {
 }
 
 .project-picker__badge--match {
-  color: var(--green-text);
-  background: var(--green-surface);
+  color: var(--fg-success);
+  background: var(--bg-success-subtle);
   border-color: transparent;
 }
 
 .project-picker__badge--warn {
-  color: var(--amber-text);
-  background: var(--amber-surface);
+  color: var(--fg-warning);
+  background: var(--bg-warning-subtle);
   border-color: transparent;
 }
 

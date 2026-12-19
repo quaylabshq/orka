@@ -31,11 +31,11 @@
   width: 100%;
   padding: 14px 16px 14px 14px;
   border-radius: var(--onboarding-radius-toast);
-  background: var(--red-surface);
+  background: var(--bg-danger-subtle);
 }
 .ob-share__off > svg {
   flex-shrink: 0;
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .ob-share__off p {
   display: flex;
@@ -341,7 +341,7 @@
   top: 388px;
   width: 1px;
   height: 184px;
-  background: var(--brand-accent);
+  background: var(--bg-accent);
   opacity: 0.4;
 }
 .ob-flow__line--private {
@@ -443,7 +443,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-full);
-  background: var(--brand-accent);
+  background: var(--bg-accent);
   box-shadow: var(--onboarding-flow-halo);
 }
 .ob-flow__dot--skills {

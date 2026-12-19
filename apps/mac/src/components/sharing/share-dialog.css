@@ -76,7 +76,7 @@
 
 .modal.share-dialog .share-dialog-scope-note {
   margin: 0;
-  color: var(--amber-text);
+  color: var(--fg-warning);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
   text-align: center;
@@ -170,32 +170,32 @@
 }
 
 .share-dialog-pill--info {
-  background: var(--blue-surface);
-  color: var(--blue-text);
+  background: var(--bg-info-subtle);
+  color: var(--fg-info);
 }
 
 .share-dialog-pill--warning {
-  background: var(--amber-surface);
-  color: var(--amber-text);
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
 }
 
 .share-dialog-pill--success {
-  background: var(--green-surface);
-  color: var(--green-text);
+  background: var(--bg-success-subtle);
+  color: var(--fg-success);
 }
 
 .share-dialog-pill--danger {
-  background: var(--red-surface);
-  color: var(--red-text);
+  background: var(--bg-danger-subtle);
+  color: var(--fg-danger);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .share-dialog-pill[data-shimmer] > span:not(.sr-only) {
     background: linear-gradient(
         90deg,
-        var(--blue-text) 30%,
+        var(--fg-info) 30%,
         var(--text-primary) 50%,
-        var(--blue-text) 70%
+        var(--fg-info) 70%
       )
       0 0 / 300% 100%;
     background-clip: text;

@@ -152,7 +152,7 @@
 }
 .signin-visual__bubble--prompt b {
   font-weight: var(--font-weight-regular);
-  color: var(--blue-text);
+  color: var(--fg-info);
 }
 .signin-visual__mark {
   position: relative;

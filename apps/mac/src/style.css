@@ -168,7 +168,7 @@
   }
   input:not([type="checkbox"]),
   select {
-    @apply min-h-10 min-w-0 rounded-md border-0 bg-raised px-3 py-2 text-body-sm text-foreground;
+    @apply min-h-10 min-w-0 rounded-md border-0 bg-tint px-3 py-2 text-body-sm text-foreground;
   }
   select {
     border-radius: var(--field-radius);
@@ -357,7 +357,7 @@
     @apply truncate;
   }
   .project-selector-symbol {
-    @apply grid h-8 w-8 shrink-0 place-items-center bg-raised;
+    @apply grid h-8 w-8 shrink-0 place-items-center bg-tint;
     border-radius: var(--radius-md);
   }
   .project-selector-chevron {
@@ -455,8 +455,8 @@
     color: var(--text-on-solid);
   }
   .project-section-badge[data-status="pending"] {
-    background: var(--amber-surface);
-    color: var(--amber-text);
+    background: var(--bg-warning-subtle);
+    color: var(--fg-warning);
   }
   .sidebar-collapsed .project-section-badge {
     @apply absolute end-0 top-0 px-1 py-0 leading-none;
@@ -503,7 +503,7 @@
     @apply bg-hover;
   }
   .sidebar-update-review {
-    @apply grid min-w-0 gap-2 rounded-xl border border-line bg-raised p-3 text-left;
+    @apply grid min-w-0 gap-2 rounded-xl border border-line bg-tint p-3 text-left;
   }
   .sidebar-update-popover {
     @apply z-40 overflow-auto shadow-2xl;
@@ -755,10 +755,10 @@
     @apply flex justify-center;
   }
   .skill-origin-badge {
-    @apply inline-flex shrink-0 items-center rounded border border-line bg-surface-tertiary px-1.5 py-0.5 text-body-2xs text-secondary;
+    @apply inline-flex shrink-0 items-center rounded border border-line bg-tint px-1.5 py-0.5 text-body-2xs text-secondary;
   }
   .resource-discovery-status {
-    @apply mb-4 flex flex-col items-start gap-3 border border-line bg-raised p-4 text-body-xs text-secondary;
+    @apply mb-4 flex flex-col items-start gap-3 border border-line bg-tint p-4 text-body-xs text-secondary;
     border-radius: var(--radius-surface);
     overflow-wrap: anywhere;
   }
@@ -950,12 +950,12 @@
     outline-offset: 2px;
   }
   .markdown-content :not(pre) > code {
-    @apply rounded border border-line bg-raised px-1 text-foreground;
+    @apply rounded border border-line bg-tint px-1 text-foreground;
     font-family: var(--font-mono);
     font-size: 0.88em;
   }
   .markdown-callout {
-    @apply my-4 rounded-md border border-line bg-raised px-4 py-3;
+    @apply my-4 rounded-md border border-line bg-tint px-4 py-3;
   }
   .markdown-callout-title {
     @apply flex items-center gap-2 text-label-sm font-semibold text-foreground;
@@ -967,7 +967,7 @@
     margin-bottom: 0;
   }
   .markdown-code-block {
-    @apply my-4 min-w-0 overflow-hidden rounded-lg border border-line bg-raised;
+    @apply my-4 min-w-0 overflow-hidden rounded-lg border border-line bg-tint;
   }
   .markdown-code-header {
     @apply flex items-center justify-between gap-2 border-b border-line px-3 py-1 text-label-xs text-secondary;
@@ -977,7 +977,7 @@
     overflow-wrap: anywhere;
   }
   .markdown-content pre {
-    @apply my-4 overflow-x-auto rounded-lg bg-raised px-4 py-3;
+    @apply my-4 overflow-x-auto rounded-lg bg-tint px-4 py-3;
   }
   .markdown-code-block > pre {
     @apply m-0 rounded-none;
@@ -1025,7 +1025,7 @@
     @apply w-full border-collapse text-left text-body-md;
   }
   .markdown-table thead th {
-    @apply bg-raised text-label-sm font-semibold text-secondary;
+    @apply bg-tint text-label-sm font-semibold text-secondary;
   }
   .markdown-table :is(th, td) {
     @apply min-w-20 border-b px-2.5 py-2 align-top;
@@ -1065,14 +1065,14 @@
     accent-color: var(--text-primary);
   }
   .markdown-image-note {
-    @apply my-4 block rounded-lg bg-raised px-3 py-2 text-xs text-muted;
+    @apply my-4 block rounded-lg bg-tint px-3 py-2 text-xs text-muted;
   }
   .addition,
   .deletion {
     @apply block border-l-2 pl-3;
   }
   .addition {
-    @apply border-foreground bg-raised text-foreground;
+    @apply border-foreground bg-tint text-foreground;
   }
   .deletion {
     @apply border-strong text-secondary;
@@ -1085,14 +1085,14 @@
     display: inline-block;
   }
   .error {
-    @apply border-l-2 border-strong bg-raised text-foreground;
+    @apply border-l-2 border-strong bg-tint text-foreground;
   }
   .error::before {
     content: "!";
     @apply mr-2 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-secondary text-label-2xs;
   }
   .conflict {
-    @apply my-6 rounded-lg bg-raised p-4 text-xs;
+    @apply my-6 rounded-lg bg-tint p-4 text-xs;
   }
   .conflict > strong {
     @apply flex items-center gap-2 text-label-sm;
@@ -1117,7 +1117,7 @@
     @apply m-0 text-body-xs text-secondary;
   }
   .auth .auth-status {
-    @apply m-0 bg-raised p-3 text-body-sm text-secondary;
+    @apply m-0 bg-tint p-3 text-body-sm text-secondary;
     border-radius: var(--radius-surface);
     overflow-wrap: anywhere;
   }
@@ -1151,7 +1151,7 @@
     color: var(--text-primary);
   }
   .modal.session-launch-dialog .session-launch-alert {
-    color: var(--red-text);
+    color: var(--fg-danger);
   }
   .create-project-form {
     @apply flex flex-col;
@@ -1166,7 +1166,7 @@
     @apply m-0 text-label-sm;
   }
   .source-folder-list {
-    @apply overflow-hidden rounded-xl bg-raised;
+    @apply overflow-hidden rounded-xl bg-tint;
   }
   .source-folder-row {
     @apply flex min-h-12 items-center gap-2 px-3 text-sm;
@@ -1206,7 +1206,7 @@
     @apply mt-4;
   }
   .project-sharing-choices {
-    @apply overflow-hidden rounded-lg bg-surface-tertiary;
+    @apply overflow-hidden rounded-lg bg-tint;
   }
   .project-sharing-choice {
     @apply mb-0 flex flex-row items-center gap-3 px-3 py-2;
@@ -1251,7 +1251,7 @@
     min-inline-size: 10rem;
   }
   .setup-error {
-    @apply mt-5 flex items-start gap-2.5 rounded-md border border-edge bg-raised p-3 text-body-xs;
+    @apply mt-5 flex items-start gap-2.5 rounded-md border border-edge bg-tint p-3 text-body-xs;
     overflow-wrap: anywhere;
   }
   .setup-error svg {
@@ -1261,10 +1261,10 @@
     @apply flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-8;
   }
   .folder-connection {
-    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-edge bg-raised p-4;
+    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-edge bg-tint p-4;
   }
   .connection-symbol {
-    @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised;
+    @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-tint;
   }
   .folder-connection h2 {
     @apply mb-1 text-label-sm;
@@ -1438,7 +1438,7 @@
   margin: 0;
 }
 .changes-review-body > [role="alert"] {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .changes-review-modal .governance-files {
   max-height: none;
@@ -1578,10 +1578,10 @@
   margin-left: auto;
 }
 .management-danger {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .management-danger:hover:not(:disabled) {
-  color: var(--red-text);
+  color: var(--fg-danger);
 }
 .management-logs > * + * {
   margin-top: 20px;

@@ -46,8 +46,8 @@
   white-space: nowrap;
 }
 .ob-invite__chip[data-problem] {
-  background: var(--red-surface);
-  color: var(--red-text);
+  background: var(--bg-danger-subtle);
+  color: var(--fg-danger);
 }
 .ob-invite__emails[data-sending] .ob-invite__chip {
   opacity: 0.6;
@@ -113,7 +113,7 @@
   outline: 0;
   background: none;
   color: var(--text-primary);
-  caret-color: var(--brand-accent);
+  caret-color: var(--bg-accent);
   font: inherit;
   letter-spacing: inherit;
 }
@@ -305,12 +305,12 @@ button.ob-invite__project {
 .ob-invite__sending > svg {
   width: 12px;
   height: 12px;
-  color: var(--blue-text);
+  color: var(--fg-info);
 }
 .ob-invite__copied {
   gap: 6px;
-  background: var(--green-surface);
-  color: var(--green-text);
+  background: var(--bg-success-subtle);
+  color: var(--fg-success);
   font-size: var(--onboarding-small-font-size);
   line-height: var(--onboarding-small-line-height);
   letter-spacing: var(--onboarding-small-letter-spacing);
@@ -399,8 +399,8 @@ button.ob-invite__project {
   height: 32px;
   padding: 0 16px;
   border-radius: var(--onboarding-radius-pill);
-  background: var(--green-surface);
-  color: var(--green-text);
+  background: var(--bg-success-subtle);
+  color: var(--fg-success);
   font-size: var(--onboarding-small-font-size);
   line-height: var(--onboarding-small-line-height);
   letter-spacing: var(--onboarding-small-letter-spacing);

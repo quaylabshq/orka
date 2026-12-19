@@ -167,7 +167,7 @@
 
 .index-access-title > svg {
   flex-shrink: 0;
-  color: var(--amber-text);
+  color: var(--fg-warning);
 }
 
 .index-access-description {
@@ -244,7 +244,7 @@
 
 .index-access-request-fields > [role="alert"] {
   grid-column: 1 / -1;
-  color: var(--red-text);
+  color: var(--fg-danger);
   overflow-wrap: anywhere;
 }
 

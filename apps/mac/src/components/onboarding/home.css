@@ -41,7 +41,7 @@
   fill: var(--surface-tertiary);
 }
 .ob-ring__done {
-  fill: var(--brand-accent);
+  fill: var(--bg-accent);
 }
 .ob-home__steps {
   display: flex;
@@ -142,7 +142,7 @@ img.ob-home__status {
 }
 
 .overlay-backdrop.ob-background-scrim {
-  background: var(--onboarding-modal-scrim);
+  background: var(--scrim);
 }
 .modal.toast-host-modal.ob-background {
   inset: 0;
@@ -226,15 +226,15 @@ img.ob-home__status {
   gap: 4px;
   padding: 2px 4px;
   border-radius: var(--onboarding-radius-pill);
-  background: var(--amber-surface);
-  color: var(--amber-text);
+  background: var(--bg-warning-subtle);
+  color: var(--fg-warning);
 }
 .ob-background__status i {
   display: block;
   width: 4px;
   height: 4px;
   border-radius: var(--radius-full);
-  background: var(--amber-text);
+  background: var(--fg-warning);
 }
 .ob-background__popover ul {
   margin: 0;
