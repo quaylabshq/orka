@@ -5,7 +5,6 @@ import {
   GitForkIcon,
   LockIcon,
   RefreshCwIcon,
-  TriangleAlertIcon,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectResource as Resource } from "../../types.js";
@@ -13,6 +12,7 @@ import { IconButton } from "../ui/icon-button.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { EmptyState } from "../ui/empty-state.js";
+import { PageHeading, type HeadingWarning } from "../ui/page-heading.js";
 import { AccessPill, IndexAccessDialog } from "./index-access.js";
 import type { RequestAccessProps } from "../access/request-access.js";
 import { useToasts } from "../ui/toasts.js";
@@ -67,7 +67,8 @@ export interface ResourceIndexProps {
   discovering?: boolean;
   discoveryResult?: { errors: string[]; failed?: boolean };
   onRefreshLocal?: () => void;
-  status?: React.ReactNode;
+  heading: string;
+  warnings?: readonly HeadingWarning[];
   accessRequest?: React.ReactElement<RequestAccessProps>;
   floatingAction?: React.ReactNode;
   tabs?: React.ReactNode;
@@ -96,7 +97,8 @@ export function ResourceIndex({
   discovering = false,
   discoveryResult,
   onRefreshLocal,
-  status,
+  heading,
+  warnings,
   accessRequest,
   floatingAction,
   tabs,
@@ -347,14 +349,32 @@ export function ResourceIndex({
     />
   );
   const trailing =
-    list && toolbarShown ? (
-      <>
-        {refreshButton}
-        {access}
-      </>
-    ) : emptyRefresh ? (
-      refreshButton
-    ) : undefined;
+    list && (toolbarShown || emptyRefresh) ? refreshButton : undefined;
+  const headingStatus =
+    list && toolbarShown
+      ? access
+      : !list || !restrictedEmpty
+        ? accessRequest
+        : undefined;
+  const discoveryWarning: HeadingWarning = refreshFailed
+    ? {
+        id: "local-refresh",
+        label: refreshing ? "Checking…" : "Refresh failed",
+        title: `Couldn’t refresh local ${noun}`,
+        description: `New or changed ${noun} on this Mac may be missing. The list shows what Thencee found last time.`,
+        action: onRefreshLocal && {
+          label: refreshing ? "Checking…" : "Try again",
+          busy: refreshing,
+          onAction: refreshLocal,
+        },
+      }
+    : {
+        id: "local-unreadable",
+        label: refreshing ? "Checking…" : "Files skipped",
+        title: `Couldn’t read some local ${noun}`,
+        description: `They aren’t in this list. Fix or remove these files, then refresh.`,
+        details: discoveryErrors,
+      };
   const headShown = toolbarShown || emptyRefresh || Boolean(tabs);
   const toolbar = (
     <IndexToolbar
@@ -421,11 +441,19 @@ export function ResourceIndex({
       ref={root}
       tabIndex={-1}
     >
-      {status}
+      <PageHeading
+        warnings={
+          list && discoveryErrors.length > 0 && resources.length > 0
+            ? [...(warnings ?? []), discoveryWarning]
+            : warnings
+        }
+        status={headingStatus}
+      >
+        {heading}
+      </PageHeading>
       <div
         className={`resource-index-body${headShown ? " resource-index-body--sticky-toolbar" : ""}`}
       >
-        {(!list || (!toolbarShown && !restrictedEmpty)) && accessRequest}
         {discovering && resources.length > 0 && (
           <span className="sr-only" role="status">
             Refreshing {noun}…
@@ -436,41 +464,6 @@ export function ResourceIndex({
             {visible.length}{" "}
             {visible.length === 1 ? page.title.toLocaleLowerCase() : noun}
           </span>
-        )}
-        {list && discoveryErrors.length > 0 && resources.length > 0 && (
-          <div className="resource-discovery-status">
-            <div role={refreshing ? "status" : "alert"} aria-atomic="true">
-              <p className="resource-discovery-title">
-                <Icon icon={TriangleAlertIcon} size="sm" variant="secondary" />
-                {refreshing
-                  ? `Checking local ${noun}…`
-                  : refreshFailed
-                    ? `Couldn’t refresh local ${noun}`
-                    : `Some local ${noun} couldn’t be read`}
-              </p>
-              {refreshFailed &&
-                !refreshing &&
-                discoveryErrors.map((error) => (
-                  <p className="resource-discovery-message" key={error}>
-                    {error}
-                  </p>
-                ))}
-            </div>
-            {!refreshFailed && discoveryDetails}
-            {refreshFailed && onRefreshLocal && (
-              <Button
-                size="sm"
-                variant="tertiary"
-                onClick={refreshLocal}
-                disabled={refreshing}
-              >
-                <span className={refreshing ? "sync-activity-icon" : ""}>
-                  <Icon icon={RefreshCwIcon} size="sm" />
-                </span>
-                {refreshing ? "Checking…" : "Try again"}
-              </Button>
-            )}
-          </div>
         )}
         {headShown && toolbar}
         {discovering && !resources.length ? (

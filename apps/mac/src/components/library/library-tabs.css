@@ -4,7 +4,7 @@
 
 .index-toolbar-group {
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
@@ -16,7 +16,7 @@
 .index-toolbar-group > .ui-field {
   flex: 1 1 144px;
   min-width: 0;
-  max-width: 240px;
+  max-width: 360px;
 }
 
 .library-tabs .ui-button[aria-selected="true"] {
@@ -33,7 +33,6 @@
   margin-inline-start: 0;
 }
 
-.library-page,
 .library-panel {
   display: flex;
   flex: 1;

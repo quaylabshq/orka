@@ -1,5 +1,5 @@
 .index-menu-trigger {
-  --control-padding-x: 10px;
+  position: relative;
   flex-shrink: 0;
 }
 
@@ -7,9 +7,11 @@
   background: var(--state-pressed);
 }
 
-.index-menu-value {
-  color: var(--text-tertiary);
-  font-weight: var(--font-weight-regular);
+.index-menu-trigger > .index-menu-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  transform: translate(40%, -40%);
 }
 
 .index-menu-count {
@@ -105,12 +107,6 @@
 
 .index-filter-clear:hover {
   color: var(--text-primary);
-}
-
-@media (max-width: 1000px) {
-  .index-menu-value {
-    display: none;
-  }
 }
 
 .index-head {

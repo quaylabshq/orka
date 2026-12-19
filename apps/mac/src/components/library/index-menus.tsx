@@ -8,6 +8,7 @@ import {
 import React, { useRef } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Button } from "../ui/button.js";
+import { IconButton } from "../ui/icon-button.js";
 import { Icon } from "../ui/icon.js";
 import type { IconGlyph } from "../ui/icons.js";
 import "../ui/item-menu.css";
@@ -44,13 +45,17 @@ export function FilterMenu({
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <Button size="sm" variant="secondary" className="index-menu-trigger">
+        <Button
+          size="sm"
+          variant="secondary"
+          className="ui-icon-button index-menu-trigger"
+          aria-label={count ? `Filter, ${count} applied` : "Filter"}
+          title={count ? `Filter: ${count} applied` : "Filter"}
+        >
           <Icon icon={ListFilterIcon} size="sm" />
-          Filter
           {count > 0 && (
-            <span className="index-menu-count">
+            <span className="index-menu-count" aria-hidden="true">
               {count}
-              <span className="sr-only"> active</span>
             </span>
           )}
         </Button>
@@ -224,11 +229,14 @@ export function SortButton<T extends string>({
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <Button size="sm" variant="secondary" className="index-menu-trigger">
-          <Icon icon={ArrowUpDownIcon} size="sm" />
-          Sort
-          <span className="index-menu-value">{current?.label}</span>
-        </Button>
+        <IconButton
+          icon={ArrowUpDownIcon}
+          size="sm"
+          variant="secondary"
+          className="index-menu-trigger"
+          aria-label={current ? `Sort: ${current.label}` : "Sort"}
+          title={current ? `Sort: ${current.label}` : "Sort"}
+        />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

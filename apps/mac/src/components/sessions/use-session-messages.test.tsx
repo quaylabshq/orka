@@ -152,6 +152,7 @@ function SessionIndex({ local = false }: { local?: boolean }) {
   return (
     <ToastProvider scope="test">
       <ResourceIndex
+        heading="Library"
         skillSummaries={{}}
         kind="session"
         resources={[{ ...resource, local: local ? true : undefined }]}

@@ -1,6 +1,7 @@
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import type { ProjectResource as Resource } from "../../types.js";
+import type { HeadingWarning } from "../ui/page-heading.js";
 
 type Preview = { title: string | null; unavailable?: boolean };
 type TitleItem = { id: string; key: string };
@@ -145,3 +146,11 @@ export function useSessionTitles(
     retry: () => setAttempt((value) => value + 1),
   };
 }
+
+export const sessionTitleWarning = (retry: () => void): HeadingWarning => ({
+  id: "session-titles",
+  label: "Titles missing",
+  title: "Couldn’t load some session titles",
+  description: "Those sessions show a generic name until their titles load.",
+  action: { label: "Try again", onAction: retry },
+});
