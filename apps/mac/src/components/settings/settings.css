@@ -67,10 +67,6 @@
   .repository-card-actions {
     @apply flex shrink-0 items-center gap-1;
   }
-  .repository-source-options {
-    outline: 1px solid var(--border-subtle);
-    outline-offset: -1px;
-  }
   .repository-job-feedback {
     @apply m-0 px-4 pb-4 text-body-xs text-muted;
   }
@@ -102,7 +98,7 @@
   }
   .repository-folder-options,
   .repository-connection-summary {
-    @apply rounded-xl border border-line bg-tint;
+    @apply rounded-xl border border-card-edge bg-card;
   }
   .repository-folder-option {
     @apply flex items-center justify-between gap-3 px-3 py-2;
@@ -182,16 +178,12 @@
   }
   .repository-local-option {
     margin-right: auto;
-    outline: 1px solid var(--border-subtle);
-    outline-offset: -1px;
   }
   .repository-account-row {
     @apply flex items-center justify-between gap-3 text-body-xs text-muted;
   }
   .repository-account-trigger {
     @apply min-w-0;
-    outline: 1px solid var(--border-subtle);
-    outline-offset: -1px;
   }
   .repository-account-trigger > span {
     @apply truncate;
@@ -204,7 +196,7 @@
     @apply truncate;
   }
   .repository-access-setup {
-    @apply flex flex-col items-start gap-3 rounded-xl border border-line bg-tint p-4;
+    @apply flex flex-col items-start gap-3 rounded-xl border border-card-edge bg-card p-4;
   }
   .repository-source-choice {
     @apply mt-3 flex min-w-0 flex-wrap items-center gap-3 text-body-xs;
@@ -327,7 +319,7 @@
     @apply min-w-0;
   }
   .settings-group {
-    @apply m-0 list-none border border-line p-0;
+    @apply m-0 list-none border border-card-edge bg-card p-0;
     border-radius: var(--radius-list);
   }
   .settings-update-card {
@@ -432,7 +424,7 @@
     @apply flex-wrap;
   }
   .settings-diagnostics-list {
-    @apply m-0 w-full list-none rounded-lg border border-line p-0;
+    @apply m-0 w-full list-none rounded-lg border border-card-edge bg-card p-0;
   }
   .settings-diagnostics-list > li {
     @apply px-3 py-2.5;
@@ -500,7 +492,7 @@
     @apply mt-3;
   }
   .settings-notice {
-    @apply space-y-3 rounded-lg border border-line p-4;
+    @apply space-y-3 rounded-lg border border-card-edge bg-card p-4;
   }
   .settings-page-status {
     @apply space-y-2;
@@ -583,7 +575,7 @@
     color: var(--fg-danger);
   }
   .project-lifecycle-feedback {
-    @apply rounded-xl border border-line bg-tint p-3;
+    @apply rounded-xl border border-card-edge bg-card p-3;
   }
   .settings-lifecycle-feedback {
     @apply basis-full;
@@ -635,13 +627,13 @@
     @apply space-y-5;
   }
   .settings-avatar {
-    @apply relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-full border border-line bg-selected text-heading-settings text-secondary;
+    @apply relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-full border border-edge bg-selected text-heading-settings text-secondary;
   }
   .settings-avatar > img {
     @apply h-[72px] w-[72px] rounded-full object-cover;
   }
   .settings-avatar-edit {
-    @apply absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-panel;
+    @apply absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-edge bg-panel;
   }
   .settings-copy-value {
     @apply flex h-10 min-w-0 items-center gap-2.5 rounded-lg bg-tint pl-3 pr-1 text-body-sm text-secondary;
@@ -737,7 +729,7 @@
     font-variant-numeric: tabular-nums;
   }
   .settings-handoff-badge {
-    @apply inline-flex shrink-0 items-center rounded-md border border-line bg-tint px-2 text-label-badge text-secondary;
+    @apply inline-flex shrink-0 items-center rounded-md border border-edge bg-tint px-2 text-label-badge text-secondary;
     height: 20px;
   }
   .settings-handoff-status:empty {
@@ -796,7 +788,7 @@
     @apply truncate;
   }
   .settings-member-role {
-    @apply inline-flex h-8 items-center rounded-lg border border-line px-3 text-label-xs text-foreground;
+    @apply inline-flex h-8 items-center rounded-lg border border-edge px-3 text-label-xs text-foreground;
   }
   .settings-member-controls {
     @apply flex shrink-0 items-center gap-2;
@@ -809,7 +801,7 @@
   }
   .settings-panel .settings-member-controls .permission-select-trigger {
     background: var(--bg-tint);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-edge);
   }
   .settings-add-member {
     background: var(--state-hover);
@@ -871,7 +863,7 @@
     @apply m-0;
   }
   .settings-panel .project-sharing-choices {
-    @apply flex flex-col gap-0 overflow-visible border border-line bg-transparent p-0;
+    @apply flex flex-col gap-0 overflow-visible border border-card-edge bg-card p-0;
     border-radius: var(--radius-list);
   }
   .settings-panel .project-sharing-choice--switch,

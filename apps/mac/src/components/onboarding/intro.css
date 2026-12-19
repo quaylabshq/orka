@@ -137,10 +137,7 @@
 .ob-chip[aria-pressed="true"] {
   border-color: var(--bg-accent);
   background:
-    linear-gradient(
-      var(--bg-accent-subtle),
-      var(--bg-accent-subtle)
-    ),
+    linear-gradient(var(--bg-accent-subtle), var(--bg-accent-subtle)),
     var(--surface-secondary);
   color: var(--text-primary);
 }

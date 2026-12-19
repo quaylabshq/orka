@@ -2,7 +2,8 @@
   --index-cell-padding: 16px;
   width: 100%;
   table-layout: fixed;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
   border-radius: var(--radius-surface);
   border-collapse: separate;
   border-spacing: 0;
@@ -68,7 +69,7 @@
   top: var(--index-head-bottom, 0px);
   height: 36px;
   overflow: visible;
-  background: var(--surface-secondary);
+  background: var(--bg-card);
   color: var(--text-tertiary);
 }
 
@@ -76,13 +77,13 @@
   content: "";
   position: absolute;
   inset: -1px 0 0;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-card);
   pointer-events: none;
 }
 
 .index-table thead th:first-child::before {
   left: -1px;
-  border-left: 1px solid var(--border-subtle);
+  border-left: 1px solid var(--border-card);
   border-top-left-radius: var(--radius-surface);
   box-shadow: calc(-1 * var(--radius-surface)) calc(-1 * var(--radius-surface))
     0 var(--surface-secondary);
@@ -90,7 +91,7 @@
 
 .index-table thead th:last-child::before {
   right: -1px;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-card);
   border-top-right-radius: var(--radius-surface);
   box-shadow: var(--radius-surface) calc(-1 * var(--radius-surface)) 0
     var(--surface-secondary);

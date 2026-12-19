@@ -113,7 +113,7 @@ export function ConflictPanel({
           : "item"
     ];
   return (
-    <div className="conflict rounded-xl border border-line bg-tint">
+    <div className="conflict rounded-xl border border-card-edge bg-card">
       <strong>
         <TriangleAlertIcon size={16} aria-hidden="true" />
         {recovery

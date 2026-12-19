@@ -3,7 +3,7 @@
   --session-quiet: var(--fg-muted);
   --session-ink: var(--fg-default);
   --session-green: var(--bg-accent);
-  --session-edge: var(--border-subtle);
+  --session-edge: var(--border-edge);
   color: var(--session-ink);
   font-size: var(--body-sm-font-size);
   line-height: 1.5;
@@ -264,8 +264,8 @@
 }
 .session-dock .session-editor .session-chips button {
   max-width: 90%;
-  background: var(--border-subtle);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-tint);
+  border: 1px solid var(--border-edge);
 }
 .session-edit {
   justify-content: space-between;
@@ -301,9 +301,9 @@
   gap: 2px;
   max-height: min(320px, 40vh);
   overflow: auto;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   box-shadow: var(--shadow-workspace);
-  background: var(--bg-tint);
+  background: var(--bg-panel);
   color: var(--text-primary);
   border-radius: var(--radius-list);
   padding: 6px;
@@ -504,7 +504,7 @@
   display: block;
   width: 52px;
   height: 52px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
   padding: 0;
   overflow: hidden;

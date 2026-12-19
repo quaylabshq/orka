@@ -50,9 +50,16 @@
   -webkit-box-decoration-break: clone;
 }
 
+.live-markdown .markdown-table {
+  border-color: var(--border-card);
+}
+
+.live-markdown .markdown-code-block {
+  border-color: var(--border-edge);
+}
+
 .live-markdown .markdown-table,
 .live-markdown .markdown-code-block {
-  border-color: var(--border-subtle);
   border-radius: var(--radius-md);
 }
 

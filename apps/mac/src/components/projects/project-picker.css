@@ -33,7 +33,7 @@
   gap: 10px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   background: var(--bg-tint);
   font-size: var(--body-xs-font-size);
   color: var(--text-secondary);
@@ -64,7 +64,7 @@ label.project-picker__row {
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   background: var(--bg-tint);
   cursor: pointer;
   text-align: left;
@@ -148,7 +148,7 @@ label.project-picker__row > input {
   font-weight: var(--font-weight-medium);
   padding: 1px 6px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   color: var(--text-secondary);
   background: var(--bg-tint);
   white-space: nowrap;

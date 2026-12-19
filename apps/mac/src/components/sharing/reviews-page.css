@@ -293,7 +293,8 @@
   flex-direction: column;
   gap: 14px;
   padding: 20px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
   border-radius: var(--radius-md);
 }
 .review-skeleton > span {

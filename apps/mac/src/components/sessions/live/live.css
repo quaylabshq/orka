@@ -22,7 +22,7 @@
   width: clamp(216px, 26%, 320px);
   padding: 16px 12px 0;
   gap: 12px;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-edge);
 }
 .live-toolbar,
 .live-heading,
@@ -135,7 +135,7 @@
 .live-heading {
   flex-flow: row nowrap;
   justify-content: flex-end;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-edge);
   padding: 14px 18px;
 }
 .live-heading > div {
@@ -199,7 +199,7 @@
 .live-review {
   padding: 12px;
   background: var(--bg-tint);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
   max-height: 34vh;
   min-height: 72px;
@@ -533,7 +533,7 @@
   padding: 5px 9px;
   background: var(--bg-tint);
   color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
@@ -578,8 +578,8 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-overlay);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-tint);
+  border: 1px solid var(--border-edge);
+  background: var(--bg-panel);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
   box-shadow: var(--shadow-workspace);
@@ -725,7 +725,7 @@
   gap: 10px;
   padding: 9px 12px;
   margin: 0;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);

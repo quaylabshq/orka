@@ -387,7 +387,8 @@
   margin: 12px 8px 0;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
+  background: var(--bg-tint);
   border-radius: var(--radius-surface);
   list-style: none;
 }

@@ -312,9 +312,9 @@
 }
 
 .detail-card {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-md);
-  background: var(--surface-tertiary);
+  background: var(--bg-card);
   overflow: hidden;
 }
 .detail-info-body {
@@ -583,9 +583,9 @@
 .source-card,
 .diff-card {
   min-width: 0;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-md);
-  background: var(--surface-tertiary);
+  background: var(--bg-card);
   overflow: hidden;
 }
 .source-card-header,
@@ -989,7 +989,7 @@
   align-items: center;
   gap: 8px;
   padding: 5px 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-sm);
   font-size: 13px;
   line-height: 20px;
@@ -1131,7 +1131,7 @@
   display: inline-flex;
   align-items: center;
   padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-md);
   background: var(--bg-card);
   color: var(--text-secondary);
