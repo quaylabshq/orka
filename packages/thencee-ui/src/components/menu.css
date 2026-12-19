@@ -46,8 +46,14 @@
   font: var(--text-small);
 }
 
-.th-menu__item:is([data-highlighted], [data-force~="hover"]) {
+.th-menu__item:is([data-highlighted], [data-force~="hover"], :focus-visible) {
   background: var(--bg-hover);
+}
+
+/* Keyboard focus is the highlight, so an item focused without Radix still shows it. */
+.th-menu__item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-row);
 }
 
 .th-menu__item--danger,
