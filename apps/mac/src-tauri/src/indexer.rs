@@ -1207,7 +1207,9 @@ fn collect_with_session(
             input["contextSources"] = scanned_sources(db, project, logical, native_id)?;
             if kind == "session" {
                 if let Some(refs) = input["contextSources"].as_array_mut() {
-                    crate::session_forks::resolve_local_parents(db, project, source, refs)?;
+                    crate::session_forks::resolve_publication_sources(
+                        db, project, source, &id, refs,
+                    )?;
                 }
             }
             if input["contextSources"].is_null() {
@@ -1440,11 +1442,14 @@ fn collect_agent_session(
         base_revision == 0,
     )?;
     let mut sources = lineage.sources;
-    crate::session_forks::resolve_local_parents(db, project, source, &mut sources)?;
-    for known in shared["contextSources"].as_array().into_iter().flatten() {
-        if !sources.contains(known) {
-            sources.push(known.clone());
-        }
+    // An unsent snapshot can still name a local parent. Preserve every
+    // dependency on a revision already accepted by the service.
+    if base_revision == 0 {
+        crate::session_forks::extend_sources(&mut sources, &shared["contextSources"]);
+    }
+    crate::session_forks::resolve_publication_sources(db, project, source, id, &mut sources)?;
+    if base_revision > 0 {
+        crate::session_forks::extend_sources(&mut sources, &shared["contextSources"]);
     }
     if (!lineage.known && base_revision == 0)
         || sources.len() > crate::agent_sessions::MAX_CONTEXT_SOURCES

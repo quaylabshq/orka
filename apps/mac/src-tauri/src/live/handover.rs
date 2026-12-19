@@ -240,14 +240,7 @@ impl Host {
             let runtime = runtime.as_ref().ok_or("Missing fork.")?;
             let mut refs = state.history.context.clone();
             let parent = json!(self.resource);
-            if !refs.contains(&parent)
-                && !db::rows(
-                    &db,
-                    "SELECT value FROM resources WHERE id=? AND project=?",
-                    &[&self.resource, &self.scope.project],
-                )?
-                .is_empty()
-            {
+            if !refs.contains(&parent) {
                 refs.push(parent);
             }
             db::set(

@@ -34,12 +34,26 @@ fn claude_parent<'a>(id: &str, records: &'a [Value]) -> Option<&'a str> {
     parents.all(|other| other == parent).then_some(parent)
 }
 
-fn extend_sources(sources: &mut Vec<Value>, inherited: &Value) {
+pub(crate) fn extend_sources(sources: &mut Vec<Value>, inherited: &Value) {
     for id in inherited.as_array().into_iter().flatten() {
         if !sources.contains(id) {
             sources.push(id.clone());
         }
     }
+}
+
+pub(crate) fn resolve_publication_sources(
+    db: &Connection,
+    project: &Value,
+    tool: &str,
+    id: &str,
+    sources: &mut Vec<Value>,
+) -> Result<()> {
+    resolve_local_parents(db, project, tool, sources)?;
+    // Older resumes saved their own ID. It is a dependency for a distinct
+    // child, but a new revision cannot derive from itself.
+    sources.retain(|source| source != id);
+    Ok(())
 }
 
 /// Keep original IDs in local history. Only the reviewed copy substitutes
@@ -73,6 +87,8 @@ pub(crate) fn resolve_local_parents(
                AND json_extract(b.value,'$.base.revision')=0
                AND json_extract(b.value,'$.base.resourceId')=r.id
                AND json_extract(b.value,'$.base.owner')=json_extract(r.value,'$.owner')
+               AND json_extract(b.value,'$.base.source')=json_extract(r.value,'$.source')
+               AND json_extract(b.value,'$.base.sourceId') IS json_extract(r.value,'$.sourceId')
              UNION ALL
              SELECT json_object('parent',json_extract(l.value,'$.resource'),
                                 'nativeId',json_extract(l.value,'$.nativeId'),'private',1)
@@ -94,14 +110,23 @@ pub(crate) fn resolve_local_parents(
         let user = db::get(db, "user")?;
         for row in candidates {
             let parent = &row["parent"];
-            let Some(native) = row["nativeId"].as_str() else {
+            let (Some(native), Some(provider)) =
+                (row["nativeId"].as_str(), parent["source"].as_str())
+            else {
                 continue;
             };
             if !user.is_string()
-                || parent["source"] != tool
                 || parent["sourceId"] != project["sourceId"]
                 || parent["deleted"] != false
                 || !parent["access"].is_null()
+            {
+                continue;
+            }
+            // Only a recorded handoff can link two different providers.
+            if provider != tool
+                && !handoffs(db, project, tool)?
+                    .iter()
+                    .any(|handoff| handoff["parentId"] == parent["resourceId"])
             {
                 continue;
             }
@@ -115,7 +140,7 @@ pub(crate) fn resolve_local_parents(
                     db,
                     project,
                     "session",
-                    tool,
+                    provider,
                     path,
                     Some(native),
                 )?

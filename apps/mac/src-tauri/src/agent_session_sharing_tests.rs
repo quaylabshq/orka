@@ -1022,14 +1022,49 @@ async fn automatic_and_selected_shares_keep_a_pending_parents_sources() {
         &json!([id]),
     )
     .unwrap();
+    let child_id = child.resource_id(&f);
     assert_eq!(
-        selected_share(&f, &child.resource_id(&f))["contextSources"],
+        selected_share(&f, &child_id)["contextSources"],
         json!(["shared-memory"])
     );
+    // A pre-upgrade snapshot can also have cached the pending ID.
+    let cached = json!({"resourceId":child_id,"projectId":project,"kind":"session","source":"pi",
+        "owner":owner,"revision":0,"deleted":false,"contextSources":[id]});
+    db::upsert(&f.db, "resources", &child_id, project, &cached).unwrap();
     assert!(!sync_once(&f, &owner).await);
     let pushed = service.pushed("pi");
     assert_eq!(pushed.len(), 1);
     assert_eq!(pushed[0]["contextSources"], json!(["shared-memory"]));
+}
+
+#[tokio::test]
+async fn an_older_resume_does_not_link_a_published_session_to_itself() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    let session = AgentSession::start(&f, "pi");
+    let id = session.resource_id(&f);
+    assert!(!sync_once(&f, &owner).await);
+    assert_eq!(shared(&f, &id)["revision"], 1);
+    db::set(
+        &f.db,
+        &format!(
+            "sessionSources:{}:{}",
+            f.project["id"].as_str().unwrap(),
+            session.id
+        ),
+        &json!([id, "shared-memory"]),
+    )
+    .unwrap();
+    session.write(&f, &["First turn", "Second turn"]);
+    later(&f);
+    assert_eq!(
+        selected_share(&f, &id)["contextSources"],
+        json!(["shared-memory"])
+    );
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 2);
+    assert_eq!(pushed[1]["contextSources"], json!(["shared-memory"]));
 }
 
 #[tokio::test]

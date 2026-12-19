@@ -400,22 +400,24 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
     let mut parent = host.entry.as_ref().unwrap()["resource"].clone();
     parent["revision"] = json!(revision);
     parent["owner"] = json!(host.scope.account);
-    db::upsert(
-        &db,
-        "resources",
-        &host.resource,
-        &host.scope.project,
-        &parent,
-    )
-    .unwrap();
-    db::upsert(
-        &db,
-        "bindings",
-        &host.resource,
-        &host.scope.project,
-        &json!({"base":parent,"nativeId":session}),
-    )
-    .unwrap();
+    if mode != "stopped" {
+        db::upsert(
+            &db,
+            "resources",
+            &host.resource,
+            &host.scope.project,
+            &parent,
+        )
+        .unwrap();
+        db::upsert(
+            &db,
+            "bindings",
+            &host.resource,
+            &host.scope.project,
+            &json!({"base":parent,"nativeId":session}),
+        )
+        .unwrap();
+    }
     let before = host.view().unwrap();
     events::observe(&host).unwrap();
     let active = matches!(mode.as_str(), "active" | "finishing");
@@ -519,6 +521,21 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "reviewed change");
     }
     assert_eq!(host.controlled_id().unwrap(), child);
+    if mode == "stopped" {
+        parent["revision"] = json!(1);
+        db::upsert(
+            &db,
+            "resources",
+            &host.resource,
+            &host.scope.project,
+            &parent,
+        )
+        .unwrap();
+        assert_eq!(
+            json!(host.session_context(&db, &child).unwrap()),
+            json!([inherited, host.resource])
+        );
+    }
 }
 
 pub(crate) fn recover_queued(session: &str, cwd: &std::path::Path, release: impl FnOnce()) {

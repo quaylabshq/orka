@@ -3627,18 +3627,24 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
     let project_id = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project_id, "", &f.project).unwrap();
 
-    for (source, target, shared) in [
-        ("claude", Tool::Pi, true),
-        ("pi", Tool::Claude, true),
-        ("pi", Tool::Claude, false),
+    for (source, target, revision) in [
+        ("claude", Tool::Pi, Some(1)),
+        ("pi", Tool::Claude, Some(1)),
+        ("pi", Tool::Claude, Some(0)),
+        ("pi", Tool::Claude, None),
     ] {
+        let shared = revision == Some(1);
         let inherited = uuid::Uuid::new_v4().to_string();
-        let original_id = if shared {
-            let mut original = session(&f, source, true);
+        let original_id = if let Some(revision) = revision {
+            let mut original = session(&f, source, shared);
             original["sourceId"] = json!(source_id);
             original["contextSources"] = json!([inherited]);
+            original["revision"] = json!(revision);
             let id = original["resourceId"].as_str().unwrap();
             db::upsert(&f.db, "resources", id, project_id, &original).unwrap();
+            let mut binding = indexer::binding(&f.db, id).unwrap();
+            binding["base"] = original.clone();
+            db::upsert(&f.db, "bindings", id, project_id, &binding).unwrap();
             id.to_owned()
         } else {
             let id = uuid::Uuid::new_v4().to_string();
