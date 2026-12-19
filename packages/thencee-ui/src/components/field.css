@@ -110,3 +110,12 @@
   opacity: var(--opacity-disabled);
   pointer-events: none;
 }
+
+/* Sizes match the button's, so a field lines up with the buttons in the same toolbar. */
+.th-input--sm {
+  height: var(--control-sm);
+}
+
+.th-input--lg {
+  height: var(--control-lg);
+}
