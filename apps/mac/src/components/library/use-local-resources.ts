@@ -21,6 +21,7 @@ type CatalogEntry = {
   catalog?: Catalog;
   updatedAt: number;
   restoredAt?: number;
+  restoreFailed?: boolean;
   restoring?: Promise<void>;
   pending?: Promise<void>;
 };
@@ -88,9 +89,11 @@ export function useLocalResources({
       .then((value) => {
         entry.catalog = value ?? { resources: [], errors: [] };
         entry.restoredAt = Date.now();
+        entry.restoreFailed = false;
       })
       .catch(() => {
         entry.catalog ??= { resources: [], errors: [] };
+        entry.restoreFailed = true;
       })
       .finally(() => {
         entry.restoring = undefined;
@@ -190,18 +193,27 @@ export function useLocalResources({
     () => [...(memories ?? []), ...(sessions ?? []), ...(plans ?? [])],
     [memories, sessions, plans],
   );
+  const loading = Boolean(
+    kind &&
+    args &&
+    (catalogs[kind]?.pending ||
+      catalogs[kind]?.catalog?.refreshPending ||
+      !catalogs[kind]?.catalog),
+  );
   return {
     resources,
     pendingCounts: args ? kinds.filter((kind) => !catalogs[kind]?.catalog) : [],
+    unsettledCounts: args
+      ? kinds.filter(
+          (item) =>
+            (item === kind && loading) ||
+            catalogs[item]?.restoreFailed ||
+            Boolean(catalogs[item]?.catalog?.errors.length),
+        )
+      : [],
     errors: kind ? (catalogs[kind]?.catalog?.errors ?? []) : [],
     result: kind ? catalogs[kind]?.catalog : undefined,
-    loading: Boolean(
-      kind &&
-      args &&
-      (catalogs[kind]?.pending ||
-        catalogs[kind]?.catalog?.refreshPending ||
-        !catalogs[kind]?.catalog),
-    ),
+    loading,
     refresh,
   };
 }

@@ -819,14 +819,13 @@ function WorkspaceApp({
         catalogResources,
         project,
         localCatalog.pendingCounts,
-        localCatalog.loading && isLibraryKind(tab) ? tab : undefined,
+        localCatalog.unsettledCounts,
       ),
     [
       catalogResources,
       project,
       localCatalog.pendingCounts,
-      localCatalog.loading,
-      tab,
+      localCatalog.unsettledCounts,
     ],
   );
   const titleCache = useSessionTitleCache(workspaceScope);

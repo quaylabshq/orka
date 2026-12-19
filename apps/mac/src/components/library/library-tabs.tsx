@@ -24,7 +24,7 @@ export function libraryCounts(
   resources: readonly ProjectResource[],
   projectId: string,
   pending: readonly LibraryKind[],
-  loading?: LibraryKind,
+  unsettled: readonly LibraryKind[],
 ): Partial<Record<LibraryKind, number>> {
   const counts: Partial<Record<LibraryKind, number>> = {};
   const skills: ProjectResource[] = [];
@@ -35,7 +35,7 @@ export function libraryCounts(
   }
   counts.skill = groupSkillCopies(skills).length;
   for (const { kind } of libraryTabs) {
-    if (pending.includes(kind) || (kind === loading && !counts[kind]))
+    if (pending.includes(kind) || (unsettled.includes(kind) && !counts[kind]))
       delete counts[kind];
     else counts[kind] ??= 0;
   }
