@@ -1984,7 +1984,11 @@ test("connector installation instructions open the maintained guide and recover 
     name: "Installation instructions",
     exact: true,
   });
-  await expect(instructions).toHaveCSS("box-shadow", /inset/);
+  await expect(instructions).toHaveCSS("box-shadow", "none");
+  await expect(instructions).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await expect
     .poll(() =>
       setup.evaluate((card) => {
