@@ -1440,6 +1440,7 @@ fn collect_agent_session(
         base_revision == 0,
     )?;
     let mut sources = lineage.sources;
+    crate::session_forks::resolve_local_parents(db, project, source, &mut sources)?;
     for known in shared["contextSources"].as_array().into_iter().flatten() {
         if !sources.contains(known) {
             sources.push(known.clone());

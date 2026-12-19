@@ -1510,7 +1510,10 @@ fn fork_opens_captured_session_after_source_catalog_refreshes() {
 
 #[test]
 fn fork_keeps_its_capture_when_the_owned_native_session_gets_a_new_shared_revision() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
     let (id, append) = growing_session(&f, Tool::Claude);
     let host = FakeHost {
         fork_change: Some("revision"),
@@ -1524,6 +1527,10 @@ fn fork_keeps_its_capture_when_the_owned_native_session_gets_a_new_shared_revisi
     assert_eq!(host.calls.borrow().len(), 1);
     let current = crate::local_resources::resource(&f.db, &id).unwrap();
     assert_eq!(current["revision"], 2);
+    assert_eq!(
+        native::session_sources(&f.db, project, opened["nativeId"].as_str().unwrap()).unwrap(),
+        json!([id])
+    );
     let copied =
         crate::local_resources::resource(&f.db, opened["resourceId"].as_str().unwrap()).unwrap();
     let records = json!(crate::history::resource_records(&copied).unwrap()).to_string();
@@ -1647,6 +1654,29 @@ fn fork_attribution_follows_the_new_native_id_without_changing_source_ownership(
         .unwrap(),
         json!(["inherited-source", id])
     );
+    // Forking the as-yet unpublished copy must still require its shared original.
+    let next = session_launcher::launch_with(
+        result["resourceId"].as_str().unwrap(),
+        Tool::Codex,
+        Destination::Desktop,
+        true,
+        &FakeHost::default(),
+    )
+    .unwrap();
+    let mut sources = native::session_sources(
+        &f.db,
+        project["id"].as_str().unwrap(),
+        next["nativeId"].as_str().unwrap(),
+    )
+    .unwrap();
+    crate::session_forks::resolve_local_parents(
+        &f.db,
+        &project,
+        "codex",
+        sources.as_array_mut().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sources, json!(["inherited-source", id]));
     assert_eq!(indexer::binding(&f.db, id).unwrap(), binding);
     assert_eq!(governance_resource(&f, id), resource);
 }
@@ -4010,9 +4040,22 @@ fn a_private_session_fork_inherits_context_without_linking_a_local_id() {
     )
     .unwrap();
     assert_eq!(result["forked"], true);
-    assert_eq!(
-        native::session_sources(&f.db, project, result["nativeId"].as_str().unwrap()).unwrap(),
-        json!(["inherited"])
-    );
+    let read = || {
+        let mut sources =
+            native::session_sources(&f.db, project, result["nativeId"].as_str().unwrap()).unwrap();
+        crate::session_forks::resolve_local_parents(
+            &f.db,
+            &f.project,
+            "codex",
+            sources.as_array_mut().unwrap(),
+        )
+        .unwrap();
+        sources
+    };
+    assert_eq!(read(), json!(["inherited"]));
+    let mut published = local["resource"].clone();
+    published["revision"] = json!(1);
+    db::upsert(&f.db, "resources", &id, project, &published).unwrap();
+    assert_eq!(read(), json!(["inherited", id]));
     assert!(f.outbox().is_empty());
 }

@@ -90,10 +90,28 @@ fn reopened_fork_keeps_shared_and_unverified_context() -> Result<()> {
         &json!({"nativeId":"original","base":parent}),
     )?;
     db::upsert(db, "resources", "parent", project, &parent)?;
+    db::set(db, "sessionSources:project:original", &json!(["ancestor"]))?;
+    let mut ancestor = parent.clone();
+    ancestor["resourceId"] = json!("ancestor");
+    ancestor["contextSources"] = json!(["parent", "shared-original"]);
+    db::upsert(db, "resources", "ancestor", project, &ancestor)?;
+    db::upsert(
+        db,
+        "bindings",
+        "ancestor",
+        project,
+        &json!({"nativeId":"older","base":ancestor}),
+    )?;
     let read = || host.session_context(db, &host.native);
     assert_eq!(
         json!(read()?),
-        json!(["missing", "active", "cached", "inherited"])
+        json!([
+            "missing",
+            "active",
+            "cached",
+            "inherited",
+            "shared-original"
+        ])
     );
 
     for (field, value) in [
@@ -390,6 +408,14 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
         &parent,
     )
     .unwrap();
+    db::upsert(
+        &db,
+        "bindings",
+        &host.resource,
+        &host.scope.project,
+        &json!({"base":parent,"nativeId":session}),
+    )
+    .unwrap();
     let before = host.view().unwrap();
     events::observe(&host).unwrap();
     let active = matches!(mode.as_str(), "active" | "finishing");
@@ -442,7 +468,7 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
     };
     assert_eq!(
         crate::native::session_sources(&db, &host.scope.project, &child).unwrap(),
-        expected
+        json!([inherited, host.resource])
     );
     assert_eq!(json!(host.lock().unwrap().history.context), expected);
     assert!(host.local_action("move", &input).is_err());

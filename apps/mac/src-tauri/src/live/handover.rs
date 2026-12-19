@@ -240,12 +240,10 @@ impl Host {
             let runtime = runtime.as_ref().ok_or("Missing fork.")?;
             let mut refs = state.history.context.clone();
             let parent = json!(self.resource);
-            // A queued first upload already has a cache row but no shared ID.
             if !refs.contains(&parent)
                 && !db::rows(
                     &db,
-                    "SELECT value FROM resources WHERE id=? AND project=?
-                     AND json_extract(value,'$.revision')>0",
+                    "SELECT value FROM resources WHERE id=? AND project=?",
                     &[&self.resource, &self.scope.project],
                 )?
                 .is_empty()
@@ -261,6 +259,9 @@ impl Host {
                 ),
                 &json!(refs),
             )?;
+            // A parent may still be waiting for its first upload. Keep the
+            // local link, but send only the sources that apply at review time.
+            crate::session_forks::resolve_local_parents(&db, &self.source, &self.tool, &mut refs)?;
             state.history.context = refs;
         } else if let (Intent::Continue(Some(turn)), Some(joined)) = (intent, &runtime) {
             // The owner may have started another turn during the handoff.

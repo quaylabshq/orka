@@ -34,9 +34,17 @@ fn claude_parent<'a>(id: &str, records: &'a [Value]) -> Option<&'a str> {
     parents.all(|other| other == parent).then_some(parent)
 }
 
-/// Older forks recorded a local parent as a shared dependency before its first
-/// upload. Resolve those IDs for this publication only. The raw history stays
-/// intact so a later share can enforce a parent that has since been published.
+fn extend_sources(sources: &mut Vec<Value>, inherited: &Value) {
+    for id in inherited.as_array().into_iter().flatten() {
+        if !sources.contains(id) {
+            sources.push(id.clone());
+        }
+    }
+}
+
+/// Keep original IDs in local history. Only the reviewed copy substitutes
+/// a verified local parent's dependencies for its unpublished ID. Once the
+/// parent publishes, the next review will include it again.
 pub(crate) fn resolve_local_parents(
     db: &Connection,
     project: &Value,
@@ -47,40 +55,82 @@ pub(crate) fn resolve_local_parents(
         return Ok(());
     }
     let project_id = project["id"].as_str().ok_or("Missing project")?;
-    let candidates = db::rows(
-        db,
-        "SELECT r.value FROM resources r JOIN bindings b ON b.id=r.id AND b.project=r.project
-         WHERE r.project=? AND r.id IN (SELECT value FROM json_each(?))
-           AND json_extract(r.value,'$.resourceId')=r.id
-           AND json_extract(r.value,'$.kind')='session'
-           AND json_extract(r.value,'$.revision')=0
-           AND json_extract(b.value,'$.base.revision')=0
-           AND json_extract(b.value,'$.base.resourceId')=r.id
-           AND json_extract(b.value,'$.base.owner')=json_extract(r.value,'$.owner')
-           AND json_extract(b.value,'$.nativeId') IS NOT NULL",
-        &[
-            &project_id,
-            &serde_json::to_string(sources).map_err(|e| e.to_string())?,
-        ],
-    )?;
-    if candidates.is_empty() {
-        return Ok(());
-    }
-    let user = db::get(db, "user")?;
     let mut local = Vec::new();
-    for parent in candidates {
-        if user.is_string()
-            && parent["owner"] == user
-            && parent["source"] == tool
-            && parent["sourceId"] == project["sourceId"]
-            && parent["deleted"] == false
-            && parent["access"].is_null()
-        {
-            for inherited in parent["contextSources"].as_array().into_iter().flatten() {
-                if !sources.contains(inherited) {
-                    sources.push(inherited.clone());
-                }
+    let mut next = 0;
+    // Follow nested local forks. Leave each visited ID in the list until the
+    // end so a self-reference or cycle cannot make the walk repeat.
+    while next < sources.len() {
+        let pending = serde_json::to_string(&sources[next..]).map_err(|e| e.to_string())?;
+        next = sources.len();
+        let candidates = db::rows(
+            db,
+            "SELECT json_object('parent',json(r.value),'nativeId',json_extract(b.value,'$.nativeId'))
+             FROM resources r JOIN bindings b ON b.id=r.id AND b.project=r.project
+             WHERE r.project=?1 AND r.id IN (SELECT value FROM json_each(?2))
+               AND json_extract(r.value,'$.resourceId')=r.id
+               AND json_extract(r.value,'$.kind')='session'
+               AND json_extract(r.value,'$.revision')=0
+               AND json_extract(b.value,'$.base.revision')=0
+               AND json_extract(b.value,'$.base.resourceId')=r.id
+               AND json_extract(b.value,'$.base.owner')=json_extract(r.value,'$.owner')
+             UNION ALL
+             SELECT json_object('parent',json_extract(l.value,'$.resource'),
+                                'nativeId',json_extract(l.value,'$.nativeId'),'private',1)
+             FROM local_resources l
+             WHERE l.project=?1 AND l.id IN (SELECT value FROM json_each(?2))
+               AND json_extract(l.value,'$.resource.resourceId')=l.id
+               AND json_extract(l.value,'$.resource.kind')='session'
+               AND json_extract(l.value,'$.resource.nativeSession')=1
+               AND json_extract(l.value,'$.resource.owner') IS NULL
+               AND json_extract(l.value,'$.resource.revision') IS NULL
+               AND json_extract(l.value,'$.owner') IS NULL
+               AND NOT EXISTS (SELECT 1 FROM resources WHERE id=l.id)
+               AND NOT EXISTS (SELECT 1 FROM bindings WHERE id=l.id)",
+            &[&project_id, &pending],
+        )?;
+        if candidates.is_empty() {
+            break;
+        }
+        let user = db::get(db, "user")?;
+        for row in candidates {
+            let parent = &row["parent"];
+            let Some(native) = row["nativeId"].as_str() else {
+                continue;
+            };
+            if !user.is_string()
+                || parent["source"] != tool
+                || parent["sourceId"] != project["sourceId"]
+                || parent["deleted"] != false
+                || !parent["access"].is_null()
+            {
+                continue;
             }
+            if row["private"] == 1 {
+                // A revoked import may have lost its shared row. Its origin
+                // still identifies it, even before the next catalog refresh.
+                let Some(path) = parent["logicalPath"].as_str() else {
+                    continue;
+                };
+                if !crate::local_resources::origin(
+                    db,
+                    project,
+                    "session",
+                    tool,
+                    path,
+                    Some(native),
+                )?
+                .is_null()
+                {
+                    continue;
+                }
+            } else if parent["owner"] != user {
+                continue;
+            }
+            extend_sources(sources, &parent["contextSources"]);
+            extend_sources(
+                sources,
+                &crate::native::session_sources(db, project_id, native)?,
+            );
             local.push(parent["resourceId"].clone());
         }
     }

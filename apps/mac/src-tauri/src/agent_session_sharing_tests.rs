@@ -999,6 +999,40 @@ fn pi_session(f: &Fixture, header: Value) -> String {
 }
 
 #[tokio::test]
+async fn automatic_and_selected_shares_keep_a_pending_parents_sources() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    let project = f.project["id"].as_str().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let parent = json!({"resourceId":id,"projectId":project,"kind":"session","source":"pi",
+        "owner":owner,"revision":0,"deleted":false,"contextSources":["shared-memory"]});
+    db::upsert(&f.db, "resources", &id, project, &parent).unwrap();
+    db::upsert(
+        &f.db,
+        "bindings",
+        &id,
+        project,
+        &json!({"base":parent,"nativeId":uuid::Uuid::new_v4(),"paths":[]}),
+    )
+    .unwrap();
+    let child = AgentSession::start(&f, "pi");
+    db::set(
+        &f.db,
+        &format!("sessionSources:{project}:{}", child.id),
+        &json!([id]),
+    )
+    .unwrap();
+    assert_eq!(
+        selected_share(&f, &child.resource_id(&f))["contextSources"],
+        json!(["shared-memory"])
+    );
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0]["contextSources"], json!(["shared-memory"]));
+}
+
+#[tokio::test]
 async fn a_continued_copy_names_the_session_it_was_opened_from_however_it_is_shared() {
     let (mut f, service, owner) = connected(service_for("opencode", true)).await;
     govern(&mut f);
