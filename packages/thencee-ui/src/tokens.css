@@ -199,6 +199,9 @@
     0 0 1px rgb(0 0 0 / 0.2), 0 4px 12px rgb(0 0 0 / 0.06),
     0 24px 56px rgb(0 0 0 / 0.16);
   --bg-app: var(--gray-2);
+  --bg-content: var(--gray-1);
+  --bg-subtle: var(--gray-2);
+  --bg-raised: var(--gray-2);
   --bg-panel: var(--gray-1);
   --switch-thumb: var(--gray-1);
   --segmented-thumb: var(--gray-1);
@@ -318,7 +321,10 @@
     0 0 1px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4),
     0 24px 64px rgb(0 0 0 / 0.6);
   --bg-app: var(--gray-1);
-  --bg-panel: var(--gray-4);
+  --bg-content: var(--gray-2);
+  --bg-subtle: var(--gray-1);
+  --bg-raised: var(--gray-4);
+  --bg-panel: var(--gray-6);
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-6);
 }
@@ -438,7 +444,10 @@
       0 0 1px rgb(0 0 0 / 0.8), 0 4px 12px rgb(0 0 0 / 0.4),
       0 24px 64px rgb(0 0 0 / 0.6);
     --bg-app: var(--gray-1);
-    --bg-panel: var(--gray-4);
+    --bg-content: var(--gray-2);
+    --bg-subtle: var(--gray-1);
+    --bg-raised: var(--gray-4);
+    --bg-panel: var(--gray-6);
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-6);
   }
@@ -449,9 +458,6 @@
 :root,
 [data-theme],
 [data-contrast] {
-  --bg-content: var(--gray-1);
-  --bg-subtle: var(--gray-2);
-  --bg-raised: var(--gray-2);
   --bg-field: var(--gray-a2);
   --bg-control: var(--gray-a3);
   --bg-control-hover: var(--gray-a4);

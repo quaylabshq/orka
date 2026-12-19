@@ -215,22 +215,22 @@ type Token = {
 export const semanticTokens = {
   "bg-app": {
     ref: { light: ["gray", 2], dark: ["gray", 1] },
-    use: "App background: the window frame behind the sidebar and the content sheet. A soft gray in light; in dark the darkest tone, and the content sits on it directly",
+    use: "App background: the window frame behind the sidebar and the content sheet. The darker tone in both themes: a soft gray in light, the darkest tone in dark",
   },
   "bg-content": {
-    ref: ["gray", 1],
-    use: "The content sheet, where lists, detail and editors sit. White in light, resting on the frame; the frame's own tone in dark",
+    ref: { light: ["gray", 1], dark: ["gray", 2] },
+    use: "The content sheet, where lists, detail and editors sit. The lighter tone in both themes, resting on the frame: white in light, one step above the frame in dark",
   },
   "bg-subtle": {
-    ref: ["gray", 2],
-    use: "Panels: the sidebar. One with the frame in light, a step above it in dark",
+    ref: { light: ["gray", 2], dark: ["gray", 1] },
+    use: "Panels: the sidebar. One with the frame in both themes",
   },
   "bg-raised": {
-    ref: ["gray", 2],
+    ref: { light: ["gray", 2], dark: ["gray", 4] },
     use: "Cards and grouped blocks on the content sheet. One step from it, toward gray in light and lighter in dark",
   },
   "bg-panel": {
-    ref: { light: ["gray", 1], dark: ["gray", 4] },
+    ref: { light: ["gray", 1], dark: ["gray", 6] },
     use: "Overlays: menus, popovers, dialogs, toasts, tooltips. The lightest surface in dark",
   },
   "bg-field": {
@@ -557,7 +557,6 @@ export const surfaceSteps: readonly {
     a: "bg-content",
     b: "bg-app",
     kind: "region",
-    exempt: { theme: "dark", why: "one surface: content sits on the frame" },
   },
   {
     label: "Card, content sheet",
