@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.3.58
+
+- Typing in Live stays responsive while long conversations receive agent updates.
+- Workspace sync updates leave unchanged collections, readers and Inbox messages
+  alone. Search reuses sorted resources, keeping large libraries responsive.
+- Folder connections can recognize renamed or transferred GitHub repositories
+  and recover the correct checkout with the existing access and approval rules.
+
 ## 0.3.57
 
 - You can share a session even if a skill it used was later removed. If a
