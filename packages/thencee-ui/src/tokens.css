@@ -196,6 +196,7 @@
   --bg-tint: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, var(--gray-12) 9%, transparent);
   --border-subtle: color-mix(in srgb, var(--gray-12) 6%, transparent);
+  --border-overlay: color-mix(in srgb, var(--gray-12) 8%, transparent);
   --border-card: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --switch-thumb: var(--gray-1);
   --segmented-thumb: var(--gray-1);
@@ -310,6 +311,7 @@
   --bg-tint: color-mix(in srgb, white 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
   --border-subtle: color-mix(in srgb, white 6%, transparent);
+  --border-overlay: color-mix(in srgb, white 8%, transparent);
   --border-card: color-mix(in srgb, white 6%, transparent);
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-6);
@@ -425,6 +427,7 @@
     --bg-tint: color-mix(in srgb, white 6%, transparent);
     --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
     --border-subtle: color-mix(in srgb, white 6%, transparent);
+    --border-overlay: color-mix(in srgb, white 8%, transparent);
     --border-card: color-mix(in srgb, white 6%, transparent);
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-6);
@@ -486,6 +489,7 @@
 [data-contrast="more"] [data-theme] {
   --border-subtle: var(--gray-8);
   --border-edge: var(--gray-10);
+  --border-overlay: var(--gray-10);
   --border-card: var(--gray-10);
   --focus-width: 2px;
   --focus-offset: 1px;
@@ -499,6 +503,7 @@
   :root:not([data-contrast="standard"]) [data-theme]:not([data-contrast]) {
     --border-subtle: var(--gray-8);
     --border-edge: var(--gray-10);
+    --border-overlay: var(--gray-10);
     --border-card: var(--gray-10);
     --focus-width: 2px;
     --focus-offset: 1px;

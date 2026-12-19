@@ -188,7 +188,8 @@ export function Surfaces() {
               <td>{stepMinimum[kind].toFixed(2)}:1</td>
               {themes.map((theme) => {
                 const { ratio, lightness } = measureStep(theme, a, b);
-                const excused = exempt?.theme === theme;
+                const excused =
+                  exempt?.theme === "both" || exempt?.theme === theme;
                 const flat = !excused && ratio < stepMinimum[kind];
                 return (
                   <td key={theme} className={flat ? "g-fail" : "g-pass"}>

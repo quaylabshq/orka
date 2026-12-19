@@ -21,9 +21,11 @@
   box-sizing: border-box;
   width: min(var(--_width), calc(100vw - var(--space-8)));
   max-height: calc(100vh - var(--space-16));
-  border: 1px solid var(--border-edge);
+  /* A dialog is a sheet over the dimmed page: the content tone, so it never reads brighter than the page
+     it covers. Its edge is a line and the shadow, the one overlay that draws a line at standard contrast. */
+  border: 1px solid var(--border-overlay);
   border-radius: var(--radius-xl);
-  background: var(--bg-panel);
+  background: var(--bg-content);
   box-shadow: var(--shadow-lg);
   color: var(--fg-default);
   transform: translate(-50%, -50%);

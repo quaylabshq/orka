@@ -6,7 +6,7 @@
   min-width: 0;
 }
 
-/* One line, so a pill. A filled well, like a select, because it opens. */
+/* One line, so a pill. Filled with the tint, like a select, because it opens. */
 .th-disclosure__summary {
   display: flex;
   align-items: center;
@@ -16,7 +16,7 @@
   padding: 0 calc(var(--space-2) + var(--curve-inset)) 0 var(--space-3);
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
-  background: var(--bg-field);
+  background: var(--bg-tint);
   color: var(--fg-default);
   font: var(--text-label);
   letter-spacing: var(--text-label-tracking);
@@ -30,11 +30,11 @@
 }
 
 .th-disclosure__summary:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-control);
+  background: var(--bg-tint-strong);
 }
 
 .th-disclosure__summary:is(:active, [data-force~="active"]) {
-  background: var(--bg-control-pressed);
+  background: var(--bg-tint-strong);
 }
 
 .th-disclosure__summary:is(:focus-visible, [data-force~="focus"]) {

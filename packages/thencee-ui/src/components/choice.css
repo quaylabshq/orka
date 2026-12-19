@@ -1,7 +1,7 @@
 /* Choice list: pick one option (radios) or several (checkboxes) when each needs a one-line hint, such as
    who can see a link or which folders a project connects. Two or three short options with no hints take
    th-segmented instead. Put th-choice on a <fieldset> with a <legend class="th-choice__legend">, then the
-   options in th-choice__options, one filled well, so the list lines up with the fields around it. Each
+   options in th-choice__options, one open block, so the list lines up with the fields around it. Each
    option is a <label class="th-choice__item"> holding a native input, so the browser owns checked,
    disabled and keyboard state. A title and a hint each stay on one line and truncate. An on and off
    setting is the same item with a th-switch at its end. */
@@ -16,16 +16,18 @@
   border: 0;
 }
 
-/* The well. Its edge lines up with the fields; the options inset inside it, concentric with its corners. */
+/* The block. Open like a card, with no fill of its own, so an option's one tint is the only layer under
+   its muted hint. Its edge lines up with the fields; the options inset inside it, concentric with its
+   corners. The line is the card edge. */
 .th-choice__options {
   display: grid;
   gap: var(--space-half);
   box-sizing: border-box;
   min-width: 0;
   padding: var(--space-half);
-  border: 1px solid var(--border-edge);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-block);
-  background: var(--bg-field);
+  background: none;
 }
 
 /* A long list scrolls inside its well, so the dialog around it keeps its size. It shows four and a half
@@ -100,12 +102,17 @@
 }
 
 .th-choice__item:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-hover);
+  background: var(--bg-tint);
 }
 
-/* One choice fills the chosen option. Several choices show only their check marks, so a list stays light. */
+/* One choice fills the chosen option with the one tint. Several choices show only their check marks, so a
+   list stays light. Hover on the chosen option replaces its tint with the strong one, never stacks it. */
 .th-choice__item:has(:checked[type="radio"]) {
-  background: var(--bg-current);
+  background: var(--bg-tint);
+}
+
+.th-choice__item:has(:checked[type="radio"]):is(:hover, [data-force~="hover"]) {
+  background: var(--bg-tint-strong);
 }
 
 /* Focus draws inside the option, like a list row, so it never moves anything. */
@@ -157,7 +164,7 @@
   margin: 0;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-full);
-  background: var(--bg-control-pressed);
+  background: var(--bg-tint-strong);
   outline: none;
   appearance: none;
   transition: background-color var(--duration-fast) var(--ease-out);

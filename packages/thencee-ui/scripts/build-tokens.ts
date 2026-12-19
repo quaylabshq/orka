@@ -212,7 +212,8 @@ console.log(
 const flat = themes.flatMap((theme) =>
   surfaceSteps.flatMap(({ label, a, b, kind, exempt }) => {
     const { ratio } = measureStep(theme, a, b);
-    return exempt?.theme !== theme && ratio < stepMinimum[kind]
+    const exempted = exempt?.theme === "both" || exempt?.theme === theme;
+    return !exempted && ratio < stepMinimum[kind]
       ? [`${theme}: ${label} ${ratio.toFixed(3)} < ${stepMinimum[kind]}`]
       : [];
   }),
