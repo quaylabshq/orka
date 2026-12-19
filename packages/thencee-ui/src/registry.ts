@@ -1,13 +1,6 @@
 // The one source for Thencee tokens. scripts/build-tokens.ts turns it into tokens.css,
 // and the gallery and later checks read it directly.
-import {
-  alphaOver,
-  composite,
-  contrast,
-  hexToOklch,
-  oklch,
-  type Hex,
-} from "./color.js";
+import { composite, contrast, hexToOklch, oklch, type Hex } from "./color.js";
 
 export type Theme = "light" | "dark";
 export const themes: readonly Theme[] = ["light", "dark"];
@@ -42,12 +35,6 @@ export type ScaleName = (typeof scaleNames)[number];
 /** Twelve steps, plus the label color that reads on step 9. */
 export type Scale = { steps: Twelve<Hex>; contrast: Hex };
 export type RawScales = Record<ScaleName, Scale>;
-
-/**
- * Gray as translucent fills, `--gray-a1` to `--gray-a12`. Over gray step 1 each one paints
- * exactly its gray step; over any other surface it steps that surface by the same tone.
- */
-export const alphaScale = "gray-a";
 
 /** A step of the radius scale. `full` is a pill. */
 export type RadiusStep = "sm" | "md" | "lg" | "xl" | "full";
@@ -199,9 +186,8 @@ export const themeValues: Record<
 
 // Tiers 2 and 3: references to raw steps.
 
-/** A step of a scale, or of the translucent gray scale. */
-export type Ref =
-  readonly [ScaleName, Step | "contrast"] | readonly [typeof alphaScale, Step];
+/** A step of a scale. */
+export type Ref = readonly [ScaleName, Step | "contrast"];
 /**
  * A flat tint over whatever surface is beneath, as an opacity per theme. The ink is the gray
  * text color in light and white in dark, so a tint lightens in dark and darkens in light.
@@ -230,9 +216,9 @@ export const semanticTokens = {
     ref: { light: ["gray", 2], dark: ["gray", 1] },
     use: "Panels: the sidebar. One with the frame in both themes",
   },
-  "bg-raised": {
-    ref: { light: ["gray", 2], dark: ["gray", 4] },
-    use: "Cards and grouped blocks on the content sheet. One step from it, toward gray in light and lighter in dark",
+  "bg-card": {
+    ref: { light: ["gray", 1], dark: ["gray", 4] },
+    use: "Cards and grouped blocks on the content sheet. Open in light, the white sheet showing through inside --border-card; a lighter fill with no line in dark",
   },
   "bg-panel": {
     ref: { light: ["gray", 1], dark: ["gray", 6] },
@@ -279,7 +265,7 @@ export const semanticTokens = {
 
   "border-subtle": {
     ref: { tint: { light: 0.06, dark: 0.06 } },
-    use: "The only line at standard contrast, a tint like the fills: a table header rule, and a divider inside a card, panel or menu. Fields, cards, dialogs and menus have no outline; tone separates them",
+    use: "A line at standard contrast, a tint like the fills: a table header rule, and a divider inside a card, panel or menu. Fields, dialogs and menus have no outline; tone separates them",
     more: ["gray", 8],
   },
   "border-default": {
@@ -293,6 +279,11 @@ export const semanticTokens = {
   "border-edge": {
     ref: "transparent",
     use: "The edge of a control, banner, overlay or panel. None by default, since tone separates them; drawn when the person asks for more contrast, at 3:1 or more on the frame and the sheet",
+    more: ["gray", 10],
+  },
+  "border-card": {
+    ref: { tint: { light: 0.06, dark: 0 } },
+    use: "The edge of a card or grouped block: the 6% line in light, where the card is open on the white sheet, and none in dark, where its lighter fill is the edge. Drawn under more contrast",
     more: ["gray", 10],
   },
   "border-success": {
@@ -342,12 +333,10 @@ export const tintInk: Record<Theme, Ref | "white"> = {
   dark: "white",
 };
 
-/** The CSS variable for a raw step: `--gray-3`, `--gray-a3`, `--verdigris-contrast`. */
-export const stepVar = ([scale, step]: Ref) =>
-  scale === alphaScale ? `--gray-a${step}` : `--${scale}-${step}`;
+/** The CSS variable for a raw step: `--gray-3`, `--verdigris-contrast`. */
+export const stepVar = ([scale, step]: Ref) => `--${scale}-${step}`;
 
 export function resolve(theme: Theme, ref: Ref): Hex {
-  if (ref[0] === alphaScale) return grayAlpha[theme][ref[1] - 1];
   const scale = scales[theme][ref[0]];
   return ref[1] === "contrast" ? scale.contrast : scale.steps[ref[1] - 1];
 }
@@ -400,21 +389,21 @@ export const contrastPairs: readonly {
   { fg: "fg-default", bg: "bg-tint", min: 4.5 },
   { fg: "fg-default", bg: "bg-tint", on: "bg-subtle", min: 4.5 },
   { fg: "fg-default", bg: "bg-tint-strong", min: 4.5 },
-  { fg: "fg-default", bg: "bg-tint-strong", on: "bg-raised", min: 4.5 },
+  { fg: "fg-default", bg: "bg-tint-strong", on: "bg-card", min: 4.5 },
   { fg: "fg-default", bg: "bg-tint-strong", on: "bg-panel", min: 4.5 },
   { fg: "fg-default", bg: "bg-selected", min: 4.5 },
   { fg: "fg-muted", bg: "bg-app", min: 4.5 },
   { fg: "fg-muted", bg: "bg-content", min: 4.5 },
   { fg: "fg-muted", bg: "bg-subtle", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-raised", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-card", min: 4.5 },
   { fg: "fg-muted", bg: "bg-panel", min: 4.5 },
   { fg: "fg-muted", bg: "bg-tint", min: 4.5 },
   { fg: "fg-muted", bg: "bg-tint", on: "bg-content", min: 4.5 },
   { fg: "fg-muted", bg: "bg-tint", on: "bg-subtle", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-tint", on: "bg-raised", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint", on: "bg-card", min: 4.5 },
   { fg: "fg-muted", bg: "bg-tint", on: "bg-panel", min: 4.5 },
   { fg: "fg-muted", bg: "bg-tint-strong", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-tint-strong", on: "bg-raised", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint-strong", on: "bg-card", min: 4.5 },
   { fg: "fg-muted", bg: "bg-tint-strong", on: "bg-panel", min: 4.5 },
   { fg: "fg-muted", bg: "bg-selected", min: 4.5 },
   { fg: "fg-accent", bg: "bg-app", min: 4.5 },
@@ -456,18 +445,18 @@ export type FocusStyle = {
     readonly gap: number;
   };
   readonly row?: { readonly ink: Ink; readonly width: number };
-  readonly fill?: Ink;
+  readonly fill?: TokenName;
 };
 
 const text: Ref = ["gray", 12];
 
 /**
- * Surface shift. Rows and sidebar items step one tone, with no ring. Buttons and fields take
- * a soft 1px ring in the text color at 30%, 1px out from their edge.
+ * Surface shift. Rows and sidebar items lay the tint over their own fill, with no ring.
+ * Buttons and fields take a soft 1px ring in the text color at 30%, 1px out from their edge.
  */
 export const focusStyle: FocusStyle = {
   ring: { ink: { ref: text, alpha: 0.3 }, width: 1, gap: 1 },
-  fill: { ref: ["gray-a", 3], alpha: 1 },
+  fill: "bg-tint",
 };
 
 /** Under more contrast, focus is a solid 2px ring in the text color everywhere. */
@@ -493,7 +482,7 @@ export function focusCss({
     "--focus-row": row
       ? `inset 0 0 0 ${row.width}px ${inkCss(row.ink)}`
       : "0 0 0 0 transparent",
-    "--focus-fill": fill ? inkCss(fill) : "transparent",
+    "--focus-fill": fill ? `var(--${fill})` : "transparent",
   };
 }
 
@@ -527,7 +516,7 @@ export const surfaceLadder: readonly {
   { rung: "App background: the frame", token: "bg-app" },
   { rung: "Sidebar", token: "bg-subtle" },
   { rung: "Content sheet", token: "bg-content" },
-  { rung: "Raised: cards", token: "bg-raised" },
+  { rung: "Card: open in light, lighter in dark", token: "bg-card" },
   { rung: "Raised: selected rows", token: "bg-selected" },
   { rung: "Overlay: menus, dialogs, toasts", token: "bg-panel" },
   {
@@ -582,9 +571,10 @@ export const surfaceSteps: readonly {
   },
   {
     label: "Card, content sheet",
-    a: "bg-raised",
+    a: "bg-card",
     b: "bg-content",
     kind: "region",
+    exempt: { theme: "light", why: "the card is open; its line is the edge" },
   },
   {
     label: "Overlay, content sheet",
@@ -602,8 +592,9 @@ export const surfaceSteps: readonly {
   {
     label: "Overlay, card",
     a: "bg-panel",
-    b: "bg-raised",
+    b: "bg-card",
     kind: "region",
+    exempt: { theme: "light", why: "shadow is the edge" },
   },
   {
     label: "Banner, content sheet",
@@ -631,8 +622,8 @@ export const surfaceSteps: readonly {
   },
   {
     label: "Tint, card",
-    a: ["bg-tint", "bg-raised"],
-    b: "bg-raised",
+    a: ["bg-tint", "bg-card"],
+    b: "bg-card",
     kind: "affordance",
   },
   {
@@ -655,8 +646,8 @@ export const surfaceSteps: readonly {
   },
   {
     label: "Strong tint, tint, card",
-    a: ["bg-tint-strong", "bg-raised"],
-    b: ["bg-tint", "bg-raised"],
+    a: ["bg-tint-strong", "bg-card"],
+    b: ["bg-tint", "bg-card"],
     kind: "state",
   },
   {
@@ -832,18 +823,6 @@ export const scales: Record<Theme, RawScales> = {
   light: build("light"),
   dark: build("dark"),
 };
-
-/** Black ink in light and white in dark, at the opacity that paints each gray step over step 1. */
-export const grayAlpha: Record<Theme, Twelve<Hex>> = {
-  light: alphaSteps("light"),
-  dark: alphaSteps("dark"),
-};
-function alphaSteps(theme: Theme) {
-  const { steps: grays } = scales[theme].gray;
-  return grays.map((step) =>
-    alphaOver(step, grays[0], theme === "light" ? "black" : "white"),
-  ) as unknown as Twelve<Hex>;
-}
 
 /** Copper's one job. Shown in the gallery so nobody spends it elsewhere. */
 export const copperJob =

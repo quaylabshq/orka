@@ -9,7 +9,6 @@ import {
   focusStyle,
   moreContrastFocus,
   foundations,
-  grayAlpha,
   isThemed,
   isTint,
   measureStep,
@@ -40,6 +39,7 @@ const themedValue = (theme: Theme, value: TokenValue) => {
   if (isThemed(value)) return ref(value[theme]);
   if (!isTint(value)) return undefined;
   const ink = tintInk[theme];
+  if (value.tint[theme] === 0) return "transparent";
   return `color-mix(in srgb, ${ink === "white" ? ink : ref(ink)} ${Math.round(value.tint[theme] * 100)}%, transparent)`;
 };
 
@@ -127,7 +127,6 @@ const themed = (theme: Theme) => [
     ),
     `--${name}-contrast: ${scales[theme][name].contrast};`,
   ]),
-  ...steps.map((step) => `--gray-a${step}: ${grayAlpha[theme][step - 1]};`),
   `--scrim: ${themeValues[theme].scrim};`,
   ...Object.entries(themeValues[theme].shadow).map(
     ([name, value]) => `--shadow-${name}: ${value};`,

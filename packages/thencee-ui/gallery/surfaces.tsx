@@ -11,6 +11,7 @@ import {
 } from "../src/registry.js";
 import { contrast } from "../src/color.js";
 import { ChevronsUpDown, Ellipsis, Search, TriangleAlert } from "lucide-react";
+import { DividedCard, RowsCard } from "./specimens.js";
 
 const themeLabel = { light: "Light", dark: "Dark" } as const;
 
@@ -130,6 +131,22 @@ export function Surfaces() {
       <div className="g-columns">
         {themes.map((theme) => (
           <Ladder key={theme} theme={theme} />
+        ))}
+      </div>
+
+      <h3 className="g-subtitle">Cards</h3>
+      <p className="g-muted">
+        In light a card is open: no fill, the white sheet inside a 6% line. In
+        dark it keeps the lighter fill and draws no line. Neither theme wraps
+        cards in a gray area.
+      </p>
+      <div className="g-columns">
+        {themes.map((theme) => (
+          <div key={theme} className="g-theme g-cards" data-theme={theme}>
+            <span className="g-specimen__title">{themeLabel[theme]}</span>
+            <DividedCard />
+            <RowsCard />
+          </div>
         ))}
       </div>
 

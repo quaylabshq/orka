@@ -337,6 +337,52 @@ export function MemoryMenu() {
   );
 }
 
+/** A card with a divider inside. */
+export function DividedCard() {
+  return (
+    <div className="th-card g-card">
+      <div className="g-card__title">Release checklist</div>
+      <div className="g-muted">Skill · shared with Thencee desktop</div>
+      <hr className="th-card__divider" />
+      <div className="g-muted">Updated today by Maya</div>
+    </div>
+  );
+}
+
+/** A card holding a hovered row, a field and a badge, which used to rest on a gray fill. */
+export function RowsCard() {
+  return (
+    <div className="th-card g-card">
+      <div
+        className="th-list g-card__list"
+        role="listbox"
+        aria-label="Memories"
+      >
+        <div className="th-list__item" role="option" aria-selected="false">
+          <span className="th-list__title">Sync queue notes</span>
+        </div>
+        <div
+          className="th-list__item"
+          role="option"
+          aria-selected="false"
+          data-force="hover"
+        >
+          <span className="th-list__title">Hovered · Release checklist</span>
+          <span className="th-badge">Draft</span>
+        </div>
+      </div>
+      <label className="th-input">
+        <Search />
+        <input
+          className="th-input__control"
+          placeholder="Search memories"
+          aria-label="Search memories"
+        />
+      </label>
+    </div>
+  );
+}
+
 export function Specimens() {
   return (
     <section id="specimens" className="g-section">
@@ -351,6 +397,20 @@ export function Specimens() {
 
       <h3 className="g-subtitle">Inputs</h3>
       <Matrix columns={fieldStates} rows={inputRows} />
+
+      <h3 className="g-subtitle">Cards</h3>
+      <p className="g-muted">
+        Open in light, the white sheet inside a 6% line. A lighter fill with no
+        line in dark.
+      </p>
+      <div className="g-grid">
+        <Specimen title="Card with a divider">
+          <DividedCard />
+        </Specimen>
+        <Specimen title="Card holding a hovered row and a field">
+          <RowsCard />
+        </Specimen>
+      </div>
 
       <h3 className="g-subtitle">Overlays</h3>
       <div className="g-grid">

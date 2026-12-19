@@ -127,9 +127,16 @@
   background: var(--bg-tint);
 }
 
-.th-prose :is(pre, blockquote, table, .th-prose__code) {
+/* Code is a well, like a field. A quote and a table are grouped blocks, so they are cards. */
+.th-prose :is(pre, .th-prose__code) {
   border-radius: var(--radius-block);
   background: var(--bg-tint);
+}
+
+.th-prose :is(blockquote, table) {
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: var(--bg-card);
 }
 
 .th-prose pre {

@@ -178,18 +178,6 @@
   --blue-11: #004f9d;
   --blue-12: #0f2c4e;
   --blue-contrast: #ffffff;
-  --gray-a1: #00000000;
-  --gray-a2: #00433613;
-  --gray-a3: #0031271a;
-  --gray-a4: #00271f21;
-  --gray-a5: #00211a27;
-  --gray-a6: #001e182b;
-  --gray-a7: #00141040;
-  --gray-a8: #000d0b61;
-  --gray-a9: #00090676;
-  --gray-a10: #0008067f;
-  --gray-a11: #000605a7;
-  --gray-a12: #000303e7;
   --scrim: rgb(0 0 0 / 0.24);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.08);
   --shadow-md:
@@ -201,11 +189,12 @@
   --bg-app: var(--gray-2);
   --bg-content: var(--gray-1);
   --bg-subtle: var(--gray-2);
-  --bg-raised: var(--gray-2);
+  --bg-card: var(--gray-1);
   --bg-panel: var(--gray-1);
   --bg-tint: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, var(--gray-12) 9%, transparent);
   --border-subtle: color-mix(in srgb, var(--gray-12) 6%, transparent);
+  --border-card: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --switch-thumb: var(--gray-1);
   --segmented-thumb: var(--gray-1);
 }
@@ -303,18 +292,6 @@
   --blue-11: #99c6ff;
   --blue-12: #e4f0ff;
   --blue-contrast: #ffffff;
-  --gray-a1: #00000000;
-  --gray-a2: #e1f9f80e;
-  --gray-a3: #e5f6f518;
-  --gray-a4: #ecfaf91e;
-  --gray-a5: #f0fdfc24;
-  --gray-a6: #e8faf32c;
-  --gray-a7: #eefcf742;
-  --gray-a8: #f2fdfc5e;
-  --gray-a9: #f3fdfc70;
-  --gray-a10: #f5fffe7c;
-  --gray-a11: #f5fffcba;
-  --gray-a12: #f5fefcf4;
   --scrim: rgb(0 0 0 / 0.56);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-md:
@@ -326,11 +303,12 @@
   --bg-app: var(--gray-1);
   --bg-content: var(--gray-2);
   --bg-subtle: var(--gray-1);
-  --bg-raised: var(--gray-4);
+  --bg-card: var(--gray-4);
   --bg-panel: var(--gray-6);
   --bg-tint: color-mix(in srgb, white 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
   --border-subtle: color-mix(in srgb, white 6%, transparent);
+  --border-card: transparent;
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-6);
 }
@@ -429,18 +407,6 @@
     --blue-11: #99c6ff;
     --blue-12: #e4f0ff;
     --blue-contrast: #ffffff;
-    --gray-a1: #00000000;
-    --gray-a2: #e1f9f80e;
-    --gray-a3: #e5f6f518;
-    --gray-a4: #ecfaf91e;
-    --gray-a5: #f0fdfc24;
-    --gray-a6: #e8faf32c;
-    --gray-a7: #eefcf742;
-    --gray-a8: #f2fdfc5e;
-    --gray-a9: #f3fdfc70;
-    --gray-a10: #f5fffe7c;
-    --gray-a11: #f5fffcba;
-    --gray-a12: #f5fefcf4;
     --scrim: rgb(0 0 0 / 0.56);
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-md:
@@ -452,11 +418,12 @@
     --bg-app: var(--gray-1);
     --bg-content: var(--gray-2);
     --bg-subtle: var(--gray-1);
-    --bg-raised: var(--gray-4);
+    --bg-card: var(--gray-4);
     --bg-panel: var(--gray-6);
     --bg-tint: color-mix(in srgb, white 6%, transparent);
     --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
     --border-subtle: color-mix(in srgb, white 6%, transparent);
+    --border-card: transparent;
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-6);
   }
@@ -508,7 +475,7 @@
   --focus-offset: 1px;
   --focus-ring: 1px solid color-mix(in srgb, var(--gray-12) 30%, transparent);
   --focus-row: 0 0 0 0 transparent;
-  --focus-fill: var(--gray-a3);
+  --focus-fill: var(--bg-tint);
 }
 
 /* More contrast draws the edges that tone carries by default. data-contrast forces either mode. */
@@ -517,6 +484,7 @@
 [data-contrast="more"] [data-theme] {
   --border-subtle: var(--gray-8);
   --border-edge: var(--gray-10);
+  --border-card: var(--gray-10);
   --focus-width: 2px;
   --focus-offset: 1px;
   --focus-ring: 2px solid var(--gray-12);
@@ -529,6 +497,7 @@
   :root:not([data-contrast="standard"]) [data-theme]:not([data-contrast]) {
     --border-subtle: var(--gray-8);
     --border-edge: var(--gray-10);
+    --border-card: var(--gray-10);
     --focus-width: 2px;
     --focus-offset: 1px;
     --focus-ring: 2px solid var(--gray-12);

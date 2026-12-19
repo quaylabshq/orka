@@ -1,0 +1,21 @@
+/* Card: a grouped block on the content sheet. In light it is open, the white sheet inside a
+   6% line; in dark it is a lighter fill with no line. The border is always 1px, transparent
+   in dark, so a card keeps its size in both themes. */
+
+.th-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: var(--bg-card);
+  color: var(--fg-default);
+}
+
+/* A divider inside a card is one of the lines the system allows. It runs edge to edge. */
+.th-card__divider {
+  height: 1px;
+  margin: var(--space-3) calc(var(--space-4) * -1);
+  border: 0;
+  background: var(--border-subtle);
+}

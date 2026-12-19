@@ -11,8 +11,9 @@
   min-width: 0;
   margin: 0;
   padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-block);
-  background: var(--bg-tint);
+  background: var(--bg-card);
   color: var(--fg-default);
   font: var(--text-body);
   letter-spacing: var(--text-body-tracking);

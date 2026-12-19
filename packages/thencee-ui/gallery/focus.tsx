@@ -5,7 +5,7 @@ import {
   focusStyle,
   inkOver,
   paint,
-  resolve,
+  resolveToken,
   themes,
   type Theme,
 } from "../src/registry.js";
@@ -96,7 +96,7 @@ function measure(theme: Theme) {
       : "";
   const tone = (surface: Hex) =>
     focusStyle.fill
-      ? `tone ${ratio(composite(resolve(theme, focusStyle.fill.ref), surface), surface)}`
+      ? `tone ${ratio(composite(resolveToken(theme, focusStyle.fill), surface), surface)}`
       : "";
   return [
     ["Button or field, on the content sheet", edge(paint(theme, "bg-content"))],
