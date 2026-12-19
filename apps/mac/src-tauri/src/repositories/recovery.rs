@@ -400,17 +400,24 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                         && source["repository"]["id"].is_string()
                 })
             });
-            if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root)
+            // Check the selected linked repository before suggesting a pin-only
+            // alternative when the checkout has more than one remote.
+            if selected["repository"]["id"].is_null()
+                || !remote_keys(&root).is_ok_and(|keys| keys.len() > 1)
             {
-                if let Err(message) = sources::check_checkout_location(
-                    &db,
-                    project_id,
-                    alternate["id"].as_str(),
-                    &root,
-                ) {
-                    return Ok(json!({"state":"different","message":message}));
+                if let Some(alternate) =
+                    sources::alternate_checkout_source(&project, source_id, &root)
+                {
+                    if let Err(message) = sources::check_checkout_location(
+                        &db,
+                        project_id,
+                        alternate["id"].as_str(),
+                        &root,
+                    ) {
+                        return Ok(json!({"state":"different","message":message}));
+                    }
+                    return Ok(json!({"state":"different","matchingSource":alternate}));
                 }
-                return Ok(json!({"state":"different","matchingSource":alternate}));
             }
         }
         if previous.is_none() && project["role"] == "owner" {

@@ -708,25 +708,28 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
         crate::projects::merge_catalog(&db, &catalog)?;
     }
     let project = crate::governance::project(&db, &id)?;
-    let mut source_id = input["sourceId"]
-        .as_str()
-        .map(str::to_string)
-        .or_else(|| matching_source(&project, &path.to_string_lossy()));
-    if source_id.is_none()
-        && project["sources"].as_array().is_some_and(|sources| {
-            sources.iter().any(|source| {
-                source["removedAt"].is_null() && source["repository"]["id"].is_string()
-            })
-        })
-    {
-        source_id =
-            crate::repositories::recovery::matching_source(scope, &id, &path, false).await?;
-    }
-    if project["sources"]
-        .as_array()
-        .is_some_and(|sources| sources.iter().any(|source| source["removedAt"].is_null()))
-        && source_id.is_none()
-    {
+    let sources = project["sources"].as_array().map_or(&[][..], Vec::as_slice);
+    let source_id = if let Some(source) = input["sourceId"].as_str() {
+        Some(source.to_owned())
+    } else if sources.iter().any(|source| {
+        crate::sources::is_active_source(source) && source["repository"]["id"].is_string()
+    }) {
+        // A local alias alone must not turn into an explicit choice when another
+        // remote could resolve to a transferred source.
+        crate::sources::resolve_checkout_source(
+            Some(scope),
+            &id,
+            sources,
+            &path,
+            &discovery::remote_keys(&path),
+            false,
+        )
+        .await?
+        .and_then(|index| sources[index]["id"].as_str().map(str::to_owned))
+    } else {
+        matching_source(&project, &path.to_string_lossy())
+    };
+    if sources.iter().any(crate::sources::is_active_source) && source_id.is_none() {
         return Err("Choose which repository this folder should connect to before syncing".into());
     }
     let newly_connected = crate::sources::connect_sources(

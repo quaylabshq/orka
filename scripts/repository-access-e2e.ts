@@ -818,6 +818,42 @@ try {
     );
   }
   additionalMatches.clear();
+  // The service cannot see the pin-only match, so a single server match
+  // must not override the two local matches. Explicit selection is decisive.
+  const mixed = createCheckout("mixed", "git@github.com:team/pinned.git");
+  addRemote(mixed, "upstream", repository.cloneUrl);
+  recovery.registered = [
+    {
+      id: randomUUID(),
+      name: "pinned",
+      remoteKey: createHash("sha256")
+        .update("orka-remote-v1:github.com/team/pinned")
+        .digest("hex"),
+    },
+  ];
+  additionalMatches.set(repository.fullName, sourceId);
+  await assert.rejects(
+    command("connect-source-folder", { projectId, path: mixed }),
+    /Several sources match/,
+  );
+  assert.equal(
+    (
+      await command<{ state: string }>("verify-source-folder", {
+        ...input,
+        path: mixed,
+      })
+    ).state,
+    "verified",
+  );
+  additionalMatches.clear();
+  await mac.request({
+    action: "setup",
+    user,
+    url: service,
+    projectId,
+    path: home,
+    sources: [originalSource, staleSource],
+  });
   recovery.registered = [];
   const withStaleAlias = createCheckout("stale-alias", inaccessibleUrl);
   addRemote(withStaleAlias, "upstream", movedAgain.cloneUrl);
