@@ -419,7 +419,7 @@
   color: var(--session-quiet);
   font-size: var(--body-sm-font-size);
   overflow-wrap: anywhere;
-  background: var(--surface-secondary);
+  background: var(--bg-raised);
   border: 1px solid var(--live-input);
   margin: 4px 0 10px;
   padding: 12px 14px;

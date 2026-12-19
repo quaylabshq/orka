@@ -32,7 +32,7 @@ module.exports = {
       canvas: "var(--bg-app)",
       sidebar: "var(--bg-subtle)",
       panel: "var(--bg-panel)",
-      content: "var(--bg-content, var(--bg-app))",
+      content: "var(--bg-content)",
       raised: "var(--bg-control)",
       hover: "var(--bg-hover)",
       line: "var(--border-subtle)",

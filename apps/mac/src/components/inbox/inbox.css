@@ -325,7 +325,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-image-thumbnail {
-  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-content p-2 text-left text-body-xs text-secondary;
+  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-raised p-2 text-left text-body-xs text-secondary;
   border-radius: var(--radius-md);
 }
 

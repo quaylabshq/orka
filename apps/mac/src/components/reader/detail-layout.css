@@ -602,7 +602,7 @@
   background: var(--surface-tertiary);
 }
 .source-card--file {
-  background: var(--surface-secondary);
+  background: var(--bg-raised);
 }
 .source-card--plain .source-plain {
   white-space: pre-wrap;
@@ -1133,7 +1133,7 @@
   padding: 4px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-secondary);
+  background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);

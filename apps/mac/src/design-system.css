@@ -14,9 +14,9 @@
     --radius-overlay: var(--radius-lg);
     --radius-list: var(--radius-lg);
     --surface-primary: var(--bg-app);
-    --surface-secondary: var(--bg-content, var(--bg-app));
+    --surface-secondary: var(--bg-content);
     --surface-tertiary: var(--bg-control);
-    --live-canvas: var(--bg-subtle);
+    --live-canvas: var(--bg-content);
     --live-inset: var(--bg-hover);
     --live-queue: var(--bg-current);
     --live-message: var(--bg-control-pressed);

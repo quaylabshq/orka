@@ -31,7 +31,7 @@
   height: 32px;
   place-items: center;
   border-radius: var(--radius-detail);
-  background: var(--bg-panel);
+  background: var(--bg-control);
 }
 
 .browser-handoff-session-meta {
@@ -69,7 +69,7 @@
   padding: 0 6px;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-detail);
-  background: var(--bg-raised);
+  background: var(--bg-control);
   color: var(--text-secondary);
   font-size: var(--label-badge-font-size);
   font-weight: var(--label-badge-font-weight);
@@ -177,7 +177,7 @@
   padding: 12px;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
-  background: var(--bg-raised);
+  background: var(--bg-control);
   color: var(--text-tertiary);
 }
 
@@ -186,7 +186,7 @@
   overflow-y: auto;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
-  background: var(--bg-raised);
+  background: var(--bg-control);
 }
 
 @media (max-height: 700px) {
@@ -305,7 +305,7 @@
   padding: 8px 12px;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-md);
-  background: var(--bg-raised);
+  background: var(--bg-control);
 }
 
 .browser-handoff-tools-copy {
@@ -487,7 +487,7 @@
   padding: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--bg-panel);
+  background: var(--bg-control);
 }
 
 .browser-handoff-summary > div {
