@@ -41,10 +41,6 @@ export function libraryCounts(
   return counts;
 }
 
-// Each tab's list remounts with its own toolbar, and this switch with it, so
-// the tab chosen from the keyboard takes focus when it mounts.
-let focusOnMount: LibraryKind | null = null;
-
 /** The Library's tab switch. Arrow keys move between tabs and select them. */
 export function LibraryTabs({
   kind,
@@ -75,8 +71,12 @@ export function LibraryTabs({
     event.preventDefault();
     const target = libraryTabs[next].kind;
     if (target === kind) return;
-    focusOnMount = target;
     onSelect(target);
+    // The tab's list remounts with its own toolbar, and this switch with it,
+    // so focus the chosen tab once it has rendered.
+    requestAnimationFrame(() =>
+      document.getElementById(libraryTabId(target))?.focus(),
+    );
   };
   return (
     <div
@@ -87,12 +87,6 @@ export function LibraryTabs({
       {libraryTabs.map((tab, index) => (
         <Button
           key={tab.kind}
-          ref={(element) => {
-            if (element && focusOnMount === tab.kind) {
-              focusOnMount = null;
-              element.focus();
-            }
-          }}
           id={libraryTabId(tab.kind)}
           role="tab"
           aria-selected={tab.kind === kind}
