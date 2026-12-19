@@ -1,5 +1,7 @@
 @import "@thencee/ui/fonts.css";
 @import "@thencee/ui/tokens.css";
+@import "@thencee/ui/components/badge.css";
+@import "@thencee/ui/components/banner.css";
 @import "@thencee/ui/components/dialog.css";
 @import "@thencee/ui/components/empty-state.css";
 @import "@thencee/ui/components/menu.css";
