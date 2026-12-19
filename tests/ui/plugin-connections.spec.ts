@@ -257,7 +257,7 @@ test("a verified first connection opens consent from Home", async ({
     "src",
     "/connector-consent/codex.png",
   );
-  await expect(dialog).toHaveCSS("color-scheme", "light");
+  await expect(dialog).toHaveCSS("color-scheme", "dark");
   await expect(
     dialog.getByRole("button", { name: "Allow connection" }),
   ).toBeEnabled();
@@ -273,7 +273,7 @@ test("a verified first connection opens consent from Home", async ({
     name: "Connection approved",
   });
   await expect(confirmation).toBeInViewport({ ratio: 1 });
-  await expect(confirmation).toHaveCSS("color-scheme", "light");
+  await expect(confirmation).toHaveCSS("color-scheme", "dark");
   await capture(page, "consent-approved-first-connection");
   await confirmation.getByRole("button", { name: "Done" }).click();
   await expect(confirmation).toHaveCount(0);

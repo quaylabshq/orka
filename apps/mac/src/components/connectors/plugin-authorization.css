@@ -100,6 +100,17 @@
   @apply size-11 object-contain;
 }
 
+.connector-client-mark--light,
+[data-theme="light"]
+  .connector-client-tile:has(.connector-client-mark--light)
+  > .connector-client-mark:not(.connector-client-mark--light) {
+  display: none;
+}
+
+[data-theme="light"] .connector-client-mark--light {
+  display: block;
+}
+
 .connector-client-tile[data-generic="true"] img {
   filter: brightness(0) invert(0.84);
 }

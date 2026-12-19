@@ -83,15 +83,20 @@ function ConsentArtwork({ preview }: { preview: Authorization }) {
   return (
     <div className="connector-consent-art" aria-hidden="true">
       <div className="connector-consent-marks">
-        <picture className="connector-client-tile" data-generic={!mark}>
+        <div className="connector-client-tile" data-generic={!mark}>
+          <img
+            className="connector-client-mark"
+            src={consentArt + (mark?.image ?? "plug.png")}
+            alt=""
+          />
           {mark?.light && (
-            <source
-              media="(prefers-color-scheme: light)"
-              srcSet={consentArt + mark.light}
+            <img
+              className="connector-client-mark connector-client-mark--light"
+              src={consentArt + mark.light}
+              alt=""
             />
           )}
-          <img src={consentArt + (mark?.image ?? "plug.png")} alt="" />
-        </picture>
+        </div>
         <div className="connector-brand-tile">
           <img src={consentArt + "orka.png"} alt="" />
         </div>
