@@ -72,5 +72,13 @@
     "apps/mac/src/components/ui/toasts.css": 1,
     "apps/mac/src/components/workspace/project-home.css": 2,
     "apps/mac/src/style.css": 231
+  },
+  "icon-set": {
+    "apps/mac/src/components/account/sign-in.tsx": 1,
+    "apps/mac/src/components/connectors/plugin-authorization.tsx": 1,
+    "apps/mac/src/components/inbox/inbox-icons.tsx": 1,
+    "apps/mac/src/components/inbox/inbox-image-picker.tsx": 1,
+    "apps/mac/src/components/sync/sync-menu.tsx": 1,
+    "apps/mac/src/components/workspace/project-navigation.tsx": 1
   }
 }

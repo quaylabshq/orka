@@ -96,6 +96,18 @@ const samples: {
     violation: ".sample { @apply flex items-center; }\n",
     allowed: ".sample { display: flex; }\n",
   },
+  {
+    check: "icon-set",
+    file: "apps/mac/src/components/sample/sample.tsx",
+    violation: 'import { CheckIcon } from "@primer/octicons-react";\n',
+    allowed:
+      'import { Check } from "lucide-react";\nimport { Glyph } from "../ui/icons.js";\n',
+  },
+  {
+    check: "icon-set",
+    file: "apps/mac/src/components/sample/sample.ts",
+    violation: 'export const icons = () => import("react-icons/fa");\n',
+  },
 ];
 
 const report = (check: string, file: string, allowed: number, found: number) =>

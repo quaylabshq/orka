@@ -133,6 +133,15 @@ function spacingLiterals(text: string, file: string) {
   return found;
 }
 
+const moduleSpecifier = /\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g;
+
+function iconImports(text: string) {
+  return [...text.matchAll(moduleSpecifier)].filter(([, specifier]) => {
+    const name = specifier.match(/^(?:@[\w.-]+\/)?[\w.-]+/)?.[0] ?? "";
+    return name !== "lucide-react" && /icon|fontawesome|feather/i.test(name);
+  }).length;
+}
+
 const css = (file: string) => file.endsWith(".css");
 
 const checks: Check[] = [
@@ -162,6 +171,11 @@ const checks: Check[] = [
       });
       return found;
     }),
+  },
+  {
+    id: "icon-set",
+    description: "Import icons from lucide-react, the only icon set.",
+    count: perFile((file) => /\.tsx?$/.test(file), iconImports),
   },
 ];
 
