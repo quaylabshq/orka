@@ -290,7 +290,7 @@ impl Host {
                     context: Vec::new(),
                     stamps: Vec::new(),
                     observed: false,
-                    turn_running: false,
+                    active_turn: None,
                     mode: None,
                 },
                 room: None,
@@ -367,8 +367,14 @@ impl Host {
         let state = self.lock()?;
         let mut view = state.preview()?;
         view["review"] = json!(Review::issue(&self.id, &state, &view)?);
+        // Only the local owner can request an interruption during a move.
+        if view["control"] == "watch" {
+            view["sourceTurnId"] = json!(state.history.active_turn);
+        }
         if let Some(runtime) = &state.runtime {
             runtime.include_previews(&mut view)?;
+            view["forkedMidTurn"] =
+                json!(runtime.native_id() != self.native && state.history.active_turn.is_some());
             view["timeline"]["modelName"] = view["modelName"].take();
             view["pendingShare"] = json!(state.pending_share);
             if let Some(index) = &state.inventory {
@@ -458,7 +464,7 @@ impl Host {
             let intent = if action == "fork" {
                 handover::Intent::Fork
             } else if self.tool == "codex" && input["allowContinuation"] == true {
-                handover::Intent::Continue
+                handover::Intent::Continue(input["interruptTurnId"].as_str())
             } else {
                 handover::Intent::Original
             };
@@ -656,9 +662,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
                 let value = host.local_action(&action, &input)?;
                 if matches!(action.as_str(), "move" | "fork") {
                     if value["waitingForRelease"] == true {
-                        #[cfg(target_os = "macos")]
-                        handover::watch_reply(&host)?;
-                        handover::on_change(&host, false);
+                        handover::on_change(&host);
                     } else {
                         events::observe(&host)?;
                     }

@@ -1,5 +1,5 @@
 //! While a provider is starting, the room can keep its lease and serve the
-//! frozen prefix. The original writer stays untouched on success or failure.
+//! frozen prefix. Only a verified connection can stop the reviewed turn.
 use super::*;
 use crate::{local_resources, native};
 
@@ -24,39 +24,22 @@ fn advanced(saved: &[Value], actual: &[Value]) -> Result<bool> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Intent {
+pub(super) enum Intent<'a> {
     Original,
-    Continue,
+    Continue(Option<&'a str>),
     Fork,
 }
 
 #[derive(Clone)]
 pub(super) struct Waiting {
-    #[cfg(target_os = "macos")]
-    writes: Option<Arc<std::os::unix::net::UnixStream>>,
-    intent: Intent,
     token: Uuid,
     review: String,
     room: Option<String>,
 }
 
 impl Waiting {
-    fn ready(&self, host: &Host) -> Result<bool> {
-        if !live_runtime::active(&host.tool, &host.native)? {
-            return Ok(true);
-        }
-        if self.intent != Intent::Continue {
-            return Ok(false);
-        }
-        host.refresh(false)?;
-        Ok(!host.lock()?.history.turn_running)
-    }
-
-    pub(super) fn new(review: &str, room: Option<String>, intent: Intent) -> Self {
+    pub(super) fn new(review: &str, room: Option<String>) -> Self {
         Self {
-            #[cfg(target_os = "macos")]
-            writes: None,
-            intent,
             token: Uuid::new_v4(),
             review: review.into(),
             room,
@@ -65,7 +48,6 @@ impl Waiting {
 }
 
 struct Transfer {
-    turn_running: bool,
     token: Option<Uuid>,
     room: Option<String>,
     paths: Vec<PathBuf>,
@@ -86,7 +68,7 @@ impl Host {
     pub(super) fn connect_original(
         &self,
         review: &str,
-        intent: Intent,
+        intent: Intent<'_>,
         waiting: Option<&Waiting>,
     ) -> Result<()> {
         let entry = self.entry.as_ref().ok_or("Already controlled here.")?;
@@ -111,7 +93,6 @@ impl Host {
                 }
                 Review::check(review, &self.id, &state, &state.preview()?)?;
                 let transfer = Transfer {
-                    turn_running: state.history.turn_running,
                     token: waiting.map(|w| w.token),
                     room: state.room.clone(),
                     paths: state
@@ -135,7 +116,7 @@ impl Host {
         Err("New messages arrived during the move. Try moving control again.".into())
     }
 
-    fn defer_transfer(&self, review: &str, transfer: Transfer, intent: Intent) -> Result<Outcome> {
+    fn defer_transfer(&self, review: &str, transfer: Transfer) -> Result<Outcome> {
         let mut state = self.lock()?;
         if state.room != transfer.room
             || state.ending
@@ -144,7 +125,7 @@ impl Host {
             return Err("Sharing changed during the move.".into());
         }
         if state.waiting.is_none() {
-            state.waiting = Some(Waiting::new(review, transfer.room, intent));
+            state.waiting = Some(Waiting::new(review, transfer.room));
         }
         state.moving = None;
         Ok(Outcome::Moved)
@@ -154,7 +135,7 @@ impl Host {
         &self,
         entry: &Value,
         transfer: Transfer,
-        intent: Intent,
+        intent: Intent<'_>,
         review: &str,
     ) -> Result<Outcome> {
         let (db, project) = self.checked()?;
@@ -204,25 +185,23 @@ impl Host {
             return Ok(Outcome::Moved);
         } else if self.tool == "claude" {
             let Ok(inbox) = mailbox::Inbox::attach(&self.native, &folder.path) else {
-                return self.defer_transfer(review, transfer, intent);
+                return self.defer_transfer(review, transfer);
             };
             mailbox = Some(inbox);
             None
         } else if let Ok(joined) = Runtime::join(&self.native, &folder.path, mode) {
             Some(joined)
-        } else if intent == Intent::Continue {
-            // A private writer keeps the lock after Stop. Only the running
-            // turn needs to finish before we can take a consistent copy.
-            if transfer.turn_running {
-                return self.defer_transfer(review, transfer, intent);
-            }
+        } else if matches!(intent, Intent::Continue(_)) {
+            // A private writer cannot be interrupted from a second server.
+            // The provider snapshots saved history into an idle child even
+            // when the parent is mid-turn. Never replay the parent's input.
             fork = true;
             Some(copy()?)
         } else {
             let Ok(inbox) =
                 mailbox::Inbox::queue(&self.native, &folder.path, &transfer.paths, mode)
             else {
-                return self.defer_transfer(review, transfer, intent);
+                return self.defer_transfer(review, transfer);
             };
             mailbox = Some(inbox);
             None
@@ -258,11 +237,7 @@ impl Host {
         }
         // Inbox sessions keep following the same transcript across a turn
         // boundary. No snapshot handoff or replay is required.
-        if (advanced(&state.history.messages, &actual)? && mailbox.is_none())
-            || (fork
-                && intent == Intent::Continue
-                && transcript::turn_running(&restored.redacted_records))
-        {
+        if advanced(&state.history.messages, &actual)? && mailbox.is_none() {
             return Ok(Outcome::Advanced);
         }
         if fork {
@@ -289,6 +264,15 @@ impl Host {
                 &json!(refs),
             )?;
             state.history.context = refs;
+        } else if let (Intent::Continue(Some(turn)), Some(joined)) = (intent, &runtime) {
+            // The owner may have started another turn during the handoff.
+            // Match both the saved transcript and the live connection.
+            if transcript::active_turn(&restored.redacted_records) == Some(turn) {
+                joined.interrupt_if_current(turn)?;
+            }
+        }
+        if runtime.is_some() {
+            freeze_tools(&mut state.history.tools, fork);
         }
         state.released = false;
         state.moving = None;
@@ -298,6 +282,32 @@ impl Host {
         state.runtime = runtime.map(Arc::new);
         Ok(Outcome::Moved)
     }
+}
+
+// A joined runtime restores its own in-flight tools. A fork keeps the
+// incomplete steps as history, but they never run in the new thread.
+fn freeze_tools(tools: &mut Vec<Value>, fork: bool) {
+    tools.retain_mut(|call| {
+        if call["status"] != "running" {
+            return true;
+        }
+        if fork {
+            call["status"] = json!("interrupted");
+        }
+        fork
+    });
+}
+
+#[test]
+fn a_move_never_leaves_a_running_tool_in_the_frozen_prefix() {
+    let calls = vec![json!({"status":"completed"}), json!({"status":"running"})];
+    let mut fork = calls.clone();
+    freeze_tools(&mut fork, true);
+    assert_eq!(fork[0], calls[0]);
+    assert_eq!(fork[1]["status"], "interrupted");
+    let mut joined = calls.clone();
+    freeze_tools(&mut joined, false);
+    assert_eq!(joined, calls[..1]);
 }
 
 #[test]
@@ -312,59 +322,14 @@ fn a_reply_saved_during_startup_requires_a_fresh_boundary() {
     assert!(advanced(&saved, &[]).is_err());
 }
 
-// Directory events can be coalesced until the writer closes its file.
-// Subscribe to writes on the reviewed files for the duration of the move.
-#[cfg(target_os = "macos")]
-pub(super) fn watch_reply(host: &Arc<Host>) -> Result<()> {
-    let mut state = host.lock()?;
-    if !state
-        .waiting
-        .as_ref()
-        .is_some_and(|w| w.intent == Intent::Continue && w.writes.is_none())
-    {
-        return Ok(());
-    }
-    let paths = state.history.stamps.iter().map(|(path, _)| path.as_path());
-    match events::watch_writes(host, paths) {
-        Ok(writes) => {
-            if let Some(waiting) = &mut state.waiting {
-                waiting.writes = Some(Arc::new(writes));
-            }
-            Ok(())
-        }
-        Err(_) => {
-            state.waiting = None;
-            Err("Couldn’t watch this reply. Try again when it finishes.".into())
-        }
-    }
-}
-
-// Called on a transcript change, writer unlock, registry change or once after arming to
-// cover release during the initial connection attempt. Never retry on a timer.
-pub(super) fn on_change(host: &Arc<Host>, transcript_only: bool) {
-    // A watcher can be dropped under the host lock during attachment.
-    // Never block its filesystem callback on that same lock.
-    if transcript_only
-        && host
-            .state
-            .try_lock()
-            .is_ok_and(|state| state.waiting.is_none())
-    {
-        return;
-    }
+// A legacy move can only resume after the original writer releases control.
+pub(super) fn on_change(host: &Arc<Host>) {
     let host = host.clone();
     tauri::async_runtime::spawn(async move {
         let _ = blocking(move || {
             let waiting = {
                 let mut state = host.lock()?;
-                if state.transferring
-                    || state.ending
-                    || (transcript_only
-                        && !state
-                            .waiting
-                            .as_ref()
-                            .is_some_and(|w| w.intent == Intent::Continue))
-                {
+                if state.transferring || state.ending {
                     return Ok(());
                 }
                 if let Some(id) = state.stopped_id().map(str::to_owned) {
@@ -390,9 +355,11 @@ pub(super) fn on_change(host: &Arc<Host>, transcript_only: bool) {
                 };
                 waiting
             };
-            let result = match waiting.ready(&host) {
-                Ok(false) => return Ok(()),
-                Ok(true) => host.connect_original(&waiting.review, waiting.intent, Some(&waiting)),
+            let result = match live_runtime::active(&host.tool, &host.native) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {
+                    host.connect_original(&waiting.review, Intent::Original, Some(&waiting))
+                }
                 Err(error) => Err(error),
             };
             let mut state = host.lock()?;

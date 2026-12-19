@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "15c1725c83b80b9689d4f27b2ab03a5ee6172081",
+  "commit": "d5f5e624dc09043f3a9739afa88fceb4f37c592d",
   "candidate": false,
-  "sourceTreeSha256": "5ead52034d347f1562108a9503b0709bc3720f58e4dacfbe3fedfddcf27a7f6b",
+  "sourceTreeSha256": "35da3728c12ed218a43343a0b7eeae5206b5a19206f2a84fced1327d8f2e8c8e",
   "files": [
     {
       "path": ".dockerignore",
@@ -641,7 +641,7 @@
     },
     {
       "path": "internal/server/governance.go",
-      "sha256": "d3829fedd8d90fc257cb67de84f40fb0e912301021646520076d985eb991f557",
+      "sha256": "16272f09885d9b0a91ae61da3a9c32707ffb9fe30b7140dda39db93eb3a91b4d",
       "mode": 420
     },
     {
@@ -1001,7 +1001,7 @@
     },
     {
       "path": "internal/server/live_transcript.go",
-      "sha256": "28cab251b1f2c296e87569f6623c226b0bf224c0bdf8ddbac25195124caff056",
+      "sha256": "5c98ecc97c5293c27d99c2b39edd695b376a6b227f0e037e30d77170bd5999f9",
       "mode": 420
     },
     {
@@ -1156,7 +1156,7 @@
     },
     {
       "path": "internal/server/permissions.go",
-      "sha256": "fe97b860c3a79b59f4c37c4b39ea928e5e10f7fff1967d43c0df8e5f53535445",
+      "sha256": "5a37f192d0cd6ffdf064a320895106bd7567402c28d4184bc023839cc4754350",
       "mode": 420
     },
     {
@@ -1302,6 +1302,11 @@
     {
       "path": "internal/server/selected_session_reconcile.go",
       "sha256": "9bb1ca3b436e6761f3fcd1ac5d1748abff4c4074b6d1f3da89bbc1437e10ce90",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/session_context_test.go",
+      "sha256": "8c0b26bae41ab94ca3ceb3a0e42e291dfa067ca68e3186ad53a828b863ca8174",
       "mode": 420
     },
     {

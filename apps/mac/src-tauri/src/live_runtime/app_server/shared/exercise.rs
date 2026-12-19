@@ -42,8 +42,9 @@ fn exercise_shared_thread() {
     wait(&mut owner, |s| s.partial.starts_with("Reply-1"));
     assert!(Runtime::join(&id, root, None).is_err());
 
-    let live = crate::live::tests::join_shared(&id, &cwd);
+    let live = crate::live::tests::join_shared(&id, &cwd, None);
     assert_eq!(live.native_id(), id);
+    live.interrupt_if_current("earlier-turn").unwrap();
     let view = live.snapshot();
     assert_eq!(view["state"], "working");
     assert_eq!(view["turnId"], owner.session.turn.as_deref().unwrap());
@@ -217,7 +218,7 @@ fn exercise_private_release() {
     let id = native.session.id.clone();
     prompt(&mut native, "probe-before-stop");
     wait(&mut native, |s| !s.partial.is_empty());
-    stop_private(&mut native);
+    stop_original(&mut native);
     crate::live::tests::recover_queued(&id, &cwd, || drop(native));
 }
 
@@ -230,14 +231,12 @@ fn exercise_moved_stop() {
     prompt(&mut owner, "probe-before-move");
     wait(&mut owner, |s| !s.partial.is_empty());
     let turn = owner.session.turn.clone().unwrap();
-    rpc(
-        &mut owner,
-        "turn/interrupt",
-        json!({"threadId":id,"turnId":turn}),
-    )
-    .unwrap();
-    wait(&mut owner, |s| s.turn.is_none());
-    let live = crate::live::tests::join_shared(&id, &cwd);
+    let interrupt = std::env::var("TEST_SERVER").unwrap() == "during";
+    if !interrupt {
+        stop_original(&mut owner);
+    }
+    let live = crate::live::tests::join_shared(&id, &cwd, interrupt.then_some(&turn));
+    assert_eq!(live.snapshot()["state"], "idle");
     let command = Uuid::new_v4().to_string();
     live.send("probe-after-move", &command, None).unwrap();
     wait(&mut owner, |s| {
@@ -293,7 +292,7 @@ fn private_writer(cwd: &Path) -> Connection {
     native
 }
 
-fn stop_private(native: &mut Connection) {
+fn stop_original(native: &mut Connection) {
     let turn = native.session.turn.clone().unwrap();
     let id = native.session.id.clone();
     rpc(
@@ -318,14 +317,13 @@ fn exercise_private_continue() {
     } else {
         wait(&mut owner, |s| !s.partial.is_empty());
         if mode == "stopped" {
-            stop_private(&mut owner);
+            stop_original(&mut owner);
         }
     }
     crate::live::tests::continue_private(&id, &cwd, || {
         if mode == "active" {
-            stop_private(&mut owner);
+            stop_original(&mut owner);
         } else if mode == "finishing" {
-            std::fs::write(cwd.join("handoff-ready"), []).unwrap();
             wait(&mut owner, |s| s.turn.is_none());
         }
     });

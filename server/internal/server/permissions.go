@@ -407,8 +407,22 @@ func (s *Store) writeRefusal(q *Queries, user, project string) (code, message st
 	return knowledgeRoleConsumer, knowledgeRoleConsumerWrite
 }
 func (s *Store) canRead(q *Queries, user, project, id string) bool {
-	r := s.resource(q, project, id)
-	return r != nil && !flag(r["deleted"]) && accessRanks[text(s.access(q, user, project, r)["mode"])] >= 1
+	return s.canUseSource(q, user, project, nil, id)
+}
+
+// A session can already contain context from a retired skill. Keep its ID
+// and enforce the marker's current permissions and dependencies, just as
+// canReadContext does for saved sessions. Direct reads still require a live item.
+func (s *Store) canUseSource(q *Queries, user, project string, target Object, id string) bool {
+	source := s.resource(q, project, id)
+	if source == nil {
+		return false
+	}
+	historicalSkill := target["kind"] == "session" && source["kind"] == "skill"
+	if flag(source["deleted"]) && !historicalSkill {
+		return false
+	}
+	return accessRanks[text(s.access(q, user, project, source)["mode"])] >= 1
 }
 
 // Tombstones are a sync instruction for clients with access. Historical live
@@ -452,7 +466,7 @@ func (s *Store) canReview(q *Queries, user, project string, r Object) bool {
 	}
 	a := s.access(q, user, project, target)
 	for _, id := range stringsOf(r["contextSources"]) {
-		if !s.canRead(q, user, project, id) {
+		if !s.canUseSource(q, user, project, r, id) {
 			return false
 		}
 	}
@@ -481,7 +495,7 @@ func (s *Store) requestReadable(q *Queries, user, project string, request, conte
 		links = unique(append(links, stringsOf(field(field(content["change"], "resource"), "contextSources"))...))
 	}
 	for _, id := range links {
-		if !s.canRead(q, user, project, id) {
+		if !s.canUseSource(q, user, project, resource, id) {
 			return false
 		}
 	}
@@ -604,7 +618,7 @@ func (s *Store) sourcePermissions(q *Queries, user, project string, r, current O
 	}
 	r["contextSources"] = refs
 	for _, id := range refs {
-		if !q.Require(s.canRead(q, user, project, id), 403, "Source context is unavailable") {
+		if !q.Require(s.canUseSource(q, user, project, r, id), 403, "Source context is unavailable") {
 			return
 		}
 	}
@@ -613,7 +627,7 @@ func (s *Store) sourcePermissions(q *Queries, user, project string, r, current O
 		withUserCache(reader)
 		allowed := true
 		for _, id := range refs {
-			if !s.canRead(q, reader, project, id) {
+			if !s.canUseSource(q, reader, project, r, id) {
 				allowed = false
 				break
 			}

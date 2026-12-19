@@ -11,7 +11,7 @@ pub(super) struct Transcript {
     pub(super) context: Vec<Value>,
     pub(super) stamps: Vec<(PathBuf, FileStamp)>,
     pub(super) observed: bool,
-    pub(super) turn_running: bool,
+    pub(super) active_turn: Option<String>,
     pub(super) mode: Option<live_runtime::InheritedMode>,
 }
 
@@ -29,8 +29,12 @@ pub(super) fn last_turn_event(records: &[Value]) -> Option<&Value> {
         })
 }
 
-pub(super) fn turn_running(records: &[Value]) -> bool {
-    last_turn_event(records).is_some_and(|e| e["type"] == "task_started")
+pub(super) fn active_turn(records: &[Value]) -> Option<&str> {
+    let event = last_turn_event(records)?;
+    if event["type"] != "task_started" {
+        return None;
+    }
+    event["turn_id"].as_str().filter(|id| !id.is_empty())
 }
 
 // Only the last native user record can establish an inherited permission.
@@ -200,8 +204,10 @@ impl Host {
                             last["files"] = json!(files);
                         }
                     }
-                    state.history.turn_running =
-                        self.tool == "codex" && turn_running(&records.redacted_records);
+                    if self.tool == "codex" {
+                        state.history.active_turn =
+                            active_turn(&records.redacted_records).map(str::to_owned);
+                    }
                     state.history.mode = self.inherited_mode(&records.redacted_records);
                     state.history.tools = live_runtime::tools::observed(&records.redacted_records);
                     state.history.messages = messages;

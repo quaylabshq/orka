@@ -256,18 +256,18 @@ for (const mode of ["paused", "private-active"] as const) {
       expect(await button.boundingBox()).toEqual(action);
     }
     await button.click();
-    if (mode === "private-active") {
-      const cancel = page.getByRole("button", { name: "Cancel move" });
-      await expect(cancel).toBeFocused();
-      expect(await cancel.boundingBox()).toEqual(action);
-      await expect(page.locator(".live-byline")).toContainText(
-        "Waiting for reply",
-      );
-      await page.evaluate(() => window.dispatchEvent(new Event("finishTurn")));
-    }
     const prompt = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(prompt).toBeFocused();
-    await expect(page.locator(".live-byline")).toContainText("Fork");
+    await expect(page.getByRole("button", { name: "Cancel move" })).toHaveCount(
+      0,
+    );
+    const byline = page.locator(".live-byline");
+    await expect(byline).toContainText("Fork");
+    if (mode === "private-active") {
+      await expect(byline).toContainText("Original left running");
+    } else {
+      await expect(byline).not.toContainText("Original left running");
+    }
     await expect(page.locator(".session-model")).toBeEnabled();
     await expect(page.locator(".session-permission")).toBeEnabled();
     await expect(
@@ -374,6 +374,30 @@ test("an owner reviews history, moves the session, and can veto outside Live", a
     .click();
   await page.getByRole("button", { name: /Cancel steer/ }).click();
   await expect(page.getByText(/Morgan wants to steer/)).toHaveCount(0);
+});
+
+test("source access errors preserve sharing choices for a retry", async ({
+  page,
+}) => {
+  await openLive(page, "restricted-source");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Move session", exact: true }).click();
+  await page.getByRole("button", { name: "Share live" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Watch-only exceptions").click();
+  await dialog.getByText("Mira", { exact: true }).click();
+  const share = dialog.getByRole("button", { name: "Share live" });
+  await share.click();
+  await expect(
+    dialog.getByText(/A linked item is missing or restricted/),
+  ).toBeVisible();
+  await expect(dialog.getByRole("switch", { name: "Mira" })).toBeChecked();
+  await expect(dialog).not.toContainText("403:");
+  await share.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".live-option")).toHaveAccessibleName(
+    /Shared by you/,
+  );
 });
 
 test("compact, older services keep local sessions private and usable", async ({

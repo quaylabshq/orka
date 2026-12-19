@@ -5,6 +5,7 @@ import { LiveMarkdown } from "./live-markdown.js";
 import { SessionAccess } from "./live-sharing.js";
 import { SessionSources, useFileReferences } from "./session-sources.js";
 import { Notes } from "./annotations.js";
+import { sourceAccessMessage } from "../../../lib/source-access.js";
 import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -301,7 +302,7 @@ export function Conversation({
       team.refresh();
       return true;
     } catch (e) {
-      setError(String(e));
+      setError(sourceAccessMessage(String(e)));
       if (
         [
           "answer",
@@ -404,6 +405,7 @@ export function Conversation({
     return ok;
   }
   const failure = local.error ?? team.error;
+  const warning = host?.warning || host?.error;
   if (!current)
     return (
       <div className="live-empty">
@@ -441,8 +443,7 @@ export function Conversation({
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
   function activity(state: keyof typeof status) {
-    if (waiting)
-      return canContinue ? "Waiting for reply" : "Waiting for control";
+    if (waiting) return "Waiting for control";
     if (moving) return "Moving session";
     if (state === "idle") {
       if (host?.control === "watch") return "Watching";
@@ -565,6 +566,7 @@ export function Conversation({
                   ? "Automatic sharing"
                   : "Local"}
             {host?.continued && " · Fork"}
+            {host?.forkedMidTurn && " · Original left running"}
           </span>
         </div>
         {host?.pendingShare && !roomId && (
@@ -676,9 +678,9 @@ export function Conversation({
           )
         )}
       </header>
-      {(failure || host?.warning || host?.error || (!panel && error)) && (
+      {(failure || warning || (!panel && error)) && (
         <p className="live-notice" role="alert">
-          {error || failure || host?.warning || host?.error}
+          {error || failure || (warning && sourceAccessMessage(warning))}
         </p>
       )}
       {unread > 0 && lastRead && (
@@ -1041,7 +1043,9 @@ export function Conversation({
           title={
             !host.messages.length
               ? "Waiting for the first saved message"
-              : undefined
+              : canContinue && host.sourceTurnId
+                ? "Stop this reply if possible. Otherwise, fork while the original keeps running."
+                : undefined
           }
           onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
@@ -1050,7 +1054,12 @@ export function Conversation({
             else
               void run("move", {
                 review: host.review,
-                ...(canContinue ? { allowContinuation: true } : {}),
+                ...(canContinue
+                  ? {
+                      allowContinuation: true,
+                      interruptTurnId: host.sourceTurnId,
+                    }
+                  : {}),
               });
           }}
         >

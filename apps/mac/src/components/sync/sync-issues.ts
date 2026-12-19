@@ -1,3 +1,4 @@
+import { sourceAccessMessage } from "../../lib/source-access.js";
 import { consumerNotice } from "../access/knowledge-roles.js";
 
 export function localOnlyReason(
@@ -41,7 +42,7 @@ export const accountOrServiceChanged = (error: unknown) =>
 export const writeError = (error: string) =>
   /^(?:Error:\s*)?403: knowledge_role_consumer:/.test(error)
     ? consumerNotice
-    : error
+    : sourceAccessMessage(error)
         .replace(
           "review its source in Orka before retrying",
           "review its source in the desktop app before retrying",

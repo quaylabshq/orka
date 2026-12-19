@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.3.57
+
+- You can share a session even if a skill it used was later removed. If a
+  required item is missing or restricted, Live explains what to check and
+  keeps your sharing choices for another attempt.
+- **Continue here** moves immediately. If the original app keeps exclusive
+  control, Live opens a fork with the saved messages. The original can keep
+  working in the same folder.
+
 ## 0.3.56
 
 - Choose **Continue here** at the bottom of a Live conversation. The button
