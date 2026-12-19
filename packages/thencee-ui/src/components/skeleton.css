@@ -1,0 +1,16 @@
+/* Skeleton. Holds the exact size of the content it stands in for, so loading never shifts layout. */
+
+.th-skeleton {
+  display: block;
+  height: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  animation: th-skeleton-pulse calc(var(--duration-slow) * 5) var(--ease-in-out)
+    infinite alternate;
+}
+
+@keyframes th-skeleton-pulse {
+  to {
+    background: var(--bg-control-pressed);
+  }
+}

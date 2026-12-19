@@ -1,0 +1,73 @@
+/* Inline banner. It lives in a slot whose height is always reserved, so showing it moves nothing. */
+
+.th-banner-slot {
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--layout-banner-slot);
+  flex: none;
+}
+
+.th-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border: 1px solid var(--border-info);
+  border-radius: var(--radius-md);
+  background: var(--bg-info-subtle);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}
+
+.th-banner > svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-info);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-banner__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-banner__actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+.th-banner--warning {
+  border-color: var(--border-warning);
+  background: var(--bg-warning-subtle);
+}
+
+.th-banner--warning > svg {
+  color: var(--fg-warning);
+}
+
+.th-banner--danger {
+  border-color: var(--border-danger);
+  background: var(--bg-danger-subtle);
+}
+
+.th-banner--danger > svg {
+  color: var(--fg-danger);
+}
+
+.th-banner--success {
+  border-color: var(--border-success);
+  background: var(--bg-success-subtle);
+}
+
+.th-banner--success > svg {
+  color: var(--fg-success);
+}

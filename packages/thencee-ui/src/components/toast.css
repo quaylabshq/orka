@@ -1,0 +1,67 @@
+/* Toast. Confirms an outcome the person caused; errors that need action belong in a banner. */
+
+.th-toast-viewport {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-toast);
+  display: grid;
+  gap: var(--space-2);
+  width: var(--layout-toast-width);
+}
+
+.th-toast {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-md);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}
+
+.th-toast[data-state="open"] {
+  animation: th-toast-in var(--duration-base) var(--ease-out);
+}
+
+@keyframes th-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-2));
+  }
+}
+
+.th-toast > svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin-top: var(--space-half);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-toast--success > svg {
+  color: var(--fg-success);
+}
+
+.th-toast--danger > svg {
+  color: var(--fg-danger);
+}
+
+.th-toast__title {
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+.th-toast__description {
+  color: var(--fg-muted);
+}
+
+.th-toast__actions {
+  display: flex;
+  gap: var(--space-1);
+}

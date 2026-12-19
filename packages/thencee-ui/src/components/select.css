@@ -1,0 +1,61 @@
+/* Select trigger. Looks like a field so forms read as one column of inputs. */
+
+.th-select {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+  text-align: start;
+  cursor: default;
+  transition-property: border-color, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+.th-select__value {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-select[data-placeholder] .th-select__value {
+  color: var(--fg-muted);
+}
+
+.th-select svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-select:is(:hover, [data-force~="hover"]) {
+  border-color: var(--border-strong);
+}
+
+.th-select:is(:focus-visible, [data-state="open"], [data-force~="focus"]) {
+  border-color: var(--border-focus);
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+}
+
+.th-select[aria-invalid="true"] {
+  border-color: var(--border-danger);
+}
+
+.th-select:is(:disabled, [data-disabled]) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}

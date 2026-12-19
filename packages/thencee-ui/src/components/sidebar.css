@@ -1,0 +1,100 @@
+/* Sidebar. Fixed width; the project picker stays at the bottom. aria-current marks the open page. */
+
+.th-sidebar {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: var(--layout-sidebar-width);
+  height: 100%;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--fg-default);
+}
+
+.th-sidebar__section {
+  display: grid;
+  gap: var(--space-half);
+  padding: var(--space-2);
+}
+
+.th-sidebar__heading {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--fg-muted);
+  font: var(--text-caption);
+  letter-spacing: var(--text-caption-tracking);
+}
+
+.th-sidebar__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--row-height);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+  text-decoration: none;
+  text-align: start;
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.th-sidebar__item svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-sidebar__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-sidebar__count {
+  color: var(--fg-muted);
+  font: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.th-sidebar__item:is(:hover, [data-force~="hover"]) {
+  background: var(--bg-hover);
+}
+
+.th-sidebar__item:is(:active, [data-force~="active"]) {
+  background: var(--bg-pressed);
+}
+
+.th-sidebar__item[aria-current="page"] {
+  background: var(--bg-current);
+  font: var(--text-label);
+}
+
+.th-sidebar__item[aria-current="page"] svg {
+  color: var(--fg-default);
+}
+
+.th-sidebar__item:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.th-sidebar__item:is([data-disabled], [aria-disabled="true"]) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
+
+.th-sidebar__footer {
+  margin-top: auto;
+  padding: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}

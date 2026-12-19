@@ -1,0 +1,33 @@
+/* Empty state: what is missing, why, and the one action that fills it. */
+
+.th-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  max-width: calc(var(--space-16) * 5);
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+}
+
+.th-empty > svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  margin-bottom: var(--space-1);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-empty__title {
+  margin: 0;
+  color: var(--fg-default);
+  font: var(--text-title);
+  letter-spacing: var(--text-title-tracking);
+}
+
+.th-empty__description {
+  margin: 0 0 var(--space-2);
+  color: var(--fg-muted);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}

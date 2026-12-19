@@ -1,0 +1,59 @@
+/* Table. Fixed layout and single-line cells, so long names truncate instead of widening columns. */
+
+.th-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}
+
+.th-table__head {
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+  font: var(--text-caption);
+  letter-spacing: var(--text-caption-tracking);
+  text-align: start;
+}
+
+.th-table__cell {
+  height: var(--row-height);
+  overflow: hidden;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-table__cell--muted {
+  color: var(--fg-muted);
+}
+
+.th-table__row {
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.th-table__row:is(:hover, [data-force~="hover"]) {
+  background: var(--bg-hover);
+}
+
+.th-table__row:is([aria-selected="true"], [data-state="selected"]) {
+  background: var(--bg-selected);
+}
+
+.th-table__row:is([aria-selected="true"], [data-state="selected"]):is(
+    :hover,
+    [data-force~="hover"]
+  ) {
+  background: var(--bg-selected-hover);
+}
+
+.th-table__row:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: calc(var(--focus-width) * -1);
+}

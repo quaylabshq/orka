@@ -1,0 +1,43 @@
+# @thencee/ui
+
+Thencee's design system: tokens and component stylesheets in plain CSS. It imports nothing from `apps/mac` and needs no Tailwind, so any React or Next.js app can use it.
+
+## Commands
+
+Run these from the repository root.
+
+- `bun packages/thencee-ui/scripts/build-tokens.ts` writes `src/tokens.css` from `src/registry.ts` and prints contrast pairs below WCAG AA. Add `--check` to fail when `tokens.css` is stale.
+
+## Tokens
+
+`src/registry.ts` is the only source. Never edit `src/tokens.css` by hand.
+
+- Tier 1 holds raw values. Fixed scales cover type, space, icons, layout, layers, and opacity. Each direction sets twelve-step color scales and a few dials: control height, radius, and motion. Border contrast lives in gray steps 6 to 8.
+- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step, and the mapping is the same in every direction.
+- Tier 3 holds component tokens such as `--switch-thumb`. Add one only when a component cannot use a semantic token.
+
+Set `data-direction` on `<html>`. The theme follows `prefers-color-scheme`. Set `data-theme="light"` or `data-theme="dark"` to override it.
+
+## Component class names
+
+Import `@thencee/ui/index.css`, or import single files from `@thencee/ui/components/`. Each component has one file.
+
+- **Block.** `th-` plus the component name: `.th-button`, `.th-sidebar`.
+- **Element.** Two underscores: `.th-button__spinner`, `.th-sidebar__item`.
+- **Modifier.** Two hyphens, for a variant or a size that the markup chooses: `.th-button--primary`, `.th-button--sm`.
+- **State.** Never a class. Use the native pseudo-class or the attribute that Radix and ARIA already set.
+
+| State          | Selector                                                       |
+| -------------- | -------------------------------------------------------------- |
+| Hover, pressed | `:hover`, `:active`, and `[data-highlighted]` in menus         |
+| Focus          | `:focus-visible`, and `:focus-within` on field wrappers        |
+| Disabled       | `:disabled`, `[data-disabled]`, `[aria-disabled=true]`         |
+| On, open       | `[data-state=checked]`, `[data-state=on]`, `[data-state=open]` |
+| Selected       | `[aria-selected=true]`, `[data-state=selected]`                |
+| Current page   | `[aria-current=page]`                                          |
+| Error          | `[aria-invalid=true]`                                          |
+| Loading        | `[aria-busy=true]`                                             |
+
+The gallery shows every state at once with `data-force="hover"`, `data-force="active"`, or `data-force="focus"`. Use `data-force` only in the gallery.
+
+Variables that start with `--_`, such as `--_bg` in `button.css`, are private to one stylesheet.

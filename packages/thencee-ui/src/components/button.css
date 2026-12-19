@@ -1,0 +1,147 @@
+/* Button and icon button. Default look is secondary; modifiers pick the variant and size. */
+
+.th-button {
+  --_bg: var(--bg-control);
+  --_bg-hover: var(--bg-control-hover);
+  --_bg-pressed: var(--bg-control-pressed);
+  --_fg: var(--fg-default);
+  --_border: var(--border-subtle);
+  --_border-hover: var(--border-default);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--_border);
+  border-radius: var(--radius-md);
+  background: var(--_bg);
+  color: var(--_fg);
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  transition-property: background-color, border-color, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+.th-button svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-button:is(:hover, [data-force~="hover"]) {
+  border-color: var(--_border-hover);
+  background: var(--_bg-hover);
+}
+
+.th-button:is(:active, [data-force~="active"]) {
+  background: var(--_bg-pressed);
+}
+
+.th-button:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: var(--focus-offset);
+}
+
+.th-button:is(:disabled, [data-disabled], [aria-disabled="true"]) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
+
+.th-button--primary {
+  --_bg: var(--bg-inverse);
+  --_bg-hover: var(--bg-inverse);
+  --_bg-pressed: var(--bg-inverse);
+  --_fg: var(--fg-inverse);
+  --_border: transparent;
+  --_border-hover: transparent;
+}
+
+/* Gray 12 has no hover step, so the primary button fades instead. */
+.th-button--primary:is(:hover, [data-force~="hover"]) {
+  opacity: var(--opacity-hover);
+}
+
+.th-button--primary:is(:active, [data-force~="active"]),
+.th-button--danger:is(:active, [data-force~="active"]) {
+  opacity: var(--opacity-pressed);
+}
+
+.th-button--ghost {
+  --_bg: transparent;
+  --_bg-hover: var(--bg-hover);
+  --_bg-pressed: var(--bg-pressed);
+  --_border: transparent;
+  --_border-hover: transparent;
+}
+
+.th-button--danger {
+  --_bg: var(--bg-danger);
+  --_bg-hover: var(--bg-danger-hover);
+  --_bg-pressed: var(--bg-danger-hover);
+  --_fg: var(--fg-on-danger);
+  --_border: transparent;
+  --_border-hover: transparent;
+}
+
+.th-button--sm {
+  height: var(--control-sm);
+  padding: 0 var(--space-2);
+}
+
+.th-button--lg {
+  height: var(--control-lg);
+  padding: 0 var(--space-4);
+}
+
+.th-button--icon {
+  width: var(--control-md);
+  padding: 0;
+}
+
+.th-button--icon.th-button--sm {
+  width: var(--control-sm);
+}
+
+.th-button--icon.th-button--lg {
+  width: var(--control-lg);
+}
+
+/* Loading keeps the label in place, hidden, so the button never changes width. */
+.th-button__content {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.th-button__spinner {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The spinner takes the label color so it reads on every variant. */
+.th-button__spinner > .th-spinner {
+  color: inherit;
+}
+
+.th-button[aria-busy="true"] {
+  pointer-events: none;
+}
+
+.th-button[aria-busy="true"] > .th-button__content {
+  visibility: hidden;
+}
+
+.th-button[aria-busy="true"] > .th-button__spinner {
+  display: flex;
+}

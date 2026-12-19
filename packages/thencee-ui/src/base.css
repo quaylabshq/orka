@@ -1,0 +1,10 @@
+/* Text and surface defaults for the element that carries data-direction, usually <html>. */
+
+[data-direction] {
+  background: var(--bg-app);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}

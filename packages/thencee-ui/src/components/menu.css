@@ -1,0 +1,74 @@
+/* Menu content for dropdown and context menus. Radix marks the keyboard or pointer item with data-highlighted. */
+
+.th-menu {
+  box-sizing: border-box;
+  min-width: calc(var(--space-16) * 3);
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-md);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}
+
+.th-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-sm);
+  padding: 0 var(--space-2);
+  border-radius: calc(var(--radius-lg) - var(--space-1));
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+
+.th-menu__item svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-menu__label {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-menu__shortcut {
+  color: var(--fg-muted);
+  font: var(--text-small);
+}
+
+.th-menu__item:is([data-highlighted], [data-force~="hover"]) {
+  background: var(--bg-hover);
+}
+
+.th-menu__item--danger,
+.th-menu__item--danger svg {
+  color: var(--fg-danger);
+}
+
+.th-menu__item:is([data-disabled], [aria-disabled="true"]) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
+
+.th-menu__separator {
+  height: 1px;
+  border: 0;
+  margin: var(--space-1) calc(var(--space-1) * -1);
+  background: var(--border-subtle);
+}
+
+.th-menu__heading {
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-muted);
+  font: var(--text-caption);
+  letter-spacing: var(--text-caption-tracking);
+}

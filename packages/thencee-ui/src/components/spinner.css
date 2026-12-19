@@ -1,0 +1,22 @@
+/* Spinner. Put the class on a Lucide LoaderCircle. It keeps turning under reduced motion, slower, because it reports real work. */
+
+.th-spinner {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+  animation: th-spin var(--duration-spin) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .th-spinner {
+    animation-duration: calc(var(--duration-spin) * 3);
+  }
+}
+
+@keyframes th-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}

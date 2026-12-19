@@ -1,0 +1,110 @@
+/* Field: label, control and a message slot that is always reserved, so errors never move the form. */
+
+.th-field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.th-field__label {
+  color: var(--fg-default);
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+.th-field__message {
+  overflow: hidden;
+  height: var(--layout-field-message);
+  color: var(--fg-muted);
+  font: var(--text-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-field:has([aria-invalid="true"]) .th-field__message {
+  color: var(--fg-danger);
+}
+
+/* Text input. Put the class on an <input>, or on a wrapper around an icon and .th-input__control. */
+.th-input,
+.th-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+  transition-property: border-color, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+.th-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-md);
+  padding: 0 var(--space-2);
+}
+
+.th-textarea {
+  display: block;
+  min-height: calc(var(--control-md) * 3);
+  padding: var(--space-2);
+  resize: vertical;
+}
+
+.th-input__control {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.th-input svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+:is(.th-input, .th-textarea, .th-input__control)::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}
+
+:is(.th-input, .th-textarea):is(:hover, [data-force~="hover"]) {
+  border-color: var(--border-strong);
+}
+
+:is(.th-input, .th-textarea):is(
+  :focus-visible,
+  :focus-within,
+  [data-force~="focus"]
+) {
+  border-color: var(--border-focus);
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+}
+
+:is(.th-input, .th-textarea):is(
+  [aria-invalid="true"],
+  :has([aria-invalid="true"])
+) {
+  border-color: var(--border-danger);
+}
+
+:is(.th-input, .th-textarea):is(:disabled, [data-disabled], :has(:disabled)) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
