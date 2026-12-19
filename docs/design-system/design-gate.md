@@ -10,7 +10,7 @@ Decide before designing. Use the highest tier that applies and state it with the
 
 ## The checks
 
-Run `bun lint`, `bun test` and `bun run test:ui`. The [literal check](../../tests/design-literals.test.ts) covers values that should come from tokens. The [rendered audit](../../tests/ui/design-audit.spec.ts) and [state gate](../../tests/ui/state-gate.spec.ts) cover the listed fixtures at 1160 × 800, the default and minimum window size.
+Run `bun lint`, `bun test`, `bun run check:design-system` and `bun run test:ui`. The [design system check](../../scripts/check-design-system.ts) counts, per file, values that should come from tokens and code that bypasses the shared components. It fails when a file has more than [its baseline](../../tests/design-system.baseline.json) allows, and also when it has fewer, so the baseline only shrinks. The [rendered audit](../../tests/ui/design-audit.spec.ts) and [state gate](../../tests/ui/state-gate.spec.ts) cover the listed fixtures at 1160 × 800, the default and minimum window size.
 
 ## The state list
 
@@ -23,10 +23,10 @@ error state in the design captures at both window sizes.
 
 ## Updating a baseline
 
-Lower a baseline when removing an exception. Move static baseline entries when their source file moves. Raising a baseline is Tier C and needs a reason in the PR.
+Lower a baseline when removing an exception. Move static baseline entries when their source file moves. Raising a baseline is Tier C and needs a reason in the PR. `--prune` lowers the design system baseline to what remains and never raises it. It records a new check in full the first time.
 
 ```sh
-ORKA_DESIGN_BASELINE=write bun test tests/design-literals.test.ts
+bun run check:design-system --prune
 ORKA_DESIGN_BASELINE=write bunx playwright test tests/ui/design-audit.spec.ts tests/ui/state-gate.spec.ts --workers=1
 ```
 

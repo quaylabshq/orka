@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.." || exit 1
 checks=(
   "repository|1000|bun run check:repository"
   "engine boundary|1000|bun run check:engine-boundary"
+  "design system|1000|bun run check:design-system"
   "lint|4000|bun lint"
   "format|1000|bun fmt --check"
   "types|5000|bun check"

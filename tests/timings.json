@@ -25,7 +25,7 @@
     "apps/mac/src/components/ui/text-field.test.tsx": 178,
     "tests/plugin-resolver.test.ts": 139,
     "apps/mac/src/components/platform/desktop-usage.test.tsx": 131,
-    "tests/design-literals.test.ts": 130,
+    "tests/webkit-css.test.ts": 130,
     "apps/mac/src/components/sync/sync-panel-model.test.ts": 118,
     "apps/mac/src/components/workspace/use-workspace.test.tsx": 110,
     "tests/diff-model.test.ts": 59,

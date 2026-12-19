@@ -386,11 +386,6 @@
       "count": 1
     }
   },
-  "tests/design-literals.test.ts": {
-    "import/no-named-as-default-member": {
-      "count": 1
-    }
-  },
   "tests/pierre-diffs-compat.test.ts": {
     "typescript/no-extraneous-class": {
       "count": 5

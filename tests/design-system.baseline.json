@@ -1,0 +1,20 @@
+{
+  "design-literal": {
+    "apps/mac/src/components/connectors/plugin-connections.css": 3,
+    "apps/mac/src/components/dev/design-system-gallery.css": 1,
+    "apps/mac/src/components/library/collection-skeleton.css": 1,
+    "apps/mac/src/components/library/index-menus.css": 8,
+    "apps/mac/src/components/library/index-table.css": 8,
+    "apps/mac/src/components/menu-bar/menu-bar.css": 15,
+    "apps/mac/src/components/reader/detail-layout.css": 60,
+    "apps/mac/src/components/settings/settings.css": 5,
+    "apps/mac/src/components/sharing/browser-handoff-dialog.css": 1,
+    "apps/mac/src/components/sharing/reviews-page.css": 6,
+    "apps/mac/src/components/sharing/share-dialog.css": 2,
+    "apps/mac/src/components/skills/global-skill-import.css": 13,
+    "apps/mac/src/components/sync/sync-menu.css": 5,
+    "apps/mac/src/components/ui/item-menu.css": 4,
+    "apps/mac/src/components/workspace/project-home.css": 4,
+    "apps/mac/src/style.css": 31
+  }
+}
