@@ -1,7 +1,6 @@
 {
   "design-literal": {
     "apps/mac/src/components/connectors/plugin-connections.css": 3,
-    "apps/mac/src/components/dev/design-system-gallery.css": 1,
     "apps/mac/src/components/library/collection-skeleton.css": 1,
     "apps/mac/src/components/library/index-menus.css": 8,
     "apps/mac/src/components/library/index-table.css": 8,
@@ -21,7 +20,6 @@
     "apps/mac/src/components/account/sign-in.css": 22,
     "apps/mac/src/components/connectors/plugin-authorization.css": 27,
     "apps/mac/src/components/connectors/plugin-connections.css": 17,
-    "apps/mac/src/components/dev/design-system-gallery.css": 30,
     "apps/mac/src/components/inbox/inbox.css": 73,
     "apps/mac/src/components/library/index-menus.css": 21,
     "apps/mac/src/components/library/index-table.css": 15,
@@ -113,7 +111,6 @@
   },
   "inline-style": {
     "apps/mac/src/components/access/governance-dialog.tsx": 1,
-    "apps/mac/src/components/dev/design-system.tsx": 2,
     "apps/mac/src/components/library/collection-skeleton.tsx": 3,
     "apps/mac/src/components/library/index-table.tsx": 1,
     "apps/mac/src/components/library/resource-menu.tsx": 1,
