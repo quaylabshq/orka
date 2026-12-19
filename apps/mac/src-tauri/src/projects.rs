@@ -601,6 +601,9 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                         if let Some(verified) = local.get("verifiedRepositoryCheckout") {
                             source["verifiedRepositoryCheckout"] = verified.clone();
                         }
+                        if let Some(mismatch) = local.get("acknowledgedRemoteMismatch") {
+                            source["acknowledgedRemoteMismatch"] = mismatch.clone();
+                        }
                     }
                     crate::sources::upgrade_identity(source);
                     crate::sources::refresh_pin_verification(source, &local["verifiedRemoteKey"]);
@@ -879,6 +882,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             source["remoteKey"] = Value::Null;
             source["verifiedRemoteKey"] = Value::Null;
             source["verifiedRepositoryCheckout"] = Value::Null;
+            source["acknowledgedRemoteMismatch"] = Value::Null;
             db::upsert(&db, "projects", id, id, &project)?;
             SyncQueue::request(
                 &db,

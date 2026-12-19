@@ -515,3 +515,63 @@ for (const role of ["owner", "member"] as const)
       page.getByRole("menuitem", { name: "Merge source…" }),
     ).toHaveCount(0);
   });
+
+test("a member can connect a folder with a different Git remote with a warning", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    role: "member",
+    sourceRows: [{ ...desktop, path: null, folderState: "locate" }],
+    repositoryRecovery: "remote-mismatch",
+  });
+  await settings
+    .getByRole("button", { name: "Locate Folder for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog.getByRole("button", { name: "Choose folder" }).click();
+  await expect(dialog.getByText("member/fork")).toBeVisible();
+  await expect(dialog.getByRole("status")).toContainText(
+    "This folder’s Git remote doesn’t match the team’s repository.",
+  );
+  await dialog.getByRole("button", { name: "Connect anyway" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    settings.getByText("Git remote mismatch (member/fork)"),
+  ).toBeVisible();
+  expect(
+    (await settingsCalls(page))
+      .filter(({ args }) => args.action === "connect-source-folder")
+      .map(({ args }) => args.input),
+  ).toEqual([
+    {
+      projectId: "one",
+      sourceId: "desktop",
+      path: "/Projects/website",
+      allowRemoteMismatch: true,
+    },
+  ]);
+});
+
+test("owners and admins see a member's Git remote mismatch warning in Members while other members do not", async ({
+  page,
+}) => {
+  const adminSettings = await settingsFixture(page, {
+    role: "admin",
+    memberRemoteMismatches: true,
+  });
+  await adminSettings.getByRole("button", { name: "Members" }).click();
+  await expect(
+    adminSettings.getByText("Git remote mismatch (desktop)"),
+  ).toBeVisible();
+
+  const memberSettings = await settingsFixture(page, {
+    role: "member",
+    memberRemoteMismatches: true,
+  });
+  await memberSettings.getByRole("button", { name: "Members" }).click();
+  await expect(
+    memberSettings.getByText("Git remote mismatch (desktop)"),
+  ).toBeVisible();
+});

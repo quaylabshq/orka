@@ -362,7 +362,10 @@ export function SettingsFolder({
                         />
                         <div
                           className={
-                            conflict && onRecover
+                            (conflict && onRecover) ||
+                            (folderState === "connected" &&
+                              source.remoteMismatch &&
+                              source.gitRepository !== false)
                               ? "settings-folder-repair-identity"
                               : "contents"
                           }
@@ -381,6 +384,22 @@ export function SettingsFolder({
                               Sync paused · Git repository mismatch
                             </span>
                           )}
+                          {folderState === "connected" &&
+                            source.remoteMismatch &&
+                            source.gitRepository !== false && (
+                              <span
+                                className="settings-folder-hint"
+                                title={
+                                  source.checkoutRemote
+                                    ? `Connected folder points to ${source.checkoutRemote}, which doesn’t match this source’s saved Git repository.`
+                                    : "Connected folder’s Git remote doesn’t match this source’s saved Git repository."
+                                }
+                              >
+                                {source.checkoutRemote
+                                  ? `Git remote mismatch (${source.checkoutRemote})`
+                                  : "Git remote mismatch"}
+                              </span>
+                            )}
                         </div>
                         {source.path && source.gitRepository === false && (
                           <span
