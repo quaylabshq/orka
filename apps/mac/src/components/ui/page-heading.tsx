@@ -105,9 +105,12 @@ function HeadingWarnings({
   }, []);
   const [only] = warnings;
   const single = warnings.length === 1;
-  const act = (warning: HeadingWarning) => {
+  const actions = warnings.flatMap((warning) =>
+    warning.action ? [warning.action] : [],
+  );
+  const act = () => {
     setOpen(false);
-    warning.action?.onAction();
+    for (const action of actions) if (!action.busy) action.onAction();
   };
   return (
     <>
@@ -127,8 +130,8 @@ function HeadingWarnings({
       {open && (
         <Modal
           title={single ? only.title : `${warnings.length} warnings`}
+          description={single ? only.description : undefined}
           size="compact"
-          className="page-heading-dialog"
           closeButton={false}
           onClose={() => setOpen(false)}
           onCloseAutoFocus={(event) => {
@@ -138,48 +141,36 @@ function HeadingWarnings({
           }}
           footer={
             <>
-              <Button size="sm" onClick={() => setOpen(false)}>
-                Close
-              </Button>
-              {single && only.action && (
+              <Button onClick={() => setOpen(false)}>Close</Button>
+              {actions.length > 0 && (
                 <Button
-                  size="sm"
                   variant="primary"
-                  data-autofocus
-                  disabled={only.action.busy}
-                  onClick={() => act(only)}
+                  disabled={actions.every((action) => action.busy)}
+                  onClick={act}
                 >
-                  {only.action.label}
+                  {single ? actions[0].label : "Try all"}
                 </Button>
               )}
             </>
           }
         >
           {single ? (
-            <WarningText warning={only} />
+            only.details?.length ? (
+              <WarningList
+                items={only.details.map((detail) => ({
+                  key: detail,
+                  hint: detail,
+                }))}
+              />
+            ) : null
           ) : (
-            warnings.map((warning) => (
-              <section
-                key={warning.id}
-                className="page-heading-warning"
-                aria-labelledby={`page-heading-warning-${warning.id}`}
-              >
-                <h3 id={`page-heading-warning-${warning.id}`}>
-                  {warning.title}
-                </h3>
-                <WarningText warning={warning} />
-                {warning.action && (
-                  <Button
-                    size="sm"
-                    aria-describedby={`page-heading-warning-${warning.id}`}
-                    disabled={warning.action.busy}
-                    onClick={() => act(warning)}
-                  >
-                    {warning.action.label}
-                  </Button>
-                )}
-              </section>
-            ))
+            <WarningList
+              items={warnings.map((warning) => ({
+                key: warning.id,
+                title: warning.title,
+                hint: warning.description,
+              }))}
+            />
           )}
         </Modal>
       )}
@@ -187,15 +178,31 @@ function HeadingWarnings({
   );
 }
 
-function WarningText({ warning }: { warning: HeadingWarning }) {
+function WarningList({
+  items,
+}: {
+  items: readonly { key: string; title?: string; hint: string }[];
+}) {
   return (
-    <>
-      <p>{warning.description}</p>
-      {warning.details?.map((detail) => (
-        <p key={detail} className="page-heading-warning-detail">
-          {detail}
-        </p>
+    <div
+      className={
+        items.length > 5
+          ? "th-choice__options th-choice__options--scroll"
+          : "th-choice__options"
+      }
+    >
+      {items.map((item) => (
+        <div key={item.key} className="th-choice__item th-choice__item--wrap">
+          <span className="th-choice__text">
+            {item.title && (
+              <span className="th-choice__title" title={item.title}>
+                {item.title}
+              </span>
+            )}
+            <span className="th-choice__hint">{item.hint}</span>
+          </span>
+        </div>
       ))}
-    </>
+    </div>
   );
 }

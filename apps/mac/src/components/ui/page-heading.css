@@ -43,30 +43,3 @@
 .page-heading-refresh[aria-busy="true"] svg {
   animation: sync-activity-spin var(--motion-duration-spin) linear infinite;
 }
-
-.page-heading-warning {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--sidebar-item-gap);
-}
-
-.modal.ui-modal .page-heading-warning > h3 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--body-xs-font-size);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--body-xs-line-height);
-}
-
-.modal.ui-modal .page-heading-warning > p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--body-xs-font-size);
-  line-height: var(--body-xs-line-height);
-  overflow-wrap: anywhere;
-}
-
-.modal.ui-modal .page-heading-warning-detail {
-  color: var(--text-tertiary);
-}

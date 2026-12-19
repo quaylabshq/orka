@@ -423,6 +423,43 @@ test("a session with no title lists as Untitled session", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("two warnings share one pill whose dialog lists both and tries both again", async ({
+  page,
+}) => {
+  await resourceLibraryFixture(page, {
+    cachedLocal: true,
+    failTitles: true,
+    failRefresh: true,
+  });
+  await openLibrary(page, "Sessions");
+  const pill = page.getByRole("button", { name: "2 warnings", exact: true });
+  await pill.click();
+  const dialog = page.getByRole("dialog", { name: "2 warnings" });
+  await expect(dialog).toContainText("Couldn’t load some session titles");
+  await expect(dialog).toContainText("Couldn’t refresh local sessions");
+  const retry = dialog.getByRole("button", { name: "Try all", exact: true });
+  await expect(retry).toBeFocused();
+  const count = (command: string) =>
+    page.evaluate(
+      (command) =>
+        (window as unknown as LibraryWindow).library.calls.filter(
+          (call) => call.command === command,
+        ).length,
+      command,
+    );
+  const titles = await count("session_display_title");
+  const scans = await count("local_resource_catalog");
+  await retry.click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => count("session_display_title"))
+    .toBeGreaterThan(titles);
+  await expect
+    .poll(() => count("local_resource_catalog"))
+    .toBeGreaterThan(scans);
+  await expect(pill).toBeFocused();
+});
+
 test("an empty collection shows its empty state without tools", async ({
   page,
 }) => {
