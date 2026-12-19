@@ -108,6 +108,8 @@ function fixed() {
     ...Object.entries(radiusRoles).map(
       ([role, { step }]) => `--radius-${role}: var(--radius-${step});`,
     ),
+    // A row inset in a block by --space-half keeps its corners concentric with the block's.
+    "--radius-block-inset: calc(var(--radius-block) - var(--space-half));",
     `--duration-fast: ${motion.fast}ms;`,
     `--duration-base: ${motion.base}ms;`,
     `--duration-slow: ${motion.slow}ms;`,

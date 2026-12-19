@@ -109,6 +109,7 @@ function InboxAttachment({
             role="region"
             aria-label="Image preview"
             tabIndex={0}
+            data-autofocus
           >
             <img src={src} alt={image.name} />
           </div>

@@ -74,7 +74,7 @@
   min-width: 0;
   height: calc(var(--row-height) + var(--space-5));
   padding: 0 calc(var(--space-3) - var(--space-half));
-  border-radius: calc(var(--radius-block) - var(--space-half));
+  border-radius: var(--radius-block-inset);
   color: var(--fg-default);
   cursor: default;
   transition: background-color var(--duration-fast) var(--ease-out);

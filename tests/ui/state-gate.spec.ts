@@ -981,19 +981,16 @@ const states: Record<string, State> = {
       }),
     open: async (page) => {
       await repositoryConnectionsFixture(page, {
-        folderSelections: [`/Projects/${"long-workspace-".repeat(8)}`],
+        saveSelections: [`/Projects/${"long-workspace-".repeat(8)}/web-app`],
       });
       await repositoryPanel(page)
         .getByRole("button", { name: "Connect", exact: true })
         .click();
       const dialog = repositoryDialog(page);
-      await dialog.getByText("Change location", { exact: true }).click();
       await dialog
-        .getByRole("button", { name: "Choose folder", exact: true })
+        .getByRole("button", { name: "Change…", exact: true })
         .click();
-      await expect(
-        dialog.getByText("Clone to", { exact: false }),
-      ).toContainText("long-workspace-");
+      await expect(dialog.getByTitle(/long-workspace-/)).toBeVisible();
       return dialog;
     },
   },
