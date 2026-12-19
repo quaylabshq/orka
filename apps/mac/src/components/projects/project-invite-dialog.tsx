@@ -1,21 +1,26 @@
 import { productAction } from "../platform/desktop-usage.js";
-import { MailIcon } from "lucide-react";
+import { FolderIcon, MailIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { TextField } from "../ui/text-field.js";
 import { SegmentedControl } from "../ui/segmented-control.js";
-import { PermissionSelect } from "../access/permission-select.js";
+import { ChoiceGroup, Path } from "../ui/choice.js";
 import type { KnowledgeRole } from "../../types.js";
 
-const roleChoices: { value: KnowledgeRole; label: string }[] = [
-  { value: "contributor", label: "Contributor: can publish to the team" },
-  { value: "consumer", label: "Consumer: reads, and posts in the Inbox" },
-];
+// Content access names: View is the consumer role, Edit the contributor role.
+const roleChoices = [
+  { value: "consumer", title: "View", hint: "Read and post in the Inbox" },
+  { value: "contributor", title: "Edit", hint: "Also share to the team" },
+] as const satisfies readonly {
+  value: KnowledgeRole;
+  title: string;
+  hint: string;
+}[];
 
 export function ProjectInviteDialog({
-  title = "Invite member",
+  title = "Invite teammate",
   projectId,
   projectName,
   knowledgeRoles = false,
@@ -34,7 +39,7 @@ export function ProjectInviteDialog({
   const [emailAvailable, setEmailAvailable] = useState<boolean | null>(null);
   const [serviceOffersRoles, setServiceOffersRoles] = useState(false);
   const rolesOffered = knowledgeRoles || serviceOffersRoles;
-  const [role, setRole] = useState<KnowledgeRole | "">("");
+  const [role, setRole] = useState<KnowledgeRole>("consumer");
   const [mode, setMode] = useState<"email" | "link">("email");
   const formId = useId();
   const [email, setEmail] = useState("");
@@ -69,8 +74,7 @@ export function ProjectInviteDialog({
   }, []);
 
   const submit = async () => {
-    if (inFlight.current || emailAvailable === null || (rolesOffered && !role))
-      return;
+    if (inFlight.current || emailAvailable === null) return;
     const record = productAction();
     inFlight.current = true;
     setBusy(true);
@@ -85,7 +89,7 @@ export function ProjectInviteDialog({
             input: {
               projectId,
               email: email.trim().toLowerCase(),
-              ...(role && { knowledgeRole: role }),
+              ...(rolesOffered && { knowledgeRole: role }),
             },
           },
         );
@@ -95,7 +99,6 @@ export function ProjectInviteDialog({
         onDelivery?.(result.email, true);
         setMessage(`Invite sent to ${result.email}.`);
         setEmail("");
-        setRole("");
       } else {
         let link = joiningLink;
         if (!link) {
@@ -103,7 +106,10 @@ export function ProjectInviteDialog({
             "cloud_action",
             {
               action: "invite",
-              input: { projectId, ...(role && { knowledgeRole: role }) },
+              input: {
+                projectId,
+                ...(rolesOffered && { knowledgeRole: role }),
+              },
             },
           );
           link = result.url ?? `orka://join/${result.token}`;
@@ -126,62 +132,52 @@ export function ProjectInviteDialog({
   };
 
   const roleField = rolesOffered && (
-    <div className="ui-field ui-field--md project-invite-role">
-      <span className="ui-field__label">Role</span>
-      <PermissionSelect
-        label="Role"
-        required
-        value={role}
-        valueLabel={roleChoices.find((choice) => choice.value === role)?.label}
-        placeholder="Choose a role"
-        options={roleChoices}
-        disabled={busy}
-        onChange={(value) => {
-          setRole(value);
-          setJoiningLink("");
-          setError("");
-          setMessage("");
-        }}
-      />
-    </div>
+    <ChoiceGroup
+      legend="Access"
+      value={role}
+      options={roleChoices}
+      disabled={busy}
+      onChange={(value) => {
+        setRole(value);
+        setJoiningLink("");
+        setError("");
+        setMessage("");
+      }}
+    />
   );
 
   return (
     <Modal
       title={title}
-      size="wide"
-      className="create-project-modal"
+      className="project-invite-dialog"
+      subject={{ icon: FolderIcon, name: projectName }}
       closeLabel={`Close ${title.toLowerCase()}`}
-      closeDisabled={busy}
+      error={error || undefined}
+      progress={
+        busy
+          ? mode === "email"
+            ? "Sending invite…"
+            : joiningLink
+              ? "Copying link…"
+              : "Creating link…"
+          : undefined
+      }
       footer={
         <>
-          <Button
-            size="sm"
-            variant="tertiary"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Done
+          <Button disabled={busy} onClick={onClose}>
+            {message ? "Close" : "Cancel"}
           </Button>
           <Button
-            size="sm"
             type="submit"
             form={formId}
             variant="primary"
             disabled={
               busy ||
               emailAvailable === null ||
-              (rolesOffered && !role) ||
               (mode === "email" && !email.trim())
             }
           >
-            {busy
-              ? mode === "email"
-                ? "Sending…"
-                : "Copying…"
-              : mode === "email"
-                ? "Send invite"
-                : "Copy invite link"}
+            {mode === "email" ? "Send invite" : "Copy link"}
           </Button>
         </>
       }
@@ -192,72 +188,70 @@ export function ProjectInviteDialog({
     >
       <form
         id={formId}
-        className="create-project-form"
+        className="project-invite-form"
         aria-busy={busy}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
         }}
       >
-        <div className="create-project-fields">
-          <p>Invite a teammate to {projectName}.</p>
-          {emailAvailable && (
-            <SegmentedControl
-              label="Invite method"
-              value={mode}
-              options={[
-                { value: "email", label: "Email" },
-                { value: "link", label: "Link" },
-              ]}
+        {emailAvailable && (
+          <SegmentedControl
+            label="Invite method"
+            value={mode}
+            options={[
+              { value: "email", label: "Email" },
+              { value: "link", label: "Link" },
+            ]}
+            disabled={busy}
+            onChange={(value) => {
+              setMode(value);
+              setError("");
+              setMessage("");
+            }}
+          />
+        )}
+        {emailAvailable === null ? (
+          <p role="status">Checking invite options…</p>
+        ) : mode === "email" ? (
+          <>
+            <TextField
+              label="Email"
+              icon={MailIcon}
+              type="email"
+              autoFocus
+              required
+              maxLength={254}
+              autoComplete="email"
+              placeholder="teammate@example.com"
+              value={email}
               disabled={busy}
-              onChange={(value) => {
-                setMode(value);
-                setError("");
-                setMessage("");
-              }}
+              onChange={(event) => setEmail(event.target.value)}
+              hint="They sign in with this address. Expires in 24 hours."
             />
-          )}
-          {emailAvailable === null ? (
-            <p role="status">Checking invite options…</p>
-          ) : mode === "email" ? (
-            <>
-              <TextField
-                label="Email address"
-                icon={MailIcon}
-                type="email"
-                autoFocus
-                required
-                maxLength={254}
-                autoComplete="email"
-                placeholder="teammate@example.com"
-                value={email}
-                disabled={busy}
-                onChange={(event) => setEmail(event.target.value)}
-                hint="They’ll sign in with this address. Expires in 24 hours."
-              />
-              {roleField}
-            </>
-          ) : (
-            <>
-              <p>
-                {emailAvailable
-                  ? "Anyone with the link can join once. Expires in 24 hours."
-                  : "Email is unavailable. Share a one-use link that expires in 24 hours."}
-              </p>
-              {roleField}
-              {joiningLink && (
-                <TextField
-                  label="Invite link"
-                  value={joiningLink}
-                  readOnly
-                  onFocus={(event) => event.target.select()}
-                />
-              )}
-            </>
-          )}
-          {message && <p role="status">{message}</p>}
-          {error && <p role="alert">{error}</p>}
-        </div>
+            {roleField}
+          </>
+        ) : (
+          <>
+            <p>
+              {emailAvailable
+                ? "Anyone with the link can join once. Expires in 24 hours."
+                : "Email is unavailable. Share a one-use link that expires in 24 hours."}
+            </p>
+            {roleField}
+            {joiningLink && (
+              <dl className="th-dl th-dl--plain">
+                <div>
+                  <dt className="th-dl__term">Link</dt>
+                  <dd className="th-dl__value">
+                    <Path value={joiningLink} />
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </>
+        )}
+        {message && <p role="status">{message}</p>}
       </form>
     </Modal>
   );

@@ -532,16 +532,16 @@ for (const browserInvites of [true, false]) {
       .getByRole("button", { name: "Members", exact: true })
       .click();
     const addMember = settings.getByRole("button", {
-      name: "Invite member",
+      name: "Invite teammate",
       exact: true,
     });
     await addMember.click();
     const invite = page.getByRole("dialog", {
-      name: "Invite member",
+      name: "Invite teammate",
       exact: true,
     });
     await invite
-      .getByRole("button", { name: "Copy invite link", exact: true })
+      .getByRole("button", { name: "Copy link", exact: true })
       .click();
     await expect
       .poll(() =>

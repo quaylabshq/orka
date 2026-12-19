@@ -160,15 +160,15 @@ test("Members uses invite wording for the invite action and pending invites", as
     settings.getByRole("button", { name: "Add Member", exact: true }),
   ).toHaveCount(0);
   await settings
-    .getByRole("button", { name: "Invite member", exact: true })
+    .getByRole("button", { name: "Invite teammate", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
-    name: "Invite member",
+    name: "Invite teammate",
     exact: true,
   });
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Copy invite link", exact: true }),
+    dialog.getByRole("button", { name: "Copy link", exact: true }),
   ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Copy joining link", exact: true }),

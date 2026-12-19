@@ -31,11 +31,62 @@
 }
 
 .ui-modal-header {
-  display: flex;
+  display: grid;
   flex: none;
-  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   padding: var(--space-5) var(--space-5) 0;
+}
+
+/* A dialog with no body still keeps the status line clear of the header. */
+.ui-modal-header:has(+ .ui-modal-body:empty) {
+  padding-bottom: var(--space-3);
+}
+
+/* What the dialog acts on: information, not a control. The facts give way to the name first. */
+.modal.ui-modal .ui-modal-subject {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: var(--space-6);
+  color: var(--fg-default);
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+  white-space: nowrap;
+}
+
+.ui-modal-subject > svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.ui-modal-subject-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-modal-subject-meta {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+  text-overflow: ellipsis;
+}
+
+.modal.ui-modal .ui-modal-description {
+  margin: 0;
+  color: var(--fg-muted);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+  overflow-wrap: anywhere;
 }
 
 /* One line. A name the person typed belongs in the body, never in the title. */
@@ -84,10 +135,19 @@
 
 /* Reserved for an error. Empty, it keeps one line, so an error never moves the actions. Two lines at
    most; the full text is in the title. */
-.ui-modal-status {
+.modal.ui-modal .ui-modal-status {
   flex: none;
   min-height: var(--layout-field-message);
   margin: 0 var(--space-5);
+}
+
+.modal.ui-modal .ui-modal-progress {
+  overflow: hidden;
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .modal.ui-modal .ui-modal-error {
@@ -165,4 +225,23 @@
 .modal.ui-modal .ui-field[data-readonly] .ui-field__control:not(:focus-within) {
   outline: 1px solid var(--border-card);
   outline-offset: -1px;
+}
+
+/* A form in a dialog stacks its fields at the body's gap. */
+.ui-modal-body > form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.modal.ui-modal .ui-modal-body > form > p {
+  margin: 0;
+  color: var(--fg-muted);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}
+
+.modal.ui-modal .ui-modal-body > form > p[role="status"] {
+  color: var(--fg-default);
 }

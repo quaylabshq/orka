@@ -1,5 +1,9 @@
 @import "@thencee/ui/fonts.css";
 @import "@thencee/ui/tokens.css";
+@import "@thencee/ui/components/choice.css";
+@import "@thencee/ui/components/disclosure.css";
+@import "@thencee/ui/components/dl.css";
+@import "@thencee/ui/components/path.css";
 @import "./design-system.css";
 @import "./components/settings/settings.css";
 @import "./components/connectors/plugin-connections.css";

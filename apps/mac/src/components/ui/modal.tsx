@@ -1,6 +1,6 @@
 import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon, type LucideIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { Button } from "./button.js";
 import { useUiMotion } from "./use-ui-motion.js";
@@ -21,6 +21,12 @@ interface DialogEvents {
 export interface ModalProps extends DialogEvents {
   title: string;
   heading?: string;
+  /** What the dialog acts on, under the title: an icon, its name and quiet facts, on one line. */
+  subject?: { icon: LucideIcon; name: string; meta?: string };
+  /** One or two sentences under the title: the consequence in a confirm, the fact in a notice. */
+  description?: React.ReactNode;
+  /** Names the work in progress on the reserved line, in three words or fewer. An error replaces it. */
+  progress?: string;
   onClose: () => void;
   size?: ModalSize;
   footer?: React.ReactNode;
@@ -44,6 +50,9 @@ export interface ModalProps extends DialogEvents {
 export function Modal({
   title,
   heading,
+  subject,
+  description,
+  progress,
   onClose,
   size = "default",
   footer,
@@ -90,6 +99,20 @@ export function Modal({
     >
       <div className="ui-modal-header">
         <Dialog.Title title={heading ?? title}>{heading ?? title}</Dialog.Title>
+        {subject && (
+          <div className="ui-modal-subject">
+            <subject.icon aria-hidden="true" />
+            <span className="ui-modal-subject-name" title={subject.name}>
+              {subject.name}
+            </span>
+            {subject.meta && (
+              <span className="ui-modal-subject-meta" title={subject.meta}>
+                {subject.meta}
+              </span>
+            )}
+          </div>
+        )}
+        {description && <p className="ui-modal-description">{description}</p>}
       </div>
       <div className="ui-modal-body" data-has-footer={hasFooter || undefined}>
         {children}
@@ -105,6 +128,10 @@ export function Modal({
           >
             <CircleAlertIcon aria-hidden="true" />
             <span>{error}</span>
+          </p>
+        ) : progress ? (
+          <p className="ui-modal-status ui-modal-progress" role="status">
+            {progress}
           </p>
         ) : (
           <div className="ui-modal-status" aria-hidden="true" />

@@ -81,7 +81,7 @@ const repositoryPanel = (page: Page) =>
 const reviewRoles = (page: Page) =>
   page.getByRole("button", { name: "Review roles", exact: true });
 const inviteMember = (page: Page) =>
-  page.getByRole("button", { name: "Invite member", exact: true });
+  page.getByRole("button", { name: "Invite teammate", exact: true });
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 const consumerNotice =
@@ -274,8 +274,11 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
   const dialog = page.getByRole("dialog", {
     name: "File paths in automatic sharing",
   });
-  await expect(dialog.getByText(/project-relative file paths/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Later" }).click();
+  await expect(dialog.getByText(/include project file paths/)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Don’t show again" }),
+  ).toBeFocused();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const noticePending = () =>
     page.evaluate(
@@ -288,7 +291,7 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
     );
   expect(await noticePending()).toBe(true);
   await page.reload();
-  await dialog.getByRole("button", { name: "Got it" }).click();
+  await dialog.getByRole("button", { name: "Don’t show again" }).click();
   await expect(dialog).toHaveCount(0);
   expect(await noticePending()).toBe(false);
 });
@@ -432,9 +435,9 @@ const states: Record<string, State> = {
       const dialog = page.getByRole("dialog", {
         name: "File paths in automatic sharing",
       });
-      await dialog.getByRole("button", { name: "Got it" }).click();
+      await dialog.getByRole("button", { name: "Don’t show again" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
-        "Couldn’t save your acknowledgment",
+        "Couldn’t save your choice",
       );
       return dialog;
     },
@@ -1783,8 +1786,8 @@ async function openInvite(page: Page, knowledgeRoles: boolean) {
   });
   await settings.getByRole("button", { name: "Members", exact: true }).click();
   await inviteMember(page).click();
-  const dialog = page.getByRole("dialog", { name: "Invite member" });
-  await expect(dialog.getByLabel("Email address")).toBeFocused();
+  const dialog = page.getByRole("dialog", { name: "Invite teammate" });
+  await expect(dialog.getByLabel("Email", { exact: true })).toBeFocused();
   return dialog;
 }
 const inviteRoleState: State = {
@@ -1794,8 +1797,10 @@ const inviteRoleState: State = {
   open: async (page) => {
     const dialog = await openInvite(page, true);
     await expect(
-      dialog.getByRole("combobox", { name: "Role", exact: true }),
-    ).toHaveText("Choose a role");
+      dialog
+        .getByRole("group", { name: "Access" })
+        .getByRole("radio", { name: /View/ }),
+    ).toBeChecked();
     return dialog;
   },
 };
