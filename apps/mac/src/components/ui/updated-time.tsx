@@ -1,4 +1,5 @@
 import React from "react";
+import { useClockValue } from "../../hooks/use-clock-value.js";
 
 const shortDate = new Intl.DateTimeFormat(undefined, {
   month: "short",
@@ -40,16 +41,20 @@ export function UpdatedTime({
   label = "Updated",
 }: {
   value: string;
-  now: Date;
+  now?: Date;
   label?: string;
 }) {
   const updated = new Date(value);
+  const text = useClockValue(() => {
+    const time = now ?? new Date();
+    return relativeUpdated(updated, time.getTime(), time.getFullYear());
+  });
   const tooltip = Number.isNaN(updated.getTime())
     ? updated.toString()
     : dateTime.format(updated);
   return (
     <time dateTime={value} title={`${label} ${tooltip}`}>
-      {relativeUpdated(updated, now.getTime(), now.getFullYear())}
+      {text}
     </time>
   );
 }

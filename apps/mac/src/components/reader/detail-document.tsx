@@ -59,7 +59,7 @@ interface FileDocumentProps {
   comparisonFallback?: React.ReactNode;
 }
 
-function FileDocument({
+const FileDocument = React.memo(function FileDocument({
   inspection,
   file,
   changes,
@@ -134,7 +134,7 @@ function FileDocument({
       />
     );
   return <FormattedFileMarkdown content={body} showProperties={!skillFile} />;
-}
+});
 
 export function DetailDocument({
   id,

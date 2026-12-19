@@ -7,7 +7,13 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ProjectResource as Resource } from "../../types.js";
 import { IconButton } from "../ui/icon-button.js";
 import { Button } from "../ui/button.js";
@@ -27,6 +33,8 @@ import {
   indexPages,
   isFork,
   sortDirection,
+  searchPageResources,
+  pageSearchText,
   type IndexFilterKey,
   type IndexFilters,
   type IndexRepository,
@@ -48,13 +56,13 @@ import { IndexToolbar, useFilterCategories } from "./index-toolbar.js";
 import type { IndexStatus } from "../skills/skill-status.js";
 import { useMemberLabel } from "../access/member-names.js";
 import { useRowIntent } from "./resource-menu.js";
+import type { IndexFilterCache } from "./use-index-filters.js";
 
 export interface ResourceIndexProps {
   skillSummaries: SkillSummaries;
   kind: Resource["kind"];
   resources: Resource[];
-  filters: IndexFilters;
-  onFilters: (filters: IndexFilters) => void;
+  indexFilters: IndexFilterCache;
   user: string | null;
   displayTitle: (resource: Resource) => string;
   statusOf?: (resource: Resource) => IndexStatus | null;
@@ -76,13 +84,20 @@ export interface ResourceIndexProps {
 }
 
 const noStatus = () => null;
+const forkDecoration = (
+  <GitForkIcon
+    size={12}
+    className="index-table-fork"
+    role="img"
+    aria-label="Forked session"
+  />
+);
 
 export function ResourceIndex({
   skillSummaries,
   kind,
   resources,
-  filters,
-  onFilters: updateFilters,
+  indexFilters,
   user,
   displayTitle,
   statusOf = noStatus,
@@ -102,6 +117,14 @@ export function ResourceIndex({
   onFocusHandled,
   onOpen: openResource,
 }: ResourceIndexProps) {
+  const [filters, setFilters] = useState(() => indexFilters.get(kind));
+  const updateFilters = useCallback(
+    (next: IndexFilters) => {
+      setFilters(next);
+      indexFilters.set(kind, next);
+    },
+    [indexFilters, kind],
+  );
   const memberName = useMemberLabel(user);
   const rowIntent = useRowIntent();
   const { notify } = useToasts();
@@ -155,14 +178,23 @@ export function ResourceIndex({
   const categories = useFilterCategories(
     page,
     resources,
-    filters,
+    filters.picks,
     user,
     memberName,
     repositories,
   );
   const applied = useMemo(
-    () => effectiveFilters(filters, categories),
-    [filters, categories],
+    () =>
+      effectiveFilters(
+        {
+          query: "",
+          sort: filters.sort,
+          direction: filters.direction,
+          picks: filters.picks,
+        },
+        categories,
+      ),
+    [filters.sort, filters.direction, filters.picks, categories],
   );
   const stalePicks = Object.entries(filters.picks ?? {}).some(
     ([id, picks]) =>
@@ -170,17 +202,36 @@ export function ResourceIndex({
       (applied.picks?.[id as IndexFilterKey]?.length ?? 0),
   );
   useEffect(() => {
-    if (stalePicks) updateFilters(applied);
-  }, [stalePicks, applied, updateFilters]);
+    if (stalePicks) updateFilters({ ...applied, query: filters.query });
+  }, [stalePicks, applied, filters.query, updateFilters]);
+  const sorted = useMemo(
+    () =>
+      applyPageFilters(page, resources, applied, {
+        displayTitle,
+        user,
+        memberName,
+        statusOf,
+      }),
+    [page, resources, applied, displayTitle, user, memberName, statusOf],
+  );
+  const searchText = useMemo(
+    () =>
+      new Map(
+        sorted.map((resource) => [
+          resource,
+          pageSearchText(page, resource, displayTitle),
+        ]),
+      ),
+    [page, sorted, displayTitle],
+  );
   const visible = useMemo<ResourceRow[]>(() => {
-    const matches = applyPageFilters(page, resources, applied, {
-      displayTitle,
-      user,
-      memberName,
-      statusOf,
-    });
+    const matches = searchPageResources(
+      sorted,
+      filters.query,
+      (resource) => searchText.get(resource) ?? [],
+    );
     return page.kind === "skill" ? groupSkillCopies(matches) : matches;
-  }, [page, resources, applied, displayTitle, user, memberName, statusOf]);
+  }, [page, sorted, filters.query, searchText]);
   useEffect(() => {
     const query = filters.query.trim();
     if (!query) {
@@ -238,10 +289,16 @@ export function ResourceIndex({
   const filtered = Boolean(searched) || picked;
   const noun = collectionNoun(kind);
   const list = kind !== "skill";
-  const showPerson =
-    (list && multiMember) ||
-    resources.some((resource) => creditedMember(page, resource, user) !== user);
-  const toolbarShown = resources.length > 0 || filtered || discovering;
+  const showPerson = useMemo(
+    () =>
+      (list && multiMember) ||
+      resources.some(
+        (resource) => creditedMember(page, resource, user) !== user,
+      ),
+    [list, multiMember, resources, page, user],
+  );
+  const toolbarShown =
+    resources.length > 0 || filtered || Boolean(filters.query) || discovering;
   const restrictedEmpty = Boolean(noAccess) && !resources.length;
   const emptyRefresh =
     list &&
@@ -585,15 +642,7 @@ export function ResourceIndex({
             onOpen={onOpen}
             onRowIntent={rowIntent}
             titleTrailing={(resource) =>
-              kind === "session" &&
-              isFork(resource) && (
-                <GitForkIcon
-                  size={12}
-                  className="index-table-fork"
-                  role="img"
-                  aria-label="Forked session"
-                />
-              )
+              kind === "session" && isFork(resource) && forkDecoration
             }
             titleDetail={(resource) =>
               duplicatePlan(resource)

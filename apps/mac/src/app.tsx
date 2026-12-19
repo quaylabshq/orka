@@ -150,7 +150,6 @@ import { useDeepLinks } from "./components/platform/use-deep-links.js";
 import { PluginAuthorization } from "./components/connectors/plugin-authorization.js";
 import { parseProjectInvite } from "./components/projects/project-invite.js";
 import { useIndexFilters } from "./components/library/use-index-filters.js";
-import { defaultIndexFilters } from "./components/library/index-pages.js";
 import {
   useResourceView,
   type ResourceComparison,
@@ -333,7 +332,7 @@ function WorkspaceApp({
     run,
     refresh,
     refreshQueue,
-    queue,
+    syncStatus,
     refreshError,
     errorFeedback,
     actionNotice,
@@ -410,10 +409,14 @@ function WorkspaceApp({
     useState<HTMLDivElement | null>(null);
   const inboxOpen = inboxScope === workspaceScope;
   const firstSync = firstSyncPill(state.onboarding);
-  const inboxAccount =
-    state.user && state.config?.apiUrl
-      ? { accountId: state.user, serviceOrigin: state.config.apiUrl }
-      : null;
+  const serviceOrigin = state.config?.apiUrl;
+  const inboxAccount = useMemo(
+    () =>
+      state.user && serviceOrigin
+        ? { accountId: state.user, serviceOrigin }
+        : null,
+    [state.user, serviceOrigin],
+  );
   const openInboxCount = useOpenInboxCount(inboxAccount);
   const refreshInbox = useRefreshInbox();
   const updates = useDesktopUpdates(workspaceScope, state.user);
@@ -770,14 +773,6 @@ function WorkspaceApp({
       label: source.name + repositoryLabelSuffix(sources, source),
     }));
   }, [selectedProject?.sources]);
-  const collectionFilters =
-    tab === "home" || tab === "members" || tab === "reviews" || tab === "live"
-      ? undefined
-      : index.filters[tab];
-  const filters = useMemo(
-    () => ({ ...defaultIndexFilters, ...collectionFilters }),
-    [collectionFilters],
-  );
   const projectPath = selectedProject?.path;
   const localCatalog = useLocalResources({
     scope: workspaceScope,
@@ -788,14 +783,15 @@ function WorkspaceApp({
     syncMinutes: state.config?.syncMinutes,
   });
   const catalogResources = useMemo<ProjectResource[]>(() => {
+    const sourcesByProject = new Map(
+      state.projects.map((project) => [project.id, project.sources]),
+    );
     const onlyMe = new Set(state.privateItems);
     return resourceCatalog(state.resources, [
       ...(state.localSkills ?? []),
       ...localCatalog.resources,
     ]).map((item) => {
-      const sources =
-        state.projects.find((project) => project.id === item.projectId)
-          ?.sources ?? [];
+      const sources = sourcesByProject.get(item.projectId) ?? [];
       return {
         ...item,
         repositoryName: repositoryLabel(sources, item.sourceId),
@@ -958,9 +954,29 @@ function WorkspaceApp({
     act,
     showSyncDetails,
   ]);
+  const attentionRecords = useMemo(
+    () => ({
+      resources: state.resources,
+      bindings: state.bindings,
+      conflicts: state.conflicts,
+      outbox: state.outbox,
+      errors: state.errors,
+      reviewRequests: state.reviewRequests,
+      drafts: state.drafts,
+    }),
+    [
+      state.resources,
+      state.bindings,
+      state.conflicts,
+      state.outbox,
+      state.errors,
+      state.reviewRequests,
+      state.drafts,
+    ],
+  );
   const attention = useMemo(
-    () => projectAttention(state, project),
-    [state, project],
+    () => projectAttention(attentionRecords, project),
+    [attentionRecords, project],
   );
   const statusOf = useMemo(() => {
     const items = new Map(
@@ -990,9 +1006,18 @@ function WorkspaceApp({
                 resource,
                 conflicted: conflicted.has(id),
                 attention: items.get(id),
-                review: skillReviewState(resource, state, {
-                  governed: selectedProject?.governed,
-                }),
+                review: skillReviewState(
+                  resource,
+                  {
+                    bindings: state.bindings,
+                    drafts: state.drafts,
+                    governance: state.governance,
+                    outbox: state.outbox,
+                  },
+                  {
+                    governed: selectedProject?.governed,
+                  },
+                ),
               })
             : listStatus({
                 resource,
@@ -1005,7 +1030,16 @@ function WorkspaceApp({
         );
       return cache.get(resource) ?? null;
     };
-  }, [attention, conflicted, state, project, selectedProject?.governed]);
+  }, [
+    attention,
+    conflicted,
+    state.bindings,
+    state.drafts,
+    state.governance,
+    state.outbox,
+    project,
+    selectedProject?.governed,
+  ]);
   const updatesDialog =
     settings === "updates" && (!state.user || state.onboarding?.active) ? (
       <Modal
@@ -1615,7 +1649,7 @@ function WorkspaceApp({
                     syncOpen && syncDetailsRequest > 0 && Boolean(error)
                   }
                   state={state}
-                  queue={queue}
+                  syncStatus={syncStatus}
                   busy={busy}
                   actionError={
                     error
@@ -1861,8 +1895,7 @@ function WorkspaceApp({
                     skillSummaries={skillSummaries}
                     kind={tab}
                     resources={resources}
-                    filters={filters}
-                    onFilters={(next) => index.set(tab, next)}
+                    indexFilters={index}
                     user={state.user}
                     displayTitle={displayTitle}
                     statusOf={statusOf}

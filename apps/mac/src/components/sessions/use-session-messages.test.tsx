@@ -13,7 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ProjectResource, SessionPage } from "../../types.js";
 import { ResourceIndex } from "../library/resource-index.js";
-import { defaultIndexFilters } from "../library/index-pages.js";
+import { useIndexFilters } from "../library/use-index-filters.js";
 import { ToastProvider } from "../ui/toasts.js";
 import {
   WorkspaceCache,
@@ -149,14 +149,14 @@ const resource: ProjectResource = {
 
 function SessionIndex({ local = false }: { local?: boolean }) {
   const [open, setOpen] = useState(false);
+  const indexFilters = useIndexFilters("test");
   return (
     <ToastProvider scope="test">
       <ResourceIndex
         skillSummaries={{}}
         kind="session"
         resources={[{ ...resource, local: local ? true : undefined }]}
-        filters={defaultIndexFilters}
-        onFilters={() => {}}
+        indexFilters={indexFilters}
         user="alice"
         displayTitle={(item) => item.title}
         repositories={[]}

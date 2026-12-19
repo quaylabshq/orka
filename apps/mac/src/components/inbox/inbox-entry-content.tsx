@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "../ui/button.js";
@@ -113,6 +113,24 @@ function InboxAttachment({
   );
 }
 
+const InboxBody = memo(function InboxBody({
+  body,
+  reply,
+}: {
+  body: string;
+  reply: boolean;
+}) {
+  return (
+    <div
+      className={`markdown-content inbox-markdown ${reply ? "inbox-reply-body" : "inbox-reader-body"}`}
+    >
+      <Markdown remarkPlugins={[remarkGfm]} components={inboxMarkdown}>
+        {body}
+      </Markdown>
+    </div>
+  );
+});
+
 export function InboxEntryContent({
   account,
   messageId,
@@ -128,13 +146,7 @@ export function InboxEntryContent({
 }) {
   return (
     <>
-      <div
-        className={`markdown-content inbox-markdown ${reply ? "inbox-reply-body" : "inbox-reader-body"}`}
-      >
-        <Markdown remarkPlugins={[remarkGfm]} components={inboxMarkdown}>
-          {body}
-        </Markdown>
-      </div>
+      <InboxBody body={body} reply={reply} />
       {Boolean(images?.length) && (
         <ul className="inbox-image-list" aria-label="Image attachments">
           {images?.map((image) => (

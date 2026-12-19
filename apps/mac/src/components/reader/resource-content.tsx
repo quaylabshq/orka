@@ -117,30 +117,7 @@ function LoadedResourceContent({
         </p>
       );
     return (
-      <pre className="content" aria-label="File changes">
-        {diffLines(inspection.previous, inspection.content).map((part, i) => (
-          <span
-            key={i}
-            className={part.added ? "addition" : part.removed ? "deletion" : ""}
-          >
-            {part.added || part.removed
-              ? (part.value.match(/[^\n]*\n|[^\n]+$/g) ?? []).map(
-                  (line, index) => (
-                    <span className="block" key={index}>
-                      <span
-                        className="diff-marker"
-                        aria-label={part.added ? "Added" : "Removed"}
-                      >
-                        {part.added ? "+" : "−"}
-                      </span>
-                      {line}
-                    </span>
-                  ),
-                )
-              : part.value}
-          </span>
-        ))}
-      </pre>
+      <FileChanges before={inspection.previous} after={inspection.content} />
     );
   }
   const content = inspection.content;
@@ -148,7 +125,42 @@ function LoadedResourceContent({
   return <FormattedFileMarkdown content={content} />;
 }
 
-export function FormattedFileMarkdown({
+const FileChanges = React.memo(function FileChanges({
+  before,
+  after,
+}: {
+  before: string;
+  after: string;
+}) {
+  return (
+    <pre className="content" aria-label="File changes">
+      {diffLines(before, after).map((part, i) => (
+        <span
+          key={i}
+          className={part.added ? "addition" : part.removed ? "deletion" : ""}
+        >
+          {part.added || part.removed
+            ? (part.value.match(/[^\n]*\n|[^\n]+$/g) ?? []).map(
+                (line, index) => (
+                  <span className="block" key={index}>
+                    <span
+                      className="diff-marker"
+                      aria-label={part.added ? "Added" : "Removed"}
+                    >
+                      {part.added ? "+" : "−"}
+                    </span>
+                    {line}
+                  </span>
+                ),
+              )
+            : part.value}
+        </span>
+      ))}
+    </pre>
+  );
+});
+
+export const FormattedFileMarkdown = React.memo(function FormattedFileMarkdown({
   content,
   showProperties = true,
 }: {
@@ -170,4 +182,4 @@ export function FormattedFileMarkdown({
       </Markdown>
     </article>
   );
-}
+});

@@ -9,11 +9,6 @@
       "count": 1
     }
   },
-  "apps/mac/src/components/access/member-names.tsx": {
-    "react/jsx-no-constructed-context-values": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/access/request-access.tsx": {
     "jsx-a11y/label-has-associated-control": {
       "count": 1
@@ -25,18 +20,12 @@
     }
   },
   "apps/mac/src/components/inbox/inbox-thread.tsx": {
-    "react/purity": {
-      "count": 1
-    },
     "unicorn/no-array-reverse": {
       "count": 1
     }
   },
   "apps/mac/src/components/inbox/inbox.tsx": {
     "jsx-a11y/no-noninteractive-tabindex": {
-      "count": 1
-    },
-    "react/purity": {
       "count": 1
     }
   },
@@ -51,19 +40,11 @@
   "apps/mac/src/components/library/index-table.tsx": {
     "jsx-a11y/control-has-associated-label": {
       "count": 1
-    },
-    "react/purity": {
-      "count": 1
-    }
-  },
-  "apps/mac/src/components/library/list-peek.tsx": {
-    "react/purity": {
-      "count": 2
     }
   },
   "apps/mac/src/components/library/resource-index.tsx": {
     "react/no-unstable-nested-components": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/mac/src/components/library/resource-menu.tsx": {
@@ -304,9 +285,6 @@
     },
     "react/no-array-index-key": {
       "count": 1
-    },
-    "react/no-object-type-as-default-prop": {
-      "count": 1
     }
   },
   "apps/mac/src/components/ui/item-menu.test.tsx": {
@@ -338,11 +316,6 @@
       "count": 1
     },
     "unicorn/prefer-string-starts-ends-with": {
-      "count": 1
-    }
-  },
-  "apps/mac/src/components/workspace/project-home.tsx": {
-    "react/purity": {
       "count": 1
     }
   },

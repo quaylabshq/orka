@@ -1,4 +1,10 @@
-import { createContext, useCallback, useContext, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  type ReactNode,
+} from "react";
 import type { ProjectMember, Snapshot } from "../../types.js";
 import { memberLabel, useGovernanceCatalog } from "./project-permissions.js";
 
@@ -28,13 +34,11 @@ export function MemberNamesProvider({
     Boolean(state.user && projectId) && cached === undefined,
   );
   const members = cached ?? data?.members ?? noMembers;
-  return (
-    <MemberNames.Provider
-      value={{ members, user: state.user, profile: state.accountProfile }}
-    >
-      {children}
-    </MemberNames.Provider>
+  const value = useMemo(
+    () => ({ members, user: state.user, profile: state.accountProfile }),
+    [members, state.user, state.accountProfile],
   );
+  return <MemberNames.Provider value={value}>{children}</MemberNames.Provider>;
 }
 
 export function useMemberLabel(user: string | null) {

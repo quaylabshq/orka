@@ -1,5 +1,7 @@
 import { ArrowUpRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
+import { useClockValue } from "../../hooks/use-clock-value.js";
 import type { NativeCommand } from "../platform/native-command.js";
 import { invoke } from "../platform/product-command.js";
 import { motion, useReducedMotion } from "motion/react";
@@ -46,6 +48,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
   const progressDetails = useRef<HTMLDivElement>(null);
   const [progressHeight, setProgressHeight] = useState(0);
   const reducedMotion = useReducedMotion();
+  const syncedLabel = useClockValue(() => lastSynced(state?.sync?.lastSync));
 
   useLayoutEffect(() => {
     const panel = root.current!;
@@ -83,7 +86,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
         if (locked.current) return;
         const next = await invoke<MenuBarSnapshot>("menu_bar_snapshot");
         if (stopped || generation !== readGeneration.current) return;
-        setState(next);
+        setState((previous) => replaceEqualDeep(previous, next));
         setReadError("");
         setRequested(
           (current) =>
@@ -158,7 +161,7 @@ export function MenuBar({ systemTray = false }: { systemTray?: boolean }) {
               ? offlineMessage
               : state.issues || state.sync?.error
                 ? "Open Thencee to review sync issues."
-                : lastSynced(state.sync?.lastSync)));
+                : syncedLabel));
   const total = progress?.total;
   const completed =
     total && total > 0 && progress?.completed !== undefined

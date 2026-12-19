@@ -586,7 +586,7 @@ const IndexRow = React.memo(function IndexRow({
       case "updated":
         return (
           <td key={column} className="index-table-updated">
-            <UpdatedTime value={resource.updatedAt} now={new Date()} />
+            <UpdatedTime value={resource.updatedAt} />
           </td>
         );
       case "status":

@@ -5,6 +5,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -220,9 +221,10 @@ export const SettingsModal = forwardRef<
       : section === "sync"
         ? syncDirty
         : serviceDirty || Boolean(editor.current?.dirty));
-  const queued = state.outbox.filter(
-    (item) => item.project === projectId,
-  ).length;
+  const queued = useMemo(
+    () => state.outbox.filter((item) => item.project === projectId).length,
+    [state.outbox, projectId],
+  );
   const queuedForConfirmation =
     confirmation?.action === "disconnect" && confirmation.sourceId
       ? (project?.sources?.find((source) => source.id === confirmation.sourceId)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo } from "react";
 import type { Resource } from "@portable/protocol";
 import {
   defaultIndexFilters,
@@ -19,26 +19,16 @@ const initial: Record<Kind, IndexFilters> = {
 };
 
 export function useIndexFilters(scope: string) {
-  const [stored, setStored] = useState({
-    scope,
-    filters: initial,
-  });
-  const current = stored.scope === scope ? stored : { scope, filters: initial };
-  useEffect(() => {
-    setStored({ scope, filters: initial });
+  return useMemo(() => {
+    const filters = { ...initial };
+    return {
+      scope,
+      get: (kind: Kind) => filters[kind],
+      set: (kind: Kind, next: IndexFilters) => {
+        filters[kind] = next;
+      },
+    };
   }, [scope]);
-  const set = useCallback(
-    (kind: Kind, next: IndexFilters) => {
-      setStored((stored) =>
-        stored.scope === scope
-          ? { ...stored, filters: { ...stored.filters, [kind]: next } }
-          : { scope, filters: { ...initial, [kind]: next } },
-      );
-    },
-    [scope],
-  );
-  return {
-    filters: current.filters,
-    set,
-  };
 }
+
+export type IndexFilterCache = ReturnType<typeof useIndexFilters>;

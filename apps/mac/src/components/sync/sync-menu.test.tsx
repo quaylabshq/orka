@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Snapshot, SyncQueueEntry } from "../../types.js";
 import { SyncMenu } from "./sync-menu.js";
+import { createSyncStatus, syncStatusScope } from "../workspace/sync-status.js";
 
 const state: Snapshot = {
   user: "user",
@@ -535,4 +536,33 @@ test("progress polls reuse the receipts' titles", () => {
   );
   expect(nowBlock().textContent).toContain("Uploading changes");
   expect(reads).toBe(initialReads);
+});
+
+test("the status subscription updates a closed chip and keeps live progress when it opens", () => {
+  const status = createSyncStatus();
+  const scope = syncStatusScope(state);
+  status.snapshot(scope, null);
+  const props = {
+    state,
+    projectId: "one",
+    syncStatus: status,
+    busy: false,
+    onAction: vi.fn(),
+    onSettings: vi.fn(),
+  };
+  render(<SyncMenu {...props} />);
+  expect(screen.getByRole("button", { name: "Up to date" })).toBeTruthy();
+  act(() => {
+    status.progress(scope, uploading.syncProgress!);
+    status.queue(scope, [entry("one", { state: "running" })]);
+  });
+  const chip = screen.getByRole("button", { name: "Syncing" });
+  fireEvent.click(chip);
+  expect(nowBlock().textContent).toContain("Uploading changes");
+  expect(nowBlock().textContent).toContain("2 of 8");
+  act(() =>
+    status.progress(scope, { ...uploading.syncProgress!, completed: 4 }),
+  );
+  expect(nowBlock().textContent).toContain("4 of 8");
+  expect(screen.getByRole("button", { name: /Stop/ })).toBeTruthy();
 });

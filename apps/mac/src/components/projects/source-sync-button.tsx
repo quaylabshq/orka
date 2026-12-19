@@ -1,4 +1,5 @@
 import { Button } from "../ui/button.js";
+import { useClockValue } from "../../hooks/use-clock-value.js";
 import { firstSyncLabel } from "../sync/sync-queue.js";
 
 export function SourceSyncButton({
@@ -12,7 +13,9 @@ export function SourceSyncButton({
   disabled: boolean;
   onStart: () => void;
 }) {
-  const label = firstSyncLabel(new Date(startsAt).getTime());
+  const label = useClockValue(() =>
+    firstSyncLabel(new Date(startsAt).getTime()),
+  );
   return (
     <Button
       variant="secondary"

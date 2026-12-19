@@ -22,6 +22,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { Snapshot, SyncQueueEntry } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -43,6 +44,7 @@ import {
   leavesPanel,
   presentNow,
   resolveSyncPanel,
+  resolveSyncChip,
   type ChipIndicator,
   type PanelIcon,
   type PanelRow,
@@ -50,6 +52,14 @@ import {
   type SyncTab,
 } from "./sync-panel-model.js";
 import { receiptTitles } from "./sync-receipts.js";
+import {
+  emptySyncStatus,
+  syncStatusScope,
+  type SyncStatusStore,
+} from "../workspace/sync-status.js";
+
+const emptyStatus = () => emptySyncStatus;
+const noStatusSubscription = () => () => {};
 
 const glyphs: Record<Exclude<PanelIcon, "ring">, IconGlyph> = {
   upload: CircleFadingArrowUpIcon,
@@ -112,7 +122,8 @@ function ChipGlyph({ indicator }: { indicator: ChipIndicator }) {
 export function SyncMenu({
   state,
   projectId,
-  queue = [],
+  queue: suppliedQueue = emptySyncStatus.queue,
+  syncStatus,
   busy,
   actionError = null,
   refreshError = "",
@@ -129,6 +140,7 @@ export function SyncMenu({
   state: Snapshot;
   projectId?: string;
   queue?: SyncQueueEntry[];
+  syncStatus?: SyncStatusStore;
   busy: boolean;
   actionError?: { title: string; error: string } | null;
   refreshError?: string;
@@ -140,6 +152,14 @@ export function SyncMenu({
   onAction: (action: SyncPanelAction) => unknown;
   onSettings: () => void;
 }) {
+  const status = useSyncExternalStore(
+    syncStatus?.subscribe ?? noStatusSubscription,
+    syncStatus?.getSnapshot ?? emptyStatus,
+  );
+  const currentStatus =
+    status.scope === syncStatusScope(state) ? status : emptySyncStatus;
+  const queue = syncStatus ? currentStatus.queue : suppliedQueue;
+  const progress = syncStatus ? currentStatus.progress : state.syncProgress;
   const reviewUpload = useQueuedUploadReview();
   const recoveryReview = useSessionRecoveryReview(state);
   const [recoveryResult, setRecoveryResult] = useState<
@@ -213,11 +233,12 @@ export function SyncMenu({
       drafts,
     ],
   );
+  const panelProgress = open ? progress : null;
   const panel = useMemo(
     () =>
       resolveSyncPanel(
         {
-          state,
+          state: { ...state, syncProgress: panelProgress },
           projectId,
           queue,
           now,
@@ -237,6 +258,7 @@ export function SyncMenu({
       ),
     [
       state,
+      panelProgress,
       attention,
       receiptTitle,
       projectId,
@@ -425,7 +447,12 @@ export function SyncMenu({
     </li>
   );
 
-  const { chip } = panel;
+  const chip = open
+    ? panel.chip
+    : resolveSyncChip(
+        { state: { ...state, syncProgress: progress }, queue, now },
+        panel.needsYouCount,
+      );
   return (
     <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Trigger asChild>

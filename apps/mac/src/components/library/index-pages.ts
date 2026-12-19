@@ -382,7 +382,7 @@ const categories: Record<
 export function filterCategories(
   page: IndexPage,
   resources: ProjectResource[],
-  filters: IndexFilters,
+  filters: Pick<IndexFilters, "picks">,
   context: Omit<OptionContext, "page">,
 ): FilterCategory[] {
   return page.filters.flatMap((id) => {
@@ -417,6 +417,29 @@ export const effectiveFilters = (
 const compareText = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: "base" });
 
+export function pageSearchText(
+  page: IndexPage,
+  resource: ProjectResource,
+  displayTitle: IndexContext["displayTitle"],
+): string[] {
+  return page
+    .searchText(resource, displayTitle(resource))
+    .map((text) => text.toLocaleLowerCase());
+}
+
+export function searchPageResources(
+  resources: ProjectResource[],
+  query: string,
+  searchText: (resource: ProjectResource) => string[],
+): ProjectResource[] {
+  const term = query.trim().toLocaleLowerCase();
+  return term
+    ? resources.filter((resource) =>
+        searchText(resource).some((text) => text.includes(term)),
+      )
+    : resources;
+}
+
 export function applyPageFilters(
   page: IndexPage,
   resources: ProjectResource[],
@@ -424,19 +447,15 @@ export function applyPageFilters(
   context: IndexContext,
 ): ProjectResource[] {
   const { displayTitle, user, memberName, statusOf } = context;
-  const query = filters.query.trim().toLocaleLowerCase();
-  const matches = resources.filter(
-    (resource) =>
-      (!query ||
-        page
-          .searchText(resource, displayTitle(resource))
-          .some((text) => text.toLocaleLowerCase().includes(query))) &&
-      page.filters.every((id) => {
-        const picks = filters.picks?.[id];
-        if (!picks?.length) return true;
-        const value = categories[id].value(resource, { ...context, page });
-        return value !== undefined && picks.includes(value);
-      }),
+  const matches = searchPageResources(resources, filters.query, (resource) =>
+    pageSearchText(page, resource, displayTitle),
+  ).filter((resource) =>
+    page.filters.every((id) => {
+      const picks = filters.picks?.[id];
+      if (!picks?.length) return true;
+      const value = categories[id].value(resource, { ...context, page });
+      return value !== undefined && picks.includes(value);
+    }),
   );
   const byName = (a: ProjectResource, b: ProjectResource) =>
     compareText(displayTitle(a), displayTitle(b));

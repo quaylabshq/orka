@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import { WorkspaceCache } from "../platform/workspace-cache.js";
-import type {
-  ProjectSharing,
-  Snapshot,
-  SyncProgress,
-  SyncQueueEntry,
-} from "../../types.js";
+import type { ProjectSharing, Snapshot, SyncProgress } from "../../types.js";
 import type { ActionFeedback } from "../library/use-resource-actions.js";
 import { queueEntries } from "../sync/sync-queue.js";
+import { createSyncStatus, syncStatusScope } from "./sync-status.js";
 
 const empty: Snapshot = {
   user: null,
@@ -32,11 +29,10 @@ const reasonOf = (error: unknown) =>
 
 export function useWorkspace() {
   const [state, setState] = useState(empty);
-  const [queue, setQueue] = useState<{
-    scope: string;
-    entries: SyncQueueEntry[];
-  } | null>(null);
+  const [syncStatus] = useState(createSyncStatus);
+  const queueScopeRef = useRef(syncStatusScope(empty));
   const queueGeneration = useRef(0);
+  const statusGeneration = useRef(0);
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [project, setProjectId] = useState("");
   const [recentSelection, setRecentSelection] = useState<{
@@ -113,8 +109,25 @@ export function useWorkspace() {
       const nextScope = WorkspaceCache.scope(next);
       const restoringProject = nextScope !== snapshotScope.current;
       snapshotScope.current = nextScope;
-      projectSelectionEpoch.current = next.projectSelectionEpoch ?? 0;
-      setState(next);
+      const { projectSelectionEpoch: epoch, syncProgress, ...snapshot } = next;
+      if (snapshot.daemon)
+        snapshot.daemon = {
+          running: snapshot.daemon.running,
+          error: snapshot.daemon.error,
+        };
+      projectSelectionEpoch.current = epoch ?? 0;
+      const nextQueueScope = syncStatusScope(next);
+      if (queueScopeRef.current !== nextQueueScope) {
+        queueGeneration.current += 1;
+        statusGeneration.current += 1;
+        queueScopeRef.current = nextQueueScope;
+      }
+      syncStatus.snapshot(nextQueueScope, syncProgress ?? null);
+      setState((previous) =>
+        WorkspaceCache.scope(previous) === nextScope
+          ? replaceEqualDeep(previous, snapshot)
+          : snapshot,
+      );
       setHasSnapshot(true);
       setRefreshError("");
       setProjectId((selected) => {
@@ -133,7 +146,7 @@ export function useWorkspace() {
     } finally {
       if (pendingSnapshot.current === current) pendingSnapshot.current = 0;
     }
-  }, []);
+  }, [syncStatus]);
 
   const refresh = useCallback(async () => {
     await refreshSnapshot();
@@ -219,9 +232,7 @@ export function useWorkspace() {
   }, [refresh]);
 
   const running = state.daemon?.running;
-  const queueScope = JSON.stringify([profile, user, apiUrl, running]);
-  const queueScopeRef = useRef(queueScope);
-  queueScopeRef.current = queueScope;
+  const queueScope = syncStatusScope(state);
   const refreshQueue = useCallback(async () => {
     if (
       !active.current ||
@@ -239,36 +250,30 @@ export function useWorkspace() {
         queueScopeRef.current !== queueScope
       )
         return;
-      setQueue((previous) =>
-        previous?.scope === queueScope &&
-        JSON.stringify(previous.entries) === JSON.stringify(next)
-          ? previous
-          : { scope: queueScope, entries: next },
-      );
+      syncStatus.queue(queueScope, next);
     } catch {
       // The queue panel is descriptive; sync progress still drives the status.
     }
-  }, [queueScope, user, running]);
+  }, [queueScope, user, running, syncStatus]);
   useEffect(() => {
     if (!user || !running) return;
     let stopped = false;
     let timer: number | undefined;
     const poll = async () => {
+      const current = statusGeneration.current;
       try {
         const result = await invoke<{
           user: string | null;
           progress: SyncProgress | null;
         }>("sync_progress");
-        if (!stopped && result.user === user && result.progress !== undefined)
-          setState((current) =>
-            current.profile === profile &&
-            current.user === user &&
-            current.config?.apiUrl === apiUrl &&
-            JSON.stringify(current.syncProgress ?? null) !==
-              JSON.stringify(result.progress)
-              ? { ...current, syncProgress: result.progress }
-              : current,
-          );
+        if (
+          !stopped &&
+          current === statusGeneration.current &&
+          queueScopeRef.current === queueScope &&
+          result.user === user &&
+          result.progress !== undefined
+        )
+          syncStatus.progress(queueScope, result.progress);
       } catch {
         // The full snapshot poll still refreshes state and reports read errors.
       }
@@ -280,9 +285,9 @@ export function useWorkspace() {
       stopped = true;
       queueGeneration.current += 1;
       window.clearTimeout(timer);
-      setQueue(null);
+      syncStatus.queue(queueScope, []);
     };
-  }, [profile, user, apiUrl, running, refreshQueue]);
+  }, [queueScope, user, running, refreshQueue, syncStatus]);
 
   const acknowledgeProjectSharing = useCallback(
     (projectId: string, sharing: ProjectSharing) => {
@@ -305,7 +310,7 @@ export function useWorkspace() {
 
   return {
     state,
-    queue: queue?.scope === queueScope ? queue.entries : [],
+    syncStatus,
     refreshQueue,
     hasSnapshot,
     project,

@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useElementWidth } from "../../hooks/use-element-width.js";
 import {
@@ -89,7 +98,7 @@ function MessageScope({ message }: { message: InboxMessage }) {
   );
 }
 
-function InboxMessageRow({
+const InboxMessageRow = memo(function InboxMessageRow({
   message,
   index,
   register,
@@ -146,9 +155,9 @@ function InboxMessageRow({
       </button>
     </li>
   );
-}
+});
 
-function InboxList({
+const InboxList = memo(function InboxList({
   messages,
   selectedId,
   updatedAt,
@@ -161,7 +170,7 @@ function InboxList({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const hover = useFluidHover(ref, { axis: "y" });
-  const now = new Date(updatedAt);
+  const now = useMemo(() => new Date(updatedAt), [updatedAt]);
   return (
     <div className="inbox-list" ref={ref} {...hover.handlers}>
       <FluidHoverHighlight hover={hover} className="inbox-highlight" />
@@ -180,7 +189,7 @@ function InboxList({
       </ul>
     </div>
   );
-}
+});
 
 function InboxLoading({ title, id }: { title: string; id: string }) {
   return (
@@ -427,11 +436,7 @@ function MessageReader({
                       message.sourceAgentFromConnection
                     }
                   />
-                  <UpdatedTime
-                    value={message.createdAt}
-                    now={new Date()}
-                    label="Sent"
-                  />
+                  <UpdatedTime value={message.createdAt} label="Sent" />
                   {message.assignedAgentName ? (
                     <span>
                       Assigned to <bdi>{message.assignedAgentName}</bdi>
@@ -539,13 +544,21 @@ export function Inbox({
   const query = useInbox(account, filter);
   const destinations = query.data?.pages[0];
   // A message can reappear at a pagination boundary when the status filter changes.
-  const messages = Array.from(
-    new Map(
-      query.data?.pages.flatMap((page) =>
-        page.items.map((item) => [item.id, item] as const),
+  const messages = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          query.data?.pages.flatMap((page) =>
+            page.items.map((item) => [item.id, item] as const),
+          ),
+        ).values(),
       ),
-    ).values(),
+    [query.data],
   );
+  const readMessage = useCallback((id: string) => {
+    returnTo.current = id;
+    setSelectedId(id);
+  }, []);
   const { notify } = useToasts();
   const pending = query.isFetching && !query.isFetchedAfterMount;
   const unavailable = inboxFailure(query.error, "unsupported");
@@ -667,10 +680,7 @@ export function Inbox({
                   messages={messages}
                   selectedId={selectedId}
                   updatedAt={query.dataUpdatedAt}
-                  onRead={(id) => {
-                    returnTo.current = id;
-                    setSelectedId(id);
-                  }}
+                  onRead={readMessage}
                 />
                 {query.hasNextPage && (
                   <Button

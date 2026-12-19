@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useMemo, useState } from "react";
 import {
+  replaceEqualDeep,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -11,6 +12,7 @@ import type { SkillMarkdown } from "./skill-markdown.js";
 
 export type SkillSummary = Omit<SkillMarkdown, "body">;
 export type SkillSummaries = Record<string, SkillSummary | null>;
+const emptySummaries: SkillSummaries = {};
 export const skillSummaryKey = (skill: Resource) =>
   `${skill.projectId}:${skill.resourceId}:${skill.revision}:${skill.files.find((file) => file.path === "SKILL.md")?.hash ?? ""}`;
 const skillMarkdown = (scope: string, id: string, key: string) => ({
@@ -56,33 +58,52 @@ export function useSkillSummaries(
   scope: string,
 ): SkillSummaries {
   const client = useQueryClient();
-  const manifest = JSON.stringify(
-    resources
-      .filter((resource) => resource.kind === "skill")
-      .map((skill) => ({
-        id: skill.resourceId,
-        key: skillSummaryKey(skill),
-      })),
+  const manifest = useMemo(
+    () =>
+      JSON.stringify(
+        resources
+          .filter((resource) => resource.kind === "skill")
+          .map((skill) => ({
+            id: skill.resourceId,
+            key: skillSummaryKey(skill),
+          })),
+      ),
+    [resources],
   );
   const [result, setResult] = useState<{
     scope: string;
     summaries: SkillSummaries;
-  }>(() => ({ scope, summaries: {} }));
+  }>(() => ({ scope, summaries: emptySummaries }));
   useEffect(() => {
     const items: { id: string; key: string }[] = JSON.parse(manifest);
     let cancelled = false;
     let index = 0;
-    setResult({
-      scope,
-      summaries: Object.fromEntries(
-        items
-          .map((item) => [item.key, settledSummary(client, scope, item)])
-          .filter(([, summary]) => summary !== undefined),
-      ),
+    let timer: number | undefined;
+    const summaries: SkillSummaries = {};
+    const remaining = items.filter((item) => {
+      const cached = settledSummary(client, scope, item);
+      if (cached === undefined) return true;
+      summaries[item.key] = cached;
+      return false;
     });
+    const nextResult = () => ({ scope, summaries: { ...summaries } });
+    const initial = nextResult();
+    setResult((current) =>
+      current.scope === scope ? replaceEqualDeep(current, initial) : initial,
+    );
+    const publish = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      const next = nextResult();
+      startTransition(() =>
+        setResult((current) =>
+          current.scope === scope ? replaceEqualDeep(current, next) : next,
+        ),
+      );
+    };
     async function worker() {
-      while (!cancelled && index < items.length) {
-        const item = items[index++];
+      while (!cancelled && index < remaining.length) {
+        const item = remaining[index++];
         const settled = settledSummary(client, scope, item);
         const summary =
           settled !== undefined
@@ -90,20 +111,20 @@ export function useSkillSummaries(
             : await client
                 .query(skillMarkdown(scope, item.id, item.key))
                 .catch(() => null);
-        if (!cancelled)
-          setResult((current) => ({
-            scope,
-            summaries: {
-              ...(current.scope === scope ? current.summaries : {}),
-              [item.key]: summary,
-            },
-          }));
+        if (!cancelled) {
+          summaries[item.key] = summary;
+          timer ??= window.setTimeout(publish, 64);
+        }
       }
     }
-    void Promise.all(Array.from({ length: 4 }, () => worker()));
+    if (remaining.length)
+      void Promise.all(Array.from({ length: 4 }, () => worker())).then(() => {
+        if (!cancelled) publish();
+      });
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [client, manifest, scope]);
-  return result.scope === scope ? result.summaries : {};
+  return result.scope === scope ? result.summaries : emptySummaries;
 }

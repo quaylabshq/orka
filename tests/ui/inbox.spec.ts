@@ -1660,3 +1660,26 @@ test("explains Inbox availability on older services", async ({ page }) => {
     page.getByRole("button", { name: "New message" }),
   ).toBeDisabled();
 });
+
+test("memoized message rows keep the animated hover and selection in sync", async ({
+  page,
+}) => {
+  await inboxFixture(page);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const first = page.getByRole("button", {
+    name: /^Review the onboarding copy/,
+  });
+  const second = page.getByRole("button", {
+    name: /^Pick up the export investigation/,
+  });
+  await first.hover();
+  await expect(first).toHaveAttribute("data-fluid-hover-active", "");
+  await second.hover();
+  await expect(second).toHaveAttribute("data-fluid-hover-active", "");
+  await expect(first).not.toHaveAttribute("data-fluid-hover-active", "");
+  await second.click();
+  await expect(second).toHaveAttribute("aria-current", "true");
+  await expect(
+    page.getByRole("region", { name: "Reading pane" }),
+  ).toContainText("Pick up the export investigation");
+});

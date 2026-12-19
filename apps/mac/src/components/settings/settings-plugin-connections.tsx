@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import { ExternalLinkIcon, PlugIcon } from "lucide-react";
 import { Skeleton } from "skullet/react";
@@ -126,7 +127,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
         inFlight.current = request;
         const status = await request;
         if (!stopped) {
-          setCached({ scope, status });
+          setCached((current) => replaceEqualDeep(current, { scope, status }));
           setError("");
           if (manualRequested) setChecked(true);
         }

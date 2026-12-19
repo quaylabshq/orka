@@ -21,19 +21,24 @@ import { SearchField } from "../ui/search-field.js";
 export function useFilterCategories(
   page: IndexPage,
   resources: ProjectResource[],
-  filters: IndexFilters,
+  picks: IndexFilters["picks"],
   user: string | null,
   memberName: (id: string) => string,
   repositories: IndexRepository[],
 ): FilterCategory[] {
   return useMemo(
     () =>
-      filterCategories(page, resources, filters, {
-        user,
-        memberName,
-        repositories,
-      }),
-    [page, resources, filters, user, memberName, repositories],
+      filterCategories(
+        page,
+        resources,
+        { picks },
+        {
+          user,
+          memberName,
+          repositories,
+        },
+      ),
+    [page, resources, picks, user, memberName, repositories],
   );
 }
 

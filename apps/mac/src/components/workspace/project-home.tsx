@@ -25,6 +25,7 @@ import { useMemberLabel } from "../access/member-names.js";
 import { Button } from "../ui/button.js";
 import { EmptyState } from "../ui/empty-state.js";
 import type { LocalKind } from "../library/use-local-resources.js";
+import { useClockValue } from "../../hooks/use-clock-value.js";
 import "./project-home.css";
 
 const collections = [
@@ -61,6 +62,18 @@ function updatedTime(value: string, now: number) {
         ? undefined
         : "numeric",
   });
+}
+
+function HomeUpdatedTime({ value }: { value: string }) {
+  const time = useClockValue(() => updatedTime(value, Date.now()));
+  return time ? (
+    <>
+      <span aria-hidden="true"> · </span>
+      <time dateTime={value} title={new Date(value).toLocaleString()}>
+        {time}
+      </time>
+    </>
+  ) : null;
 }
 
 export function ProjectHome({
@@ -144,7 +157,6 @@ export function ProjectHome({
       : pendingTitles.size > 0
         ? "Loading recent updates…"
         : "");
-  const now = Date.now();
 
   return (
     <div className="project-home">
@@ -231,7 +243,6 @@ export function ProjectHome({
                           skillSummaries[skillSummaryKey(item)]?.name) ||
                         resourceDisplayTitle(item.title, project.path);
                   const actor = memberName(item.updatedBy);
-                  const time = updatedTime(item.updatedAt, now);
                   return (
                     <li key={item.resourceId}>
                       <ResourceItemMenu resource={item}>
@@ -280,19 +291,7 @@ export function ProjectHome({
                                 {item.skillCopies &&
                                   `${item.skillCopies.map((copy) => copy.repositoryName).join(", ")} · `}
                                 Updated by {actor === "You" ? "you" : actor}
-                                {time && (
-                                  <>
-                                    <span aria-hidden="true"> · </span>
-                                    <time
-                                      dateTime={item.updatedAt}
-                                      title={new Date(
-                                        item.updatedAt,
-                                      ).toLocaleString()}
-                                    >
-                                      {time}
-                                    </time>
-                                  </>
-                                )}
+                                <HomeUpdatedTime value={item.updatedAt} />
                               </span>
                             </span>
                             <span

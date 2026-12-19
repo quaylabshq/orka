@@ -17,7 +17,7 @@ const inSession = (plan: ProjectResource) =>
 function Updated({ value }: { value: string }) {
   return (
     <span className="index-table-peek-updated">
-      Updated <UpdatedTime value={value} now={new Date()} />
+      Updated <UpdatedTime value={value} />
     </span>
   );
 }
@@ -45,7 +45,7 @@ export function ListPeek({
         {resource.revision > 0 && ` · Version ${resource.revision}`}
         <span className="index-table-peek-updated">
           {" · "}
-          Updated <UpdatedTime value={resource.updatedAt} now={new Date()} />
+          Updated <UpdatedTime value={resource.updatedAt} />
         </span>
       </span>
     ) : resource.kind === "plan" ? (

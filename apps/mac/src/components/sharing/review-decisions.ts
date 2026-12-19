@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { ReviewRequest } from "@portable/protocol";
 
 export type Decision = "approve" | "reject";
@@ -59,11 +59,19 @@ export const reviewDecisions = {
 };
 
 export function useReviewDecisions() {
-  return useSyncExternalStore(
+  const revision = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     () => version,
+  );
+  return useMemo(
+    () => ({
+      revision,
+      get: (scope: string, request: ReviewRequest) =>
+        reviewDecisions.get(scope, request),
+    }),
+    [revision],
   );
 }

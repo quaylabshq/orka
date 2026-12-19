@@ -681,7 +681,7 @@ function setupRows(state: Snapshot): NeedsYouRow[] {
 }
 
 function resolveNow(
-  { state, queue, now }: SyncPanelInput,
+  { state, queue, now }: Pick<SyncPanelInput, "state" | "queue" | "now">,
   projectName: (id: string) => string,
 ): NowState {
   const sync = state.sync;
@@ -838,6 +838,19 @@ function resolveChip(now: NowState, needsYou: number): ChipState {
         ? `${base}, ${items}`
         : `${base}, ${items} ${needsYou === 1 ? "needs" : "need"} you`,
   };
+}
+
+export function resolveSyncChip(
+  input: Pick<SyncPanelInput, "state" | "queue" | "now">,
+  needsYou: number,
+): ChipState {
+  const now = resolveNow(input, (id) => {
+    const project = input.state.projects.find(
+      (candidate) => candidate.id === id,
+    );
+    return project ? projectLabel(project) : "Project";
+  });
+  return resolveChip(now, needsYou);
 }
 
 function projectRecovery(

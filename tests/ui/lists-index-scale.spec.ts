@@ -37,12 +37,13 @@ const bumpable = (page: Page) =>
         const invoke = value.invoke;
         value.invoke = async (name: string, args: unknown) => {
           const result = await invoke(name, args);
+          if (name !== "snapshot") return result;
+          const snapshot = structuredClone(result);
           const bumped = (window as any).listsBumped;
-          if (name === "snapshot")
-            for (const resource of result.resources)
-              if (resource.resourceId === bumped)
-                resource.updatedAt = new Date().toISOString();
-          return result;
+          for (const resource of snapshot.resources)
+            if (resource.resourceId === bumped)
+              resource.updatedAt = new Date().toISOString();
+          return snapshot;
         };
         inner = value;
       },

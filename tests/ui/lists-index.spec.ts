@@ -1111,3 +1111,29 @@ for (const label of ["Sessions", "Plans", "Memories"])
       .first();
     expect(await whole(name)).toBe(true);
   });
+
+test("local search keeps each collection's query through navigation and reader visits", async ({
+  page,
+}) => {
+  await open(page, "Sessions", { sessions: 40 });
+  const sessions = page.getByRole("searchbox", { name: "Search sessions" });
+  await sessions.fill("Archived session 12");
+  const result = page.locator(".index-table-open");
+  await expect(result).toHaveText(["Archived session 12"]);
+  await result.click();
+  await page.getByRole("button", { name: "Back to Sessions" }).click();
+  await expect(sessions).toHaveValue("Archived session 12");
+  await expect(result).toHaveText(["Archived session 12"]);
+
+  await page.getByRole("button", { name: /^Plans/ }).click();
+  const plans = page.getByRole("searchbox", { name: "Search plans" });
+  await plans.fill("Release checklist");
+  await expect(result).toHaveText(["Release checklist for 0.3.19"]);
+
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await expect(sessions).toHaveValue("Archived session 12");
+  await expect(result).toHaveText(["Archived session 12"]);
+  await page.getByRole("button", { name: /^Plans/ }).click();
+  await expect(plans).toHaveValue("Release checklist");
+  await expect(result).toHaveText(["Release checklist for 0.3.19"]);
+});
