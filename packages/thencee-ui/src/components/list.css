@@ -47,7 +47,7 @@
 }
 
 .th-list__item:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-hover);
+  background: var(--bg-tint);
 }
 
 .th-list__item:is([aria-selected="true"], [data-state="selected"]) {

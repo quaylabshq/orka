@@ -47,7 +47,7 @@
 }
 
 .th-menu__item:is([data-highlighted], [data-force~="hover"], :focus-visible) {
-  background: var(--bg-hover);
+  background: var(--bg-tint);
 }
 
 /* Keyboard focus is the highlight, so an item focused without Radix still shows it. */

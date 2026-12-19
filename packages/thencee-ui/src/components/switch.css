@@ -9,7 +9,7 @@
   padding: 0;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-full);
-  background: var(--bg-control-pressed);
+  background: var(--bg-tint-strong);
   cursor: default;
   transition-property: background-color, border-color, opacity;
   transition-duration: var(--duration-fast);

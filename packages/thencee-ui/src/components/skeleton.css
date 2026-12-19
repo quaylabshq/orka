@@ -4,13 +4,13 @@
   display: block;
   height: var(--space-3);
   border-radius: var(--radius-sm);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   animation: th-skeleton-pulse calc(var(--duration-slow) * 5) var(--ease-in-out)
     infinite alternate;
 }
 
 @keyframes th-skeleton-pulse {
   to {
-    background: var(--bg-control-pressed);
+    background: var(--bg-tint-strong);
   }
 }

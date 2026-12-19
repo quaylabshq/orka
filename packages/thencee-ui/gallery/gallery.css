@@ -273,7 +273,7 @@ body {
 .g-radius {
   width: var(--space-12);
   height: var(--space-12);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .g-elevation {
@@ -307,7 +307,7 @@ body {
   width: calc(var(--space-16) * 3);
   height: var(--space-4);
   border-radius: var(--radius-full);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .g-motion__dot {
@@ -666,14 +666,14 @@ body {
 .g-detail__body code {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-field);
+  background: var(--bg-tint);
 }
 
 .g-code {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-block);
-  background: var(--bg-field);
+  background: var(--bg-tint);
 }
 
 .g-detail__body .g-code code {

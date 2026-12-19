@@ -38,18 +38,19 @@
 }
 
 .th-table__row:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-hover);
+  background: var(--bg-tint);
 }
 
 .th-table__row:is([aria-selected="true"], [data-state="selected"]) {
   background: var(--bg-selected);
 }
 
+/* Hover lays the tint over the selected fill, as it does over any other surface. */
 .th-table__row:is([aria-selected="true"], [data-state="selected"]):is(
     :hover,
     [data-force~="hover"]
   ) {
-  background: var(--bg-selected-hover);
+  background-image: linear-gradient(var(--bg-tint), var(--bg-tint));
 }
 
 .th-table__row:is(:focus-visible, [data-force~="focus"]) {

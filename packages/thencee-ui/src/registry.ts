@@ -45,7 +45,7 @@ export type RawScales = Record<ScaleName, Scale>;
 
 /**
  * Gray as translucent fills, `--gray-a1` to `--gray-a12`. Over gray step 1 each one paints
- * exactly its gray step; over any other surface it steps that surface by the same tone. Fills that sit on more than one surface (fields, controls, row states) use these.
+ * exactly its gray step; over any other surface it steps that surface by the same tone.
  */
 export const alphaScale = "gray-a";
 
@@ -202,9 +202,14 @@ export const themeValues: Record<
 /** A step of a scale, or of the translucent gray scale. */
 export type Ref =
   readonly [ScaleName, Step | "contrast"] | readonly [typeof alphaScale, Step];
+/**
+ * A flat tint over whatever surface is beneath, as an opacity per theme. The ink is the gray
+ * text color in light and white in dark, so a tint lightens in dark and darkens in light.
+ */
+export type Tint = { readonly tint: Record<Theme, number> };
 /** A few surfaces flip with the theme, as macOS lifts overlays in dark mode. */
 export type TokenValue =
-  Ref | "transparent" | { readonly light: Ref; readonly dark: Ref };
+  Ref | "transparent" | Tint | { readonly light: Ref; readonly dark: Ref };
 /** `more` replaces the value when the person asks for more contrast. */
 type Token = {
   readonly ref: TokenValue;
@@ -233,21 +238,15 @@ export const semanticTokens = {
     ref: { light: ["gray", 1], dark: ["gray", 6] },
     use: "Overlays: menus, popovers, dialogs, toasts, tooltips. The lightest surface in dark",
   },
-  "bg-field": {
-    ref: ["gray-a", 2],
-    use: "Wells: text fields, search, select triggers, textareas, code blocks",
+  "bg-tint": {
+    ref: { tint: { light: 0.06, dark: 0.06 } },
+    use: "The one fill, over any surface: hover on rows, menu items and ghost buttons; wells such as fields and code; filled controls at rest such as secondary buttons, segmented tracks and badges; the current sidebar item",
   },
-  "bg-control": {
-    ref: ["gray-a", 3],
-    use: "Filled control at rest: secondary buttons, segmented tracks, badges",
+  "bg-tint-strong": {
+    ref: { tint: { light: 0.09, dark: 0.08 } },
+    use: "Pressed, and hover on anything that already rests on the tint",
   },
-  "bg-control-hover": { ref: ["gray-a", 4], use: "Filled control on hover" },
-  "bg-control-pressed": { ref: ["gray-a", 5], use: "Filled control pressed" },
-  "bg-hover": { ref: ["gray-a", 2], use: "Row, menu item, ghost on hover" },
-  "bg-pressed": { ref: ["gray-a", 3], use: "Row, menu item, ghost pressed" },
-  "bg-current": { ref: ["gray-a", 4], use: "Current sidebar item" },
   "bg-selected": { ref: ["verdigris", 4], use: "Selected rows" },
-  "bg-selected-hover": { ref: ["verdigris", 5], use: "Selected row on hover" },
   "bg-accent": { ref: ["verdigris", 9], use: "Switch on, progress, sync" },
   "bg-accent-hover": { ref: ["verdigris", 10], use: "Accent fill on hover" },
   "bg-accent-subtle": { ref: ["verdigris", 3], use: "Accent badge" },
@@ -279,8 +278,8 @@ export const semanticTokens = {
   "fg-on-info": { ref: ["blue", "contrast"], use: "Text on info" },
 
   "border-subtle": {
-    ref: ["gray", 6],
-    use: "The few lines tone cannot replace: a divider between regions that share a tone, a table header rule, a menu separator",
+    ref: { tint: { light: 0.06, dark: 0.06 } },
+    use: "The only line at standard contrast, a tint like the fills: a table header rule, and a divider inside a card, panel or menu. Fields, cards, dialogs and menus have no outline; tone separates them",
     more: ["gray", 8],
   },
   "border-default": {
@@ -332,7 +331,16 @@ export type TokenName = SemanticName | keyof typeof componentTokens;
 export const isThemed = (
   value: TokenValue,
 ): value is { readonly light: Ref; readonly dark: Ref } =>
-  typeof value === "object" && !Array.isArray(value);
+  typeof value === "object" && "light" in value;
+
+export const isTint = (value: TokenValue): value is Tint =>
+  typeof value === "object" && "tint" in value;
+
+/** The ink a tint lays down: the gray text color in light, white in dark. */
+export const tintInk: Record<Theme, Ref | "white"> = {
+  light: ["gray", 12],
+  dark: "white",
+};
 
 /** The CSS variable for a raw step: `--gray-3`, `--gray-a3`, `--verdigris-contrast`. */
 export const stepVar = ([scale, step]: Ref) =>
@@ -349,10 +357,17 @@ const allTokenDefs: Record<TokenName, Token> = {
   ...componentTokens,
 };
 
-/** The value a token holds, which is translucent for the gray-a fills. */
+/** The value a token holds, which is translucent for the tints. */
 export function resolveToken(theme: Theme, name: TokenName): Hex {
   const { ref } = allTokenDefs[name];
   if (ref === "transparent") return "#00000000";
+  if (isTint(ref)) {
+    const ink = tintInk[theme];
+    const alpha = Math.round(ref.tint[theme] * 255)
+      .toString(16)
+      .padStart(2, "0");
+    return `${ink === "white" ? white : resolve(theme, ink)}${alpha}`;
+  }
   return resolve(theme, isThemed(ref) ? ref[theme] : ref);
 }
 
@@ -382,24 +397,25 @@ export const contrastPairs: readonly {
   { fg: "fg-default", bg: "bg-content", min: 4.5 },
   { fg: "fg-default", bg: "bg-subtle", min: 4.5 },
   { fg: "fg-default", bg: "bg-panel", min: 4.5 },
-  { fg: "fg-default", bg: "bg-control", min: 4.5 },
-  { fg: "fg-default", bg: "bg-control-hover", min: 4.5 },
-  { fg: "fg-default", bg: "bg-control-pressed", min: 4.5 },
-  { fg: "fg-default", bg: "bg-control-pressed", on: "bg-panel", min: 4.5 },
-  { fg: "fg-default", bg: "bg-current", on: "bg-subtle", min: 4.5 },
+  { fg: "fg-default", bg: "bg-tint", min: 4.5 },
+  { fg: "fg-default", bg: "bg-tint", on: "bg-subtle", min: 4.5 },
+  { fg: "fg-default", bg: "bg-tint-strong", min: 4.5 },
+  { fg: "fg-default", bg: "bg-tint-strong", on: "bg-raised", min: 4.5 },
+  { fg: "fg-default", bg: "bg-tint-strong", on: "bg-panel", min: 4.5 },
   { fg: "fg-default", bg: "bg-selected", min: 4.5 },
   { fg: "fg-muted", bg: "bg-app", min: 4.5 },
   { fg: "fg-muted", bg: "bg-content", min: 4.5 },
   { fg: "fg-muted", bg: "bg-subtle", min: 4.5 },
   { fg: "fg-muted", bg: "bg-raised", min: 4.5 },
   { fg: "fg-muted", bg: "bg-panel", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-field", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-field", on: "bg-content", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-field", on: "bg-subtle", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-control", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-hover", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-hover", on: "bg-panel", min: 4.5 },
-  { fg: "fg-muted", bg: "bg-current", on: "bg-subtle", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint", on: "bg-content", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint", on: "bg-subtle", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint", on: "bg-raised", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint", on: "bg-panel", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint-strong", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint-strong", on: "bg-raised", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-tint-strong", on: "bg-panel", min: 4.5 },
   { fg: "fg-muted", bg: "bg-selected", min: 4.5 },
   { fg: "fg-accent", bg: "bg-app", min: 4.5 },
   { fg: "fg-accent", bg: "bg-subtle", min: 4.5 },
@@ -412,7 +428,7 @@ export const contrastPairs: readonly {
   { fg: "fg-danger", bg: "bg-danger-subtle", min: 4.5 },
   { fg: "fg-info", bg: "bg-info-subtle", min: 4.5 },
   { fg: "fg-danger", bg: "bg-app", min: 4.5 },
-  { fg: "fg-danger", bg: "bg-control", min: 4.5 },
+  { fg: "fg-danger", bg: "bg-tint", min: 4.5 },
   { fg: "fg-inverse", bg: "bg-inverse", min: 4.5 },
   { fg: "fg-on-accent", bg: "bg-accent", min: 4.5 },
   { fg: "fg-on-unread", bg: "bg-unread", min: 4.5 },
@@ -511,13 +527,19 @@ export const surfaceLadder: readonly {
   { rung: "App background: the frame", token: "bg-app" },
   { rung: "Sidebar", token: "bg-subtle" },
   { rung: "Content sheet", token: "bg-content" },
-  { rung: "Sunken: fields, code", token: "bg-field", on: "bg-content" },
   { rung: "Raised: cards", token: "bg-raised" },
   { rung: "Raised: selected rows", token: "bg-selected" },
   { rung: "Overlay: menus, dialogs, toasts", token: "bg-panel" },
-  { rung: "Control at rest", token: "bg-control", on: "bg-content" },
-  { rung: "Control on hover", token: "bg-control-hover", on: "bg-content" },
-  { rung: "Control pressed", token: "bg-control-pressed", on: "bg-content" },
+  {
+    rung: "Tint: fields, controls at rest, hover",
+    token: "bg-tint",
+    on: "bg-content",
+  },
+  {
+    rung: "Strong tint: pressed, hover on a tint",
+    token: "bg-tint-strong",
+    on: "bg-content",
+  },
 ];
 
 /** A token on its own, or a translucent fill and the surface under it. */
@@ -590,81 +612,63 @@ export const surfaceSteps: readonly {
     kind: "region",
   },
   {
-    label: "Field, content sheet",
-    a: ["bg-field", "bg-content"],
+    label: "Tint (field, button, hovered row), content sheet",
+    a: ["bg-tint", "bg-content"],
     b: "bg-content",
     kind: "affordance",
   },
   {
-    label: "Field, frame",
-    a: ["bg-field", "bg-app"],
+    label: "Tint, frame",
+    a: ["bg-tint", "bg-app"],
     b: "bg-app",
     kind: "affordance",
   },
   {
-    label: "Field, sidebar",
-    a: ["bg-field", "bg-subtle"],
+    label: "Tint (current or hovered item), sidebar",
+    a: ["bg-tint", "bg-subtle"],
     b: "bg-subtle",
     kind: "affordance",
   },
   {
-    label: "Field, dialog",
-    a: ["bg-field", "bg-panel"],
+    label: "Tint, card",
+    a: ["bg-tint", "bg-raised"],
+    b: "bg-raised",
+    kind: "affordance",
+  },
+  {
+    label: "Tint (field, menu item highlight), overlay",
+    a: ["bg-tint", "bg-panel"],
     b: "bg-panel",
     kind: "affordance",
   },
   {
-    label: "Button, content sheet",
-    a: ["bg-control", "bg-content"],
-    b: "bg-content",
-    kind: "affordance",
-  },
-  {
-    label: "Button, frame",
-    a: ["bg-control", "bg-app"],
-    b: "bg-app",
-    kind: "affordance",
-  },
-  {
-    label: "Button, dialog",
-    a: ["bg-control", "bg-panel"],
-    b: "bg-panel",
-    kind: "affordance",
-  },
-  {
-    label: "Button, warning banner",
-    a: ["bg-control", "bg-warning-subtle"],
+    label: "Tint, warning banner",
+    a: ["bg-tint", "bg-warning-subtle"],
     b: "bg-warning-subtle",
     kind: "affordance",
   },
   {
-    label: "Button, field beside it",
-    a: ["bg-control", "bg-content"],
-    b: ["bg-field", "bg-content"],
+    label: "Strong tint, tint (control hover, row pressed), content sheet",
+    a: ["bg-tint-strong", "bg-content"],
+    b: ["bg-tint", "bg-content"],
     kind: "state",
   },
   {
-    label: "Control hover, rest",
-    a: ["bg-control-hover", "bg-content"],
-    b: ["bg-control", "bg-content"],
+    label: "Strong tint, tint, card",
+    a: ["bg-tint-strong", "bg-raised"],
+    b: ["bg-tint", "bg-raised"],
     kind: "state",
   },
   {
-    label: "Control pressed, hover",
-    a: ["bg-control-pressed", "bg-content"],
-    b: ["bg-control-hover", "bg-content"],
+    label: "Strong tint, tint, overlay",
+    a: ["bg-tint-strong", "bg-panel"],
+    b: ["bg-tint", "bg-panel"],
     kind: "state",
   },
   {
-    label: "Row hover, content sheet",
-    a: ["bg-hover", "bg-content"],
-    b: "bg-content",
-    kind: "state",
-  },
-  {
-    label: "Menu item highlight, menu",
-    a: ["bg-hover", "bg-panel"],
-    b: "bg-panel",
+    label: "Strong tint, tint (current item hovered), sidebar",
+    a: ["bg-tint-strong", "bg-subtle"],
+    b: ["bg-tint", "bg-subtle"],
     kind: "state",
   },
   {
@@ -676,31 +680,13 @@ export const surfaceSteps: readonly {
   {
     label: "Selected row, hovered row",
     a: "bg-selected",
-    b: ["bg-hover", "bg-content"],
+    b: ["bg-tint", "bg-content"],
     kind: "state",
   },
   {
-    label: "Selected row hover, selected",
-    a: "bg-selected-hover",
+    label: "Selected row hovered, selected",
+    a: ["bg-tint", "bg-selected"],
     b: "bg-selected",
-    kind: "state",
-  },
-  {
-    label: "Sidebar item hover, sidebar",
-    a: ["bg-hover", "bg-subtle"],
-    b: "bg-subtle",
-    kind: "state",
-  },
-  {
-    label: "Current item, sidebar",
-    a: ["bg-current", "bg-subtle"],
-    b: "bg-subtle",
-    kind: "state",
-  },
-  {
-    label: "Current item, hovered item",
-    a: ["bg-current", "bg-subtle"],
-    b: ["bg-hover", "bg-subtle"],
     kind: "state",
   },
 ];

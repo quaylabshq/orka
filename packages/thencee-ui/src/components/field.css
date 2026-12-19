@@ -33,7 +33,7 @@
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border-edge);
-  background: var(--bg-field);
+  background: var(--bg-tint);
   color: var(--fg-default);
   font: var(--text-body);
   letter-spacing: var(--text-body-tracking);
@@ -87,7 +87,7 @@
 }
 
 :is(.th-input, .th-textarea):is(:hover, [data-force~="hover"]) {
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 /* A wrapper shows focus when its input does. Text inputs match :focus-visible on click too,

@@ -1,9 +1,9 @@
 /* Button and icon button. Default look is secondary, a filled control with no outline; modifiers pick the variant and size. */
 
 .th-button {
-  --_bg: var(--bg-control);
-  --_bg-hover: var(--bg-control-hover);
-  --_bg-pressed: var(--bg-control-pressed);
+  --_bg: var(--bg-tint);
+  --_bg-hover: var(--bg-tint-strong);
+  --_bg-pressed: var(--bg-tint-strong);
   --_fg: var(--fg-default);
   --_border: var(--border-edge);
   position: relative;
@@ -73,8 +73,8 @@
 
 .th-button--ghost {
   --_bg: transparent;
-  --_bg-hover: var(--bg-hover);
-  --_bg-pressed: var(--bg-pressed);
+  --_bg-hover: var(--bg-tint);
+  --_bg-pressed: var(--bg-tint-strong);
 }
 
 .th-button--danger {

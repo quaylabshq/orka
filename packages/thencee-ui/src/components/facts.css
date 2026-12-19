@@ -49,7 +49,7 @@
   padding: 0 calc(var(--space-2) + var(--curve-inset)) 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   color: var(--fg-default);
   font: inherit;
   letter-spacing: inherit;
@@ -59,7 +59,7 @@
 }
 
 :is(button, a[href]).th-facts__item:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-control-hover);
+  background: var(--bg-tint-strong);
 }
 
 :is(button, a[href]).th-facts__item:is(
@@ -68,7 +68,7 @@
     [aria-expanded="true"],
     [aria-pressed="true"]
   ) {
-  background: var(--bg-control-pressed);
+  background: var(--bg-tint-strong);
 }
 
 :is(button, a[href]).th-facts__item:is(:focus-visible, [data-force~="focus"]) {

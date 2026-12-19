@@ -203,6 +203,9 @@
   --bg-subtle: var(--gray-2);
   --bg-raised: var(--gray-2);
   --bg-panel: var(--gray-1);
+  --bg-tint: color-mix(in srgb, var(--gray-12) 6%, transparent);
+  --bg-tint-strong: color-mix(in srgb, var(--gray-12) 9%, transparent);
+  --border-subtle: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --switch-thumb: var(--gray-1);
   --segmented-thumb: var(--gray-1);
 }
@@ -325,6 +328,9 @@
   --bg-subtle: var(--gray-1);
   --bg-raised: var(--gray-4);
   --bg-panel: var(--gray-6);
+  --bg-tint: color-mix(in srgb, white 6%, transparent);
+  --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
+  --border-subtle: color-mix(in srgb, white 6%, transparent);
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-6);
 }
@@ -448,6 +454,9 @@
     --bg-subtle: var(--gray-1);
     --bg-raised: var(--gray-4);
     --bg-panel: var(--gray-6);
+    --bg-tint: color-mix(in srgb, white 6%, transparent);
+    --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
+    --border-subtle: color-mix(in srgb, white 6%, transparent);
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-6);
   }
@@ -458,15 +467,7 @@
 :root,
 [data-theme],
 [data-contrast] {
-  --bg-field: var(--gray-a2);
-  --bg-control: var(--gray-a3);
-  --bg-control-hover: var(--gray-a4);
-  --bg-control-pressed: var(--gray-a5);
-  --bg-hover: var(--gray-a2);
-  --bg-pressed: var(--gray-a3);
-  --bg-current: var(--gray-a4);
   --bg-selected: var(--verdigris-4);
-  --bg-selected-hover: var(--verdigris-5);
   --bg-accent: var(--verdigris-9);
   --bg-accent-hover: var(--verdigris-10);
   --bg-accent-subtle: var(--verdigris-3);
@@ -495,7 +496,6 @@
   --fg-on-danger: var(--red-contrast);
   --fg-info: var(--blue-11);
   --fg-on-info: var(--blue-contrast);
-  --border-subtle: var(--gray-6);
   --border-default: var(--gray-7);
   --border-strong: var(--gray-8);
   --border-edge: transparent;

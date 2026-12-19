@@ -4,6 +4,7 @@ import {
   foundations,
   grayAlpha,
   isThemed,
+  isTint,
   stepVar,
   radiusRoles,
   radiusValue,
@@ -21,9 +22,11 @@ const refLabel = ([scale, step]: Ref) => `${scale} ${step}`;
 const valueLabel = (value: TokenValue) =>
   value === "transparent"
     ? "transparent"
-    : isThemed(value)
-      ? `${refLabel(value.light)} light, ${refLabel(value.dark)} dark`
-      : refLabel(value);
+    : isTint(value)
+      ? `gray 12 at ${Math.round(value.tint.light * 100)}% light, white at ${Math.round(value.tint.dark * 100)}% dark`
+      : isThemed(value)
+        ? `${refLabel(value.light)} light, ${refLabel(value.dark)} dark`
+        : refLabel(value);
 
 const monoWeights = [
   [400, "regular"],

@@ -9,7 +9,7 @@
   padding: 0 var(--space-2);
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
-  background: var(--bg-control);
+  background: var(--bg-tint);
   color: var(--fg-muted);
   font: var(--text-caption);
   letter-spacing: var(--text-caption-tracking);

@@ -104,7 +104,7 @@ function measure(theme: Theme) {
     ["Row", tone(paint(theme, "bg-content"))],
     ["Selected row", tone(paint(theme, "bg-selected"))],
     ["Sidebar item", tone(paint(theme, "bg-subtle"))],
-    ["Current sidebar item", tone(paint(theme, "bg-current", "bg-subtle"))],
+    ["Current sidebar item", tone(paint(theme, "bg-tint", "bg-subtle"))],
   ] as const;
 }
 

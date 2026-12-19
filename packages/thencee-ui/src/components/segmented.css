@@ -8,7 +8,7 @@
   padding: var(--space-half);
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .th-segmented__item {

@@ -124,12 +124,12 @@
 .th-prose :not(pre) > code {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-control);
+  background: var(--bg-tint);
 }
 
 .th-prose :is(pre, blockquote, table, .th-prose__code) {
   border-radius: var(--radius-block);
-  background: var(--bg-field);
+  background: var(--bg-tint);
 }
 
 .th-prose pre {

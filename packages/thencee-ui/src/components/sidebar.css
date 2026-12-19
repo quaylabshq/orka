@@ -70,16 +70,25 @@
 }
 
 .th-sidebar__item:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-hover);
+  background: var(--bg-tint);
 }
 
 .th-sidebar__item:is(:active, [data-force~="active"]) {
-  background: var(--bg-pressed);
+  background: var(--bg-tint-strong);
 }
 
 .th-sidebar__item[aria-current="page"] {
-  background: var(--bg-current);
+  background: var(--bg-tint);
   font: var(--text-label);
+}
+
+.th-sidebar__item[aria-current="page"]:is(
+    :hover,
+    :active,
+    [data-force~="hover"],
+    [data-force~="active"]
+  ) {
+  background: var(--bg-tint-strong);
 }
 
 .th-sidebar__item[aria-current="page"] svg {

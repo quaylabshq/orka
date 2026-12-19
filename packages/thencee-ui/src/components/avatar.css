@@ -10,7 +10,7 @@
   height: var(--icon-lg);
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--bg-control-pressed);
+  background: var(--bg-tint-strong);
   color: var(--fg-default);
   font: var(--text-caption);
   letter-spacing: var(--text-caption-tracking);
@@ -27,7 +27,7 @@
 }
 
 .th-avatar[aria-busy="true"] {
-  background: var(--bg-control);
+  background: var(--bg-tint);
   color: transparent;
   animation: th-skeleton-pulse calc(var(--duration-slow) * 5) var(--ease-in-out)
     infinite alternate;
