@@ -1518,10 +1518,7 @@ pub(crate) async fn run_onboarding_command(
                 scope.ok_or("Account or service changed. Reopen onboarding.")?,
                 &input,
             ),
-            "save-profile" => {
-                let _lock = crate::projects::lock()?;
-                runtime.block_on(crate::account_profile::save(input))
-            }
+            "save-profile" => runtime.block_on(crate::account_profile::save_scoped(input, scope)),
             "pending-invites" => runtime.block_on(pending_invites()),
             "accept-invite" => {
                 let project = input["projectId"].as_str().ok_or("Choose an invite")?;
@@ -1533,13 +1530,9 @@ pub(crate) async fn run_onboarding_command(
                 ))
             }
             "save-settings-profile" => {
-                let _lock = crate::projects::lock()?;
-                runtime.block_on(crate::account_profile::save_confirmed(input))
+                runtime.block_on(crate::account_profile::save_confirmed_scoped(input, scope))
             }
-            "profile" => {
-                let _lock = crate::projects::lock()?;
-                runtime.block_on(crate::account_profile::load())
-            }
+            "profile" => runtime.block_on(crate::account_profile::load_scoped(scope)),
             "open-settings" => install::open_settings(input["kind"].as_str().unwrap_or("privacy")),
             "background" => crate::host::get()
                 .turn_on_background_sync()
