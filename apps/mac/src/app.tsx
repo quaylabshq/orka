@@ -1719,6 +1719,7 @@ function WorkspaceApp({
             <>
               {!hasConnectedSource(selectedProject) &&
                 selected?.kind !== "skill" &&
+                tab !== "home" &&
                 !(listPage && !selected) && (
                   <FolderConnectionPrompt
                     projectName={projectLabel(selectedProject)}
@@ -1812,7 +1813,32 @@ function WorkspaceApp({
                         project={selectedProject}
                         user={state.user}
                         resources={catalogResources}
-                        pendingCounts={localCatalog.pendingCounts}
+                        counts={libraryTotals}
+                        warnings={
+                          hasConnectedSource(selectedProject)
+                            ? undefined
+                            : [
+                                {
+                                  id: "connect",
+                                  label: "Not on this Mac",
+                                  title:
+                                    state.platform === "windows" ||
+                                    state.platform === "linux"
+                                      ? "Connect this device"
+                                      : "Connect this Mac",
+                                  description: connect.repositories
+                                    ? `Clone or locate the repositories for ${projectLabel(selectedProject)} to sync files and open sessions here.`
+                                    : `Choose the local folder for ${projectLabel(selectedProject)} to sync files and open sessions here.`,
+                                  action: {
+                                    label: connect.repositories
+                                      ? "Connect repositories"
+                                      : "Connect folder",
+                                    busy,
+                                    onAction: connect.onConnect,
+                                  },
+                                },
+                              ]
+                        }
                         checklist={checklist}
                         overlay={toast}
                         onNavigate={(kind) => {
@@ -1903,8 +1929,13 @@ function WorkspaceApp({
                       discoveryResult={localCatalog.result}
                       onRefreshLocal={localCatalog.refresh}
                       warnings={
-                        sessionTitles.unavailable && !sessionTitles.loading
-                          ? [sessionTitleWarning(sessionTitles.retry)]
+                        sessionTitles.unavailable
+                          ? [
+                              sessionTitleWarning(
+                                sessionTitles.retry,
+                                sessionTitles.loading,
+                              ),
+                            ]
                           : undefined
                       }
                       focusResource={returnFocus}

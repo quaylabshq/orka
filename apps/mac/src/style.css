@@ -733,9 +733,6 @@
     background: var(--state-pressed);
     color: var(--text-primary);
   }
-  .session-preview-status {
-    @apply flex items-center justify-between gap-2 px-7 py-2 text-xs text-muted;
-  }
   .resource-index {
     @apply relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden;
   }
@@ -768,20 +765,6 @@
   }
   .skill-origin-badge {
     @apply inline-flex shrink-0 items-center rounded-full border border-edge bg-tint px-2 py-0.5 text-body-2xs text-secondary;
-  }
-  .resource-discovery-status {
-    @apply mb-4 flex flex-col items-start gap-3 border border-card-edge bg-card p-4 text-body-xs text-secondary;
-    border-radius: var(--radius-surface);
-    overflow-wrap: anywhere;
-  }
-  .resource-discovery-title {
-    @apply m-0 flex items-start gap-2 text-label-sm text-foreground;
-  }
-  .resource-discovery-title > .ui-icon {
-    @apply mt-0.5 shrink-0;
-  }
-  .resource-discovery-message {
-    @apply m-0 mt-1;
   }
   .index-toolbar {
     @apply mb-4 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2;
@@ -1338,9 +1321,6 @@
     --index-inline-inset: 1.25rem;
   }
   .resource-detail,
-  .session-preview-status {
-    @apply px-5;
-  }
   .folder-connection {
     @apply mx-5 flex-wrap;
   }
@@ -1625,13 +1605,6 @@
 .management-log-entry time {
   font-size: 12px;
   color: var(--text-secondary);
-}
-
-.resource-index-body > .resource-access-request {
-  display: flex;
-  width: fit-content;
-  margin-left: auto;
-  margin-bottom: 16px;
 }
 
 .fluid-hover-highlight {

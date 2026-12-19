@@ -147,10 +147,17 @@ export function useSessionTitles(
   };
 }
 
-export const sessionTitleWarning = (retry: () => void): HeadingWarning => ({
+export const sessionTitleWarning = (
+  retry: () => void,
+  checking = false,
+): HeadingWarning => ({
   id: "session-titles",
-  label: "Titles missing",
+  label: checking ? "Checking…" : "Titles missing",
   title: "Couldn’t load some session titles",
   description: "Those sessions show a generic name until their titles load.",
-  action: { label: "Try again", onAction: retry },
+  action: {
+    label: checking ? "Checking…" : "Try again",
+    busy: checking,
+    onAction: retry,
+  },
 });
