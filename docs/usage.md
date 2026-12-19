@@ -189,6 +189,24 @@ Project/resource links require project membership after sign-in. Invites are own
 
 On an upgraded server with a public service URL, **Invite member** copies a browser link. Open it and click **Open Orka**, or paste it into **Join project** in the app. The app keeps the invite through sign-in and asks you to review sharing before joining. If it belongs to another service, explicitly switch and sign in there first. Previewing the link does not consume it. Older servers retain desktop links and raw tokens. See [browser project join](browser-project-join.md) for implementation and release checks.
 
+## Continue a running session in Live
+
+If Live is enabled for your account, open the running session on the Mac that
+started it and choose **Connect**. You can keep reading while Live connects.
+With a shared server, you can send messages from either window, including
+while a reply is in progress. Closing the Live view leaves the original
+window running.
+
+Some sessions accept only text through their local inbox. Review requests,
+attach images, interrupt a reply or change settings in the original window.
+If delivery is pending, check there before sending the message again.
+
+If the original app allows only one connection, Live keeps watching and
+resumes the same conversation when that app releases it. **Cancel connection**
+stops the wait. To start a separate conversation instead, open the session
+menu before connecting and confirm **Fork session**. Both conversations can
+edit files in the same folder.
+
 ## Sync
 
 Open the sync status in the workspace header to see current activity at the top

@@ -8,6 +8,7 @@ mod handover;
 mod inventory;
 pub(crate) use inventory::project_synced;
 mod local_queue;
+mod mailbox;
 mod relay;
 pub(crate) mod transcript;
 
@@ -113,6 +114,8 @@ struct Host {
 struct State {
     title: String,
     runtime: Option<Arc<Runtime>>,
+    mailbox: Option<mailbox::Inbox>,
+    waiting: Option<handover::Waiting>,
     outbox: local_queue::Queue,
     share_details: bool,
     pending_share: bool,
@@ -132,11 +135,21 @@ struct State {
 }
 
 impl State {
+    fn shareable(&self) -> bool {
+        self.runtime.as_ref().is_some_and(|r| r.shareable())
+            || (self.mailbox.is_some() && self.history.observed)
+    }
+
     fn preview(&self) -> Result<Value> {
         let view = self
             .runtime
             .as_ref()
             .map(|r| r.snapshot())
+            .or_else(|| {
+                self.mailbox
+                    .as_ref()
+                    .map(|m| m.snapshot(self.history.observed))
+            })
             .unwrap_or_else(|| {
                 json!({
                     "control":"watch","state":if self.history.observed {"working"}else{"idle"}
@@ -169,7 +182,8 @@ impl State {
             json!({"integrations":view["integrations"],"modelName":view["modelName"],"timeline":timeline,"messages":messages,"partial":view["partial"],"approval":view["approval"],
             "accountMode":view["accountMode"],"permissionMode":permission,"activity":view["activity"],
             "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
-            "shareable":self.runtime.as_ref().is_some_and(|r|r.shareable()),
+            "shareable":self.shareable(),"connection":view["connection"],"pendingDelivery":view["pendingDelivery"] == true,
+            "waitingForRelease":self.waiting.is_some(),
             "roomId":self.room,"warning":self.warning,"awaitingMove":self.moving.is_some()}),
         )
     }
@@ -283,6 +297,8 @@ impl Host {
                 ending: false,
                 released: false,
                 moving: None,
+                mailbox: None,
+                waiting: None,
                 transferring: false,
                 veto: None,
             }),
@@ -322,9 +338,21 @@ impl Host {
     }
     fn summary(&self) -> Result<Value> {
         let state = self.lock()?;
-        Ok(
-            json!({"localId":self.id,"title":state.title,"source":self.tool,"roomId":state.room,"continued":state.runtime.as_ref().is_some_and(|r|r.native_id()!=self.native),"running": state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())}),
-        )
+        let waiting = state.waiting.is_some();
+        Ok(json!({
+            "localId":self.id, "title":state.title, "source":self.tool, "roomId":state.room,
+            "continued":state.runtime.as_ref().is_some_and(|r|r.native_id()!=self.native),
+            "waitingForRelease":waiting,
+            "running":waiting || state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())
+        }))
+    }
+    fn cancel_connection(&self) -> Result<()> {
+        let mut state = self.lock()?;
+        state.moving = None;
+        state.waiting = None;
+        drop(state);
+        self.signal();
+        Ok(())
     }
     fn view(&self) -> Result<Value> {
         self.local_view(None)
@@ -415,11 +443,19 @@ impl Host {
         if action.starts_with("local-") {
             return self.queued(action, input);
         }
-        if action == "move" {
-            self.takeover(field(input, "review")?, input["allowContinuation"] == true)?;
+        if matches!(action, "move" | "fork") {
+            self.takeover(field(input, "review")?, action == "fork")?;
             return self.view();
         }
-        let state = self.lock()?;
+        let mut state = self.lock()?;
+        if action == "send" && state.mailbox.is_some() {
+            if state.ending || state.room.is_some() {
+                return Err("Send through the shared queue.".into());
+            }
+            let id = Uuid::new_v4().to_string();
+            state.deliver_to_inbox(&id, field(input, "text")?, input)?;
+            return Ok(json!({"ok":true}));
+        }
         let runtime = state
             .runtime
             .clone()
@@ -538,6 +574,8 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
             {
                 let mut state = host.lock()?;
                 if state.runtime.is_some()
+                    || state.mailbox.is_some()
+                    || state.waiting.is_some()
                     || state.room.as_deref() != Some(field(&input, "roomId")?)
                 {
                     return Err("Reopen the original session.".into());
@@ -560,8 +598,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
             Ok(json!({"ok":true}))
         }
         "cancel-move" => {
-            host.lock()?.moving = None;
-            host.signal();
+            host.cancel_connection()?;
             Ok(json!({"ok":true}))
         }
         "send" => {
@@ -582,8 +619,12 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
         _ => {
             blocking(move || {
                 let value = host.local_action(&action, &input)?;
-                if action == "move" {
-                    events::observe(&host)?;
+                if matches!(action.as_str(), "move" | "fork") {
+                    if value["waitingForRelease"] == true {
+                        handover::on_change(&host);
+                    } else {
+                        events::observe(&host)?;
+                    }
                 } else if !matches!(action.as_str(), "local" | "options") {
                     host.signal();
                 }

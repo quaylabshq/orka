@@ -11,7 +11,7 @@ use tokio::io::AsyncReadExt;
 
 const REGISTRY_ERROR: &str = "Could not verify the original agent's status.";
 
-fn command(cwd: &Path) -> Result<Command> {
+pub(super) fn command(cwd: &Path) -> Result<Command> {
     let mut cmd = pipe::command("claude", cwd)?;
     // An explicit override selects a different Keychain identity, even if
     // its path happens to be the provider's ordinary home.
@@ -21,7 +21,7 @@ fn command(cwd: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
-async fn read_registry(cmd: std::process::Command) -> Result<Vec<Value>> {
+async fn read_output(cmd: Command) -> Result<Vec<u8>> {
     const MAX: u64 = 4 * 1024 * 1024;
     let mut child = tokio::process::Command::from(cmd)
         .kill_on_drop(true)
@@ -39,7 +39,28 @@ async fn read_registry(cmd: std::process::Command) -> Result<Vec<Value>> {
     if data.len() as u64 > MAX || !child.wait().await.map_err(|_| REGISTRY_ERROR)?.success() {
         return Err(REGISTRY_ERROR.into());
     }
-    serde_json::from_slice(&data).map_err(|_| REGISTRY_ERROR.into())
+    Ok(data)
+}
+
+pub(super) fn query(mut cmd: Command) -> Result<Vec<u8>> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Discovery and dispatch can run on blocking workers with or without
+    // a Tokio handle. Wait for process completion in a bounded query.
+    thread::spawn(move || -> Result<Vec<u8>> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| REGISTRY_ERROR)?
+            .block_on(async {
+                tokio::time::timeout(TIMEOUT, read_output(cmd))
+                    .await
+                    .map_err(|_| REGISTRY_ERROR)?
+            })
+    })
+    .join()
+    .map_err(|_| REGISTRY_ERROR)?
 }
 
 pub(super) fn registry() -> Result<Vec<Value>> {
@@ -50,23 +71,8 @@ pub(super) fn registry() -> Result<Vec<Value>> {
         "--strict-mcp-config",
         "agents",
         "--json",
-    ])
-    .stdin(Stdio::null());
-    // Discovery and dispatch can run on blocking workers with or without
-    // a Tokio handle. Wait for process completion in a bounded query.
-    let rows = thread::spawn(move || -> Result<Vec<Value>> {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| REGISTRY_ERROR)?
-            .block_on(async {
-                tokio::time::timeout(TIMEOUT, read_registry(cmd))
-                    .await
-                    .map_err(|_| REGISTRY_ERROR)?
-            })
-    })
-    .join()
-    .map_err(|_| REGISTRY_ERROR)??;
+    ]);
+    let rows: Vec<Value> = serde_json::from_slice(&query(cmd)?).map_err(|_| REGISTRY_ERROR)?;
     if rows.iter().any(|row| row["sessionId"].as_str().is_none()) {
         return Err(REGISTRY_ERROR.into());
     }
@@ -84,7 +90,7 @@ pub(super) fn active(id: &str) -> Result<bool> {
     Ok(!agents(id)?.is_empty())
 }
 
-fn single_writer(id: &str, root: &Path) -> Result<Value> {
+pub(super) fn single_writer(id: &str, root: &Path) -> Result<Value> {
     let mut rows = agents(id)?;
     if rows.len() != 1
         || rows[0]["cwd"]

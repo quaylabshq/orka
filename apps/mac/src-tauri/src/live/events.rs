@@ -338,6 +338,7 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
                         if host.tool == "claude"
                             && catalog_change(&e).is_some_and(|change| change.registry)
                         {
+                            handover::on_change(&host);
                             directory::invalidate(
                                 &host.scope,
                                 directory::Change {
@@ -382,6 +383,7 @@ fn watch_release(host: &Arc<Host>) {
     let weak = Arc::downgrade(host);
     wait_release(&host.native, move || {
         if let Some(host) = weak.upgrade() {
+            handover::on_change(&host);
             host.signal();
             tell(&host.scope, "catalog");
         }

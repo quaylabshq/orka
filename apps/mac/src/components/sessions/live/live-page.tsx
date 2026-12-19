@@ -429,8 +429,8 @@ export function LivePage({
       entry.source,
       entry.continued
         ? entry.roomId
-          ? "Sharing continuation"
-          : "Continuation"
+          ? "Sharing fork"
+          : "Fork"
         : entry.roomId
           ? "Sharing"
           : "Open",

@@ -59,6 +59,8 @@ export function SessionAccess({
       !("hidden" in person && person.hidden),
   );
 
+  const canShareCatalog =
+    review.control !== "watch" && review.connection !== "peer";
   const full = /bypass|full access|unrestricted|danger/i.test(
     review.permissionMode ?? "",
   );
@@ -88,8 +90,7 @@ export function SessionAccess({
                   ...(!room
                     ? {
                         shareDetails,
-                        shareCatalog:
-                          review.control !== "watch" && shareCatalog,
+                        shareCatalog: canShareCatalog && shareCatalog,
                       }
                     : {}),
                 })
@@ -128,7 +129,9 @@ export function SessionAccess({
               <p>
                 Writers use your account and local tools even when you’re away.{" "}
                 {full && "Commands and file edits can run without approval. "}
-                You have eight seconds to cancel a steer.
+                {review.connection === "peer"
+                  ? "Review requests in the original session."
+                  : "You have eight seconds to cancel a steer."}
               </p>
             )}
             {collaborate && people.length > 0 && (
@@ -163,7 +166,7 @@ export function SessionAccess({
             )}
           </>
         ) : (
-          <p>Watch only. Move control here to let writers prompt the agent.</p>
+          <p>Watch only. Connect to let writers prompt the agent.</p>
         )}
         {room && !!room.members?.length && (
           <details className="live-disclosure">
@@ -226,7 +229,7 @@ export function SessionAccess({
                 Tool names and status are visible. Redacted input and output
                 previews may include private code.
               </p>
-              {review.control !== "watch" && (
+              {canShareCatalog && (
                 <>
                   <label htmlFor="live-catalog" className="live-setting">
                     <span>Share project context</span>

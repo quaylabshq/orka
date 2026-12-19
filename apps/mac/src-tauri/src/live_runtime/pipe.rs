@@ -12,8 +12,8 @@ use tokio::sync::watch;
 
 /// Neither a stalled stdin nor an unbounded notification can block the host.
 pub(super) struct Pipe {
-    child: Child,
-    input: Option<SyncSender<Value>>,
+    child: Option<Child>,
+    input: Option<tokio::sync::mpsc::Sender<Value>>,
     output: Receiver<Value>,
     pub(super) updates: watch::Receiver<u64>,
 }
@@ -83,11 +83,11 @@ impl Pipe {
         let mut stdin = child.stdin.take().ok_or(START)?;
         let stdout = child.stdout.take().ok_or(START)?;
         let (tx, output) = mpsc::sync_channel(16);
-        let (input, rx) = mpsc::sync_channel::<Value>(8);
+        let (input, mut rx) = tokio::sync::mpsc::channel::<Value>(8);
         let (changes, updates) = watch::channel(0);
         thread::spawn(move || read_output(stdout, tx, changes));
         thread::spawn(move || {
-            for value in rx {
+            while let Some(value) = rx.blocking_recv() {
                 if serde_json::to_writer(&mut stdin, &value).is_err()
                     || stdin.write_all(b"\n").is_err()
                     || stdin.flush().is_err()
@@ -97,15 +97,51 @@ impl Pipe {
             }
         });
         Ok(Self {
-            child,
+            child: Some(child),
             input: Some(input),
             output,
             updates,
         })
     }
 
+    // Only the local writer owns the process. Closing this pipe drops our
+    // subscription without shutting down another window's turn.
+    pub(super) fn shared(home: &Path) -> Result<Self> {
+        #[cfg(unix)]
+        {
+            let (input, rx) = tokio::sync::mpsc::channel(8);
+            let (tx, output) = mpsc::sync_channel(16);
+            let (changes, updates) = watch::channel(0);
+            let path = socket::endpoint(home)?;
+            thread::Builder::new()
+                .name("live-subscription".into())
+                .spawn(move || {
+                    if let Ok(executor) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        let _ = executor.block_on(socket::relay(path, rx, &tx, &changes));
+                    }
+                    drop(tx);
+                    changes.send_modify(|revision| *revision += 1);
+                })
+                .map_err(|_| OFFLINE)?;
+            Ok(Self {
+                child: None,
+                input: Some(input),
+                output,
+                updates,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = home;
+            Err(OFFLINE.into())
+        }
+    }
+
     pub(super) fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.as_ref().map_or(0, Child::id)
     }
 
     pub(super) fn try_receive(&self) -> Result<Option<Value>> {
@@ -135,6 +171,9 @@ impl Pipe {
         if self.input.take().is_none() {
             return;
         }
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
         // Allow the provider to flush history and release the writer lock.
         let until = Instant::now() + Duration::from_millis(500);
         while let Some(remaining) = until.checked_duration_since(Instant::now()) {
@@ -142,11 +181,11 @@ impl Pipe {
                 break;
             }
         }
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        if matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -155,3 +194,6 @@ impl Drop for Pipe {
         self.stop();
     }
 }
+
+#[cfg(unix)]
+mod socket;

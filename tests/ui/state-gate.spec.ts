@@ -339,11 +339,11 @@ function liveDialog(
           .click();
       if (action === "Share live") {
         await page
-          .getByRole("button", { name: "Move control", exact: true })
+          .getByRole("button", { name: "Connect", exact: true })
           .click();
         await page
           .getByRole("dialog")
-          .getByRole("button", { name: "Move control" })
+          .getByRole("button", { name: "Connect", exact: true })
           .click();
       }
       await trigger(page).click();
@@ -373,7 +373,8 @@ const states: Record<string, State> = {
   },
   "live: new session": liveDialog("New chat"),
   "live: edit session": liveDialog("Edit session", "owner", true),
-  "live: move control": liveDialog("Move control"),
+  "live: connect": liveDialog("Connect"),
+  "live: fork": liveDialog("Fork session", "owner", true),
   "live: share": liveDialog("Share live"),
   "live: access": liveDialog("Access", "shared", true),
   "live: end": liveDialog("End Live", "shared", true),

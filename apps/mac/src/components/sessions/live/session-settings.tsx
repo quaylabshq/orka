@@ -76,7 +76,10 @@ export function EditSession({
   const [mode, select] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, show] = useState("");
-  const allowed = host.control !== "watch" && host.state === "idle";
+  const allowed =
+    host.control !== "watch" &&
+    host.connection !== "peer" &&
+    host.state === "idle";
   async function apply() {
     setBusy(true);
     try {
@@ -139,9 +142,11 @@ export function EditSession({
         {mode && <p>{modeDescription(mode, host.source)}</p>}
         {!allowed && (
           <p>
-            {host.control === "watch"
-              ? "Move control here to change the mode."
-              : "Change the mode once this turn and any reviews finish."}
+            {host.connection === "peer"
+              ? "Change the mode in the original session."
+              : host.control === "watch"
+                ? "Connect to change the mode."
+                : "Change the mode once this turn and any reviews finish."}
           </p>
         )}
         {host.roomId && <p>Everyone in this session will see your changes.</p>}

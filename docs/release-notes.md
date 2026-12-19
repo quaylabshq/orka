@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.3.52
+
+- Choose Connect in Live to continue a running conversation from either
+  window when the original app supports it. Text-only sessions keep image
+  attachments, approvals and settings in the original window.
+- If the original app allows one connection, Live keeps watching and resumes
+  the same conversation when the app releases it. You can cancel the wait.
+- To start a separate conversation, choose Fork session from the session
+  menu and confirm. Connecting never creates a fork.
+
 ## 0.3.51
 
 - Move control while a session is running. If the original is still open,
