@@ -474,12 +474,6 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-reply-form
-  .ui-field:not([data-disabled]):not([data-readonly])
-  .ui-field__control:hover {
-  @apply shadow-none;
-}
-
-.inbox-reply-form
   .ui-field:not([data-disabled])
   .ui-field__control:focus-within {
   @apply outline-none;

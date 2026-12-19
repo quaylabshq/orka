@@ -37,7 +37,9 @@ test("a primary button has distinct press feedback with reduced motion", async (
   await expect(dialog).toBeVisible();
 });
 
-test("a field shows hover on top of its resting fill", async ({ page }) => {
+test("a field hover deepens its fill without drawing an edge", async ({
+  page,
+}) => {
   await inboxFixture(page);
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   await page.getByRole("button", { name: "New message", exact: true }).click();
@@ -45,13 +47,50 @@ test("a field shows hover on top of its resting fill", async ({ page }) => {
   const field = composer.locator(".ui-field__control").filter({
     has: page.getByRole("textbox", { name: "Title" }),
   });
-  const restingFill = await field.evaluate(
-    (element) => getComputedStyle(element).backgroundColor,
-  );
-  await expect(field).toHaveCSS("box-shadow", "none");
+  const look = () =>
+    field.evaluate((element) => {
+      const context = document
+        .createElement("canvas")
+        .getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colors: string[]) => {
+        for (const color of colors) {
+          context.fillStyle = "#010203";
+          context.fillStyle = color;
+          if (context.fillStyle === "#010203")
+            throw new Error(`The canvas cannot paint ${color}`);
+          context.fillRect(0, 0, 1, 1);
+        }
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      let surface = element.parentElement!;
+      const opaque = (color: string) =>
+        paint("#000000", color).join() === paint("#ffffff", color).join();
+      while (
+        surface.parentElement &&
+        !opaque(getComputedStyle(surface).backgroundColor)
+      )
+        surface = surface.parentElement;
+      const behind = getComputedStyle(surface).backgroundColor;
+      const { backgroundColor, boxShadow, outlineStyle } =
+        getComputedStyle(element);
+      const base = paint(behind);
+      const distance = paint(behind, backgroundColor).reduce(
+        (sum, value, index) => sum + Math.abs(value - base[index]),
+        0,
+      );
+      return { distance, boxShadow, outlineStyle };
+    });
+  const resting = await look();
+  expect(resting).toMatchObject({ boxShadow: "none", outlineStyle: "none" });
+  expect(resting.distance).toBeGreaterThan(0);
   await field.hover();
-  await expect(field).toHaveCSS("box-shadow", /inset/);
-  await expect(field).toHaveCSS("background-color", restingFill);
+  await expect
+    .poll(async () => (await look()).distance)
+    .toBeGreaterThan(resting.distance);
+  expect(await look()).toMatchObject({
+    boxShadow: "none",
+    outlineStyle: "none",
+  });
 });
 
 test("a compact modal opens at its fixed width with one title row", async ({

@@ -609,7 +609,7 @@
     border-radius: var(--field-radius);
     background: var(--surface-tertiary);
     color: var(--text-tertiary);
-    transition: box-shadow 120ms ease;
+    transition: background-color 120ms ease;
   }
   .ui-field:not([data-disabled]):not([data-readonly]) .ui-field__control:hover {
     background: var(--bg-tint-strong);

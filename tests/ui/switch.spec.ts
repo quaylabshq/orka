@@ -163,9 +163,25 @@ test("the switch track preserves its starting appearance when the color transiti
   const input = page.getByRole("switch", { name: "Controlled", exact: true });
   const { before, start, end } = await input.evaluate(async (element) => {
     const track = element.nextElementSibling!;
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    // A paused transition can serialize the same color in another space, so
+    // compare it as painted over black and over white.
+    const paint = (color: string) =>
+      ["#000000", "#ffffff"].flatMap((base) => {
+        context.fillStyle = base;
+        context.fillRect(0, 0, 1, 1);
+        context.fillStyle = "#010203";
+        context.fillStyle = color;
+        if (context.fillStyle === "#010203")
+          throw new Error(`The canvas cannot paint ${color}`);
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      });
     const appearance = () => {
       const { backgroundColor, boxShadow } = getComputedStyle(track);
-      return { backgroundColor, boxShadow };
+      return { backgroundColor: paint(backgroundColor), boxShadow };
     };
     const before = appearance();
     (element as HTMLInputElement).click();
@@ -182,6 +198,11 @@ test("the switch track preserves its starting appearance when the color transiti
     return { before, start, end: appearance() };
   });
   await expect(input).toBeChecked();
-  expect(start).toEqual(before);
-  expect(end.backgroundColor).not.toBe(before.backgroundColor);
+  expect(start.boxShadow).toBe(before.boxShadow);
+  start.backgroundColor.forEach((channel, index) =>
+    expect(
+      Math.abs(channel - before.backgroundColor[index]),
+    ).toBeLessThanOrEqual(1),
+  );
+  expect(end.backgroundColor).not.toEqual(before.backgroundColor);
 });

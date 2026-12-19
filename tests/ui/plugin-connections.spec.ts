@@ -2038,16 +2038,16 @@ test("Connections keeps account details visible during recheck and reports retry
     exact: true,
   });
   const resting = await check.boundingBox();
-  const overlay = await check.evaluate(
-    (element) => getComputedStyle(element).boxShadow,
+  const fill = await check.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
   );
   await check.hover();
   expect(await check.boundingBox()).toEqual(resting);
   await expect
     .poll(() =>
-      check.evaluate((element) => getComputedStyle(element).boxShadow),
+      check.evaluate((element) => getComputedStyle(element).backgroundColor),
     )
-    .not.toBe(overlay);
+    .not.toBe(fill);
   await page.evaluate(() => {
     (window as any).settingsControls.pluginStatusDelay = 1200;
   });
