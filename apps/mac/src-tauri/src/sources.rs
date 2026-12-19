@@ -56,6 +56,7 @@ fn source_view(project: &Value, source: &Value) -> Value {
     view["sourceRemoteKey"] = source["remoteKey"].clone();
     view["verifiedRemoteKey"] = source["verifiedRemoteKey"].clone();
     view["verifiedRepositoryCheckout"] = source["verifiedRepositoryCheckout"].clone();
+    view["acknowledgedRemoteMismatch"] = source["acknowledgedRemoteMismatch"].clone();
     view
 }
 
@@ -405,6 +406,64 @@ pub(crate) fn alternate_checkout_source(
         .then(|| json!({"id":matched["id"],"name":matched["name"]}))
 }
 
+fn acknowledged_remote_mismatch(source: &Value, remotes: &Result<Vec<String>>) -> bool {
+    let Some(ack) = source["acknowledgedRemoteMismatch"].as_object() else {
+        return false;
+    };
+    let Ok(keys) = remotes else {
+        return false;
+    };
+    match ack.get("remoteKey").and_then(Value::as_str) {
+        Some(key) => keys.iter().any(|remote| remote == key),
+        None => false,
+    }
+}
+
+fn record_remote_mismatch(
+    source: &mut Value,
+    root: &Path,
+    remotes: &[String],
+    checkout_remote: Option<&str>,
+) {
+    let primary_key = root
+        .to_str()
+        .and_then(|path| {
+            crate::onboarding::discovery::remote_key(path)
+                .ok()
+                .flatten()
+        })
+        .or_else(|| remotes.first().cloned());
+    let remote_label = checkout_remote.map(str::to_owned).or_else(|| {
+        crate::onboarding::discovery::github_source_remotes(root)
+            .ok()
+            .and_then(|mut names| names.drain(..).next())
+    });
+    source["acknowledgedRemoteMismatch"] = json!({
+        "remoteKey": primary_key,
+        "checkoutRemote": remote_label,
+    });
+}
+
+pub fn source_remote_mismatch(source: &Value) -> Option<Value> {
+    let mut view = source.clone();
+    view["sourceRemoteKey"] = source["remoteKey"].clone();
+    let root = checked_root(&view).ok()?;
+    if !view["sourceRemoteKey"].is_string() && !view["repository"]["cloneUrl"].is_string() {
+        return None;
+    }
+    let remotes = remote_keys(root);
+    if verified_repository_checkout(&view, root, &remotes) == Some(true) {
+        return None;
+    }
+    let mismatch =
+        pin_conflict(&view, &remotes) || check_link(&view["repository"], &remotes).is_err();
+    if mismatch && acknowledged_remote_mismatch(&view, &remotes) {
+        Some(view["acknowledgedRemoteMismatch"].clone())
+    } else {
+        None
+    }
+}
+
 fn pin_conflict(view: &Value, remotes: &Result<Vec<String>>) -> bool {
     view["sourceRemoteKey"]
         .as_str()
@@ -415,20 +474,30 @@ fn pin_conflict(view: &Value, remotes: &Result<Vec<String>>) -> bool {
 }
 
 pub(crate) fn refresh_pin_verification(source: &mut Value, previous: &Value) {
-    let Some(pinned) = source["remoteKey"].as_str() else {
-        return;
-    };
-    if checked_root(source).is_ok_and(|root| {
-        let remotes = remote_keys(root);
-        verified_repository_checkout(source, root, &remotes) == Some(true)
-            || match remotes {
-                Ok(keys) if !keys.is_empty() => matches_pin(pinned, &source["repository"], &keys),
-                _ => previous == pinned,
-            }
-    }) {
-        source["verifiedRemoteKey"] = json!(pinned);
-    } else {
-        source["verifiedRemoteKey"] = Value::Null;
+    if let Some(pinned) = source["remoteKey"].as_str() {
+        if checked_root(source).is_ok_and(|root| {
+            let remotes = remote_keys(root);
+            verified_repository_checkout(source, root, &remotes) == Some(true)
+                || match remotes {
+                    Ok(keys) if !keys.is_empty() => {
+                        matches_pin(pinned, &source["repository"], &keys)
+                    }
+                    _ => previous == pinned,
+                }
+        }) {
+            source["verifiedRemoteKey"] = json!(pinned);
+            source["acknowledgedRemoteMismatch"] = Value::Null;
+        } else {
+            source["verifiedRemoteKey"] = Value::Null;
+        }
+    } else if source["repository"]["cloneUrl"].is_string()
+        && checked_root(source).is_ok_and(|root| {
+            let remotes = remote_keys(root);
+            verified_repository_checkout(source, root, &remotes) == Some(true)
+                || check_link(&source["repository"], &remotes).is_ok()
+        })
+    {
+        source["acknowledgedRemoteMismatch"] = Value::Null;
     }
 }
 
@@ -436,6 +505,9 @@ pub fn validate(project: &Value) -> Result<()> {
     let root = checked_root(project)?;
     if project["sourceRemoteKey"].is_string() || project["repository"]["cloneUrl"].is_string() {
         let remotes = remote_keys(root);
+        if acknowledged_remote_mismatch(project, &remotes) {
+            return Ok(());
+        }
         match verified_repository_checkout(project, root, &remotes) {
             Some(true) => return Ok(()),
             Some(false) => return Err(PIN_MISMATCH.into()),
@@ -536,6 +608,9 @@ pub fn folder_state(source: &Value) -> &'static str {
     };
     if source["sourceRemoteKey"].is_string() || source["repository"]["cloneUrl"].is_string() {
         let remotes = remote_keys(root);
+        if acknowledged_remote_mismatch(source, &remotes) {
+            return "connected";
+        }
         match verified_repository_checkout(source, root, &remotes) {
             Some(true) => return "connected",
             Some(false) => return "repository-conflict",
@@ -982,6 +1057,7 @@ pub(crate) async fn connect_sources(
 pub(crate) struct FolderOptions {
     pub remember_github: bool,
     pub separate_on_unavailable: bool,
+    pub allow_remote_mismatch: bool,
 }
 
 pub(crate) async fn connect_sources_with_options(
@@ -1097,6 +1173,7 @@ pub(crate) async fn connect_sources_locked(
     let mut relocated = Vec::new();
     let mut old_roots = Vec::new();
     let mut selected = BTreeSet::new();
+    let single_folder = roots.len() == 1;
     for root in roots {
         let name = root
             .file_name()
@@ -1141,8 +1218,30 @@ pub(crate) async fn connect_sources_locked(
                 Some(index) => Some(index),
                 None => match local? {
                     CheckoutSourceMatch::Existing(index) => Some(index),
+                    CheckoutSourceMatch::New
+                        if single_folder
+                            && options.allow_remote_mismatch
+                            && project["role"] != "owner" =>
+                    {
+                        let mut unconnected = sources.iter().enumerate().filter(|(_, source)| {
+                            is_active_source(source) && source["path"].is_null()
+                        });
+                        match (unconnected.next(), unconnected.next()) {
+                            (Some((index, _)), None) => Some(index),
+                            _ => None,
+                        }
+                    }
                     CheckoutSourceMatch::New => None,
                     CheckoutSourceMatch::DifferentNamedRepository(_) if allow_separate => None,
+                    CheckoutSourceMatch::DifferentNamedRepository(_)
+                        if options.allow_remote_mismatch && project["role"] != "owner" =>
+                    {
+                        sources.iter().position(|source| {
+                            is_active_source(source)
+                                && source["name"] == name
+                                && source["path"].is_null()
+                        })
+                    }
                     CheckoutSourceMatch::DifferentNamedRepository(message) => return Err(message),
                 },
             }
@@ -1165,6 +1264,7 @@ pub(crate) async fn connect_sources_locked(
             .as_str()
             .is_some_and(|path| Path::new(path) == root)
             && source["folderIdentity"] == identity
+            && !(binding.is_some() && source["acknowledgedRemoteMismatch"].is_object())
             && validate(&source_view(&project, source)).is_ok();
         let moved = source["path"].as_str().is_some_and(|path| {
             Path::new(path) != root
@@ -1179,6 +1279,7 @@ pub(crate) async fn connect_sources_locked(
         });
         if !unchanged {
             source["verifiedRepositoryCheckout"] = Value::Null;
+            source["acknowledgedRemoteMismatch"] = Value::Null;
         }
         let clone_checkout = binding
             .as_ref()
@@ -1196,30 +1297,72 @@ pub(crate) async fn connect_sources_locked(
                 let unavailable =
                     "Couldn’t verify this checkout yet. Retry, or choose another folder.";
                 let (owner, origin) = identity_scope.ok_or(unavailable)?;
-                let git_identity = github_checkout_identity(&root)?;
-                let verified = recovery::verify((owner, origin), &id, source, &root, None).await?;
-                match verified["state"].as_str() {
-                    Some("verified") => {
-                        remote = remote_keys(&root);
-                        recovery::apply_verified(
-                            source,
-                            &verified,
-                            remote.as_ref().map_err(Clone::clone)?,
-                            &root,
-                            &git_identity,
-                        )?;
-                        if indexer::folder_identity(&root)? != identity {
-                            return Err(SOURCE_UNAVAILABLE.into());
+                match github_checkout_identity(&root) {
+                    Ok(git_identity) => {
+                        let verified =
+                            recovery::verify((owner, origin), &id, source, &root, None).await?;
+                        match verified["state"].as_str() {
+                            Some("verified") => {
+                                remote = remote_keys(&root);
+                                recovery::apply_verified(
+                                    source,
+                                    &verified,
+                                    remote.as_ref().map_err(Clone::clone)?,
+                                    &root,
+                                    &git_identity,
+                                )?;
+                                if indexer::folder_identity(&root)? != identity {
+                                    return Err(SOURCE_UNAVAILABLE.into());
+                                }
+                            }
+                            Some("different") if options.allow_remote_mismatch => {
+                                if let Ok(keys) = remote.as_ref() {
+                                    if !keys.is_empty() {
+                                        record_remote_mismatch(
+                                            source,
+                                            &root,
+                                            keys,
+                                            verified["checkoutRemote"].as_str(),
+                                        );
+                                    }
+                                }
+                            }
+                            Some("different") => return Err(PIN_MISMATCH.into()),
+                            _ => return Err(unavailable.into()),
                         }
                     }
-                    Some("different") => return Err(PIN_MISMATCH.into()),
-                    _ => return Err(unavailable.into()),
+                    Err(_) if options.allow_remote_mismatch => {
+                        if let Ok(keys) = remote.as_ref() {
+                            record_remote_mismatch(source, &root, keys, None);
+                        }
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         }
         let verified = verified_repository_checkout(source, &root, &remote) == Some(true);
         if !verified && !unchanged {
-            check_pin(source, &remote)?;
+            let has_remote_binding =
+                source["remoteKey"].is_string() || source["repository"]["cloneUrl"].is_string();
+            let pin_ok = check_pin(source, &remote);
+            let link_ok = check_link(&source["repository"], &remote);
+            if pin_ok.is_err() || link_ok.is_err() {
+                match remote.as_ref() {
+                    Ok(keys)
+                        if options.allow_remote_mismatch
+                            && has_remote_binding
+                            && !keys.is_empty() =>
+                    {
+                        if !acknowledged_remote_mismatch(source, &remote) {
+                            record_remote_mismatch(source, &root, keys, None);
+                        }
+                    }
+                    _ => {
+                        pin_ok?;
+                        link_ok?;
+                    }
+                }
+            }
             if moved && !current_repository_remote(source, &remote) {
                 return Err("Disconnect this folder before moving an unverified source.".into());
             }
@@ -1316,7 +1459,15 @@ pub(crate) async fn connect_sources_locked(
     };
     if let Some((index, owner, origin, remember)) = pin.filter(|_| first_sync == FirstSync::Now) {
         // A linked-worktree poll can see the attachment as soon as it is saved.
-        verify_connection_pin(&mut project, index, owner, origin, remember).await?;
+        verify_connection_pin(
+            &mut project,
+            index,
+            owner,
+            origin,
+            remember,
+            options.allow_remote_mismatch,
+        )
+        .await?;
         check_connection_scope(context)?;
     }
     {
@@ -1364,9 +1515,9 @@ pub(crate) async fn connect_sources_locked(
             &mut project,
             index,
             previous_sharing,
-            owner,
-            origin,
+            (owner, origin),
             remember,
+            options.allow_remote_mismatch,
         )
         .await?;
     }
@@ -1379,6 +1530,7 @@ async fn verify_connection_pin(
     owner: &str,
     origin: &str,
     remember: bool,
+    allow_remote_mismatch: bool,
 ) -> Result<bool> {
     let Some((key, keys)) = pin_candidate(project, &project["sources"][index]) else {
         return Ok(false);
@@ -1406,6 +1558,12 @@ async fn verify_connection_pin(
                 }
                 refresh_pin_verification(source, &Value::Null);
                 Ok(true)
+            } else if allow_remote_mismatch {
+                if let Some(root) = source["path"].as_str().map(std::path::PathBuf::from) {
+                    record_remote_mismatch(source, &root, &keys, None);
+                }
+                refresh_pin_verification(source, &Value::Null);
+                Ok(true)
             } else {
                 Err(PIN_MISMATCH.into())
             }
@@ -1423,11 +1581,19 @@ async fn finish_connection_pin(
     project: &mut Value,
     index: usize,
     previous_sharing: Value,
-    owner: &str,
-    origin: &str,
+    (owner, origin): (&str, &str),
     remember: bool,
+    allow_remote_mismatch: bool,
 ) -> Result<()> {
-    let result = verify_connection_pin(project, index, owner, origin, remember).await;
+    let result = verify_connection_pin(
+        project,
+        index,
+        owner,
+        origin,
+        remember,
+        allow_remote_mismatch,
+    )
+    .await;
     if matches!(result, Ok(false)) {
         return Ok(());
     }
@@ -1552,6 +1718,7 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
     source["folderIdentity"] = Value::Null;
     source["verifiedRemoteKey"] = Value::Null;
     source["verifiedRepositoryCheckout"] = Value::Null;
+    source["acknowledgedRemoteMismatch"] = Value::Null;
     db::upsert(&db, "projects", &id, &id, &project)?;
     clear_sync_after(&db, &id, &source_id)?;
     forget_source_bindings(&db, &id, &source_id)?;
