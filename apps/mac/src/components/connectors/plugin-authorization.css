@@ -6,36 +6,6 @@
 .modal.toast-host-modal.ui-modal.plugin-authorization--consent {
   width: min(440px, calc(100vw - 48px));
   height: min(456px, calc(100vh - 48px));
-  --consent-tile: var(--consent-dark-tile);
-  --consent-brand-tile: var(--consent-dark-brand-tile);
-  --consent-art-scrim: var(--consent-dark-art-scrim);
-  --consent-tile-shadow: var(--shadow-consent-tile-dark);
-}
-
-@media (prefers-color-scheme: light) {
-  .plugin-authorization {
-    color-scheme: light;
-    --surface-secondary: var(--consent-light-surface);
-    --surface-tertiary: var(--consent-light-raised);
-    --border-default: var(--consent-light-border);
-    --border-focus: var(--consent-light-focus);
-    --text-primary: var(--consent-light-text);
-    --text-secondary: var(--consent-light-secondary);
-    --text-tertiary: var(--consent-light-muted);
-    --text-disabled: var(--consent-light-focus);
-    --action-solid: var(--consent-light-action);
-    --action-solid-hover: var(--consent-light-action-hover);
-    --text-on-solid: var(--consent-light-on-action);
-    --state-hover: var(--consent-light-hover);
-    --state-pressed: var(--consent-light-pressed);
-  }
-
-  .modal.toast-host-modal.ui-modal.plugin-authorization--consent {
-    --consent-tile: var(--consent-light-tile);
-    --consent-brand-tile: var(--consent-light-brand-tile);
-    --consent-art-scrim: var(--consent-light-art-scrim);
-    --consent-tile-shadow: var(--shadow-consent-tile-light);
-  }
 }
 
 .plugin-authorization--consent .ui-modal-header {
@@ -46,17 +16,12 @@
   @apply sr-only;
 }
 
-.plugin-authorization--consent .ui-modal-header .ui-icon-button {
-  background: var(--bg-panel);
-}
-
 .plugin-authorization--consent .ui-modal-body {
   @apply overflow-hidden p-0;
 }
 
 .plugin-authorization--consent .ui-modal-footer {
   @apply justify-between gap-2 px-4 py-3;
-  border-top: 1px solid var(--border-subtle);
 }
 
 .plugin-authorization--consent .ui-modal-footer > :last-child {
@@ -69,7 +34,7 @@
 
 .plugin-authorization-content:focus-visible,
 .connector-feedback:focus-visible {
-  outline: 2px solid var(--border-focus);
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -79,23 +44,21 @@
 
 .plugin-authorization--consent .ui-modal-body > .connector-feedback {
   @apply m-2 max-h-24 shrink-0 overflow-y-auto p-3 pr-12;
-  border-radius: var(--radius-md);
-  background: var(--surface-tertiary);
+  border-radius: var(--radius-block);
+  background: var(--bg-tint);
   color: var(--text-primary);
 }
 
 .connector-consent-art {
   @apply relative isolate m-2 grid h-36 shrink-0 place-items-center overflow-hidden;
-  border-radius: var(--radius-surface);
-  background: var(--surface-tertiary) url("/connector-consent/wave-dark.png")
-    center / cover no-repeat;
+  border-radius: var(--radius-block);
+  background: var(--bg-tint) url("/connector-consent/wave-dark.png") center /
+    cover no-repeat;
   image-rendering: pixelated;
 }
 
-@media (prefers-color-scheme: light) {
-  .connector-consent-art {
-    background-image: url("/connector-consent/wave-light.png");
-  }
+[data-theme="light"] .connector-consent-art {
+  background-image: url("/connector-consent/wave-light.png");
 }
 
 .connector-consent-art::before {
@@ -103,9 +66,10 @@
   content: "";
   background: radial-gradient(
     ellipse at center,
-    var(--consent-art-scrim),
+    var(--bg-content),
     transparent 64%
   );
+  opacity: 0.4;
 }
 
 .connector-consent-marks {
@@ -116,20 +80,20 @@
 .connector-client-tile,
 .connector-brand-tile {
   @apply grid place-items-center;
-  box-shadow: var(--consent-tile-shadow);
+  border: 1px solid var(--border-overlay);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-md);
 }
 
 .connector-client-tile {
   @apply size-16;
   transform: rotate(-10deg);
-  border-radius: var(--radius-list);
-  background: var(--consent-tile);
+  border-radius: var(--radius-block);
 }
 
 .connector-brand-tile {
   @apply relative -ml-2 size-20;
-  border-radius: var(--radius-overlay);
-  background: var(--consent-brand-tile);
+  border-radius: var(--radius-lg);
 }
 
 .connector-client-tile img {
@@ -140,15 +104,13 @@
   filter: brightness(0) invert(0.84);
 }
 
-@media (prefers-color-scheme: light) {
-  .connector-client-tile[data-generic="true"] img {
-    filter: brightness(0) opacity(0.8);
-  }
+[data-theme="light"] .connector-client-tile[data-generic="true"] img {
+  filter: brightness(0) opacity(0.8);
 }
 
 .connector-brand-tile img {
   @apply size-14;
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-block);
 }
 
 .connector-consent-details {
@@ -200,7 +162,7 @@
   max-height: var(--radix-popover-content-available-height);
   overflow: hidden;
   border: 1px solid var(--border-overlay);
-  border-radius: var(--radius-surface);
+  border-radius: var(--radius-lg);
   background: var(--bg-content);
   color: var(--text-primary);
   box-shadow: var(--shadow-lg);
