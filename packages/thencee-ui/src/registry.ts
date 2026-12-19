@@ -451,12 +451,13 @@ export type FocusStyle = {
 const text: Ref = ["gray", 12];
 
 /**
- * Surface shift. Rows and sidebar items lay the tint over their own fill, with no ring.
- * Buttons and fields take a soft 1px ring in the text color at 30%, 1px out from their edge.
+ * Surface shift. Rows and sidebar items lay the strong tint over their own fill, with no
+ * ring, so focus reads a step above hover and the current item. Buttons and fields take a
+ * soft 1px ring in the text color at 30%, 1px out from their edge.
  */
 export const focusStyle: FocusStyle = {
   ring: { ink: { ref: text, alpha: 0.3 }, width: 1, gap: 1 },
-  fill: "bg-tint",
+  fill: "bg-tint-strong",
 };
 
 /** Under more contrast, focus is a solid 2px ring in the text color everywhere. */

@@ -475,7 +475,7 @@
   --focus-offset: 1px;
   --focus-ring: 1px solid color-mix(in srgb, var(--gray-12) 30%, transparent);
   --focus-row: 0 0 0 0 transparent;
-  --focus-fill: var(--bg-tint);
+  --focus-fill: var(--bg-tint-strong);
 }
 
 /* More contrast draws the edges that tone carries by default. data-contrast forces either mode. */
