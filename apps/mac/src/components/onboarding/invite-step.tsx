@@ -100,7 +100,7 @@ export function InviteVisual() {
               {joined && (
                 <b>
                   <CircleCheckIcon
-                    className="ob-check"
+                    className="ob-done-mark"
                     size={16}
                     strokeWidth={1.75}
                     aria-hidden="true"
@@ -489,7 +489,7 @@ export function InviteStep({
               {copied ? (
                 <span className="ob-invite__copied" role="status">
                   <CircleCheckIcon
-                    className="ob-check"
+                    className="ob-done-mark"
                     size={14}
                     strokeWidth={1.75}
                     aria-hidden="true"
@@ -539,7 +539,7 @@ export function InviteStep({
                     <span className="ob-invited__email">{email}</span>
                     <span className="ob-invited__state">
                       <CircleCheckIcon
-                        className="ob-check"
+                        className="ob-done-mark"
                         size={14}
                         strokeWidth={1.75}
                         aria-hidden="true"

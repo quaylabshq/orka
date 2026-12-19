@@ -69,7 +69,7 @@ function Status({ state, set }: { state: PromptState; set: PromptSet }) {
     return (
       <span className="ob-state ob-state--synced" role="status">
         <CircleCheckIcon
-          className="ob-check"
+          className="ob-done-mark"
           size={12}
           strokeWidth={1.75}
           aria-hidden="true"
@@ -224,7 +224,7 @@ export function PromptStep({
                   {copied === index && (
                     <span className="ob-agents__done" role="status">
                       <CircleCheckIcon
-                        className="ob-check"
+                        className="ob-done-mark"
                         size={14}
                         strokeWidth={1.75}
                         aria-hidden="true"

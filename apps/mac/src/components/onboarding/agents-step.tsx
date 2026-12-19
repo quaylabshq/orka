@@ -84,7 +84,7 @@ function Done({ children }: { children: string }) {
   return (
     <span className="ob-agents__done" role="status">
       <CircleCheckIcon
-        className="ob-check"
+        className="ob-done-mark"
         size={14}
         strokeWidth={1.75}
         aria-hidden="true"
@@ -132,7 +132,7 @@ function Control({
           {copied ? (
             <>
               <CircleCheckIcon
-                className="ob-check"
+                className="ob-done-mark"
                 size={14}
                 strokeWidth={1.75}
                 aria-hidden="true"

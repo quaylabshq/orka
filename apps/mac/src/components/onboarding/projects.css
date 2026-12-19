@@ -6,9 +6,9 @@
   width: 100%;
   height: calc(63vh + 21px);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-block);
-  background: var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: transparent;
 }
 .ob-projects__header {
   display: flex;
@@ -51,8 +51,8 @@
   height: 32px;
   padding: 10px 16px;
   border: 0;
-  border-radius: var(--onboarding-radius-pill);
-  background: var(--surface-tertiary);
+  border-radius: var(--radius-full);
+  background: var(--bg-tint);
   font-family: inherit;
   font-size: var(--onboarding-small-font-size);
   line-height: 1.2;
@@ -69,15 +69,15 @@
   text-align: left;
 }
 .ob-pill:hover:not(:disabled) {
-  background: var(--state-hover);
+  background: var(--bg-tint);
 }
 .ob-pill:disabled {
   cursor: default;
 }
 .ob-pill:focus-visible,
 .ob-projects__row input:focus-visible + .ob-check {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 .ob-projects__state {
   display: flex;
@@ -136,7 +136,7 @@
   padding: 8px 20px;
 }
 .ob-projects__actions .ob-button.ui-button--secondary {
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   color: var(--text-secondary);
 }
 .ob-projects__actions .ob-button > span {
@@ -195,7 +195,7 @@
   width: 20px;
   height: 20px;
   border: 1.25px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-check);
+  border-radius: var(--radius-sm);
   color: var(--text-on-solid);
 }
 .ob-check > svg {
@@ -250,9 +250,9 @@
   justify-content: center;
   width: 34px;
   height: 34px;
-  border: 2px solid var(--surface-secondary);
-  border-radius: var(--onboarding-radius-pill);
-  background: var(--surface-tertiary);
+  border: 2px solid var(--ob-surface);
+  border-radius: var(--radius-full);
+  background: var(--bg-tint);
 }
 .ob-projects__agents > span + span {
   margin-left: -11px;
@@ -263,7 +263,7 @@
   bottom: -1px;
   left: -1px;
   height: 80px;
-  background: var(--onboarding-list-fade);
+  background: linear-gradient(to bottom, transparent, var(--ob-surface));
   pointer-events: none;
 }
 
@@ -341,9 +341,9 @@
   gap: 14px;
   height: 126px;
   padding: 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-surface);
-  background: var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: transparent;
 }
 .ob-folders__body > div:nth-child(n + 3) {
   opacity: 0.75;
@@ -358,7 +358,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   color: var(--text-secondary);
 }
 .ob-folders__body p {
@@ -372,7 +372,7 @@
   width: 96px;
   height: 10px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 .ob-folders__body i + i {
   width: 148px;

@@ -45,7 +45,7 @@ export function SyncPill({
         <LoaderIcon {...props} className="ob-spin" />
       ) : state === "synced" ? (
         <CircleCheckIcon
-          className="ob-check"
+          className="ob-done-mark"
           size={12}
           strokeWidth={1.75}
           aria-hidden="true"

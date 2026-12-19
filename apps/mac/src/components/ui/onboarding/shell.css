@@ -7,7 +7,7 @@
   height: var(--app-viewport-height, 100vh);
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-primary);
+  background: var(--bg-app);
   color: var(--text-primary);
 }
 .ob-shell {
@@ -18,6 +18,7 @@
   --ob-left: 100%;
 }
 .ob-shell__left {
+  --ob-surface: var(--bg-app);
   position: relative;
   display: flex;
   flex: 0 0 var(--ob-left);
@@ -233,7 +234,7 @@
   color: var(--text-primary);
 }
 .ob-ghost:hover:not(:disabled) {
-  background: var(--state-hover);
+  background: var(--bg-tint);
 }
 .ob-ghost:disabled {
   color: var(--text-disabled);
@@ -567,7 +568,7 @@
   width: 100%;
 }
 
-.ob-check {
+.ob-done-mark {
   flex-shrink: 0;
   color: var(--fg-success);
 }
@@ -594,8 +595,8 @@
   border-radius: var(--radius-block);
   background: linear-gradient(
     to bottom,
-    var(--surface-secondary) 0%,
-    var(--surface-secondary) 72%,
+    var(--bg-content) 0%,
+    var(--bg-content) 72%,
     transparent 100%
   );
   font-size: var(--onboarding-body-font-size);
@@ -621,7 +622,7 @@
   width: 10px;
   height: 10px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 .ob-window__bar span {
   position: relative;

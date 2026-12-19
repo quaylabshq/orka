@@ -20,8 +20,8 @@
   cursor: default;
 }
 .ob-share button:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 .ob-share__off {
   display: flex;
@@ -30,7 +30,7 @@
   gap: 12px;
   width: 100%;
   padding: 14px 16px 14px 14px;
-  border-radius: var(--onboarding-radius-toast);
+  border-radius: var(--radius-lg);
   background: var(--bg-danger-subtle);
 }
 .ob-share__off > svg {
@@ -60,8 +60,8 @@
   width: 100%;
   margin: 0;
   padding: 0 15px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-block);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
   list-style: none;
 }
 .ob-share__row {
@@ -84,7 +84,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   color: var(--text-secondary);
 }
 .ob-share__label {
@@ -108,7 +108,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-full);
-  background: var(--surface-secondary);
+  background: var(--bg-tint);
 }
 .ob-share .ob-chooser__option {
   display: flex;
@@ -135,7 +135,7 @@
   color: var(--text-secondary);
 }
 .ob-share .ob-chooser__option[data-chosen] {
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   color: var(--text-primary);
 }
 .ob-chooser__option[data-chosen] > svg {
@@ -147,10 +147,10 @@
   width: 40px;
   height: 24px;
   padding: 0;
-  border-radius: var(--onboarding-radius-toast);
+  border-radius: var(--radius-lg);
   background:
-    linear-gradient(var(--state-pressed), var(--state-pressed)),
-    var(--surface-tertiary);
+    linear-gradient(var(--bg-tint-strong), var(--bg-tint-strong)),
+    var(--bg-tint);
 }
 .ob-toggle > i {
   position: absolute;
@@ -177,8 +177,8 @@
   gap: 8px;
   height: 32px;
   padding: 0 16px;
-  border-radius: var(--onboarding-radius-pill);
-  background: var(--surface-tertiary);
+  border-radius: var(--radius-full);
+  background: var(--bg-tint);
   font-size: var(--onboarding-small-font-size);
   line-height: 1.2;
   letter-spacing: var(--onboarding-pill-letter-spacing);
@@ -187,7 +187,7 @@
 }
 .ob-share .ob-share__mode:hover:not(:disabled),
 .ob-share .ob-match__pill:hover:not(:disabled) {
-  background: var(--state-hover);
+  background: var(--bg-tint);
 }
 .ob-share__groups {
   display: flex;
@@ -220,8 +220,8 @@
   gap: 14px;
   width: 100%;
   padding: 16px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-block);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
 }
 .ob-match__text {
   display: flex;
@@ -269,7 +269,7 @@
   height: 34px;
   padding: 7px 10px 7px 14px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   font-size: var(--onboarding-body-font-size);
   line-height: var(--onboarding-body-line-height);
   letter-spacing: var(--onboarding-body-letter-spacing);
@@ -296,16 +296,17 @@
   gap: 2px;
   width: 232px;
   padding: 6px;
-  border: 1px solid var(--border-edge);
-  border-radius: var(--onboarding-radius-toast);
-  background: var(--bg-panel);
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--radius-lg);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-lg);
 }
 .ob-share .ob-match__menu button {
   overflow: hidden;
   flex-shrink: 0;
   height: 30px;
   padding: 8px 10px;
-  border-radius: var(--onboarding-radius-digit);
+  border-radius: var(--radius-block);
   background: none;
   font-size: var(--onboarding-small-font-size);
   line-height: 14px;
@@ -318,7 +319,7 @@
 }
 .ob-share .ob-match__menu button:hover,
 .ob-share .ob-match__menu button[aria-checked="true"] {
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 
 .ob-flow {
@@ -341,7 +342,7 @@
   top: 388px;
   width: 1px;
   height: 184px;
-  background: var(--bg-accent);
+  background: var(--fg-muted);
   opacity: 0.4;
 }
 .ob-flow__line--private {
@@ -381,15 +382,15 @@
   flex-shrink: 0;
   width: 180px;
   height: 118px;
-  border-radius: var(--onboarding-radius-block);
+  border-radius: var(--radius-block);
 }
 .ob-flow__tile {
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 20px;
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  background: var(--bg-content);
 }
 .ob-flow__slot {
   border: 1px dashed var(--border-subtle);
@@ -404,7 +405,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   color: var(--text-secondary);
 }
 .ob-flow__tile p {
@@ -416,13 +417,13 @@
 .ob-flow__tile p i,
 .ob-flow__team-head > i {
   height: 8px;
-  border-radius: var(--radius-detail);
-  background: var(--surface-tertiary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tint);
   opacity: 0.55;
 }
 .ob-flow__tile p i + i {
   height: 6px;
-  border-radius: var(--onboarding-radius-chip);
+  border-radius: var(--radius-control);
   opacity: 1;
 }
 .ob-flow__private {
@@ -433,9 +434,9 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-full);
-  background: var(--surface-secondary);
+  background: var(--bg-content);
   color: var(--text-tertiary);
 }
 .ob-flow__dot {
@@ -443,8 +444,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-full);
-  background: var(--bg-accent);
-  box-shadow: var(--onboarding-flow-halo);
+  background: var(--fg-default);
 }
 .ob-flow__dot--skills {
   left: 342px;
@@ -461,9 +461,9 @@
   width: 618px;
   height: 204px;
   padding: 20px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-panel);
-  background: var(--onboarding-card-wash), var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: var(--bg-content);
 }
 .ob-flow__team-head {
   display: flex;
@@ -486,9 +486,9 @@
 .ob-flow__team-head b {
   width: 24px;
   height: 24px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 .ob-flow__team-head b + b {
   margin-left: -6px;

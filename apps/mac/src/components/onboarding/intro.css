@@ -13,7 +13,7 @@
   bottom: 0;
   left: 0;
   height: 28px;
-  background: linear-gradient(to bottom, transparent, var(--surface-primary));
+  background: linear-gradient(to bottom, transparent, var(--ob-surface));
   content: "";
   pointer-events: none;
 }
@@ -29,14 +29,14 @@
   width: 56px;
   height: 56px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
   object-fit: cover;
 }
 .ob-profile__pick {
   height: 36px;
   padding: 7px 13px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-pill);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-full);
   background: transparent;
   font-family: inherit;
   font-size: var(--onboarding-small-font-size);
@@ -47,13 +47,13 @@
   cursor: pointer;
 }
 .ob-profile__pick:hover:not(:disabled) {
-  background: var(--state-hover);
+  background: var(--bg-tint);
 }
 .ob-profile__pick:focus-visible,
 .ob-chip:focus-visible,
 .ob-choice:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 .ob-profile__fields {
   display: flex;
@@ -106,9 +106,9 @@
   height: 38px;
   padding: 8px 14px 8px 12px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-full);
-  background: var(--surface-secondary);
+  background: transparent;
   font-family: inherit;
   font-size: var(--onboarding-body-font-size);
   line-height: var(--onboarding-body-line-height);
@@ -134,11 +134,12 @@
 .ob-chip > span {
   text-align: left;
 }
+.ob-chip:hover {
+  background: var(--bg-tint);
+}
 .ob-chip[aria-pressed="true"] {
-  border-color: var(--bg-accent);
-  background:
-    linear-gradient(var(--bg-accent-subtle), var(--bg-accent-subtle)),
-    var(--surface-secondary);
+  border-color: transparent;
+  background: var(--bg-tint-strong);
   color: var(--text-primary);
 }
 .ob-shell input.ob-input--strong {
@@ -193,17 +194,18 @@
   align-items: flex-start;
   gap: 16px;
   width: 100%;
-  padding: 20px 16px;
+  padding: 19px 15px;
   overflow: hidden;
-  border: 0;
-  border-radius: var(--onboarding-radius-block);
-  background: var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: transparent;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
+.ob-choice:hover,
 .ob-choice[aria-checked="true"] {
-  box-shadow: var(--onboarding-shadow-choice-selected);
+  background: var(--bg-tint);
 }
 .ob-choice__radio {
   display: flex;
@@ -299,29 +301,26 @@
   height: 341px;
   padding: 28px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--onboarding-radius-panel);
-  background: var(--surface-secondary);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: var(--bg-content);
 }
 .ob-card--left,
 .ob-card--right {
   opacity: 0.4;
 }
-.ob-card--you {
-  background: var(--onboarding-card-wash), var(--surface-secondary);
-}
 .ob-card i {
   display: block;
   flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 .ob-card__avatar {
   flex-shrink: 0;
   width: 72px;
   height: 72px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 .ob-card__name,
 .ob-card__group {
@@ -343,7 +342,7 @@
   height: 12px;
 }
 .ob-card--you .ob-card__name > i:first-child {
-  background: var(--state-hover);
+  background: var(--bg-tint);
   opacity: 0.55;
 }
 .ob-card__name > i:last-child {
@@ -375,7 +374,7 @@
   width: 90px;
   height: 28px;
   border-radius: var(--radius-full);
-  background: var(--surface-tertiary);
+  background: var(--bg-tint);
 }
 .ob-card__chip--long {
   width: 102px;
@@ -411,8 +410,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-surface);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
 }
 .ob-library__row {
   display: flex;
