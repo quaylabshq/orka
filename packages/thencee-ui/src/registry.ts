@@ -227,9 +227,13 @@ export const semanticTokens = {
     ref: { light: ["gray", 1], dark: ["gray", 6] },
     use: "Tooltips: the lightest surface in dark. Everything else that floats, dialogs, menus, popovers and toasts, is one family: --bg-content, --border-overlay and --shadow-lg",
   },
+  "bg-current": {
+    ref: { light: ["gray", 1], dark: ["gray", 3] },
+    use: "The current item in a navigation column on the sidebar tone: the sidebar and the Settings sections. It reads lighter than the column in both themes: white in light, one step above the content sheet in dark",
+  },
   "bg-tint": {
     ref: { tint: { light: 0.06, dark: 0.06 } },
-    use: "The one fill, over any surface: hover on rows, menu items and ghost buttons; wells such as fields and code; filled controls at rest such as secondary buttons, segmented tracks and badges; the current sidebar item",
+    use: "The one fill, over any surface: hover on rows, menu items and ghost buttons; wells such as fields and code; filled controls at rest such as secondary buttons, segmented tracks and badges",
   },
   "bg-tint-strong": {
     ref: { tint: { light: 0.09, dark: 0.08 } },
@@ -636,10 +640,22 @@ export const surfaceSteps: readonly {
     kind: "affordance",
   },
   {
-    label: "Tint (current or hovered item), sidebar",
+    label: "Tint (hovered item), sidebar",
     a: ["bg-tint", "bg-subtle"],
     b: "bg-subtle",
     kind: "affordance",
+  },
+  {
+    label: "Current item, sidebar",
+    a: "bg-current",
+    b: "bg-subtle",
+    kind: "affordance",
+  },
+  {
+    label: "Current item hovered, current item",
+    a: ["bg-tint", "bg-current"],
+    b: "bg-current",
+    kind: "state",
   },
   {
     label: "Tint, card",
@@ -678,7 +694,7 @@ export const surfaceSteps: readonly {
     kind: "state",
   },
   {
-    label: "Strong tint, tint (current item hovered), sidebar",
+    label: "Strong tint, tint (item pressed), sidebar",
     a: ["bg-tint-strong", "bg-subtle"],
     b: ["bg-tint", "bg-subtle"],
     kind: "state",

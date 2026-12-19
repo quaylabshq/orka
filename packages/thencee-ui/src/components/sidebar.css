@@ -78,7 +78,7 @@
 }
 
 .th-sidebar__item[aria-current="page"] {
-  background: var(--bg-tint);
+  background: var(--bg-current);
   font: var(--text-label);
 }
 
@@ -88,7 +88,7 @@
     [data-force~="hover"],
     [data-force~="active"]
   ) {
-  background: var(--bg-tint-strong);
+  background: linear-gradient(var(--bg-tint), var(--bg-tint)) var(--bg-current);
 }
 
 .th-sidebar__item[aria-current="page"] svg {

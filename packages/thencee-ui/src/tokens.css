@@ -194,6 +194,7 @@
   --bg-subtle: var(--gray-2);
   --bg-card: var(--gray-1);
   --bg-panel: var(--gray-1);
+  --bg-current: var(--gray-1);
   --bg-tint: color-mix(in srgb, var(--gray-12) 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, var(--gray-12) 9%, transparent);
   --border-subtle: color-mix(in srgb, var(--gray-12) 6%, transparent);
@@ -309,6 +310,7 @@
   --bg-subtle: var(--gray-1);
   --bg-card: var(--gray-2);
   --bg-panel: var(--gray-6);
+  --bg-current: var(--gray-3);
   --bg-tint: color-mix(in srgb, white 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
   --border-subtle: color-mix(in srgb, white 6%, transparent);
@@ -425,6 +427,7 @@
     --bg-subtle: var(--gray-1);
     --bg-card: var(--gray-2);
     --bg-panel: var(--gray-6);
+    --bg-current: var(--gray-3);
     --bg-tint: color-mix(in srgb, white 6%, transparent);
     --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
     --border-subtle: color-mix(in srgb, white 6%, transparent);

@@ -426,7 +426,7 @@
     z-index: 0;
     height: var(--sidebar-item-height);
     border-radius: var(--radius-sm);
-    background: var(--bg-tint);
+    background: var(--bg-current);
     pointer-events: none;
     top: calc(
       var(--active-index) *
