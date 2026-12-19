@@ -162,6 +162,7 @@ export function Choice({
   disabled,
   wrap,
   end,
+  force,
 }: {
   name: string;
   title: string;
@@ -171,9 +172,13 @@ export function Choice({
   disabled?: boolean;
   wrap?: boolean;
   end?: ReactNode;
+  force?: string;
 }) {
   return (
-    <label className={`th-choice__item${wrap ? " th-choice__item--wrap" : ""}`}>
+    <label
+      className={`th-choice__item${wrap ? " th-choice__item--wrap" : ""}`}
+      data-force={force}
+    >
       <input
         className="th-choice__input"
         type={type}
@@ -221,6 +226,7 @@ export function Setting({
         role="switch"
         className="th-switch"
         aria-checked={on ? "true" : "false"}
+        aria-label={title}
         disabled={disabled}
       >
         <span className="th-switch__thumb" />

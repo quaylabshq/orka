@@ -37,7 +37,7 @@ await open(page, "light");
 const dialogs = await page.$$eval("[data-proof-dialog]", (nodes) =>
   nodes.map((node) => ({
     id: node.getAttribute("data-proof-dialog")!,
-    name: node.querySelector(".g-dialog__name")!.textContent!,
+    name: node.querySelector(".g-dialog__name")!.textContent,
     image: node.querySelector("img")!.getAttribute("src")!,
     words: node.querySelector("[data-words]")!.getAttribute("data-words")!,
     modes: [...node.querySelectorAll("[data-proof-mode]")].map((button) =>

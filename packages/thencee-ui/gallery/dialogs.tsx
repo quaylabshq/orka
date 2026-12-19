@@ -3,7 +3,14 @@
 import "./dialogs.css";
 import { ChevronRight, Copy, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Button, Choice, type Mode, Path, StatusLine } from "./dialog-kit.js";
+import {
+  Button,
+  Choice,
+  type Mode,
+  Path,
+  Setting,
+  StatusLine,
+} from "./dialog-kit.js";
 import { specs, type Spec } from "./dialog-specs.js";
 import { addSection } from "./sections.js";
 import { type Row, state, States } from "./patterns.js";
@@ -105,7 +112,7 @@ function Table({
         {rows.map((row) => (
           <tr key={row[0]}>
             {row.map((cell, index) => (
-              <td key={index} className="g-wrap">
+              <td key={head[index]} className="g-wrap">
                 {cell}
               </td>
             ))}
@@ -196,26 +203,19 @@ function ChoiceSpecimen({
         <span className="th-choice__legend-meta">Expires in 7 days</span>
       </legend>
       <div className="th-choice__options">
-        <label className="th-choice__item" data-force={force}>
-          <input
-            className="th-choice__input"
-            type="radio"
-            name={`choice-${force ?? ""}${disabled ? "d" : ""}${invalid ? "i" : ""}${long ? "l" : ""}`}
-            defaultChecked={!invalid}
-          />
-          <span className="th-choice__text">
-            <span className="th-choice__title">
-              {long
-                ? "Teammates in Thencee desktop and service release"
-                : "Team"}
-            </span>
-            <span className="th-choice__hint">
-              {long
-                ? "Sign-in required, with an account in this project on this service"
-                : "Sign-in required"}
-            </span>
-          </span>
-        </label>
+        <Choice
+          name={`choice-${force ?? ""}${disabled ? "d" : ""}${invalid ? "i" : ""}${long ? "l" : ""}`}
+          title={
+            long ? "Teammates in Thencee desktop and service release" : "Team"
+          }
+          hint={
+            long
+              ? "Sign-in required, with an account in this project on this service"
+              : "Sign-in required"
+          }
+          checked={!invalid}
+          force={force}
+        />
         <Choice
           name={`choice-${force ?? ""}${disabled ? "d" : ""}${invalid ? "i" : ""}${long ? "l" : ""}`}
           title="Anyone with the link"
@@ -283,23 +283,10 @@ function DisclosureSpecimen({
       </summary>
       <div className="th-disclosure__body">
         <div className="th-choice__options">
-          <label className="th-choice__item th-choice__item--wrap">
-            <span className="th-choice__text">
-              <span className="th-choice__title">Include tool previews</span>
-              <span className="th-choice__hint">
-                Tool names always show. Previews are redacted but may include
-                private code.
-              </span>
-            </span>
-            <button
-              type="button"
-              role="switch"
-              className="th-switch"
-              aria-checked="false"
-            >
-              <span className="th-switch__thumb" />
-            </button>
-          </label>
+          <Setting
+            title="Include tool previews"
+            hint="Tool names always show. Previews are redacted but may include private code."
+          />
         </div>
       </div>
     </details>

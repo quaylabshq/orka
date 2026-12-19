@@ -273,7 +273,7 @@ function checkCopy(copy: Record<string, Copy>) {
     for (const busy of item.progress)
       if (words(busy) > 3 || !busy.endsWith("…"))
         fail("R12 loading text", busy);
-    if (/\.$/.test(item.title)) fail("title ends with a period", item.title);
+    if (item.title.endsWith(".")) fail("title ends with a period", item.title);
     if (item.kind === "Confirm") {
       if (!item.title.endsWith("?"))
         fail("R5 confirm title is not a question", item.title);
