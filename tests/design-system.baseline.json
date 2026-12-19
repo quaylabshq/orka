@@ -73,7 +73,6 @@
   },
   "icon-set": {},
   "raw-button": {
-    "apps/mac/src/components/access/members-page.tsx": 2,
     "apps/mac/src/components/account/sign-in.tsx": 2,
     "apps/mac/src/components/inbox/inbox-entry-content.tsx": 1,
     "apps/mac/src/components/inbox/inbox.tsx": 1,

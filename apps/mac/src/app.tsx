@@ -1751,8 +1751,7 @@ function WorkspaceApp({
                     key={project}
                     project={selectedProject}
                     state={state}
-                    section="logs"
-                    onSection={openManagement}
+                    onBack={() => openManagement()}
                     onRefresh={refresh}
                   />
                 ) : tab === "home" ? (

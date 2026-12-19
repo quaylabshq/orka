@@ -78,12 +78,6 @@ export function useGovernanceCatalog(
     enabled,
   );
 }
-export const accessModes: AccessMode[] = [
-  "hidden",
-  "read",
-  "suggest",
-  "publish",
-];
 export const accessNames: Record<AccessMode, string> = {
   hidden: "No access",
   read: "View only",

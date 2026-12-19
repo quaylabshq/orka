@@ -28,8 +28,6 @@ const acknowledged: Readonly<Partial<Record<NativeCommand, Outcomes>>> = {
     clone: "repository_clone_started",
   },
   governance_command: {
-    policy: "permissions_override_changed",
-    inherit: "permissions_override_changed",
     "member-role": "member_role_changed",
     "remove-member": "member_removed",
     "request-access": "access_requested",
