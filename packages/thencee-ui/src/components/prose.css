@@ -129,7 +129,7 @@
 
 .th-prose :is(pre, blockquote, table, .th-prose__code) {
   border-radius: var(--radius-block);
-  background: var(--bg-subtle);
+  background: var(--bg-field);
 }
 
 .th-prose pre {

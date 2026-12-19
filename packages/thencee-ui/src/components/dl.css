@@ -12,7 +12,7 @@
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-block);
-  background: var(--bg-subtle);
+  background: var(--bg-field);
   color: var(--fg-default);
   font: var(--text-body);
   letter-spacing: var(--text-body-tracking);
