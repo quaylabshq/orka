@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Icon } from "./icon.js";
 import type { IconGlyph } from "./icons.js";
 import "./empty-state.css";
 
@@ -10,8 +9,7 @@ export function EmptyState({
   title,
   description,
   illustration,
-  icon,
-  size = "collection",
+  icon: Glyph,
   heading: Heading = "h2",
   announce = false,
   actions,
@@ -28,10 +26,9 @@ export function EmptyState({
   details?: ReactNode;
 }) {
   return (
-    <div className={`empty-state empty-state--${size}`}>
+    <div className="th-empty">
       {illustration && (
         <img
-          className="empty-state-art"
           src={`/empty-states/${illustration}.svg`}
           width={192}
           height={128}
@@ -39,18 +36,12 @@ export function EmptyState({
           draggable={false}
         />
       )}
-      {icon && (
-        <span className="empty-state-icon">
-          <Icon icon={icon} variant="secondary" />
-        </span>
-      )}
-      <div className="empty-state-copy" role={announce ? "status" : undefined}>
-        <Heading className="empty-state-title">{title}</Heading>
-        {description && (
-          <p className="empty-state-description">{description}</p>
-        )}
+      {Glyph && <Glyph aria-hidden="true" focusable="false" />}
+      <div className="th-empty__copy" role={announce ? "status" : undefined}>
+        <Heading className="th-empty__title">{title}</Heading>
+        {description && <p className="th-empty__description">{description}</p>}
       </div>
-      {actions && <div className="empty-state-actions">{actions}</div>}
+      {actions && <div className="th-empty__actions">{actions}</div>}
       {details}
     </div>
   );

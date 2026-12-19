@@ -56,7 +56,7 @@ main[data-inbox] .workspace-header .sync-status-count {
   padding-inline: var(--index-inline-inset);
 }
 
-.inbox-list-scroll > .empty-state {
+.inbox-list-scroll > .th-empty {
   @apply flex-1;
 }
 
@@ -199,7 +199,7 @@ main[data-inbox] .workspace-header .sync-status-count {
   @apply border-l-0;
 }
 
-.inbox-reader-pane > .empty-state {
+.inbox-reader-pane > .th-empty {
   @apply flex-1;
 }
 

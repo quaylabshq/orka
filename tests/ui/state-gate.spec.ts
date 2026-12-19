@@ -62,7 +62,7 @@ const recording = process.env.ORKA_DESIGN_BASELINE === "write";
 const collection = async (page: Page, label: string, scene: ListsScene) => {
   await listsIndexFixture(page, scene);
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
-  return page.locator(".empty-state");
+  return page.locator(".th-empty");
 };
 const skills = (page: Page, scene: SkillsScene = {}) =>
   skillsIndexFixture(page, scene);
@@ -608,7 +608,7 @@ const states: Record<string, State> = {
     open: async (page) => {
       await inboxFixture(page, { scene: "empty" });
       await page.getByRole("button", { name: "Inbox", exact: true }).click();
-      return page.locator(".inbox-content .empty-state");
+      return page.locator(".inbox-content .th-empty");
     },
   },
   "inbox: failed load": {
@@ -1397,7 +1397,7 @@ const states: Record<string, State> = {
     kind: "empty",
     open: async (page) => {
       await skills(page, { count: 0 });
-      return page.locator(".empty-state");
+      return page.locator(".th-empty");
     },
   },
   "share with team: preview": {

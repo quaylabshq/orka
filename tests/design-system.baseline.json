@@ -44,7 +44,7 @@
     "apps/mac/src/components/sharing/share-dialog.css": 12,
     "apps/mac/src/components/skills/global-skill-import.css": 32,
     "apps/mac/src/components/sync/sync-menu.css": 39,
-    "apps/mac/src/components/ui/empty-state.css": 11,
+    "apps/mac/src/components/ui/empty-state.css": 3,
     "apps/mac/src/components/ui/item-menu.css": 37,
     "apps/mac/src/components/ui/modal.css": 8,
     "apps/mac/src/components/ui/onboarding/shell.css": 46,

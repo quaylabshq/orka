@@ -847,9 +847,7 @@ test("with nothing on this Mac either, No access offers Request access without a
     page.getByRole("button", { name: "Refresh local items" }),
   ).toHaveCount(0);
   await expect(
-    page
-      .locator(".empty-state")
-      .getByRole("button", { name: "Request access" }),
+    page.locator(".th-empty").getByRole("button", { name: "Request access" }),
   ).toBeVisible();
 });
 
@@ -940,7 +938,7 @@ test("an empty restricted project still offers to connect its folder", async ({
   page,
 }) => {
   await visit(page, "Memories", { access: "hidden", disconnected: true });
-  const empty = page.locator(".empty-state");
+  const empty = page.locator(".th-empty");
   await expect(
     empty.getByRole("button", { name: "Request access" }),
   ).toBeVisible();
@@ -988,11 +986,11 @@ test("Could not load gives the cause and one action, Try again", async ({
   page,
 }) => {
   await visit(page, "Memories", { empty: true, discovery: "failed" });
-  const state = page.locator(".empty-state");
+  const state = page.locator(".th-empty");
   await expect(
     state.getByRole("heading", { name: "Couldn’t load memories" }),
   ).toBeVisible();
-  await expect(state.locator(".empty-state-description")).toHaveText(
+  await expect(state.locator(".th-empty__description")).toHaveText(
     "Thencee couldn’t check this Mac for memories.",
   );
   const cause = state.getByText("Permission denied (os error 13)");
@@ -1081,7 +1079,7 @@ test("no match uses the Skills wording, with both ways out when filters are on t
       name: "No sessions match “deploy” with these filters",
     }),
   ).toBeVisible();
-  const state = page.locator(".empty-state");
+  const state = page.locator(".th-empty");
   await expect(state.getByRole("button")).toHaveText([
     "Clear search",
     "Clear filters",

@@ -570,7 +570,7 @@ test("index toolbar searches title, path, and agent, filters by agent, sorts, an
   ).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
   await page
-    .locator(".empty-state")
+    .locator(".th-empty")
     .getByRole("button", { name: "Clear search", exact: true })
     .click();
   await expect(search).toHaveValue("");

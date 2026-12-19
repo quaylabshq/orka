@@ -220,7 +220,7 @@ test("a search with filters and no results offers both ways out", async ({
     page.getByRole("heading", { name: "No skills match “no such skill”" }),
   ).toBeVisible();
   await page
-    .locator(".empty-state")
+    .locator(".th-empty")
     .getByRole("button", { name: "Clear search", exact: true })
     .click();
   await expect(rows(page)).toHaveCount(total);
@@ -659,7 +659,7 @@ test("clearing Skills search and filters preserves the Plans repository", async 
   await plans.click();
   await pick(page, "Repository", "desktop");
   await skills.click();
-  const empty = page.locator(".empty-state");
+  const empty = page.locator(".th-empty");
   await page
     .getByRole("searchbox", { name: "Search skills" })
     .fill("no such skill");
