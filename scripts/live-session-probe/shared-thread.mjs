@@ -84,7 +84,8 @@ async function run(name, mode, exercise) {
     await symlink(binary, join(bin, "codex"));
     const file = join(cwd, "fixture.txt");
     await writeFile(file, "fixture-body");
-    local.options.steps = { 2: { editFile: file, requestAccess: true } };
+    if (name === "exercise_shared_thread")
+      local.options.steps = { 2: { editFile: file, requestAccess: true } };
     await writeFile(
       join(env.CODEX_HOME, "config.toml"),
       `model_provider = "fixture"
@@ -163,6 +164,15 @@ for (const mode of ["restricted", "default"]) {
           /probe-live-start.*Reply-1.*probe-native-follow/,
         );
         second.release();
+        const interrupted = await local.request(2);
+        assert.match(JSON.stringify(interrupted.input), /probe-native-stop/);
+        await interrupted.untilClosed();
+        const resumed = await local.request(3);
+        assert.match(
+          JSON.stringify(resumed.input),
+          /probe-native-follow.*probe-after-stop/,
+        );
+        resumed.release();
       }
     });
   });

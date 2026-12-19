@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.3.53
+
+- Choose **Move session** in Live to continue the same conversation in one
+  click, even during a reply. A separate conversation requires **Fork session**.
+- Live can now send text and images through the original window’s input
+  queue while that window stays open. You can cancel a pending private message.
+- After Stop, a shared server can start your next message automatically.
+  If a private window pauses its queue, **Open original** takes you to that
+  conversation to start the message.
+
 ## 0.3.52
 
 - Choose Connect in Live to continue a running conversation from either

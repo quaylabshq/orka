@@ -468,6 +468,9 @@ fn exercise_local_adapters() {
     wait(&r, |v| v["partial"].is_string() && v["partial"] != "");
     r.interrupt().unwrap();
     wait(&r, |v| v["state"] == "idle");
+    if tool == "codex" {
+        crate::live::tests::move_after_stop(&session, &cwd);
+    }
     r.send("probe-tool", &id(), None).expect("tool input");
     if !bypass {
         let review = wait(&r, |v| v["state"] == "approval");

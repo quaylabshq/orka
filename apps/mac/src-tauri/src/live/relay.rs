@@ -206,7 +206,12 @@ impl Room {
         state.released = false;
         state.moving = None;
         state.waiting = None;
-        if !state.history.observed {
+        if !state.history.observed
+            || state
+                .mailbox
+                .as_ref()
+                .is_some_and(mailbox::Inbox::pending_queue)
+        {
             state.mailbox = None;
         } else if let Some(inbox) = &mut state.mailbox {
             inbox.claim = None;
@@ -252,7 +257,8 @@ impl Room {
         let mut frame = json!({"messages":rows,"state":view["state"],"control":control,"contextSources":state.history.context});
         let scope = &self.host.scope;
         if crate::agent_sessions::live_images_enabled(&db, &scope.account, &scope.origin)? {
-            frame["supportsImages"] = json!(state.mailbox.is_none());
+            frame["supportsImages"] =
+                json!(state.mailbox.as_ref().is_none_or(mailbox::Inbox::is_queue));
         }
         frame["timeline"] = view["timeline"].clone();
         if let Some(name) = view["modelName"]
@@ -351,6 +357,9 @@ impl Room {
         // exact delivered text and ID, including a late echo after a timeout.
         if let Some((id, status)) = self.inbox_receipt(snapshot)? {
             if let Some(status) = status {
+                if status == "unknown" && self.confirm_pending(&id).await? {
+                    return Ok(());
+                }
                 self.post("receipt", json!({"id":id,"status":status}))
                     .await?;
                 self.host.signal();
@@ -394,17 +403,28 @@ impl Room {
         let receipt_id = id.clone();
         let status = blocking(move || {
             room.host.checked()?;
+            if room
+                .active()?
+                .mailbox
+                .as_ref()
+                .is_some_and(mailbox::Inbox::is_queue)
+            {
+                room.host.refresh(false)?;
+            }
             let mut state = room.active()?;
             if state.mailbox.is_some() {
                 if state.ending
                     || started.elapsed() > Duration::from_secs(5)
                     || target.is_some()
-                    || images.size() > 0
+                    || (images.size() > 0
+                        && !state.mailbox.as_ref().is_some_and(mailbox::Inbox::is_queue))
                     || !state.shareable()
                 {
                     return Ok("failed");
                 }
-                return Ok(if state.deliver_to_inbox(&id, &text, &json!({})).is_ok() {
+                let mut request = json!({});
+                images.include(&mut request);
+                return Ok(if state.deliver_to_inbox(&id, &text, &request).is_ok() {
                     "pending"
                 } else {
                     "unknown"
@@ -453,6 +473,8 @@ impl Room {
     }
 
     async fn finish(&self, error: Option<String>) {
+        let recalled = self.recall_pending().await;
+        let error = error.or_else(|| recalled.err());
         if self.stop().is_ok() {
             if let Some(error) = error {
                 if let Ok(mut state) = self.host.lock() {
@@ -462,6 +484,52 @@ impl Room {
             }
             let _ = self.post("end", json!({})).await;
         }
+    }
+
+    // A long turn or a native pause can outlast our receipt deadline. Do
+    // one check at that deadline, then wait for the transcript event.
+    async fn confirm_pending(&self, id: &str) -> Result<bool> {
+        let host = self.host.clone();
+        let room = self.id.clone();
+        let id = id.to_owned();
+        blocking(move || {
+            let mut state = host.lock()?;
+            if state.room.as_ref() != Some(&room) || state.ending {
+                return Ok(false);
+            }
+            let Some(inbox) = state.mailbox.as_mut() else {
+                return Ok(false);
+            };
+            if inbox.still_queued(&id).unwrap_or(false) {
+                inbox.claim = Some((id, None));
+                return Ok(true);
+            }
+            Ok(false)
+        })
+        .await
+    }
+
+    async fn recall_pending(&self) -> Result<()> {
+        if !self
+            .active()?
+            .mailbox
+            .as_ref()
+            .is_some_and(mailbox::Inbox::pending_queue)
+        {
+            return Ok(());
+        }
+        let host = self.host.clone();
+        let id = self.id.clone();
+        blocking(move || {
+            let mut state = host.lock()?;
+            if state.room.as_ref() == Some(&id) {
+                if let Some(inbox) = state.mailbox.as_mut().filter(|m| m.pending_queue()) {
+                    inbox.cancel_pending(Some(&id))?;
+                }
+            }
+            Ok(())
+        })
+        .await
     }
 
     fn inbox_receipt(&self, snapshot: &Value) -> Result<Option<(String, Option<&'static str>)>> {
@@ -695,7 +763,12 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
         if state.room.is_some() {
             return Err("This session is already live.".into());
         }
-        if state.outbox.pending() {
+        if state.outbox.pending()
+            || state
+                .mailbox
+                .as_ref()
+                .is_some_and(mailbox::Inbox::pending_queue)
+        {
             return Err("Finish or remove private drafts before sharing.".into());
         }
         let input = match request {
@@ -812,6 +885,7 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
             // private activity that starts after the owner ends Live.
             let frozen = room.host.refresh(false).and_then(|_| room.frame(None, 0));
             let _guard = room.host.heartbeat.lock().await;
+            let recalled = room.recall_pending().await;
             let flush: Result<()> = async {
                 let mut frame = frozen?;
                 let saved = client(&room.host.scope, "read", &json!({"roomId":room.id})).await?;
@@ -833,6 +907,7 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
             .await;
             room.stop()?;
             let result=room.post("end",json!({})).await.map_err(|_|"Sharing stopped on this Mac. Final updates are unconfirmed. The service will mark it offline when the connection expires.")?;
+            recalled.map_err(|_| "Live ended. Check the original queue for a pending message.")?;
             flush.map_err(|_| {
                 "Live ended. The latest messages may be missing from the saved conversation."
             })?;
@@ -870,6 +945,22 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
             if !matches!(input["status"].as_str(), Some("sent" | "failed")) {
                 return Err("Choose a delivery outcome.".into());
             }
+            let _guard = room.host.heartbeat.lock().await;
+            let host = room.host.clone();
+            let target = room.id.clone();
+            let id = field(input, "id")?.to_owned();
+            let failed = input["status"] == "failed";
+            blocking(move || {
+                let mut state = host.lock()?;
+                if state.room.as_ref() != Some(&target) || state.ending {
+                    return Err("Sharing changed. Reopen the session.".into());
+                }
+                if let Some(inbox) = &mut state.mailbox {
+                    inbox.resolve_queue(&id, &target, failed)?;
+                }
+                Ok(())
+            })
+            .await?;
             room.post(
                 "receipt",
                 json!({"id":input["id"],"status":input["status"]}),

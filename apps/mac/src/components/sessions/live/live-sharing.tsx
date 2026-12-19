@@ -12,7 +12,12 @@ import { Switch } from "../../ui/switch.js";
 import { SourceLabel, sourceName } from "../../projects/source-label.js";
 import { ToolRows } from "./live-controls.js";
 import { LiveMarkdown } from "./live-markdown.js";
-import { type Local, type Scope, type Room } from "./session.js";
+import {
+  usesOriginalControls,
+  type Local,
+  type Scope,
+  type Room,
+} from "./session.js";
 
 type Member = { userId: string; name: string };
 type Settings = {
@@ -60,7 +65,7 @@ export function SessionAccess({
   );
 
   const canShareCatalog =
-    review.control !== "watch" && review.connection !== "peer";
+    review.control !== "watch" && !usesOriginalControls(review);
   const full = /bypass|full access|unrestricted|danger/i.test(
     review.permissionMode ?? "",
   );
@@ -129,7 +134,7 @@ export function SessionAccess({
               <p>
                 Writers use your account and local tools even when you’re away.{" "}
                 {full && "Commands and file edits can run without approval. "}
-                {review.connection === "peer"
+                {usesOriginalControls(review)
                   ? "Review requests in the original session."
                   : "You have eight seconds to cancel a steer."}
               </p>
@@ -166,7 +171,9 @@ export function SessionAccess({
             )}
           </>
         ) : (
-          <p>Watch only. Connect to let writers prompt the agent.</p>
+          <p>
+            Watch only. Move the session here to let writers prompt the agent.
+          </p>
         )}
         {room && !!room.members?.length && (
           <details className="live-disclosure">

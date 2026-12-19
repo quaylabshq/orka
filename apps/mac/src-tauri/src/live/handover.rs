@@ -30,6 +30,16 @@ pub(super) struct Waiting {
     room: Option<String>,
 }
 
+impl Waiting {
+    pub(super) fn new(review: &str, room: Option<String>) -> Self {
+        Self {
+            token: Uuid::new_v4(),
+            review: review.into(),
+            room,
+        }
+    }
+}
+
 struct Transfer {
     token: Option<Uuid>,
     room: Option<String>,
@@ -140,7 +150,9 @@ impl Host {
         let mut mailbox = None;
         let runtime = if fork {
             if !active {
-                return Err("The original session has closed. Connect to resume it.".into());
+                return Err(
+                    "The original session has closed. Choose Move session to resume it.".into(),
+                );
             }
             Some(Runtime::continue_from(
                 &self.tool,
@@ -158,22 +170,28 @@ impl Host {
                     None
                 })
             } else {
-                Runtime::join(&self.native, &folder.path, mode).map(Some)
+                Runtime::join(&self.native, &folder.path, mode)
+                    .map(Some)
+                    .or_else(|_| {
+                        // A private app can keep the writer after Stop. Queue on
+                        // that exact thread without subscribing as another writer.
+                        mailbox::Inbox::queue(&self.native, &folder.path, &transfer.paths, mode)
+                            .map(|inbox| {
+                                mailbox = Some(inbox);
+                                None
+                            })
+                    })
             };
             match attempt {
                 Ok(joined) => joined,
                 Err(_) => {
-                    // A private writer has no shared endpoint. Do not open a
-                    // second writer, nor let a legacy client opt into a fork.
+                    // Older clients may lack both transports. The release
+                    // watcher resumes this ID without opening a second writer.
                     let mut state = self.lock()?;
                     if state.room != transfer.room || state.ending {
-                        return Err("Sharing changed during connection.".into());
+                        return Err("Sharing changed during the move.".into());
                     }
-                    state.waiting = Some(Waiting {
-                        token: Uuid::new_v4(),
-                        review: review.into(),
-                        room: transfer.room,
-                    });
+                    state.waiting = Some(Waiting::new(review, transfer.room));
                     state.moving = None;
                     return Ok(Outcome::Moved);
                 }
@@ -213,7 +231,12 @@ impl Host {
         {
             return Err("Session access changed. Review the session and try again.".into());
         }
-        if advanced(&state.history.messages, &actual)? {
+        if let Some(inbox) = &mut mailbox {
+            inbox.note_turn(&restored.redacted_records);
+        }
+        // Inbox sessions keep following the same transcript across a turn
+        // boundary. No snapshot handoff or replay is required.
+        if advanced(&state.history.messages, &actual)? && mailbox.is_none() {
             return Ok(Outcome::Advanced);
         }
         if fork {
@@ -295,7 +318,7 @@ pub(super) fn on_change(host: &Arc<Host>) {
             {
                 state.waiting = None;
                 state.warning =
-                    Some("Couldn’t reconnect. Review the original session and try again.".into());
+                    Some("Couldn’t move the session. Review the original and try again.".into());
             }
             let connected = result.is_ok() && state.runtime.is_some();
             drop(state);

@@ -13,7 +13,7 @@ mod stream;
 pub(crate) mod tools;
 
 use crate::{db::Result, session_redaction::SessionRedactor};
-pub(crate) use app_server::recorded_sandbox;
+pub(crate) use app_server::{recorded_sandbox, ExternalQueue};
 
 use approvals::Approval;
 use images::Images;

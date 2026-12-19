@@ -153,6 +153,14 @@ impl Host {
                     messages[..previous].clone_from_slice(&state.history.messages);
                     let room = state.room.clone();
                     if let Some(inbox) = state.mailbox.as_mut() {
+                        inbox.note_turn(&records.redacted_records);
+                        if messages.len() > previous
+                            && messages.last().is_some_and(|row| {
+                                inbox.incomplete_tail(&records.redacted_records, row)
+                            })
+                        {
+                            messages.pop();
+                        }
                         inbox.match_delivery(&mut messages[previous..], room.as_deref());
                     } else {
                         for message in &mut messages[previous..] {

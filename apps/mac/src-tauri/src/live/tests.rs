@@ -238,6 +238,25 @@ pub(crate) fn send_peer(
     }
 }
 
+pub(crate) fn move_after_stop(session: &str, cwd: &std::path::Path) {
+    let host = watched("codex", session, cwd);
+    let preview = host.view().unwrap();
+    let moved = host
+        .local_action("move", &json!({"review": preview["review"]}))
+        .unwrap();
+    assert_eq!(moved["connection"], "queue");
+    assert_eq!(moved["deliveryPaused"], true);
+    assert_eq!(moved["continued"], false);
+    let message = json!({"text":"withdraw-this", "images":[live_runtime::images::PIXEL]});
+    host.local_action("send", &message).unwrap();
+    assert_eq!(host.view().unwrap()["pendingDelivery"], true);
+    assert!(host.local_action("send", &message).is_err());
+    host.local_action("cancel-delivery", &json!({})).unwrap();
+    assert_eq!(host.view().unwrap()["pendingDelivery"], false);
+    assert!(host.local_action("cancel-delivery", &json!({})).is_err());
+    assert!(live_runtime::active("codex", session).unwrap());
+}
+
 pub(crate) fn reopen(
     tool: &str,
     session: &str,
@@ -270,8 +289,23 @@ pub(crate) fn reopen(
             .expect("resume original");
         released
     } else {
-        assert_eq!(pending["waitingForRelease"], true);
+        assert_eq!(tool, "codex");
+        assert_eq!(pending["connection"], "queue");
+        assert_eq!(pending["deliveryPaused"], false);
+        assert_eq!(pending["localId"], preview["localId"]);
+        assert_eq!(pending["waitingForRelease"], false);
         assert!(host.lock().unwrap().runtime.is_none());
+        // Simulate an older client without a queue, while keeping the
+        // original writer lock for the event-driven fallback.
+        let arm = |host: &Host| {
+            let mut state = host.lock().unwrap();
+            state.mailbox = None;
+            state.waiting = Some(handover::Waiting::new(
+                preview["review"].as_str().unwrap(),
+                None,
+            ));
+        };
+        arm(&host);
         let stale = host.lock().unwrap().waiting.clone().unwrap();
         host.cancel_connection().unwrap();
         assert_eq!(host.summary().unwrap()["waitingForRelease"], false);
@@ -281,8 +315,7 @@ pub(crate) fn reopen(
         assert!(host.takeover("stale-review", true).is_err());
         let host = Arc::new(host);
         events::observe(&host).unwrap();
-        host.takeover(preview["review"].as_str().unwrap(), false)
-            .unwrap();
+        arm(&host);
         assert!(host.lock().unwrap().waiting.is_some());
         drop(original);
         tokio::runtime::Runtime::new().unwrap().block_on(async {

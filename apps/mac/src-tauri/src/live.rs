@@ -183,6 +183,7 @@ impl State {
             "accountMode":view["accountMode"],"permissionMode":permission,"activity":view["activity"],
             "state":view["state"],"control":view["control"],"turnId":view["turnId"],"error":view["error"],
             "shareable":self.shareable(),"connection":view["connection"],"pendingDelivery":view["pendingDelivery"] == true,
+            "deliveryPaused":view["deliveryPaused"] == true,
             "waitingForRelease":self.waiting.is_some(),
             "roomId":self.room,"warning":self.warning,"awaitingMove":self.moving.is_some()}),
         )
@@ -423,6 +424,9 @@ impl Host {
             if state.room.is_some() {
                 return Err("End Live before closing this session.".into());
             }
+            if let Some(inbox) = state.mailbox.as_mut().filter(|m| m.pending_queue()) {
+                inbox.cancel_pending(None)?;
+            }
             state.closed = true;
             drop(state);
             hosts()?.remove(&self.id);
@@ -444,10 +448,36 @@ impl Host {
             return self.queued(action, input);
         }
         if matches!(action, "move" | "fork") {
+            if self.lock()?.room.as_deref() != input["roomId"].as_str() {
+                return Err("Sharing changed. Reopen the session before moving it.".into());
+            }
             self.takeover(field(input, "review")?, action == "fork")?;
             return self.view();
         }
+        if matches!(action, "send" | "cancel-delivery" | "open-original")
+            && self
+                .lock()?
+                .mailbox
+                .as_ref()
+                .is_some_and(mailbox::Inbox::is_queue)
+        {
+            self.refresh(false)?;
+        }
         let mut state = self.lock()?;
+        if action == "open-original" && state.mailbox.as_ref().is_some_and(mailbox::Inbox::is_queue)
+        {
+            drop(state);
+            crate::session_launcher::show_running_thread(&self.native)?;
+            return Ok(json!({"ok":true}));
+        }
+        if action == "cancel-delivery" && state.room.is_none() && !state.ending {
+            state
+                .mailbox
+                .as_mut()
+                .ok_or("No pending message.")?
+                .cancel_pending(None)?;
+            return Ok(json!({"ok":true}));
+        }
         if action == "send" && state.mailbox.is_some() {
             if state.ending || state.room.is_some() {
                 return Err("Send through the shared queue.".into());
@@ -459,7 +489,7 @@ impl Host {
         let runtime = state
             .runtime
             .clone()
-            .ok_or("Move control to this Mac first.")?;
+            .ok_or("Move this session here first.")?;
         match action {
             "send" => {
                 if state.outbox.pending() && !input["turnId"].is_string() {

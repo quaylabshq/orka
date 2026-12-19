@@ -3,7 +3,7 @@ import { Button } from "../../ui/button.js";
 import { PermissionSelect } from "../../access/permission-select.js";
 import { Modal } from "../../ui/modal.js";
 import { TextField } from "../../ui/text-field.js";
-import type { Local, Provider } from "./session.js";
+import { usesOriginalControls, type Local, type Provider } from "./session.js";
 
 export function modes(source: Provider) {
   return [
@@ -78,7 +78,7 @@ export function EditSession({
   const [error, show] = useState("");
   const allowed =
     host.control !== "watch" &&
-    host.connection !== "peer" &&
+    !usesOriginalControls(host) &&
     host.state === "idle";
   async function apply() {
     setBusy(true);
@@ -142,10 +142,10 @@ export function EditSession({
         {mode && <p>{modeDescription(mode, host.source)}</p>}
         {!allowed && (
           <p>
-            {host.connection === "peer"
+            {usesOriginalControls(host)
               ? "Change the mode in the original session."
               : host.control === "watch"
-                ? "Connect to change the mode."
+                ? "Move this session to see its available controls."
                 : "Change the mode once this turn and any reviews finish."}
           </p>
         )}

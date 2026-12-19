@@ -192,20 +192,24 @@ On an upgraded server with a public service URL, **Invite member** copies a brow
 ## Continue a running session in Live
 
 If Live is enabled for your account, open the running session on the Mac that
-started it and choose **Connect**. You can keep reading while Live connects.
-With a shared server, you can send messages from either window, including
-while a reply is in progress. Closing the Live view leaves the original
-window running.
+started it and choose **Move session**. Keep reading while Live moves the
+same conversation here. Your history and team access stay the same. If the
+original app still has exclusive control, Live finishes the move automatically
+once it can take over. **Cancel move** stops the wait.
 
-Some sessions accept only text through their local inbox. Review requests,
-attach images, interrupt a reply or change settings in the original window.
-If delivery is pending, check there before sending the message again.
+With a shared server, you can send messages from either window, even while
+a reply is in progress. Closing Live leaves the original window running.
+With a local inbox, review requests, interrupt replies and change settings
+in the original window. Some inboxes accept only text.
 
-If the original app allows only one connection, Live keeps watching and
-resumes the same conversation when that app releases it. **Cancel connection**
-stops the wait. To start a separate conversation instead, open the session
-menu before connecting and confirm **Fork session**. Both conversations can
-edit files in the same folder.
+If Live shows a queued message, the original session normally picks it up
+after about ten seconds or when the current reply ends. You can write your
+next draft while you wait. After **Stop**, choose **Open original** to start
+a paused message there. For a private message still waiting in the queue,
+choose **Cancel message** to withdraw it.
+
+To start a separate conversation, open the session menu before moving and
+confirm **Fork session**. Both conversations can edit files in the same folder.
 
 ## Sync
 
