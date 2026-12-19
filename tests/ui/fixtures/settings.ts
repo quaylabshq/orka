@@ -229,6 +229,10 @@ export async function settingsFixture(
     }[];
     projectRestoreWindowDays?: number;
     restoreError?: string;
+    /** Holds restore answers until the test calls `settingsControls.finishRestore()`. */
+    deferRestore?: boolean;
+    /** The Mac starts offline. */
+    offline?: boolean;
     failDeletionCapabilities?: boolean;
     policyFailure?: "drop" | "offline" | "conflict";
     /** The first check of a policy operation fails, or finds no record yet. */
@@ -438,7 +442,7 @@ export async function settingsFixture(
         ? [{ id: "queued", project: "one", error: "Offline" }]
         : [],
       errors: [],
-      sync: { online: true },
+      sync: { online: !options.offline },
       daemon: { running: true },
       devices:
         options.devices === "unavailable" || options.noCachedDevices
@@ -549,6 +553,12 @@ export async function settingsFixture(
           finishCatalog = resolve;
         })
       : undefined;
+    let finishRestore = () => {};
+    const pendingRestore = options.deferRestore
+      ? new Promise<void>((resolve) => {
+          finishRestore = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -604,6 +614,7 @@ export async function settingsFixture(
         pluginChecks.delete(check);
       },
       finishCatalog,
+      finishRestore,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -1827,6 +1838,7 @@ export async function settingsFixture(
               return { ok: true };
             }
             if (args.action === "restore") {
+              await pendingRestore;
               if (controls.restoreError) throw new Error(controls.restoreError);
               const bucket = deletedProjects.some(
                 (item) => item.id === args.input.projectId,
