@@ -888,7 +888,7 @@ test("D02 access dialog, sending", async ({ page }) => {
   await flag(page, { holdRequestDecision: true });
   await accessDialog(page).getByRole("button", { name: "Approve" }).click();
   await expect(
-    accessDialog(page).getByRole("button", { name: "Close" }),
+    accessDialog(page).getByRole("button", { name: "Cancel" }),
   ).toBeDisabled();
   await shot(
     page,
@@ -1036,7 +1036,7 @@ test("an approved access request remains decided when its catalog refresh fails"
   const dialog = accessDialog(page);
   await flag(page, { holdRequestDecision: true });
   await dialog.getByRole("button", { name: "Approve" }).click();
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await flag(page, { failCatalog: true });
   await page.evaluate(() =>
     (
