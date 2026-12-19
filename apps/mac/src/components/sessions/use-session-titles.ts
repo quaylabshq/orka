@@ -136,7 +136,17 @@ export function useSessionTitles(
   }, [initial, cache, attempt]);
 
   const current = loaded?.initial === initial ? loaded : undefined;
-  const previews = current?.previews ?? initial.previews;
+  // Failures aren't cached, so a changed list would forget them until they fail again.
+  const previews =
+    current?.previews ??
+    Object.fromEntries(
+      initial.items.flatMap(({ id }) => {
+        const preview =
+          initial.previews[id] ??
+          (loaded?.previews[id]?.unavailable ? loaded.previews[id] : undefined);
+        return preview ? [[id, preview] as const] : [];
+      }),
+    );
   return {
     previews,
     loading: current

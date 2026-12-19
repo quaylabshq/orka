@@ -426,11 +426,7 @@ test("a session with no title lists as Untitled session", async ({ page }) => {
 test("two warnings share one pill, and Try all keeps the dialog open and says which retry worked", async ({
   page,
 }) => {
-  await resourceLibraryFixture(page, {
-    cachedLocal: true,
-    failTitles: true,
-    failRefresh: true,
-  });
+  await resourceLibraryFixture(page, { failTitles: true, failRefresh: true });
   await openLibrary(page, "Sessions");
   await page.getByRole("button", { name: "2 warnings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "2 warnings" });
