@@ -225,10 +225,10 @@
   width: min(380px, calc(100vw - 48px));
   max-height: 65vh;
   gap: 12px;
-  box-shadow: var(--shadow-workspace);
+  box-shadow: var(--shadow-lg);
   border-radius: var(--radius-overlay);
-  background: var(--bg-panel);
-  border: 1px solid var(--border-edge);
+  background: var(--bg-content);
+  border: 1px solid var(--border-overlay);
   color: var(--text-primary);
   padding: 18px;
   overflow-wrap: anywhere;
@@ -583,11 +583,11 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-overlay);
-  border: 1px solid var(--border-edge);
-  background: var(--bg-panel);
+  border: 1px solid var(--border-overlay);
+  background: var(--bg-content);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);
-  box-shadow: var(--shadow-workspace);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 .live-inspector-head,

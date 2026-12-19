@@ -468,7 +468,10 @@
     @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
-    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-edge bg-panel shadow-2xl;
+    @apply z-30 w-[280px] overflow-hidden rounded-lg;
+    border: 1px solid var(--border-overlay);
+    background: var(--bg-content);
+    box-shadow: var(--shadow-lg);
     display: flex;
     flex-direction: column;
     max-width: calc(100vw - 24px);
@@ -512,7 +515,10 @@
     @apply grid min-w-0 gap-2 rounded-xl border border-card-edge bg-card p-3 text-left;
   }
   .sidebar-update-popover {
-    @apply z-40 overflow-auto shadow-2xl;
+    @apply z-40 overflow-auto;
+    border: 1px solid var(--border-overlay);
+    background: var(--bg-content);
+    box-shadow: var(--shadow-lg);
     width: 216px;
     max-width: calc(100vw - 24px);
     max-height: var(--radix-popover-content-available-height);
@@ -878,7 +884,10 @@
     @apply flex items-center justify-center py-5 text-xs text-muted;
   }
   .resource-actions-popover {
-    @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-panel p-1.5 shadow-2xl;
+    @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg p-1.5;
+    border: 1px solid var(--border-overlay);
+    background: var(--bg-content);
+    box-shadow: var(--shadow-lg);
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;

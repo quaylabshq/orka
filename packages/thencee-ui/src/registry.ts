@@ -225,7 +225,7 @@ export const semanticTokens = {
   },
   "bg-panel": {
     ref: { light: ["gray", 1], dark: ["gray", 6] },
-    use: "Small overlays: menus, popovers, toasts, tooltips. The lightest surface in dark. A dialog is a sheet, not a panel: it takes --bg-content and --border-overlay",
+    use: "Tooltips: the lightest surface in dark. Everything else that floats, dialogs, menus, popovers and toasts, is one family: --bg-content, --border-overlay and --shadow-lg",
   },
   "bg-tint": {
     ref: { tint: { light: 0.06, dark: 0.06 } },

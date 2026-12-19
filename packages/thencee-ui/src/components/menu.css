@@ -5,10 +5,10 @@
   box-sizing: border-box;
   min-width: calc(var(--space-16) * 3);
   padding: var(--space-1);
-  border: 1px solid var(--border-edge);
+  border: 1px solid var(--border-overlay);
   border-radius: var(--radius-lg);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-md);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-lg);
   color: var(--fg-default);
   font: var(--text-body);
   letter-spacing: var(--text-body-tracking);

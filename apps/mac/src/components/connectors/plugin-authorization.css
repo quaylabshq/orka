@@ -199,11 +199,11 @@
   width: var(--radix-popover-trigger-width);
   max-height: var(--radix-popover-content-available-height);
   overflow: hidden;
-  border: 1px solid var(--border-edge);
+  border: 1px solid var(--border-overlay);
   border-radius: var(--radius-surface);
-  background: var(--bg-panel);
+  background: var(--bg-content);
   color: var(--text-primary);
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--shadow-lg);
 }
 
 .connector-consent-popover-header {

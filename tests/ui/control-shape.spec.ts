@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "./support/test.js";
+import { fileURLToPath } from "node:url";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { listsIndexFixture } from "./fixtures/lists-index.js";
 import { inboxFixture } from "./fixtures/inbox.js";
 import { settingsFixture } from "./fixtures/settings.js";
@@ -57,7 +58,10 @@ for (const scheme of ["dark", "light"] as const)
 
     test("on a list screen's toolbar", async ({ page }) => {
       await listsIndexFixture(page);
-      await page.getByRole("button", { name: /^Memories/ }).click();
+      await page
+        .getByRole("button", { name: /^(Memories|Library)\b/ })
+        .first()
+        .click();
       await expect(page.getByRole("searchbox").first()).toBeVisible();
       expect(await squareControls(page)).toEqual([]);
     });
@@ -89,5 +93,69 @@ for (const scheme of ["dark", "light"] as const)
         .click();
       await expect(page.getByRole("dialog")).toBeVisible();
       expect(await squareControls(page)).toEqual([]);
+    });
+  });
+
+// Everything that floats is one family with dialogs: the content tone, the overlay line and the
+// dialog shadow.
+async function offFamily(surface: Locator) {
+  return surface.evaluate((element) => {
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;visibility:hidden;border:1px solid var(--border-overlay);background:var(--bg-content);box-shadow:var(--shadow-lg)";
+    element.parentElement!.append(probe);
+    const want = getComputedStyle(probe);
+    const have = getComputedStyle(element);
+    const keys = [
+      "backgroundColor",
+      "borderTopColor",
+      "borderTopWidth",
+      "boxShadow",
+    ] as const;
+    const off = keys
+      .filter((key) => have[key] !== want[key])
+      .map((key) => `${key}: ${have[key]} (want ${want[key]})`);
+    probe.remove();
+    return off;
+  });
+}
+
+for (const scheme of ["dark", "light"] as const)
+  test.describe(`menus, popovers and toasts match dialogs (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+
+    test("a row menu and the Sync panel", async ({ page }) => {
+      await listsIndexFixture(page);
+      await page.getByRole("button", { name: /^Plans/ }).click();
+      await page
+        .getByRole("button", { name: "Conflicts panel handoff", exact: true })
+        .click({ button: "right" });
+      const menu = page.getByRole("menu");
+      await expect(menu).toBeVisible();
+      expect(await offFamily(menu)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await page.locator(".workspace-header .sync-status").click();
+      const sync = page.getByRole("dialog", {
+        name: "Sync status and notifications",
+      });
+      await expect(sync).toBeVisible();
+      expect(await offFamily(sync)).toEqual([]);
+    });
+
+    test("a toast", async ({ page }) => {
+      await page.route("**/toast-fixture", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html lang="en"><head><title>Toast</title></head><body><div id="root"></div><script type="module" src="/@fs/${fileURLToPath(new URL("./fixtures/toasts.ts", import.meta.url))}"></script></body></html>`,
+        }),
+      );
+      await page.goto("/toast-fixture");
+      await page
+        .getByRole("button", { name: "Show info", exact: true })
+        .click();
+      const toast = page.locator("[data-orka-toast]");
+      await expect(toast).toBeVisible();
+      expect(await offFamily(toast)).toEqual([]);
     });
   });

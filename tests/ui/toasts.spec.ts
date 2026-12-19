@@ -39,7 +39,8 @@ test("matches Figma, floats bottom-center, fills for five seconds, then dismisse
   expect(main.y + main.height - box.y - box.height).toBe(24);
   expect(await page.getByRole("heading").boundingBox()).toEqual(before);
   await expect(toast(page)).toHaveCSS("border-radius", "18px");
-  await expect(toast(page)).toHaveCSS("background-color", "rgb(45, 53, 51)");
+  // A toast takes the dialog surface: the content tone.
+  await expect(toast(page)).toHaveCSS("background-color", "rgb(18, 25, 24)");
   await expect(page.locator(".toast-timer")).toHaveCSS(
     "background-color",
     "color(srgb 1 1 1 / 0.08)",
