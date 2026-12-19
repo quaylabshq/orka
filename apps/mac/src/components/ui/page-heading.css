@@ -40,10 +40,6 @@
   display: none;
 }
 
-.page-heading-dialog .ui-modal-body:has(> .page-heading-warning) {
-  gap: var(--index-top-inset);
-}
-
 .page-heading-warning {
   display: flex;
   flex-direction: column;
