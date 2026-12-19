@@ -708,37 +708,33 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
         crate::projects::merge_catalog(&db, &catalog)?;
     }
     let project = crate::governance::project(&db, &id)?;
-    let sources = project["sources"].as_array().map_or(&[][..], Vec::as_slice);
-    let source_id = if let Some(source) = input["sourceId"].as_str() {
-        Some(source.to_owned())
-    } else if sources.iter().any(|source| {
-        crate::sources::is_active_source(source) && source["repository"]["id"].is_string()
-    }) {
-        // A local alias alone must not turn into an explicit choice when another
-        // remote could resolve to a transferred source.
-        crate::sources::resolve_checkout_source(
-            Some(scope),
-            &id,
-            sources,
-            &path,
-            &discovery::remote_keys(&path),
-            false,
-        )
-        .await?
-        .and_then(|index| sources[index]["id"].as_str().map(str::to_owned))
+    let mut active = project["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|source| crate::sources::is_active_source(source));
+    let has_sources = active.next().is_some();
+    // Setup suggests a source by folder name. With multiple sources, let the
+    // ordinary connection check all remotes against the refreshed catalog.
+    let source_id = if active.next().is_some() {
+        None
     } else {
-        matching_source(&project, &path.to_string_lossy())
+        input["sourceId"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| matching_source(&project, &path.to_string_lossy()))
     };
-    if sources.iter().any(crate::sources::is_active_source) && source_id.is_none() {
-        return Err("Choose which repository this folder should connect to before syncing".into());
-    }
-    let newly_connected = crate::sources::connect_sources(
+    let newly_connected = crate::sources::connect_sources_with_options(
         id.clone(),
         vec![path.to_string_lossy().into()],
         source_id,
         Some(scope),
         Some(consent),
         crate::sources::FirstSync::Now,
+        crate::sources::FolderOptions {
+            require_existing_source: has_sources,
+            ..Default::default()
+        },
     )
     .await?;
     if project["role"] == "owner"

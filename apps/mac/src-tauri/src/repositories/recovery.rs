@@ -370,6 +370,7 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     let scope = (context.user.as_str(), context.service.as_str());
     let db = context.database()?;
     let mut lookup_alternate = false;
+    let mut local_alternate = None;
     let previous = if !repairing {
         let project = crate::governance::project(&db, project_id)?;
         if let Some(connected) = sources::connected_checkout_source(&project, &selected, &root) {
@@ -400,24 +401,24 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                         && source["repository"]["id"].is_string()
                 })
             });
-            // Check the selected linked repository before suggesting a pin-only
-            // alternative when the checkout has more than one remote.
-            if selected["repository"]["id"].is_null()
-                || !remote_keys(&root).is_ok_and(|keys| keys.len() > 1)
+            if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root)
             {
-                if let Some(alternate) =
-                    sources::alternate_checkout_source(&project, source_id, &root)
+                let suggestion = match sources::check_checkout_location(
+                    &db,
+                    project_id,
+                    alternate["id"].as_str(),
+                    &root,
+                ) {
+                    Ok(()) => json!({"state":"different","matchingSource":alternate}),
+                    Err(message) => json!({"state":"different","message":message}),
+                };
+                if selected["repository"]["id"].is_null()
+                    || !remote_keys(&root).is_ok_and(|keys| keys.len() > 1)
                 {
-                    if let Err(message) = sources::check_checkout_location(
-                        &db,
-                        project_id,
-                        alternate["id"].as_str(),
-                        &root,
-                    ) {
-                        return Ok(json!({"state":"different","message":message}));
-                    }
-                    return Ok(json!({"state":"different","matchingSource":alternate}));
+                    return Ok(suggestion);
                 }
+                // A second remote can still verify the selected linked repository.
+                local_alternate = Some(suggestion);
             }
         }
         if previous.is_none() && project["role"] == "owner" {
@@ -466,9 +467,12 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
             let alternate = match matching_source(scope, project_id, &root, false).await {
                 Ok(matched) => matched,
                 Err(message) if message == AMBIGUOUS => return Err(message),
-                Err(_) => None,
+                Err(_) => return Ok(reply),
             };
             if let Some(alternate) = alternate.filter(|id| id != source_id) {
+                if local_alternate.is_some() {
+                    return Err(AMBIGUOUS.into());
+                }
                 let db = context.database()?;
                 if let Err(message) =
                     sources::check_checkout_location(&db, project_id, Some(&alternate), &root)
@@ -481,6 +485,9 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                     );
                 }
             }
+        }
+        if reply["state"] == "different" {
+            return Ok(local_alternate.unwrap_or(reply));
         }
         return Ok(reply);
     }

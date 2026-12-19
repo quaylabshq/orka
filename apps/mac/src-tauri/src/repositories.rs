@@ -555,6 +555,7 @@ pub(crate) async fn run_repository_command(
             sources::FolderOptions {
                 remember_github: input["rememberGitHub"] == true,
                 separate_on_unavailable: input["separateOnUnavailable"] == true,
+                ..Default::default()
             },
         )
         .await

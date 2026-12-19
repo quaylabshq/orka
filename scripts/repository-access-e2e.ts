@@ -845,6 +845,16 @@ try {
     ).state,
     "verified",
   );
+  const fork = createCheckout(
+    "pinned-with-fork",
+    "git@github.com:team/pinned.git",
+  );
+  addRemote(fork, "upstream", "git@github.com:someone/fork.git");
+  const suggested = await command<{ matchingSource?: { id: string } }>(
+    "verify-source-folder",
+    { ...input, path: fork },
+  );
+  assert.equal(suggested.matchingSource?.id, recovery.registered[0].id);
   additionalMatches.clear();
   await mac.request({
     action: "setup",

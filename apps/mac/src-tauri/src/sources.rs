@@ -349,7 +349,7 @@ fn checkout_source_match(
 
 // Use the same identity rules for automatic choices during setup and later connections.
 // An explicit source choice still goes through checkout verification before any writes.
-pub(crate) async fn resolve_checkout_source(
+async fn resolve_checkout_source(
     scope: Option<(&str, &str)>,
     project: &str,
     sources: &[Value],
@@ -1026,6 +1026,7 @@ pub(crate) async fn connect_sources(
 
 #[derive(Default)]
 pub(crate) struct FolderOptions {
+    pub require_existing_source: bool,
     pub remember_github: bool,
     pub separate_on_unavailable: bool,
 }
@@ -1173,6 +1174,11 @@ pub(crate) async fn connect_sources_locked(
         let index = if let Some(index) = existing {
             index
         } else {
+            if options.require_existing_source {
+                return Err(
+                    "Choose which repository this folder should connect to before syncing".into(),
+                );
+            }
             let source_id = registration_id(&sources, &pending, &root);
             let source = json!({"id":source_id,"name":name});
             additions.push(source.clone());
