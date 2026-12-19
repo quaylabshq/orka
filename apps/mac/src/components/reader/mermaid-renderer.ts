@@ -8,8 +8,30 @@ const MAX_SOURCE_LENGTH = 50_000;
 function loadMermaid() {
   runtime ??= import("mermaid")
     .then(({ default: mermaid }) => {
-      const styles = getComputedStyle(document.documentElement);
-      const token = (name: string) => styles.getPropertyValue(name).trim();
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const pixel = canvas.getContext("2d", { willReadFrequently: true })!;
+      const token = (name: string) => {
+        probe.style.color = `var(${name})`;
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = getComputedStyle(probe).color;
+        pixel.fillRect(0, 0, 1, 1);
+        const channels = pixel.getImageData(0, 0, 1, 1).data;
+        return `#${[...channels].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+      };
+      const themeVariables = {
+        background: token("--surface-secondary"),
+        primaryColor: token("--surface-tertiary"),
+        primaryTextColor: token("--text-primary"),
+        primaryBorderColor: token("--border-subtle"),
+        secondaryColor: token("--surface-secondary"),
+        tertiaryColor: token("--surface-tertiary"),
+        lineColor: token("--text-secondary"),
+        textColor: token("--text-primary"),
+      };
+      probe.remove();
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
@@ -24,14 +46,7 @@ function loadMermaid() {
         themeVariables: {
           darkMode: true,
           dropShadow: "none",
-          background: token("--surface-secondary"),
-          primaryColor: token("--surface-tertiary"),
-          primaryTextColor: token("--text-primary"),
-          primaryBorderColor: token("--border-subtle"),
-          secondaryColor: token("--surface-secondary"),
-          tertiaryColor: token("--surface-tertiary"),
-          lineColor: token("--text-secondary"),
-          textColor: token("--text-primary"),
+          ...themeVariables,
         },
         secure: [
           "secure",
