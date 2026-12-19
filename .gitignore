@@ -7,7 +7,6 @@ artifacts/
 test-results/
 playwright-report/
 apps/mac/src-tauri/gen/
-docs/design-system/*.png
 
 # Local configuration and credentials, at every directory level
 .env

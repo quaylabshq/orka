@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { expect, test } from "./support/test.js";
 
 test("a primary button has distinct press feedback with reduced motion", async ({
@@ -36,32 +35,6 @@ test("the pinned input hover matches a live field", async ({ page }) => {
   await expect(live).toHaveCSS("box-shadow", pinnedShadow);
   await expect(live).toHaveCSS("background-color", restingFill);
   await expect(pinned).toHaveCSS("background-color", restingFill);
-});
-
-test("the checked-in component preview shows the current variants and states", async ({
-  page,
-}) => {
-  const preview = new URL(
-    "../../docs/design-system/components.html",
-    import.meta.url,
-  );
-  await page.setContent(readFileSync(preview, "utf8"));
-  const table = page.locator(".states-table");
-  await expect(table.getByRole("columnheader")).toHaveText([
-    "State",
-    "primary",
-    "secondary",
-    "tertiary",
-  ]);
-  const section = page.locator(".component-sheet section").first();
-  await expect(section).toHaveCSS("border-bottom-width", "1px");
-  await expect(table.locator("tbody tr").first()).toHaveCSS(
-    "border-top-width",
-    "1px",
-  );
-  await expect(
-    table.locator(".ui-button--primary.preview-state-pressed").first(),
-  ).toHaveCSS("filter", /brightness\(0\.\d+\)/);
 });
 
 test("the Modal sample opens at each of the three widths with one title row", async ({

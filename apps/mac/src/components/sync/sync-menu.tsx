@@ -1,7 +1,7 @@
 import "./sync-menu.css";
-import { ChevronRightIcon } from "@primer/octicons-react";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  ChevronRightIcon,
   CircleCheckIcon,
   CircleFadingArrowUpIcon,
   ClockIcon,

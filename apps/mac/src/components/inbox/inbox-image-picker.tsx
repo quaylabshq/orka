@@ -1,4 +1,4 @@
-import { PaperclipIcon, XIcon } from "@primer/octicons-react";
+import { PaperclipIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { createRequestId } from "../../lib/request-id.js";
 import { Button } from "../ui/button.js";

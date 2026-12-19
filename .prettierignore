@@ -7,7 +7,4 @@ server/
 # Generated files.
 docs/dependency-licenses.md
 apps/mac/src-tauri/src/connector-tools.json
-# Hand-written design mockups.
-docs/design-system/*.html
-docs/design-system/*.css
 apps/mac/src-tauri/Cargo.toml

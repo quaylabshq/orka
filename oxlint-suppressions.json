@@ -29,11 +29,6 @@
       "count": 4
     }
   },
-  "apps/mac/src/components/inbox/inbox-icons.tsx": {
-    "react/no-children-prop": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/inbox/inbox-thread.tsx": {
     "react/purity": {
       "count": 1
@@ -364,11 +359,6 @@
   "apps/mac/src/onboarding-preview.ts": {
     "unicorn/require-module-specifiers": {
       "count": 1
-    }
-  },
-  "scripts/design-system-preview.ts": {
-    "import/no-named-as-default-member": {
-      "count": 2
     }
   },
   "scripts/desktop-update-policy.mjs": {

@@ -4,7 +4,7 @@ Discuss substantial behavior or protocol changes in an issue before implementing
 
 - Use the [desktop quickstart](README.md#develop), [local development guide](docs/development.md), and [architecture](docs/architecture.md). The self-hosted server has a [separate workspace](server/README.md#direct-compose-and-development).
 - Run the applicable repository, lint, format, type, unit, browser, build and Rust checks in [Checks](.github/workflows/ci.yml). Use synthetic fixtures and isolated native homes where applicable. Describe the exact revision, the checks run, and the evidence limits in the PR. See [verification](docs/verification.md).
-- For desktop UI, apply the [design gate](docs/design-system/design-gate.md) before designing and keep the [style guide](docs/design-system/style-guide.md) at hand.
+- The desktop design system is being rebuilt as a package in this repo. Until it lands, UI work reuses the shared components in `apps/mac/src/components/ui` and the tokens in `apps/mac/src/design-system.css`, and passes the [design system check](docs/verification.md#design-system-check).
 - Reuse existing protocol schemas, native commands, hooks and shared components. Bind asynchronous results to the selected resource and revision, clear stale content and let failed reads retry. Explain new feature dependencies and lint exemptions in the PR.
 - Preserve app identifiers, Keychain services, account storage and sync contracts. Include an explicit migration for an intentional compatibility change. Keep lockfiles committed and exclude credentials, database copies, logs, build outputs and native session history.
 

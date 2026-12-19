@@ -1,6 +1,6 @@
 # Architecture
 
-- `apps/mac/src` renders the React interface and calls native commands through the Tauri bridge. The [design system](design-system/style-guide.md) governs the desktop.
+- `apps/mac/src` renders the React interface and calls native commands through the Tauri bridge. The desktop design system is being rebuilt as a package in this repo. Until it lands, UI work reuses the shared components in `apps/mac/src/components/ui` and the tokens in `apps/mac/src/design-system.css`.
 - `apps/mac/src-tauri/src` owns indexing, SQLite state, Keychain authentication, import and export, background synchronization, and native windows and packaging. It owns the sync loop.
 - `vendor/` supplies the checksummed desktop client protocol. Use the [protocol update procedure](development.md#updating-the-shared-protocol). The public [server snapshot](../server/README.md#source-updates) is a separate workspace and reviewed export of the canonical backend. Cloud and self-hosted deployments share desktop contracts.
 - [The Orka plugin](../plugins/orka/README.md) exposes user-facing context and sharing operations through the desktop broker.

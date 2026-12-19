@@ -25,7 +25,6 @@
         "@fontsource/ibm-plex-mono": "^5.3.0",
         "@fontsource/ibm-plex-sans": "5.3.0",
         "@pierre/diffs": "1.6.4",
-        "@primer/octicons-react": "19.42.0",
         "@radix-ui/react-context-menu": "^2.4.1",
         "@radix-ui/react-dialog": "^1.3.1",
         "@radix-ui/react-dropdown-menu": "^2.2.1",
@@ -159,8 +158,6 @@
     "@portable/mac": ["@portable/mac@workspace:apps/mac"],
 
     "@portable/protocol": ["@portable/protocol@./vendor/portable-protocol-0.7.19-retired-compat-cleanup.1.tgz", { "dependencies": { "diff": "^9.0.0", "zod": "^4.3.6" } }, "sha512-TmDpkU5kyQON74GuhiQjipwFQYl5QaJe6PMBwM7e1dPwAGY6ry5C1/lQFN/lgddv6rggohprLez3KzaARia3cg=="],
-
-    "@primer/octicons-react": ["@primer/octicons-react@19.42.0", "", { "peerDependencies": { "react": ">=16.3" } }, "sha512-KLGHFBK28ubfEhRf1+B4OzfLDO3ItXwqYsPAdrfOPPzN3uD2Jp7rYdE5rLkdCHCzkyjh14eH5vL0pHq8dyJmsA=="],
 
     "@radix-ui/number": ["@radix-ui/number@1.1.3", "", {}, "sha512-Road2bidD0uu/1BGDOWNdPI06g0lIRy6IF9GZcIrDK2KGItfor8IQwQa+yM2ERgHM1MmHxaxpTzk0/Jp42lNfA=="],
 

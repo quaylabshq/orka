@@ -1,8 +1,8 @@
 import { useProductView } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "../platform/product-command.js";
-import { ChevronDownIcon, XIcon } from "@primer/octicons-react";
 import * as Popover from "@radix-ui/react-popover";
+import { ChevronDownIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button.js";
 import { IconButton } from "../ui/icon-button.js";
 import { Modal } from "../ui/modal.js";
