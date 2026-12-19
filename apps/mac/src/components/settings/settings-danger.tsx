@@ -20,6 +20,7 @@ import {
   changeProjectArchive,
   inactiveReason,
 } from "../projects/project-inactive.js";
+import { ArchiveProjectDialog } from "../projects/archive-project-dialog.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 
 const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
@@ -115,6 +116,7 @@ export function SettingsDanger({
       ? { kind: "delete", project }
       : null,
   );
+  const [archiving, setArchiving] = useState<Project | null>(null);
   const [typed, setTyped] = useState("");
   const [memberCount, setMemberCount] = useState<number | null>(members);
   const [policyRevision, setPolicyRevision] = useState(0);
@@ -368,10 +370,9 @@ export function SettingsDanger({
                     aria-busy={lifecycleProjectId === project.id}
                     disabled={disabled}
                     onClick={() =>
-                      void lifecycle(
-                        project,
-                        project.archivedAt ? "restore" : "archive",
-                      )
+                      project.archivedAt
+                        ? void lifecycle(project, "restore")
+                        : setArchiving(project)
                     }
                   >
                     {lifecycleProjectId === project.id ? (
@@ -541,6 +542,16 @@ export function SettingsDanger({
         <p className="project-lifecycle-feedback" role="status">
           {notice}
         </p>
+      )}
+      {archiving && (
+        <ArchiveProjectDialog
+          project={archiving}
+          onClose={() => setArchiving(null)}
+          onArchive={() => {
+            setArchiving(null);
+            void lifecycle(archiving, "archive");
+          }}
+        />
       )}
       {dialog && (
         <Modal

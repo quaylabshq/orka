@@ -66,6 +66,10 @@ test("an owner who archived the open project restores it from the paused page", 
     .getByRole("menu", { name: "Actions for Orka", exact: true })
     .getByRole("menuitem", { name: "Archive project", exact: true })
     .click();
+  await page
+    .getByRole("dialog", { name: "Archive Orka?" })
+    .getByRole("button", { name: "Archive", exact: true })
+    .click();
   const paused = page.getByRole("region", { name: "Orka", exact: true });
   await expect(paused).toContainText(
     "This project is archived by its owner. Sync will resume when it’s restored.",
