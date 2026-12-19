@@ -289,28 +289,33 @@ export function RepositoryConnections({
           error={error}
           fullWidthError
           footer={
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy || !reason.trim()}
-              onClick={() =>
-                void run(async () => {
-                  const sourceId = dialog.source.id;
-                  await call("request-access", {
-                    projectId: project.id,
-                    sourceId,
-                    reason,
-                  });
-                  setRequested((values) => [...values, sourceId]);
-                  setNotice(
-                    "Access request sent. Follow it in Settings → Members.",
-                  );
-                  close();
-                })
-              }
-            >
-              {busy ? "Sending…" : "Send request"}
-            </Button>
+            <>
+              <Button disabled={busy} onClick={close}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || !reason.trim()}
+                onClick={() =>
+                  void run(async () => {
+                    const sourceId = dialog.source.id;
+                    await call("request-access", {
+                      projectId: project.id,
+                      sourceId,
+                      reason,
+                    });
+                    setRequested((values) => [...values, sourceId]);
+                    setNotice(
+                      "Access request sent. Follow it in Settings → Members.",
+                    );
+                    close();
+                  })
+                }
+              >
+                {busy ? "Sending…" : "Send request"}
+              </Button>
+            </>
           }
         >
           <p>{dialog.source.repository?.fullName}</p>

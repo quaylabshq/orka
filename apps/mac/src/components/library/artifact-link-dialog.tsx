@@ -169,16 +169,14 @@ export function ArtifactLinkDialog({
             </Button>
           ) : (
             <>
-              {(stale || !link?.active) && (
-                <Button
-                  size="sm"
-                  variant="tertiary"
-                  disabled={busy}
-                  onClick={onClose}
-                >
-                  Cancel
-                </Button>
-              )}
+              <Button
+                size="sm"
+                variant="tertiary"
+                disabled={busy}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
               {!stale && link && (
                 <Button
                   size="sm"
