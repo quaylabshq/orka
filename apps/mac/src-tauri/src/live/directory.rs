@@ -257,7 +257,9 @@ fn read(
             "updatedAt":resource["updatedAt"],"observed":true}),
         );
     }
-    Ok(json!({"sessions":sessions,"open":open,"errors":[],"refreshPending":pending}))
+    Ok(
+        json!({"sessions":sessions,"open":open,"errors":[],"refreshPending":pending,"sharedDesktop":cfg!(target_os = "macos")}),
+    )
 }
 
 fn manual_refresh(job: &Job) -> Change {

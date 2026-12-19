@@ -67,6 +67,34 @@ impl Inbox {
         self.is_queue() && !self.sent.is_empty()
     }
 
+    pub(super) fn stopped_id(&self) -> Option<&str> {
+        match &self.recipient {
+            Recipient::Queue { paused: true, .. } => self.sent.keys().next().map(String::as_str),
+            _ => None,
+        }
+    }
+
+    fn resume(
+        &self,
+        id: &str,
+        room: Option<&str>,
+        mode: Option<&InheritedMode>,
+    ) -> Result<Runtime> {
+        let Recipient::Queue {
+            writer, reviewed, ..
+        } = &self.recipient
+        else {
+            return Err("No local queue.".into());
+        };
+        if Some(reviewed) != mode
+            || self.stopped_id() != Some(id)
+            || self.sent[id].1.as_deref() != room
+        {
+            return Err("The session changed while the message was waiting.".into());
+        }
+        writer.resume_stopped(id, reviewed)
+    }
+
     pub(super) fn note_turn(&mut self, records: &[Value]) {
         if let Recipient::Queue { paused, .. } = &mut self.recipient {
             *paused = interrupted(records);
@@ -128,7 +156,7 @@ impl Inbox {
     }
 
     pub(super) fn snapshot(&self, observed: bool) -> Value {
-        if !observed {
+        if !observed && self.stopped_id().is_none() {
             // Publish the final transcript before ending the room. No new
             // input is allowed once the original writer is gone.
             return json!({"control":"watch","state":"idle"});
@@ -186,7 +214,39 @@ impl Inbox {
     }
 }
 
+impl Host {
+    // A queued prompt is the only reason to reacquire a stopped thread.
+    // Keep cancellation, close and a competing release notification serialized.
+    pub(super) fn resume_stopped(self: &Arc<Self>, room: Option<&str>, id: &str) -> Result<bool> {
+        self.refresh(true)?;
+        let mut state = self.lock()?;
+        if state.closed
+            || state.ending
+            || state.room.as_deref() != room
+            || state.stopped_id() != Some(id)
+        {
+            return Ok(false);
+        }
+        let inbox = state.mailbox.as_ref().ok_or("No waiting message.")?;
+        let runtime = inbox.resume(id, room, state.history.mode.as_ref())?;
+        state.mailbox = None;
+        state.runtime = Some(Arc::new(runtime));
+        state.released = false;
+        state.history.observed = false;
+        state.resumed = room.map(|_| id.to_string());
+        drop(state);
+        events::observe(self)?;
+        events::tell(&self.scope, "catalog");
+        self.signal();
+        Ok(true)
+    }
+}
+
 impl State {
+    pub(super) fn stopped_id(&self) -> Option<&str> {
+        self.mailbox.as_ref().and_then(Inbox::stopped_id)
+    }
+
     pub(super) fn deliver_to_inbox(&mut self, id: &str, text: &str, request: &Value) -> Result<()> {
         if !self.history.observed || self.ending || !request["turnId"].is_null() {
             return Err("Manage interruptions in the original session.".into());
@@ -211,7 +271,9 @@ impl State {
                 peer.send(text, id)?;
             }
             Recipient::Queue {
-                writer, reviewed, ..
+                writer,
+                reviewed,
+                paused,
             } => {
                 if !inbox.sent.is_empty() {
                     return Err("The previous message is still in the original queue.".into());
@@ -222,7 +284,7 @@ impl State {
                             .into(),
                     );
                 }
-                result = writer.send(text, id, &images);
+                result = writer.send(text, id, &images, *paused);
                 // A lost response is not evidence that enqueue failed.
                 // Retain its identity for the echo, and never retry it.
                 if result.is_err() && !writer.reserved(id) {

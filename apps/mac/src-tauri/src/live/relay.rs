@@ -150,6 +150,30 @@ fn verify_claim(command: &Value, claimed: &Value, images: &Images) -> Result<()>
     Ok(())
 }
 
+// A private writer can remain open long after the original claim. Check
+// the current room and the sender's effective access before starting work.
+pub(super) fn may_resume(snapshot: &Value, room: &str, id: &str) -> bool {
+    let current = &snapshot["room"];
+    if current["roomId"] != room || current["owner"] != true || current["canPrompt"] != true {
+        return false;
+    }
+    let Some(command) = snapshot["commands"].as_array().and_then(|rows| {
+        rows.iter()
+            .find(|c| c["id"] == id && c["status"] == "claimed" && c["turnId"].is_null())
+    }) else {
+        return false;
+    };
+    let Some(author) = command["authorId"].as_str() else {
+        return false;
+    };
+    current["ownerId"] == author
+        || current["members"].as_array().is_some_and(|people| {
+            people
+                .iter()
+                .any(|p| p["userId"] == author && p["canPrompt"] == true)
+        })
+}
+
 struct Room {
     host: Arc<Host>,
     id: String,
@@ -204,6 +228,7 @@ impl Room {
         state.veto = None;
         state.ending = false;
         state.released = false;
+        state.resumed = None;
         state.moving = None;
         state.waiting = None;
         if !state.history.observed
@@ -236,7 +261,9 @@ impl Room {
         if view["state"] == "offline" {
             return Err("410: The local agent disconnected.".into());
         }
-        let control = if view["shareable"] == true {
+        // The writer can exit between our check and this frame. Publishing
+        // watch-only here would revoke the pending sender before the move.
+        let control = if view["shareable"] == true || state.stopped_id().is_some() {
             field(&view, "control")?
         } else {
             "watch"
@@ -532,8 +559,44 @@ impl Room {
         .await
     }
 
+    async fn resume_released(&self, cursor: usize) -> Result<()> {
+        let id = {
+            let state = self.active()?;
+            if !state.released || state.ending {
+                return Ok(());
+            }
+            let Some(id) = state.stopped_id() else {
+                return Ok(());
+            };
+            id.to_string()
+        };
+        let snapshot = client(
+            &self.host.scope,
+            "read",
+            &json!({"roomId":self.id,"cursor":cursor}),
+        )
+        .await?;
+        if !may_resume(&snapshot, &self.id, &id) {
+            return Err("The waiting message or its sender’s access changed.".into());
+        }
+        let host = self.host.clone();
+        let room = self.id.clone();
+        blocking(move || host.resume_stopped(Some(&room), &id)).await?;
+        Ok(())
+    }
+
     fn inbox_receipt(&self, snapshot: &Value) -> Result<Option<(String, Option<&'static str>)>> {
         let mut state = self.active()?;
+        if let Some(id) = &state.resumed {
+            if snapshot["commands"].as_array().is_some_and(|commands| {
+                commands.iter().any(|c| {
+                    c["id"] == *id && matches!(c["status"].as_str(), Some("unknown" | "claimed"))
+                })
+            }) {
+                return Ok(Some((id.clone(), Some("sent"))));
+            }
+            state.resumed = None;
+        }
         let Some((id, deadline)) = state.mailbox.as_ref().and_then(|m| m.claim.clone()) else {
             return Ok(None);
         };
@@ -651,6 +714,10 @@ impl Room {
                 dirty = false;
                 let host = self.host.clone();
                 blocking(move || host.refresh(false)).await?;
+                if let Err(error) = self.resume_released(cursor).await {
+                    self.finish(Some(error)).await;
+                    return Ok(());
+                }
                 let frame = self.frame(None, cursor)?;
                 if pending
                     .as_ref()
@@ -676,8 +743,18 @@ impl Room {
                 dirty = retrying;
                 lease = Instant::now() + Duration::from_secs(4);
                 self.remember(&snapshot)?;
+                // An unlock during publish belongs to the next frame. Give
+                // the waiting submission its handoff before ending the room.
+                if self
+                    .active()
+                    .is_ok_and(|s| s.released && s.stopped_id().is_some())
+                {
+                    dirty = true;
+                    return Ok(());
+                }
                 if self.active().is_ok_and(|s| {
                     s.released
+                        && s.stopped_id().is_none()
                         && s.moving.is_none()
                         && s.waiting.is_none()
                         && !s.transferring

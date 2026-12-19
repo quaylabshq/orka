@@ -1,7 +1,8 @@
 //! An independent client can read the durable queue and add input while the
-//! original app owns the writer. Never resume the thread or start a turn here.
+//! original app owns the writer. An interrupted submission may be started
+//! only by a verified owner after an explicit send and a writer handoff.
 use super::*;
-use crate::live_runtime::{valid_id, workspace, STALE, UNKNOWN};
+use crate::live_runtime::{valid_id, workspace, InheritedMode, Runtime, STALE, UNKNOWN};
 use std::{path::PathBuf, sync::Mutex};
 
 pub(crate) struct ExternalQueue {
@@ -16,6 +17,8 @@ pub(crate) struct ExternalQueue {
 struct Pending {
     id: String,
     receipt: Option<Receipt>,
+    text: String,
+    images: Images,
 }
 
 #[derive(PartialEq, Eq)]
@@ -129,6 +132,21 @@ impl Receipt {
         Ok(true)
     }
 
+    fn check_sole(&self, page: &Value, id: &str) -> Result<()> {
+        let Some([row]) = page["data"].as_array().map(Vec::as_slice) else {
+            return Err(STALE.into());
+        };
+        if !page["nextCursor"].is_null() || !self.matches(row, id)? {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
+    fn sole(&self, c: &mut Connection, id: &str) -> Result<()> {
+        let params = json!({"threadId":c.session.id,"limit":1});
+        self.check_sole(&rpc(c, "thread/queue/list", params)?, id)
+    }
+
     fn pending(&self, c: &mut Connection, id: &str) -> Result<bool> {
         let mut cursor = Value::Null;
         // Bound the number of pages and keep inline images below the pipe limit.
@@ -198,7 +216,7 @@ impl ExternalQueue {
         Ok(c)
     }
 
-    pub(crate) fn send(&self, text: &str, id: &str, images: &Images) -> Result<()> {
+    pub(crate) fn send(&self, text: &str, id: &str, images: &Images, paused: bool) -> Result<()> {
         valid_id(id)?;
         if text.trim().is_empty() || text.len() > 64 * 1024 || text.contains('\0') {
             return Err("Enter a shorter, non-empty message.".into());
@@ -209,13 +227,77 @@ impl ExternalQueue {
         }
         let mut c = self.checked()?;
         require_private_writer(&self.thread, &self.root)?;
+        if paused {
+            let params = json!({"threadId":self.thread,"limit":1});
+            let page = rpc(&mut c, "thread/queue/list", params)?;
+            if !page["nextCursor"].is_null() || !page["data"].as_array().is_some_and(Vec::is_empty)
+            {
+                return Err(
+                    "An earlier message is waiting. Resolve it before sending another.".into(),
+                );
+            }
+        }
         let reservation = pending.insert(Pending {
             id: id.to_owned(),
             receipt: None,
+            text: text.into(),
+            images: images.clone(),
         });
         let row = enqueue(&mut c, text, id, images).map_err(|_| UNKNOWN)?;
         reservation.receipt = Some(Receipt::read(&row).map_err(|_| UNKNOWN)?);
         Ok(())
+    }
+
+    // The native interruption survives a cold resume. Reuse the exact
+    // durable submission. Never add a second copy or wake older work.
+    pub(crate) fn resume_stopped(&self, id: &str, reviewed: &InheritedMode) -> Result<Runtime> {
+        let pending = self.pending.lock().map_err(|_| UNKNOWN)?;
+        let item = pending.as_ref().filter(|p| p.id == id).ok_or(STALE)?;
+        let receipt = item.receipt.as_ref().ok_or(UNKNOWN)?;
+        let mut check = self.checked()?;
+        receipt.sole(&mut check, id)?;
+        drop(check);
+        let mut session = Session::new(Protocol::Server, self.root.clone(), Some(&self.thread));
+        let InheritedMode::Server(access) = reviewed else {
+            return Err(MISMATCH.into());
+        };
+        let mut c = if active(&self.thread)? {
+            session.joined = true;
+            session.integrations = true;
+            shared::join(session, Some(access))?
+        } else {
+            open(session, None)?
+        };
+        c.verify_control()?;
+        if c.session.auth != self.target.account
+            || c.session.id != self.thread
+            || c.session.policy["provider"] != self.target.provider
+            || !within_review(
+                &json!({
+                    "sandbox": c.session.policy["sandbox"],
+                    "approvalPolicy": c.session.policy["approval"],
+                    "approvalsReviewer":c.session.policy["reviewer"]
+                }),
+                reviewed.label(),
+            )
+        {
+            return Err(MISMATCH.into());
+        }
+        receipt.sole(&mut c, id)?;
+        if c.session.turn.is_some() || !c.session.approvals.is_empty() {
+            return Err(STALE.into());
+        }
+        c.session.pending = Some(crate::live_runtime::Pending {
+            id: id.into(),
+            text: item.text.clone(),
+            images: item.images.clone(),
+        });
+        let request = json!({"threadId":self.thread, "queuedSubmissionId":receipt.submission});
+        rpc(&mut c, "thread/queue/start", request).map_err(|_| UNKNOWN)?;
+        if c.session.pending.is_some() {
+            c.until(|s, _| s.pending.is_none()).map_err(|_| UNKNOWN)?;
+        }
+        Runtime::connected(c)
     }
 
     pub(crate) fn reserved(&self, id: &str) -> bool {
@@ -333,6 +415,14 @@ mod tests {
         });
         let receipt = Receipt::read(&row).unwrap();
         assert!(receipt.matches(&row, &id).unwrap());
+        assert!(receipt.check_sole(&json!({"data":[row]}), &id).is_ok());
+        for page in [
+            json!({"data":[]}),
+            json!({"data":[row,row]}),
+            json!({"data":[row],"nextCursor":"older"}),
+        ] {
+            assert!(receipt.check_sole(&page, &id).is_err());
+        }
         assert!(receipt.matches(&row, "other").is_err());
         let mut duplicate = row.clone();
         duplicate["id"] = json!(Uuid::new_v4().to_string());

@@ -197,3 +197,8 @@ impl Drop for Pipe {
 
 #[cfg(unix)]
 mod socket;
+
+#[cfg(target_os = "macos")]
+pub(super) fn local_endpoint(home: &Path) -> Result<std::path::PathBuf> {
+    socket::endpoint(home)
+}

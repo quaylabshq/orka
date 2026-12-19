@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn after_stop_recheck_the_room_claim_and_sender_before_starting() {
+    let mut snapshot = json!({
+        "room": {"roomId":"same","owner":true,"ownerId":"owner","canPrompt":true,
+                 "members":[{"userId":"writer","canPrompt":true}]},
+        "commands":[{"id":"next","authorId":"writer","status":"claimed"}]
+    });
+    let allowed = |view: &Value| relay::may_resume(view, "same", "next");
+    assert!(allowed(&snapshot));
+    assert!(!relay::may_resume(&snapshot, "other", "next"));
+    assert!(!relay::may_resume(&snapshot, "same", "older"));
+    snapshot["room"]["members"][0]["canPrompt"] = json!(false);
+    assert!(!allowed(&snapshot));
+    snapshot["commands"][0]["authorId"] = json!("owner");
+    assert!(allowed(&snapshot));
+    snapshot["commands"][0]["status"] = json!("unknown");
+    assert!(!allowed(&snapshot));
+    snapshot["commands"][0]["status"] = json!("claimed");
+    snapshot["room"]["canPrompt"] = json!(false);
+    assert!(!allowed(&snapshot));
+}
+
 fn local_host() -> Host {
     Host::new(
         Scope {
@@ -239,14 +261,7 @@ pub(crate) fn send_peer(
 }
 
 pub(crate) fn move_after_stop(session: &str, cwd: &std::path::Path) {
-    let host = watched("codex", session, cwd);
-    let preview = host.view().unwrap();
-    let moved = host
-        .local_action("move", &json!({"review": preview["review"]}))
-        .unwrap();
-    assert_eq!(moved["connection"], "queue");
-    assert_eq!(moved["deliveryPaused"], true);
-    assert_eq!(moved["continued"], false);
+    let host = stopped_host(session, cwd);
     let message = json!({"text":"withdraw-this", "images":[live_runtime::images::PIXEL]});
     host.local_action("send", &message).unwrap();
     assert_eq!(host.view().unwrap()["pendingDelivery"], true);
@@ -255,6 +270,57 @@ pub(crate) fn move_after_stop(session: &str, cwd: &std::path::Path) {
     assert_eq!(host.view().unwrap()["pendingDelivery"], false);
     assert!(host.local_action("cancel-delivery", &json!({})).is_err());
     assert!(live_runtime::active("codex", session).unwrap());
+}
+
+fn stopped_host(session: &str, cwd: &std::path::Path) -> Host {
+    let host = watched("codex", session, cwd);
+    let preview = host.view().unwrap();
+    let moved = host
+        .local_action("move", &json!({"review": preview["review"]}))
+        .unwrap();
+    assert_eq!(moved["connection"], "queue");
+    assert_eq!(moved["deliveryPaused"], true);
+    assert_eq!(moved["continued"], false);
+    host
+}
+
+pub(crate) fn recover_queued(session: &str, cwd: &std::path::Path, release: impl FnOnce()) {
+    let host = Arc::new(stopped_host(session, cwd));
+    events::observe(&host).unwrap();
+    let message = json!({"text":"probe-after-stop", "images":[live_runtime::images::PIXEL]});
+    host.local_action("send", &message).unwrap();
+    let id = host.lock().unwrap().stopped_id().unwrap().to_owned();
+    release();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(12), async {
+            loop {
+                let changed = host.changed.notified();
+                let view = host.view().unwrap();
+                assert!(view["warning"].is_null(), "{}", view["warning"]);
+                if view["messages"]
+                    .to_string()
+                    .contains("Reply-2 from local fixture.")
+                {
+                    assert_eq!(
+                        view["messages"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter(|row| row["commandId"] == id)
+                            .count(),
+                        1
+                    );
+                    assert_eq!(view["continued"], false);
+                    assert_eq!(host.controlled_id().as_deref(), Some(session));
+                    assert_eq!(view["pendingDelivery"], false);
+                    break;
+                }
+                changed.await;
+            }
+        })
+        .await
+        .expect("no automatic reply after writer release");
+    });
 }
 
 pub(crate) fn reopen(

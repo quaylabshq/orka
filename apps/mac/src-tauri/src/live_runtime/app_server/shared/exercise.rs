@@ -208,3 +208,92 @@ fn exercise_shared_start() {
         .any(|m| m["commandId"] == resumed));
     assert_eq!(native.session.id, id);
 }
+
+#[test]
+#[ignore = "requires the isolated installed-provider fixture"]
+fn exercise_private_release() {
+    let cwd = workspace();
+    let home = native::codex_home().unwrap();
+    let session = Session::new(Protocol::Server, cwd.clone(), None);
+    let mut native = initialize(session, private_pipe(&cwd, &home).unwrap(), &home).unwrap();
+    let result = rpc(&mut native, "thread/start", json!({"cwd":cwd})).unwrap();
+    let id = result["thread"]["id"].as_str().unwrap().to_owned();
+    native.session.id = id.clone();
+    native.session.joined = true;
+    let account = read_account(&mut native).unwrap();
+    bind_settings(&mut native.session, &result, &account).unwrap();
+    prompt(&mut native, "probe-before-stop");
+    wait(&mut native, |s| !s.partial.is_empty());
+    let turn = native.session.turn.clone().unwrap();
+    rpc(
+        &mut native,
+        "turn/interrupt",
+        json!({"threadId":id,"turnId":turn}),
+    )
+    .unwrap();
+    wait(&mut native, |s| s.turn.is_none());
+    crate::live::tests::recover_queued(&id, &cwd, || drop(native));
+}
+
+#[test]
+#[ignore = "requires the isolated installed-provider fixture"]
+fn exercise_moved_stop() {
+    let cwd = workspace();
+    #[cfg(target_os = "macos")]
+    assert!(desktop_endpoint()
+        .unwrap()
+        .starts_with("ws+unix://localhost/"));
+    let mut owner = original(&cwd);
+    let id = owner.session.id.clone();
+    prompt(&mut owner, "probe-before-move");
+    wait(&mut owner, |s| !s.partial.is_empty());
+    let turn = owner.session.turn.clone().unwrap();
+    rpc(
+        &mut owner,
+        "turn/interrupt",
+        json!({"threadId":id,"turnId":turn}),
+    )
+    .unwrap();
+    wait(&mut owner, |s| s.turn.is_none());
+    let live = crate::live::tests::join_shared(&id, &cwd);
+    let command = Uuid::new_v4().to_string();
+    live.send("probe-after-move", &command, None).unwrap();
+    wait(&mut owner, |s| {
+        s.messages
+            .last()
+            .is_some_and(|m| m["text"] == "Reply-2 from local fixture.")
+    });
+    wait(&mut live.connection.lock().unwrap(), |s| s.turn.is_none());
+    assert_eq!(live.native_id(), id);
+    assert_eq!(
+        live.snapshot()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["commandId"] == command)
+            .count(),
+        1
+    );
+    prompt(&mut owner, "probe-back-in-place");
+    wait(&mut owner, |s| {
+        s.messages
+            .last()
+            .is_some_and(|m| m["text"] == "Reply-3 from local fixture.")
+    });
+    prompt(&mut owner, "probe-stop-here");
+    wait(&mut live.connection.lock().unwrap(), |s| {
+        s.partial.starts_with("Reply-4")
+    });
+    live.interrupt().expect("stop from the second client");
+    live.send("probe-immediate", &Uuid::new_v4().to_string(), None)
+        .expect("send immediately after Stop");
+    wait(&mut owner, |s| {
+        s.messages
+            .last()
+            .is_some_and(|m| m["text"] == "Reply-5 from local fixture.")
+    });
+    assert_eq!(
+        rpc(&mut owner, "thread/loaded/list", json!({})).unwrap()["data"],
+        json!([id])
+    );
+}

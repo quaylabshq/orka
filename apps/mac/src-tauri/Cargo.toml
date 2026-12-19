@@ -1,6 +1,6 @@
 [package]
 name = "portable-workspace-mac"
-version = "0.3.53"
+version = "0.3.54"
 edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/whysosaket/orka"
@@ -80,7 +80,7 @@ keyring = { version = "3", features = ["apple-native"], optional = true }
 core-foundation = { version = "0.10", optional = true }
 security-framework = { version = "3.7", default-features = false, optional = true }
 objc2 = "0.6.4"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAppearance", "NSScreen", "NSWindow", "NSView", "NSResponder", "NSButton", "NSControl", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAppearance", "NSScreen", "NSWindow", "NSView", "NSResponder", "NSButton", "NSControl", "NSWorkspace", "NSRunningApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSData", "NSDictionary", "NSGeometry", "NSError", "NSLocale"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

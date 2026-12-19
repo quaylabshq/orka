@@ -115,6 +115,7 @@ struct State {
     title: String,
     runtime: Option<Arc<Runtime>>,
     mailbox: Option<mailbox::Inbox>,
+    resumed: Option<String>,
     waiting: Option<handover::Waiting>,
     outbox: local_queue::Queue,
     share_details: bool,
@@ -299,6 +300,7 @@ impl Host {
                 released: false,
                 moving: None,
                 mailbox: None,
+                resumed: None,
                 waiting: None,
                 transferring: false,
                 veto: None,
@@ -344,7 +346,8 @@ impl Host {
             "localId":self.id, "title":state.title, "source":self.tool, "roomId":state.room,
             "continued":state.runtime.as_ref().is_some_and(|r|r.native_id()!=self.native),
             "waitingForRelease":waiting,
-            "running":waiting || state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())
+            "running":waiting || state.stopped_id().is_some() ||
+                state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())
         }))
     }
     fn cancel_connection(&self) -> Result<()> {
@@ -374,6 +377,7 @@ impl Host {
         view["commands"] = json!(state.outbox.rows(&self.scope.account));
         drop(state);
         view["folder"] = self.source["path"].clone();
+        view["sharedDesktop"] = json!(cfg!(target_os = "macos"));
         view.as_object_mut()
             .unwrap()
             .extend(self.summary()?.as_object().unwrap().clone());
@@ -454,7 +458,7 @@ impl Host {
             self.takeover(field(input, "review")?, action == "fork")?;
             return self.view();
         }
-        if matches!(action, "send" | "cancel-delivery" | "open-original")
+        if matches!(action, "send" | "cancel-delivery")
             && self
                 .lock()?
                 .mailbox
@@ -464,12 +468,6 @@ impl Host {
             self.refresh(false)?;
         }
         let mut state = self.lock()?;
-        if action == "open-original" && state.mailbox.as_ref().is_some_and(mailbox::Inbox::is_queue)
-        {
-            drop(state);
-            crate::session_launcher::show_running_thread(&self.native)?;
-            return Ok(json!({"ok":true}));
-        }
         if action == "cancel-delivery" && state.room.is_none() && !state.ending {
             state
                 .mailbox
@@ -576,6 +574,15 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
     }
     let scope = Scope::from(&input)?;
     match action.as_str() {
+        #[cfg(target_os = "macos")]
+        "launch-desktop" => {
+            return blocking(move || {
+                scope.open()?;
+                crate::session_launcher::launch_with_endpoint(live_runtime::desktop_endpoint)?;
+                Ok(json!({"ok":true}))
+            })
+            .await;
+        }
         "subscribe" => return events::listen(scope, &input),
         "discover" => return directory::discover(scope, input["refresh"] == true).await,
         "start" | "open" => {

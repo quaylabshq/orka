@@ -186,7 +186,7 @@ impl Host {
                     state.history.messages = messages;
                     state.history.stamps = records.deps;
                 }
-                if !state.history.observed && state.room.is_none() {
+                if !state.history.observed && state.room.is_none() && state.stopped_id().is_none() {
                     state.mailbox = None;
                 }
             }

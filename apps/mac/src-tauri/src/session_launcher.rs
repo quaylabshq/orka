@@ -398,7 +398,14 @@ pub(crate) fn bundled_cli() -> Option<PathBuf> {
         use objc2_foundation::NSString;
         let url = NSWorkspace::sharedWorkspace()
             .URLForApplicationWithBundleIdentifier(&NSString::from_str("com.openai.codex"))?;
-        Some(PathBuf::from(url.path()?.to_string()).join("Contents/Resources/codex"))
+        let resources = PathBuf::from(url.path()?.to_string()).join("Contents/Resources");
+        let name = Tool::Codex.name();
+        let current = resources.join(format!("{name}-cli/bin/{name}"));
+        Some(if current.is_file() {
+            current
+        } else {
+            resources.join(name)
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -658,9 +665,47 @@ pub(crate) trait Host {
 
 struct MacHost;
 
-pub(crate) fn show_running_thread(id: &str) -> Result<()> {
-    let session = Uuid::parse_str(id).map_err(|_| "Invalid session identifier.")?;
-    MacHost.open_url(Tool::Codex, &format!("codex://threads/{session}"))
+// This opt-in launch changes only the new app process. Never quit a
+// running desktop or alter the user's default shell or login environment.
+#[cfg(target_os = "macos")]
+pub(crate) fn launch_with_endpoint(resolve: impl FnOnce() -> Result<String>) -> Result<()> {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    static LAUNCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LAUNCH
+        .try_lock()
+        .map_err(|_| "A launch is already in progress.")?;
+    let tool = Tool::Codex;
+    let bundle = Destination::Desktop.bundle(tool);
+    let available = || {
+        if !NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
+            bundle,
+        ))
+        .is_empty()
+        {
+            return Err("The desktop app is already running. Use this launch option next time you start it.".to_string());
+        }
+        Ok(())
+    };
+    if !app_installed(Destination::Desktop, tool) {
+        return Err(format!(
+            "Install the {} desktop app to use shared control.",
+            tool.label()
+        ));
+    }
+    MacHost.desktop_home(tool)?;
+    available()?;
+    let endpoint = resolve()?;
+    available()?;
+    checked(
+        Command::new("/usr/bin/open").args([
+            "-b",
+            bundle,
+            "--env",
+            &format!("CODEX_APP_SERVER_WS_URL={endpoint}"),
+        ]),
+        tool.label(),
+    )
 }
 
 impl Host for MacHost {

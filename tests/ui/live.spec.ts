@@ -172,7 +172,7 @@ for (const mode of ["queue", "shared-queue"] as const) {
   });
 }
 
-test("after Stop the owner can open the original and cancel a paused private message", async ({
+test("after Stop a private draft can be canceled without navigating away", async ({
   page,
 }) => {
   await openLive(page, "paused");
@@ -182,8 +182,17 @@ test("after Stop the owner can open the original and cancel a paused private mes
   await expect(page.getByText(/After Stop/)).toBeVisible();
   await prompt.fill("Review this change");
   await prompt.press("Enter");
-  await expect(page.getByText(/Queue paused. Start the message/)).toBeVisible();
-  await page.getByRole("button", { name: "Open original" }).click();
+  await expect(page.getByText(/Queued. Live will continue/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open original" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Shared control" }).click();
+  await expect(page.getByRole("dialog")).toContainText("same local server");
+  await expect(page.getByRole("dialog")).toContainText("until it quits");
+  await expect(
+    page.getByRole("button", { name: "Launch with Live" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await prompt.fill("Next draft");
   await page.getByRole("button", { name: "Cancel message" }).click();
   await expect(page.getByText(/After Stop/)).toBeVisible();
@@ -745,4 +754,18 @@ test("a new session prepares live sharing and can stay local before the first pr
   await dialog.getByRole("button", { name: "Start session" }).click();
   await page.getByRole("button", { name: "Cancel live sharing" }).click();
   await expect(page.getByRole("button", { name: "Share live" })).toBeVisible();
+});
+
+test("shared control launches only by an explicit local choice", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 880, height: 640 });
+  await openLive(page, "owner");
+  await page.getByRole("button", { name: /Launch .* with Live/ }).click();
+  const setup = page.getByRole("dialog");
+  await expect(setup).toContainText("Your chats stay private");
+  await setup.getByRole("button", { name: "Launch with Live" }).click();
+  await expect(setup).toContainText("already running");
+  await setup.getByRole("button", { name: "Launch with Live" }).click();
+  await expect(setup).toHaveCount(0);
 });
