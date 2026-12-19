@@ -1038,7 +1038,7 @@ test("first approval keeps one status pill and the local editor action", async (
   page,
 }) => {
   await fixture(page, "approval");
-  await expect(rows(page).locator(".index-status-pill")).toHaveText([
+  await expect(rows(page).locator(".th-badge")).toHaveText([
     "Awaiting approval",
   ]);
   await rows(page)
@@ -1063,7 +1063,7 @@ test("first approval keeps one status pill and the local editor action", async (
 for (const mode of ["paused", "blocked"]) {
   test(`import sharing ${mode} has clear status`, async ({ page }) => {
     await fixture(page, mode);
-    await expect(rows(page).locator(".index-status-pill")).toHaveText([
+    await expect(rows(page).locator(".th-badge")).toHaveText([
       mode === "paused" ? "Sharing paused" : "Sharing blocked",
     ]);
     await rows(page)

@@ -186,7 +186,7 @@ for (const kind of ["memory", "plan"] as const) {
 
   test(`${kind}: on this Mac`, async ({ page }) => {
     const view = await open(page, wide, { kind, local: true });
-    await expect(view.locator(".detail-status")).toHaveText("On this Mac");
+    await expect(view.locator(".th-badge")).toHaveText("On this Mac");
     await expect(rail(page).locator(".detail-compare")).toHaveCount(0);
     await capture(
       page,
@@ -198,7 +198,7 @@ for (const kind of ["memory", "plan"] as const) {
 
   test(`${kind}: local changes`, async ({ page }) => {
     const view = await open(page, wide, { kind, localChanges: true });
-    await expect(view.locator(".detail-status")).toHaveText("Local changes");
+    await expect(view.locator(".th-badge")).toHaveText("Local changes");
     await capture(
       page,
       folder,
@@ -238,7 +238,7 @@ for (const kind of ["memory", "plan"] as const) {
 
   test(`${kind}: folder disconnected`, async ({ page }) => {
     const view = await open(page, wide, { kind, disconnected: true });
-    await expect(view.locator(".detail-context")).toContainText(
+    await expect(view.locator(".th-banner")).toContainText(
       "Reconnect the project folder",
     );
     await expect(
@@ -490,7 +490,7 @@ test("session: launcher menu and launch error", async ({ page }) => {
 
 test("session: on this Mac", async ({ page }) => {
   const view = await open(page, wide, { kind: "session", local: true });
-  await expect(view.locator(".detail-status")).toHaveText("On this Mac");
+  await expect(view.locator(".th-badge")).toHaveText("On this Mac");
   await expect(view.locator(".session-turn").first()).toBeVisible();
   await capture(
     page,
@@ -502,7 +502,7 @@ test("session: on this Mac", async ({ page }) => {
 
 test("session: local changes", async ({ page }) => {
   const view = await open(page, wide, { kind: "session", localChanges: true });
-  await expect(view.locator(".detail-status")).toHaveText("Local changes");
+  await expect(view.locator(".th-badge")).toHaveText("Local changes");
   await expect(view.locator(".session-turn").first()).toBeVisible();
   await capture(
     page,

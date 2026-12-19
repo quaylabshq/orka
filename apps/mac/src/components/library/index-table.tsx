@@ -29,6 +29,7 @@ import {
   type IndexSort,
   type IndexSortDirection,
 } from "./index-pages.js";
+import { Badge, type BadgeTone } from "../ui/badge.js";
 import { ItemMenuButton } from "../ui/item-menu.js";
 import { useMemberPhoto } from "../access/member-names.js";
 import { ResourceItemMenu } from "./resource-menu.js";
@@ -103,12 +104,19 @@ function Person({ id, name }: { id: string; name: string }) {
   );
 }
 
+const statusTones: Record<IndexStatus["tone"], BadgeTone> = {
+  red: "danger",
+  amber: "warning",
+  blue: "accent",
+  neutral: "neutral",
+};
+
 function IndexStatusPill({ status }: { status: IndexStatus }) {
   return (
-    <span className="index-status-pill" data-tone={status.tone}>
+    <Badge tone={statusTones[status.tone]}>
       <status.icon size={12} aria-hidden="true" />
       {status.label}
-    </span>
+    </Badge>
   );
 }
 

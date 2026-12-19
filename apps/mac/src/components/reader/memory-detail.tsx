@@ -2,6 +2,7 @@ import React from "react";
 import { DownloadIcon } from "lucide-react";
 import type { SessionConflict } from "@portable/protocol";
 import type { Project, ProjectResource as Resource } from "../../types.js";
+import { Banner } from "../ui/banner.js";
 import { IconButton } from "../ui/icon-button.js";
 import { ConflictPanel } from "./conflict-panel.js";
 import { CopyLinkButton } from "../ui/copy-link-button.js";
@@ -140,12 +141,10 @@ export function MemoryDetail({
       }
       context={
         <>
-          {!editorPath && (
-            <p className="detail-context">
-              Reconnect the project folder in Settings to open files in your
-              editor.
-            </p>
-          )}
+          <Banner>
+            {!editorPath &&
+              "Reconnect the project folder in Settings to open files in your editor."}
+          </Banner>
           {conflicts
             .filter((conflict) => conflict.resourceId === resource.resourceId)
             .map((conflict) => (
