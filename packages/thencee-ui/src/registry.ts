@@ -103,6 +103,8 @@ export const foundations = {
     "list-width": 340,
     "banner-slot": 40,
     "field-message": 16,
+    "dialog-width": 440,
+    "toast-width": 360,
   },
   z: {
     base: 0,
@@ -113,7 +115,10 @@ export const foundations = {
     toast: 300,
     tooltip: 400,
   },
-  opacity: { disabled: 0.45 },
+  /** Solid fills with no hover step (the primary button) fade instead. */
+  opacity: { disabled: 0.45, hover: 0.88, pressed: 0.76 },
+  iconStroke: 1.75,
+  spin: 900,
   focus: { width: 2, offset: 2 },
 } as const;
 
@@ -256,6 +261,9 @@ export const contrastPairs: readonly {
   { fg: "fg-muted", bg: "bg-selected", min: 4.5 },
   { fg: "fg-accent", bg: "bg-app", min: 4.5 },
   { fg: "fg-accent", bg: "bg-accent-subtle", min: 4.5 },
+  { fg: "fg-default", bg: "bg-info-subtle", min: 4.5 },
+  { fg: "fg-default", bg: "bg-warning-subtle", min: 4.5 },
+  { fg: "fg-default", bg: "bg-danger-subtle", min: 4.5 },
   { fg: "fg-success", bg: "bg-success-subtle", min: 4.5 },
   { fg: "fg-warning", bg: "bg-warning-subtle", min: 4.5 },
   { fg: "fg-danger", bg: "bg-danger-subtle", min: 4.5 },
@@ -275,7 +283,8 @@ export const contrastPairs: readonly {
 
 // Tier 1, per direction: scales generated in OKLCH from a few numbers each.
 
-type GrayRecipe = { hue: number; chroma: number } & Record<
+/** Gray lightness per step and theme, its tint, and how strongly accents tint steps 1 to 8. */
+type GrayRecipe = { hue: number; chroma: number; tint: number } & Record<
   Theme,
   Twelve<number>
 >;
@@ -336,7 +345,7 @@ function accentScale(
   const nineL = hexToOklch(nine.hex).l;
   const scale = [
     ...l.map((offset, index) =>
-      oklch(curve[index] + offset, chroma * c[index], hue),
+      oklch(curve[index] + offset, chroma * c[index] * gray.tint, hue),
     ),
     nine.hex,
     // Hover moves away from the label color, so the label stays readable.
@@ -353,7 +362,7 @@ const solids: Record<Exclude<ScaleName, "gray">, SolidRecipe> = {
   verdigris: {
     hue: verdigris.h,
     chroma: verdigris.c,
-    light: 0.63,
+    light: 0.615,
     dark: "#5dafa4",
   },
   copper: {
@@ -386,7 +395,7 @@ export const directions: readonly Direction[] = [
     id: "a",
     name: "Quiet",
     rationale:
-      "Pure neutral greys and soft borders let content carry the screen. Compact controls and a medium radius keep it calm without feeling sparse.",
+      "Pure neutral greys, soft borders and softened ink let content carry the screen. Regions separate by tone more than by lines, and compact controls with a medium radius keep it calm.",
     dials: {
       density: {
         name: "Compact",
@@ -409,13 +418,14 @@ export const directions: readonly Direction[] = [
     tokens: rawScales({
       hue: 0,
       chroma: 0,
+      tint: 0.75,
       light: [
-        0.993, 0.982, 0.958, 0.94, 0.922, 0.908, 0.885, 0.842, 0.67, 0.64, 0.51,
-        0.255,
+        0.995, 0.978, 0.958, 0.942, 0.926, 0.915, 0.895, 0.85, 0.67, 0.64, 0.5,
+        0.29,
       ],
       dark: [
-        0.19, 0.218, 0.252, 0.278, 0.302, 0.322, 0.36, 0.43, 0.54, 0.585, 0.765,
-        0.94,
+        0.225, 0.25, 0.28, 0.305, 0.33, 0.345, 0.375, 0.44, 0.56, 0.6, 0.77,
+        0.93,
       ],
     }),
   },
@@ -444,15 +454,16 @@ export const directions: readonly Direction[] = [
       },
     },
     tokens: rawScales({
-      hue: 70,
-      chroma: 0.008,
+      hue: 75,
+      chroma: 0.012,
+      tint: 1,
       light: [
-        0.988, 0.975, 0.95, 0.928, 0.906, 0.882, 0.848, 0.79, 0.64, 0.605,
-        0.465, 0.2,
+        0.985, 0.958, 0.938, 0.918, 0.898, 0.875, 0.84, 0.78, 0.63, 0.6, 0.45,
+        0.18,
       ],
       dark: [
-        0.172, 0.208, 0.248, 0.282, 0.314, 0.35, 0.402, 0.485, 0.55, 0.595,
-        0.805, 0.965,
+        0.175, 0.2, 0.24, 0.272, 0.302, 0.34, 0.392, 0.475, 0.56, 0.6, 0.81,
+        0.97,
       ],
     }),
   },
@@ -460,7 +471,7 @@ export const directions: readonly Direction[] = [
     id: "c",
     name: "Crisp",
     rationale:
-      "Greys tinted faintly toward verdigris and sharp hairline borders give a precise, tool-like frame. Mac-native control sizes and a tight radius fit the most content in a window.",
+      "White content, cool greys tinted toward verdigris and sharp hairline borders give a precise, tool-like frame. Mac-native control sizes and a tight radius fit the most content in a window.",
     dials: {
       density: {
         name: "Mac-native",
@@ -481,15 +492,14 @@ export const directions: readonly Direction[] = [
       },
     },
     tokens: rawScales({
-      hue: 190,
-      chroma: 0.006,
+      hue: verdigris.h,
+      chroma: 0.01,
+      tint: 1.3,
       light: [
-        0.997, 0.982, 0.96, 0.94, 0.918, 0.862, 0.808, 0.73, 0.65, 0.615, 0.505,
-        0.235,
+        1, 0.975, 0.955, 0.935, 0.915, 0.83, 0.77, 0.68, 0.64, 0.61, 0.5, 0.22,
       ],
       dark: [
-        0.16, 0.198, 0.24, 0.272, 0.302, 0.385, 0.445, 0.52, 0.555, 0.6, 0.785,
-        0.955,
+        0.145, 0.18, 0.225, 0.258, 0.29, 0.4, 0.46, 0.54, 0.56, 0.6, 0.79, 0.96,
       ],
     }),
   },

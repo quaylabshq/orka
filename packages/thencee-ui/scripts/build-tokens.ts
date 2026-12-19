@@ -33,7 +33,18 @@ const darkRules = (selector: string, lines: string[]) =>
 const ref = ([scale, step]: Ref) => `var(--${scale}-${step})`;
 
 function fixed() {
-  const { font, text, space, icon, layout, z, opacity, focus } = foundations;
+  const {
+    font,
+    text,
+    space,
+    icon,
+    iconStroke,
+    layout,
+    z,
+    opacity,
+    focus,
+    spin,
+  } = foundations;
   return [
     `--font-sans: ${font.sans};`,
     `--font-mono: ${font.mono};`,
@@ -53,7 +64,11 @@ function fixed() {
       ([name, value]) => `--layout-${name}: ${px(value)};`,
     ),
     ...Object.entries(z).map(([name, value]) => `--z-${name}: ${value};`),
-    `--opacity-disabled: ${opacity.disabled};`,
+    ...Object.entries(opacity).map(
+      ([name, value]) => `--opacity-${name}: ${value};`,
+    ),
+    `--icon-stroke: ${iconStroke};`,
+    `--duration-spin: ${spin}ms;`,
     `--focus-width: ${px(focus.width)};`,
     `--focus-offset: ${px(focus.offset)};`,
     "--radius-full: 999px;",
