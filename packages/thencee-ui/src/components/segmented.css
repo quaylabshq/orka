@@ -61,3 +61,13 @@
   opacity: var(--opacity-disabled);
   pointer-events: none;
 }
+
+/* One option can be off while the others stay usable. A disabled group fades once, not per option. */
+.th-segmented__item:is(:disabled, [data-disabled], [aria-disabled="true"]) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
+
+.th-segmented:is([data-disabled], [aria-disabled="true"]) .th-segmented__item {
+  opacity: 1;
+}
