@@ -1819,17 +1819,28 @@ fn launch_checked(
             .as_array()
             .cloned()
             .unwrap_or_default();
-        if !sources.contains(&session.resource["resourceId"]) {
+        // Retain the local relationship so a later first upload of the original
+        // is reflected in the fork's next share. Resuming must keep its history.
+        let project = session.resource["projectId"]
+            .as_str()
+            .ok_or("Missing project")?;
+        if target["resourceId"] != session.resource["resourceId"]
+            && !sources.contains(&session.resource["resourceId"])
+        {
             sources.push(session.resource["resourceId"].clone());
+        }
+        for source in native::session_sources(&db, project, &native_id)?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if !sources.contains(source) {
+                sources.push(source.clone());
+            }
         }
         db::set(
             &db,
-            &format!(
-                "sessionSources:{}:{native_id}",
-                session.resource["projectId"]
-                    .as_str()
-                    .ok_or("Missing project")?
-            ),
+            &format!("sessionSources:{project}:{native_id}"),
             &json!(sources),
         )?;
     }

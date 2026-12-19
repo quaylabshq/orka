@@ -1510,7 +1510,10 @@ fn fork_opens_captured_session_after_source_catalog_refreshes() {
 
 #[test]
 fn fork_keeps_its_capture_when_the_owned_native_session_gets_a_new_shared_revision() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
     let (id, append) = growing_session(&f, Tool::Claude);
     let host = FakeHost {
         fork_change: Some("revision"),
@@ -1524,6 +1527,10 @@ fn fork_keeps_its_capture_when_the_owned_native_session_gets_a_new_shared_revisi
     assert_eq!(host.calls.borrow().len(), 1);
     let current = crate::local_resources::resource(&f.db, &id).unwrap();
     assert_eq!(current["revision"], 2);
+    assert_eq!(
+        native::session_sources(&f.db, project, opened["nativeId"].as_str().unwrap()).unwrap(),
+        json!([id])
+    );
     let copied =
         crate::local_resources::resource(&f.db, opened["resourceId"].as_str().unwrap()).unwrap();
     let records = json!(crate::history::resource_records(&copied).unwrap()).to_string();
@@ -1647,6 +1654,29 @@ fn fork_attribution_follows_the_new_native_id_without_changing_source_ownership(
         .unwrap(),
         json!(["inherited-source", id])
     );
+    // Forking the as-yet unpublished copy must still require its shared original.
+    let next = session_launcher::launch_with(
+        result["resourceId"].as_str().unwrap(),
+        Tool::Codex,
+        Destination::Desktop,
+        true,
+        &FakeHost::default(),
+    )
+    .unwrap();
+    let mut sources = native::session_sources(
+        &f.db,
+        project["id"].as_str().unwrap(),
+        next["nativeId"].as_str().unwrap(),
+    )
+    .unwrap();
+    crate::session_forks::resolve_local_parents(
+        &f.db,
+        &project,
+        "codex",
+        sources.as_array_mut().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sources, json!(["inherited-source", id]));
     assert_eq!(indexer::binding(&f.db, id).unwrap(), binding);
     assert_eq!(governance_resource(&f, id), resource);
 }
@@ -3597,18 +3627,50 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
     let project_id = f.project["id"].as_str().unwrap();
     db::upsert(&f.db, "projects", project_id, "", &f.project).unwrap();
 
-    for (source, target, shared) in [
-        ("claude", Tool::Pi, true),
-        ("pi", Tool::Claude, true),
-        ("pi", Tool::Claude, false),
+    for (source, target, revision) in [
+        ("claude", Tool::Pi, Some(1)),
+        ("pi", Tool::Claude, Some(1)),
+        ("pi", Tool::Claude, Some(0)),
+        ("pi", Tool::Claude, None),
     ] {
+        let shared = revision == Some(1);
         let inherited = uuid::Uuid::new_v4().to_string();
-        let original_id = if shared {
-            let mut original = session(&f, source, true);
+        let original_id = if let Some(revision) = revision {
+            let mut original = session(&f, source, shared);
             original["sourceId"] = json!(source_id);
             original["contextSources"] = json!([inherited]);
+            original["revision"] = json!(revision);
             let id = original["resourceId"].as_str().unwrap();
             db::upsert(&f.db, "resources", id, project_id, &original).unwrap();
+            let mut binding = indexer::binding(&f.db, id).unwrap();
+            if revision == 0 {
+                // The pending fork has its own local parent in the original provider.
+                let mut ancestor = session(&f, source, false);
+                ancestor["revision"] = json!(0);
+                ancestor["sourceId"] = json!(source_id);
+                ancestor["contextSources"] = json!(["restricted-source"]);
+                let prior = ancestor["resourceId"].as_str().unwrap();
+                db::upsert(&f.db, "resources", prior, project_id, &ancestor).unwrap();
+                db::upsert(
+                    &f.db,
+                    "bindings",
+                    prior,
+                    project_id,
+                    &json!({"nativeId":uuid::Uuid::new_v4(),"base":ancestor}),
+                )
+                .unwrap();
+                db::set(
+                    &f.db,
+                    &format!(
+                        "sessionSources:{project_id}:{}",
+                        binding["nativeId"].as_str().unwrap()
+                    ),
+                    &json!([prior]),
+                )
+                .unwrap();
+            }
+            binding["base"] = original.clone();
+            db::upsert(&f.db, "bindings", id, project_id, &binding).unwrap();
             id.to_owned()
         } else {
             let id = uuid::Uuid::new_v4().to_string();
@@ -3640,6 +3702,28 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             &FakeHost::default(),
         )
         .unwrap();
+        if revision.is_none() {
+            // A private handoff receipt can omit the original even while a
+            // pending copy now carries additional sources in its native history.
+            let mut pending = crate::local_resources::resource(&f.db, &original_id).unwrap();
+            pending["revision"] = json!(0);
+            let native = uuid::Uuid::new_v4();
+            db::upsert(&f.db, "resources", &original_id, project_id, &pending).unwrap();
+            db::upsert(
+                &f.db,
+                "bindings",
+                &original_id,
+                project_id,
+                &json!({"base":pending,"nativeId":native}),
+            )
+            .unwrap();
+            db::set(
+                &f.db,
+                &format!("sessionSources:{project_id}:{native}"),
+                &json!(["restricted-source"]),
+            )
+            .unwrap();
+        }
         let artifact = launch["handoff"].as_str().unwrap();
         let initial_prompt = format!("Continue from {artifact}");
         let id = uuid::Uuid::new_v4();
@@ -3687,9 +3771,35 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             .find(|change| change["id"] == receipt["requestId"])
             .unwrap();
         let sources = queued["resource"]["contextSources"].as_array().unwrap();
-        assert_eq!(sources.len(), if shared { 2 } else { 1 });
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources.contains(&json!("restricted-source")), !shared);
         assert!(sources.contains(&json!(inherited)));
         assert_eq!(sources.contains(&json!(original_id)), shared);
+        if revision.is_none() {
+            let mut published = crate::local_resources::resource(&f.db, &original_id).unwrap();
+            published["revision"] = json!(1);
+            db::upsert(&f.db, "resources", &original_id, project_id, &published).unwrap();
+            let preview =
+                crate::selective_sharing::preview_from_local(&f.db, &f.project, &request, local)
+                    .unwrap();
+            let change = db::get(
+                &f.db,
+                &format!(
+                    "share-preview:{}",
+                    preview["previewToken"].as_str().unwrap()
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                change["change"]["resource"]["contextSources"],
+                json!([inherited, original_id])
+            );
+            native::bind_handoff(&f.db, project_id, &id.to_string(), &records).unwrap();
+            assert_eq!(
+                native::session_sources(&f.db, project_id, &id.to_string()).unwrap(),
+                json!([inherited, original_id])
+            );
+        }
     }
 }
 
@@ -3986,4 +4096,46 @@ fn antigravity_conversations_continue_in_a_new_cli_conversation_from_a_markdown_
         session_launcher::resume_with(resource_id, Tool::Antigravity, Destination::Terminal, &host)
             .unwrap();
     assert_eq!(again["handoff"], opened["handoff"]);
+}
+
+#[test]
+fn a_private_session_fork_inherits_context_without_linking_a_local_id() {
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
+    super::local_resource_tests::prepare(&mut f);
+    let project = f.project["id"].as_str().unwrap();
+    let mut local = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    let id = local["resource"]["resourceId"].as_str().unwrap().to_owned();
+    local["resource"]["contextSources"] = json!(["inherited"]);
+    db::upsert(&f.db, "local_resources", &id, project, &local).unwrap();
+    let result = session_launcher::launch_with(
+        &id,
+        Tool::Codex,
+        Destination::Terminal,
+        true,
+        &FakeHost::default(),
+    )
+    .unwrap();
+    assert_eq!(result["forked"], true);
+    let read = || {
+        let mut sources =
+            native::session_sources(&f.db, project, result["nativeId"].as_str().unwrap()).unwrap();
+        crate::session_forks::resolve_local_parents(
+            &f.db,
+            &f.project,
+            "codex",
+            sources.as_array_mut().unwrap(),
+        )
+        .unwrap();
+        sources
+    };
+    assert_eq!(read(), json!(["inherited"]));
+    let mut published = local["resource"].clone();
+    published["revision"] = json!(1);
+    db::upsert(&f.db, "resources", &id, project, &published).unwrap();
+    assert_eq!(read(), json!(["inherited", id]));
+    assert!(f.outbox().is_empty());
 }

@@ -3275,3 +3275,56 @@ async fn sync_keeps_an_agent_session_queued_until_the_service_stores_it_and_send
         assert!(f.resources().contains(&published), "{source}");
     }
 }
+
+#[test]
+fn existing_fork_can_be_shared_while_its_parent_waits_for_first_upload() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
+    f.project["sharing"]["session"] = json!(true);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let parent = f
+        .resources()
+        .into_iter()
+        .find(|r| r["kind"] == "session")
+        .unwrap();
+    assert_eq!(parent["revision"], 0);
+    let queued = f.outbox();
+    let id = parent["resourceId"].as_str().unwrap();
+    let binding = indexer::binding(&f.db, id).unwrap();
+    let child = uuid::Uuid::new_v4().to_string();
+    let inherited = uuid::Uuid::new_v4().to_string();
+    let key = format!("sessionSources:{project}:{child}");
+    db::set(&f.db, &key, &json!([inherited, id])).unwrap();
+    let path = native::codex_home()
+        .unwrap()
+        .join("sessions")
+        .join(format!("rollout-{child}.jsonl"));
+    fs::write(path, native::encode(&[
+        json!({"type":"session_meta","payload":{"id":child,"cwd":f.root,"source":"cli","forked_from_id":binding["nativeId"]}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Continue the task"}]}}),
+    ])).unwrap();
+    let local = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry["nativeId"] == child)
+        .unwrap();
+    let mut request = input(&f);
+    request["kind"] = json!("session");
+    request["resourceId"] = local["resource"]["resourceId"].clone();
+    let preview =
+        selective_sharing::preview_from_local(&f.db, &f.project, &request, &local).unwrap();
+    request["previewToken"] = preview["previewToken"].clone();
+    let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+    let outbox = f.outbox();
+    let change = outbox
+        .iter()
+        .find(|c| c["id"] == receipt["requestId"])
+        .unwrap();
+    assert_eq!(change["resource"]["contextSources"], json!([inherited]));
+    assert_eq!(db::get(&f.db, &key).unwrap(), json!([inherited, id]));
+    assert!(!queued.is_empty() && queued.iter().all(|c| outbox.contains(c)));
+}

@@ -999,6 +999,75 @@ fn pi_session(f: &Fixture, header: Value) -> String {
 }
 
 #[tokio::test]
+async fn automatic_and_selected_shares_keep_a_pending_parents_sources() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    let project = f.project["id"].as_str().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let parent = json!({"resourceId":id,"projectId":project,"kind":"session","source":"pi",
+        "owner":owner,"revision":0,"deleted":false,"contextSources":["shared-memory"]});
+    db::upsert(&f.db, "resources", &id, project, &parent).unwrap();
+    db::upsert(
+        &f.db,
+        "bindings",
+        &id,
+        project,
+        &json!({"base":parent,"nativeId":uuid::Uuid::new_v4(),"paths":[]}),
+    )
+    .unwrap();
+    let child = AgentSession::start(&f, "pi");
+    db::set(
+        &f.db,
+        &format!("sessionSources:{project}:{}", child.id),
+        &json!([id]),
+    )
+    .unwrap();
+    let child_id = child.resource_id(&f);
+    assert_eq!(
+        selected_share(&f, &child_id)["contextSources"],
+        json!(["shared-memory"])
+    );
+    // A pre-upgrade snapshot can also have cached the pending ID.
+    let cached = json!({"resourceId":child_id,"projectId":project,"kind":"session","source":"pi",
+        "owner":owner,"revision":0,"deleted":false,"contextSources":[id]});
+    db::upsert(&f.db, "resources", &child_id, project, &cached).unwrap();
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0]["contextSources"], json!(["shared-memory"]));
+}
+
+#[tokio::test]
+async fn an_older_resume_does_not_link_a_published_session_to_itself() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    let session = AgentSession::start(&f, "pi");
+    let id = session.resource_id(&f);
+    assert!(!sync_once(&f, &owner).await);
+    assert_eq!(shared(&f, &id)["revision"], 1);
+    db::set(
+        &f.db,
+        &format!(
+            "sessionSources:{}:{}",
+            f.project["id"].as_str().unwrap(),
+            session.id
+        ),
+        &json!([id, "shared-memory"]),
+    )
+    .unwrap();
+    session.write(&f, &["First turn", "Second turn"]);
+    later(&f);
+    assert_eq!(
+        selected_share(&f, &id)["contextSources"],
+        json!(["shared-memory"])
+    );
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 2);
+    assert_eq!(pushed[1]["contextSources"], json!(["shared-memory"]));
+}
+
+#[tokio::test]
 async fn a_continued_copy_names_the_session_it_was_opened_from_however_it_is_shared() {
     let (mut f, service, owner) = connected(service_for("opencode", true)).await;
     govern(&mut f);
@@ -1737,6 +1806,43 @@ fn handoff_continuation(f: &Fixture, parent: &Value) -> String {
     )
     .unwrap();
     continued
+}
+
+#[tokio::test]
+async fn automatic_handoff_keeps_the_pending_forks_inherited_sources() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+    let project = f.project["id"].as_str().unwrap();
+    let pending = |sources: Value| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let native = uuid::Uuid::new_v4().to_string();
+        let parent = json!({"resourceId":id,"projectId":project,"kind":"session","source":"claude",
+            "owner":owner,"revision":0,"deleted":false,"contextSources":[]});
+        db::upsert(&f.db, "resources", &id, project, &parent).unwrap();
+        db::upsert(
+            &f.db,
+            "bindings",
+            &id,
+            project,
+            &json!({"base":parent,"nativeId":native,"paths":[]}),
+        )
+        .unwrap();
+        db::set(
+            &f.db,
+            &format!("sessionSources:{project}:{native}"),
+            &sources,
+        )
+        .unwrap();
+        parent
+    };
+    let original = pending(json!(["restricted-memory"]));
+    let fork = pending(json!([original["resourceId"]]));
+    handoff_continuation(&f, &fork);
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0]["contextSources"], json!(["restricted-memory"]));
 }
 
 #[tokio::test]

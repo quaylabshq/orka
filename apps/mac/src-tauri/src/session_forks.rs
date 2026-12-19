@@ -34,6 +34,141 @@ fn claude_parent<'a>(id: &str, records: &'a [Value]) -> Option<&'a str> {
     parents.all(|other| other == parent).then_some(parent)
 }
 
+pub(crate) fn extend_sources(sources: &mut Vec<Value>, inherited: &Value) {
+    for id in inherited.as_array().into_iter().flatten() {
+        if !sources.contains(id) {
+            sources.push(id.clone());
+        }
+    }
+}
+
+pub(crate) fn resolve_publication_sources(
+    db: &Connection,
+    project: &Value,
+    tool: &str,
+    id: &str,
+    sources: &mut Vec<Value>,
+) -> Result<()> {
+    resolve_local_parents(db, project, tool, sources)?;
+    // Older resumes saved their own ID. It is a dependency for a distinct
+    // child, but a new revision cannot derive from itself.
+    sources.retain(|source| source != id);
+    Ok(())
+}
+
+/// Keep original IDs in local history. Only the reviewed copy substitutes
+/// a verified local parent's dependencies for its unpublished ID. Once the
+/// parent publishes, the next review will include it again.
+pub(crate) fn resolve_local_parents(
+    db: &Connection,
+    project: &Value,
+    tool: &str,
+    sources: &mut Vec<Value>,
+) -> Result<()> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let mut local = Vec::new();
+    // Group references by the provider that recorded them. After a handoff,
+    // the original provider may itself have forks with no handoff of their own.
+    let mut pending_by_tool =
+        std::collections::BTreeMap::from([(tool.to_owned(), sources.clone())]);
+    while let Some((tool, ids)) = pending_by_tool.pop_first() {
+        let pending = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
+        let candidates = db::rows(
+            db,
+            "SELECT json_object('parent',json(r.value),'nativeId',json_extract(b.value,'$.nativeId'))
+             FROM resources r JOIN bindings b ON b.id=r.id AND b.project=r.project
+             WHERE r.project=?1 AND r.id IN (SELECT value FROM json_each(?2))
+               AND json_extract(r.value,'$.resourceId')=r.id
+               AND json_extract(r.value,'$.kind')='session'
+               AND json_extract(r.value,'$.revision')=0
+               AND json_extract(b.value,'$.base.revision')=0
+               AND json_extract(b.value,'$.base.resourceId')=r.id
+               AND json_extract(b.value,'$.base.owner')=json_extract(r.value,'$.owner')
+               AND json_extract(b.value,'$.base.source')=json_extract(r.value,'$.source')
+               AND json_extract(b.value,'$.base.sourceId') IS json_extract(r.value,'$.sourceId')
+             UNION ALL
+             SELECT json_object('parent',json_extract(l.value,'$.resource'),
+                                'nativeId',json_extract(l.value,'$.nativeId'),'private',1)
+             FROM local_resources l
+             WHERE l.project=?1 AND l.id IN (SELECT value FROM json_each(?2))
+               AND json_extract(l.value,'$.resource.resourceId')=l.id
+               AND json_extract(l.value,'$.resource.kind')='session'
+               AND json_extract(l.value,'$.resource.nativeSession')=1
+               AND json_extract(l.value,'$.resource.owner') IS NULL
+               AND json_extract(l.value,'$.resource.revision') IS NULL
+               AND json_extract(l.value,'$.owner') IS NULL
+               AND NOT EXISTS (SELECT 1 FROM resources WHERE id=l.id)
+               AND NOT EXISTS (SELECT 1 FROM bindings WHERE id=l.id)",
+            &[&project_id, &pending],
+        )?;
+        if candidates.is_empty() {
+            continue;
+        }
+        let user = db::get(db, "user")?;
+        for row in candidates {
+            let parent = &row["parent"];
+            let (Some(native), Some(provider)) =
+                (row["nativeId"].as_str(), parent["source"].as_str())
+            else {
+                continue;
+            };
+            if local.contains(&parent["resourceId"])
+                || !user.is_string()
+                || parent["sourceId"] != project["sourceId"]
+                || parent["deleted"] != false
+                || !parent["access"].is_null()
+            {
+                continue;
+            }
+            // Only a recorded handoff can link two different providers.
+            if provider != tool
+                && !handoffs(db, project, &tool)?
+                    .iter()
+                    .any(|handoff| handoff["parentId"] == parent["resourceId"])
+            {
+                continue;
+            }
+            if row["private"] == 1 {
+                // A revoked import may have lost its shared row. Its origin
+                // still identifies it, even before the next catalog refresh.
+                let Some(path) = parent["logicalPath"].as_str() else {
+                    continue;
+                };
+                if !crate::local_resources::origin(
+                    db,
+                    project,
+                    "session",
+                    provider,
+                    path,
+                    Some(native),
+                )?
+                .is_null()
+                {
+                    continue;
+                }
+            } else if parent["owner"] != user {
+                continue;
+            }
+            let saved = crate::native::session_sources(db, project_id, native)?;
+            for inherited in [&parent["contextSources"], &saved] {
+                if inherited.as_array().is_some_and(|ids| !ids.is_empty()) {
+                    extend_sources(sources, inherited);
+                    extend_sources(
+                        pending_by_tool.entry(provider.to_owned()).or_default(),
+                        inherited,
+                    );
+                }
+            }
+            local.push(parent["resourceId"].clone());
+        }
+    }
+    sources.retain(|id| !local.contains(id));
+    Ok(())
+}
+
 pub fn info(db: &Connection, id: &str) -> Result<Value> {
     let local = db::get(db, &format!("sessionFork:{id}"))?;
     if !local.is_null() {
@@ -745,6 +880,31 @@ pub fn handoff_origin(
     }))
 }
 
+/// A private handoff can record the parent separately. Include its local ID
+/// for the ancestry walk even when the original is still waiting for upload.
+pub(crate) fn include_handoff_parent(
+    db: &Connection,
+    project: &str,
+    parent: &Value,
+    sources: &mut Vec<Value>,
+) -> Result<()> {
+    let Some(id) = parent.as_str().filter(|_| !sources.contains(parent)) else {
+        return Ok(());
+    };
+    let known: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM resources WHERE project=?1 AND id=?2
+                           UNION ALL SELECT 1 FROM local_resources WHERE project=?1 AND id=?2)",
+            [project, id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if known {
+        sources.push(parent.clone());
+    }
+    Ok(())
+}
+
 /// Recover the original access references from the exact records being
 /// shared. This also covers native tools that Orka only scans for its local
 /// catalog, without relying on a provider's native ID or an automatic sync.
@@ -767,7 +927,7 @@ pub(crate) fn inherit_handoff_sources(
         }) {
             continue;
         }
-        let inherited = match handoff["contextSources"].as_array() {
+        let mut inherited = match handoff["contextSources"].as_array() {
             Some(sources) => sources.clone(),
             _ => {
                 // Older receipts kept the references in the revocation record.
@@ -791,6 +951,7 @@ pub(crate) fn inherit_handoff_sources(
                 sources
             }
         };
+        include_handoff_parent(db, project_id, &handoff["parentId"], &mut inherited)?;
         for source in inherited {
             if source != resource["resourceId"] && !sources.contains(&source) {
                 sources.push(source);

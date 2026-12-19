@@ -218,6 +218,21 @@ pub(crate) fn preview_from_local_with_progress(
     } else {
         (None, None)
     };
+    if resource["kind"] == "session" {
+        if let Some(refs) = resource["contextSources"].as_array_mut() {
+            crate::session_forks::resolve_publication_sources(
+                db,
+                &scoped,
+                local["resource"]["source"]
+                    .as_str()
+                    .ok_or("Missing provider")?,
+                local["resource"]["resourceId"]
+                    .as_str()
+                    .ok_or("Missing resource")?,
+                refs,
+            )?;
+        }
+    }
     prepared();
     resource = crate::context_sharing::publication_resource(
         db,
