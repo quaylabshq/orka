@@ -96,9 +96,10 @@
   .source-folder-result {
     @apply block text-body-xs text-secondary;
   }
+  /* Open blocks inside a dialog: the card line, no fill of their own. */
   .repository-folder-options,
   .repository-connection-summary {
-    @apply rounded-xl border border-card-edge bg-card;
+    @apply rounded-xl border border-card-edge;
   }
   .repository-folder-option {
     @apply flex items-center justify-between gap-3 px-3 py-2;
@@ -138,28 +139,18 @@
   .repository-picker-field {
     @apply flex min-w-0 flex-col gap-2 text-label-xs;
   }
-  .repository-location {
-    @apply flex flex-col gap-2;
+  /* Clone to: the path on one line, Change… beside it. */
+  .repository-location-value {
+    @apply flex min-w-0 items-center gap-2;
   }
-  .repository-location > p > span,
-  .repository-workspace-path > span {
-    @apply text-foreground;
+  .repository-location-value > .th-path {
+    @apply min-w-0 flex-1;
   }
-  .repository-location details[open],
-  .repository-location-fields {
-    @apply flex flex-col gap-3;
-  }
-  .repository-workspace-row {
-    @apply flex items-start justify-between gap-3;
-  }
-  .repository-workspace-path {
-    @apply min-w-0;
-  }
-  .repository-workspace-path > span {
-    @apply block select-text;
-  }
-  .repository-workspace-row > button {
+  .repository-location-value > button {
     @apply shrink-0;
+  }
+  .repository-location-missing {
+    @apply min-w-0 flex-1 text-muted;
   }
   .repository-dialog summary {
     @apply cursor-pointer text-label-caption text-muted;

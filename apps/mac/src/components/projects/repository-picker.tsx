@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { GithubMarkIcon } from "../ui/icons.js";
 import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { save } from "@tauri-apps/plugin-dialog";
 import type { GitHubRepository } from "@portable/protocol";
 import type { Project } from "../../types.js";
 import type { RepositoryController } from "./use-repositories.js";
@@ -16,6 +16,7 @@ import { Button } from "../ui/button.js";
 import { CopyLinkButton } from "../ui/copy-link-button.js";
 import { Icon } from "../ui/icon.js";
 import { TextField } from "../ui/text-field.js";
+import { Path } from "../ui/choice.js";
 import { useConnectProject } from "./use-project-setup.js";
 import { ActionPopover } from "../library/resource-actions.js";
 import { PermissionSelect } from "../access/permission-select.js";
@@ -265,6 +266,22 @@ export function RepositoryPicker({
   };
   const defaultName = selected?.fullName.split("/")[1] ?? "";
   const name = folderName ?? defaultName;
+  const destination = directory && `${directory.replace(/\/+$/, "")}/${name}`;
+  // One macOS save panel picks the folder and names the checkout: its last segment is the name.
+  const changeLocation = () =>
+    run(async () => {
+      const value = await save({
+        title: "Choose where to clone",
+        defaultPath: destination || name || undefined,
+      });
+      if (typeof value !== "string") return;
+      const path = value.replace(/\/+$/, "");
+      const cut = path.lastIndexOf("/");
+      if (cut < 0 || cut === path.length - 1) return;
+      setDirectory(path.slice(0, cut) || "/");
+      setFolderName(path.slice(cut + 1));
+    });
+  const canConnect = Boolean(status && !needsAuth && !connected);
   const connect = () =>
     run(async () => {
       if (!selected) return;
@@ -315,92 +332,84 @@ export function RepositoryPicker({
     <Modal
       title="Connect repository"
       className="repository-dialog"
-      closeLabel="Close repository connection"
       error={error || loadError || matchingError || undefined}
       fullWidthError
-      closeDisabled={busy}
       onClose={close}
       footer={
-        ((onLocalFolder && !source && !authorization) ||
-          (onUseExistingFolder && existing && !connected && !authorization) ||
-          (status && !needsAuth && !connected)) && (
-          <>
-            {onUseExistingFolder &&
-              existing &&
-              !connected &&
-              !(checkoutConflict && status && !needsAuth && canConnectSource) &&
-              !authorization && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => onUseExistingFolder(existing)}
-                >
-                  Use existing folder
-                </Button>
-              )}
-            {onLocalFolder && !source && !authorization && (
+        <>
+          {onUseExistingFolder &&
+            existing &&
+            !connected &&
+            !(checkoutConflict && status && !needsAuth && canConnectSource) &&
+            !authorization && (
               <Button
-                size="sm"
-                className="repository-local-option"
                 variant="secondary"
                 disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    if (await onLocalFolder()) onConnected();
-                  })
-                }
+                onClick={() => onUseExistingFolder(existing)}
               >
-                Use Local Folder
+                Use existing folder
               </Button>
             )}
-            {status &&
-              !needsAuth &&
-              !connected &&
-              (sourceAccess?.state === "access_unavailable" ? (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => source && onRequestAccess(source)}
-                >
-                  Request access
-                </Button>
-              ) : sourceAccess?.state === "unavailable" ? (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void run(() => controller.recheck(source!.id))}
-                >
-                  Retry access check
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={
-                    busy ||
-                    loading ||
-                    checkingFolder ||
-                    Boolean(duplicateBinding) ||
-                    Boolean(loadError || matchingError) ||
-                    !selected ||
-                    !canConnectSource ||
-                    (!existing?.path && (!directory || !name))
-                  }
-                  onClick={() => void connect()}
-                >
-                  {busy
-                    ? "Connecting…"
-                    : !canConnectSource
-                      ? "Checking access…"
-                      : checkoutConflict
-                        ? "Repair connection"
-                        : "Connect repository"}
-                </Button>
-              ))}
-          </>
-        )
+          {onLocalFolder && !source && !authorization && (
+            <Button
+              className="repository-local-option"
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  if (await onLocalFolder()) onConnected();
+                })
+              }
+            >
+              Use Local Folder
+            </Button>
+          )}
+          <Button disabled={busy} onClick={close}>
+            {canConnect ? "Cancel" : "Close"}
+          </Button>
+          {canConnect &&
+            (sourceAccess?.state === "access_unavailable" ? (
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => source && onRequestAccess(source)}
+              >
+                Request access
+              </Button>
+            ) : sourceAccess?.state === "unavailable" ? (
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => void run(() => controller.recheck(source!.id))}
+              >
+                Retry access check
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={
+                  busy ||
+                  loading ||
+                  checkingFolder ||
+                  Boolean(duplicateBinding) ||
+                  Boolean(loadError || matchingError) ||
+                  !selected ||
+                  !canConnectSource ||
+                  (!existing?.path && (!directory || !name))
+                }
+                onClick={() => void connect()}
+              >
+                {checkoutConflict ? "Repair connection" : "Connect repository"}
+              </Button>
+            ))}
+        </>
+      }
+      progress={
+        busy
+          ? "Connecting…"
+          : canConnect && !canConnectSource
+            ? "Checking access…"
+            : undefined
       }
     >
       {!status ? (
@@ -475,42 +484,44 @@ export function RepositoryPicker({
         </>
       ) : (
         <>
-          <div className="repository-account-row">
-            <span>GitHub connected</span>
-            <ActionPopover
-              label="GitHub account options"
-              trigger={
-                <Button
-                  className="repository-account-trigger"
-                  aria-label={`GitHub account options for @${status?.identity?.login}`}
-                  disabled={busy}
-                >
-                  <GithubMarkIcon size={16} aria-hidden="true" />
-                  <span>@{status?.identity?.login}</span>
-                  <ChevronDownIcon size={14} aria-hidden="true" />
+          {!linked && (
+            <div className="repository-account-row">
+              <span>GitHub connected</span>
+              <ActionPopover
+                label="GitHub account options"
+                trigger={
+                  <Button
+                    className="repository-account-trigger"
+                    aria-label={`GitHub account options for @${status?.identity?.login}`}
+                    disabled={busy}
+                  >
+                    <GithubMarkIcon size={16} aria-hidden="true" />
+                    <span>@{status?.identity?.login}</span>
+                    <ChevronDownIcon size={14} aria-hidden="true" />
+                  </Button>
+                }
+              >
+                <Button size="sm" onClick={() => void run(manageAccess)}>
+                  <Icon icon={ShieldUserIcon} variant="secondary" />
+                  Manage GitHub access
                 </Button>
-              }
-            >
-              <Button size="sm" onClick={() => void run(manageAccess)}>
-                <Icon icon={ShieldUserIcon} variant="secondary" />
-                Manage GitHub access
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void run(controller.connectGitHub)}
-              >
-                <Icon icon={UserPlusIcon} variant="secondary" />
-                Connect another GitHub account
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void run(controller.disconnectGitHub)}
-              >
-                <Icon icon={UnplugIcon} variant="secondary" />
-                Disconnect GitHub
-              </Button>
-            </ActionPopover>
-          </div>
+                <Button
+                  size="sm"
+                  onClick={() => void run(controller.connectGitHub)}
+                >
+                  <Icon icon={UserPlusIcon} variant="secondary" />
+                  Connect another GitHub account
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => void run(controller.disconnectGitHub)}
+                >
+                  <Icon icon={UnplugIcon} variant="secondary" />
+                  Disconnect GitHub
+                </Button>
+              </ActionPopover>
+            </div>
+          )}
           {awaitingGitHubAccess && (
             <div className="repository-access-setup" role="status">
               <p>Choose repository access on GitHub, then return to Thencee.</p>
@@ -526,9 +537,7 @@ export function RepositoryPicker({
               </Button>
             </div>
           )}
-          {linked ? (
-            <p className="repository-selection-name">{linked.fullName}</p>
-          ) : (
+          {linked ? null : (
             <div className="repository-picker-fields">
               <div className="repository-picker-field">
                 <span>GitHub account</span>
@@ -658,54 +667,39 @@ export function RepositoryPicker({
             </div>
           )}
           {loading && <p role="status">Loading repositories…</p>}
-          {selected && !existing?.path && canConnectSource && (
-            <div className="repository-location">
-              <p>
-                {directory ? (
-                  <>
-                    Clone to{" "}
-                    <span>
-                      {directory.replace(/\/+$/, "")}/{name}
-                    </span>
-                  </>
-                ) : (
-                  "Choose a workspace location to clone this repository."
-                )}
-              </p>
-              <details>
-                <summary>Change location</summary>
-                <div className="repository-location-fields">
-                  <div className="repository-workspace-row">
-                    <p className="repository-workspace-path">
-                      Workspace location
-                      <span>{directory || "No folder selected"}</span>
-                    </p>
+          {(linked || (selected && !existing?.path && canConnectSource)) && (
+            <dl className="th-dl th-dl--plain repository-location">
+              {linked && (
+                <div>
+                  <dt className="th-dl__term">Repository</dt>
+                  <dd className="th-dl__value">
+                    <Path value={linked.fullName} />
+                  </dd>
+                </div>
+              )}
+              {selected && !existing?.path && canConnectSource && (
+                <div>
+                  <dt className="th-dl__term">Clone to</dt>
+                  <dd className="th-dl__value repository-location-value">
+                    {destination ? (
+                      <Path value={destination} />
+                    ) : (
+                      <span className="repository-location-missing">
+                        Choose where to clone this repository.
+                      </span>
+                    )}
                     <Button
+                      variant="tertiary"
                       size="sm"
                       disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          const value = await open({
-                            directory: true,
-                            multiple: false,
-                            title: "Choose workspace location",
-                          });
-                          if (typeof value === "string") setDirectory(value);
-                        })
-                      }
+                      onClick={() => void changeLocation()}
                     >
-                      Choose folder
+                      Change…
                     </Button>
-                  </div>
-                  <TextField
-                    label="Checkout folder name"
-                    value={name}
-                    disabled={busy}
-                    onChange={(event) => setFolderName(event.target.value)}
-                  />
+                  </dd>
                 </div>
-              </details>
-            </div>
+              )}
+            </dl>
           )}
           {duplicateBinding && (
             <p role="status">
