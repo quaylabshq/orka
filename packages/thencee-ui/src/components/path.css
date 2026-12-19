@@ -1,5 +1,5 @@
 /* Path: a file path or URL on one line in mono. Split it into a head and a tail, the last segment with its
-   leading slash. The head truncates first, so the end stays visible: /Projects/long-wor…/private-repo.
+   leading slash in a <bdi>. The head truncates first, so the end stays visible: /Projects/long-wor…/private-repo.
    Put the full value in title. A path the person may copy gets a ghost icon button after it, in a th-row. */
 
 .th-path {
@@ -22,11 +22,15 @@
   text-overflow: ellipsis;
 }
 
-/* The tail keeps its width until it alone is wider than the path, then it truncates too. */
+/* The tail keeps its width until it alone is wider than the path. Then it truncates at its start, so the
+   end still shows: …ease-automation-and-signing. That takes right-to-left overflow around a <bdi> that
+   holds the text, which keeps the slash and the letters in their order. */
 .th-path__tail {
   flex: 0 0 auto;
   max-width: 100%;
   overflow: hidden;
+  direction: rtl;
+  text-align: left;
   text-overflow: ellipsis;
 }
 

@@ -213,11 +213,13 @@ function shareLink(mode: Mode) {
             { title: "Anyone with the link", hint: "No sign-in required" },
           ]}
         />
-        <Setting
-          title="Include tool calls"
-          hint={`${long ? "214" : "1"} available. Inputs and outputs are redacted and trimmed.`}
-          disabled={busy}
-        />
+        <div className="th-choice__options">
+          <Setting
+            title="Include tool calls"
+            hint={`${long ? "214" : "1"} available. Inputs and outputs are redacted and trimmed.`}
+            disabled={busy}
+          />
+        </div>
       </div>
     </Dialog>
   );
@@ -573,12 +575,14 @@ function canvasShare(mode: Mode) {
       }
     >
       <div className="th-stack th-stack--gap-2">
-        <Setting
-          title="Let teammates with Edit access prompt"
-          hint="They use your account and local tools, even when you’re away. Commands and file edits can run without approval. You have 8 seconds to cancel each steer."
-          on
-          disabled={busy}
-        />
+        <div className="th-choice__options">
+          <Setting
+            title="Let teammates with Edit access prompt"
+            hint="They use your account and local tools, even when you’re away. Commands and file edits can run without approval. You have 8 seconds to cancel each steer."
+            on
+            disabled={busy}
+          />
+        </div>
         <details
           className="th-disclosure"
           open={mode === "options" || undefined}
@@ -594,15 +598,17 @@ function canvasShare(mode: Mode) {
             <ChevronRight aria-hidden="true" />
           </summary>
           <div className="th-disclosure__body">
-            <Setting
-              title="Include tool previews"
-              hint="Tool names always show. Previews are redacted but may include private code."
-            />
-            <Setting
-              title="Share skills and file paths"
-              hint="Includes tool descriptions. File contents stay on this Mac."
-              on
-            />
+            <div className="th-choice__options">
+              <Setting
+                title="Include tool previews"
+                hint="Tool names always show. Previews are redacted but may include private code."
+              />
+              <Setting
+                title="Share skills and file paths"
+                hint="Includes tool descriptions. File contents stay on this Mac."
+                on
+              />
+            </div>
             <fieldset className="th-choice">
               <legend className="th-choice__legend">Watch only</legend>
               <ChoiceList type="checkbox" options={teammates} />

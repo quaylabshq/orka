@@ -128,10 +128,17 @@ function audit(page: Page) {
         body.scrollHeight > body.clientHeight + 1
       )
         problems.push(`${name}: a ${kind.toLowerCase()} body scrolls`);
+      // The last character of every path is on screen: its text ends inside the tail's box.
       for (const path of dialog.querySelectorAll(".th-path")) {
-        const tail = path.querySelector(".th-path__tail")!;
-        const alone = tail.clientWidth >= path.clientWidth - 1;
-        if (!alone && tail.scrollWidth > tail.clientWidth)
+        const tail = path
+          .querySelector(".th-path__tail")!
+          .getBoundingClientRect();
+        const text = path.querySelector(".th-path__tail > bdi")!;
+        const range = view.document.createRange();
+        range.selectNodeContents(text);
+        const rects = [...range.getClientRects()];
+        const end = Math.max(...rects.map((rect) => rect.right));
+        if (end > tail.right + 0.5)
           problems.push(
             `${name}: the end of ${path.getAttribute("title")} is cut`,
           );

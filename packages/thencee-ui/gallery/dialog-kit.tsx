@@ -21,7 +21,9 @@ export function Path({ value, invalid }: { value: string; invalid?: boolean }) {
       data-one-line
     >
       {head && <span className="th-path__head">{head}</span>}
-      <span className="th-path__tail">{tail}</span>
+      <span className="th-path__tail">
+        <bdi>{tail}</bdi>
+      </span>
     </span>
   );
 }
@@ -194,7 +196,7 @@ export function Choice({
   );
 }
 
-/** An on and off setting: its title, the consequence as a hint, and a switch. */
+/** An on and off setting: its title, the consequence as a hint, and a switch. Put it in th-choice__options. */
 export function Setting({
   title,
   hint,
@@ -207,25 +209,23 @@ export function Setting({
   disabled?: boolean;
 }) {
   return (
-    <div className="th-choice__options">
-      <label className="th-choice__item th-choice__item--wrap">
-        <span className="th-choice__text">
-          <span className="th-choice__title" title={title} data-one-line>
-            {title}
-          </span>
-          {hint && <span className="th-choice__hint">{hint}</span>}
+    <label className="th-choice__item th-choice__item--wrap">
+      <span className="th-choice__text">
+        <span className="th-choice__title" title={title} data-one-line>
+          {title}
         </span>
-        <button
-          type="button"
-          role="switch"
-          className="th-switch"
-          aria-checked={on ? "true" : "false"}
-          disabled={disabled}
-        >
-          <span className="th-switch__thumb" />
-        </button>
-      </label>
-    </div>
+        {hint && <span className="th-choice__hint">{hint}</span>}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        className="th-switch"
+        aria-checked={on ? "true" : "false"}
+        disabled={disabled}
+      >
+        <span className="th-switch__thumb" />
+      </button>
+    </label>
   );
 }
 

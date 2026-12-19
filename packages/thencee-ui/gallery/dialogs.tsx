@@ -153,7 +153,9 @@ const pathRows: readonly Row[] = [
     <span className="g-measure-sm">
       <span className="th-path" aria-disabled="true">
         <span className="th-path__head">/Projects/thencee</span>
-        <span className="th-path__tail">/private-repo</span>
+        <span className="th-path__tail">
+          <bdi>/private-repo</bdi>
+        </span>
       </span>
     </span>,
   ),

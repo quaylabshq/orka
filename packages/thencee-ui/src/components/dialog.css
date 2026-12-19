@@ -123,11 +123,12 @@
   letter-spacing: var(--text-body-tracking);
 }
 
-/* The bottom inset leaves room for a focus ring on the last control before the body clips it. */
+/* The bottom inset leaves room for a focus ring on the last control before the body clips it; the empty
+   status line below it makes up the rest of the space above the actions. */
 .th-dialog__body {
   min-width: 0;
   overflow: auto;
-  padding: var(--space-3) var(--space-5) var(--space-2);
+  padding: var(--space-4) var(--space-5) var(--space-1);
 }
 
 .th-dialog__body:is(:focus-visible, [data-force~="focus"]) {

@@ -78,6 +78,11 @@
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
+/* An option with no hint is one line tall. It stays a block, concentric with its well. */
+.th-choice__item:not(:has(.th-choice__hint)) {
+  height: var(--row-height);
+}
+
 /* An on and off setting: the text first, a th-switch at the end. */
 .th-choice__item:has(> .th-switch) {
   grid-template-columns: minmax(0, 1fr) auto;
@@ -98,7 +103,8 @@
   background: var(--bg-hover);
 }
 
-.th-choice__item:has(:checked) {
+/* One choice fills the chosen option. Several choices show only their check marks, so a list stays light. */
+.th-choice__item:has(:checked[type="radio"]) {
   background: var(--bg-current);
 }
 
