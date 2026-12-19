@@ -138,8 +138,9 @@
   pointer-events: none;
 }
 
+/* Transparent, not hidden, so the label still names the button while it is busy. */
 .th-button[aria-busy="true"] > .th-button__content {
-  visibility: hidden;
+  opacity: 0;
 }
 
 .th-button[aria-busy="true"] > .th-button__spinner {
