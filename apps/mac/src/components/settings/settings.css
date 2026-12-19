@@ -589,13 +589,13 @@
   }
   .settings-sync-group .segmented-control {
     @apply gap-1 p-1;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
   }
   .settings-sync-group .segmented-control .ui-button {
     --control-height: 32px;
     --control-padding-x: 12px;
     --control-padding-y: 7px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--text-primary);
   }
   .settings-private-cloud {
@@ -720,7 +720,7 @@
     font-variant-numeric: tabular-nums;
   }
   .settings-handoff-badge {
-    @apply inline-flex shrink-0 items-center rounded-md border border-edge bg-tint px-2 text-label-badge text-secondary;
+    @apply inline-flex shrink-0 items-center rounded-full border border-edge bg-tint px-2 text-label-badge text-secondary;
     height: 20px;
   }
   .settings-handoff-status:empty {

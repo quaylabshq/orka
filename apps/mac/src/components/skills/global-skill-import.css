@@ -117,7 +117,7 @@
   margin-right: -4px;
   padding: 6px 6px 6px 10px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--field-radius);
   background: var(--state-pressed);
   color: var(--text-primary);
   font-size: 12px;

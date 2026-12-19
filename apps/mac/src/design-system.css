@@ -52,7 +52,8 @@
     --brand-copper: var(--copper-9);
     --brand-copper-deep: var(--copper-7);
     --brand-copper-light: var(--copper-11);
-    --field-radius: var(--radius-md);
+    /* Every one-line control is a pill; multiline fields take the block radius. */
+    --field-radius: var(--radius-control);
     --field-lg-icon-gap: var(--space-3);
     --field-md-icon-gap: var(--space-3);
     --field-sm-icon-gap: var(--space-2);
@@ -71,7 +72,7 @@
     --button-lg-padding-y: 10px;
     --button-lg-padding-x: var(--space-4);
     --button-lg-height: 40px;
-    --button-lg-radius: var(--radius-md);
+    --button-lg-radius: var(--radius-control);
     --button-lg-icon-container: 20px;
     --button-lg-icon-size: var(--icon-md);
     --button-lg-gap: var(--space-2);
@@ -90,7 +91,7 @@
     --button-sm-padding-y: 7px;
     --button-sm-padding-x: var(--space-3);
     --button-sm-height: 32px;
-    --button-sm-radius: var(--radius-sm);
+    --button-sm-radius: var(--radius-control);
     --button-sm-icon-container: 18px;
     --button-sm-icon-size: var(--icon-sm);
     --button-sm-gap: 6px;
@@ -397,7 +398,7 @@
     min-height: var(--control-height);
     padding: var(--control-padding-y) var(--control-padding-x);
     border: 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
     font-size: var(--control-font-size);
     line-height: var(--control-line-height);
     letter-spacing: var(--control-tracking);
@@ -447,15 +448,13 @@
   .ui-button--tertiary[aria-pressed="true"] {
     background: var(--state-pressed);
   }
+  /* Disabled keeps the variant's colors at the disabled opacity, as th-button does, so a
+     disabled primary still reads as the main action. */
   .ui-button:disabled {
-    color: var(--text-disabled);
-    background: var(--surface-tertiary);
+    opacity: var(--opacity-disabled);
     box-shadow: none;
     transform: none;
     cursor: not-allowed;
-  }
-  .ui-button--tertiary:disabled {
-    background: transparent;
   }
   .ui-button:focus-visible {
     outline: var(--focus-width) solid var(--border-focus);
@@ -604,7 +603,9 @@
     align-items: center;
     gap: var(--field-gap);
     min-height: var(--field-height);
-    padding: var(--field-padding-y) var(--field-padding-x);
+    /* The pill's curve takes --curve-inset on each side, so an icon or text never touches it. */
+    padding: var(--field-padding-y)
+      calc(var(--field-padding-x) + var(--curve-inset));
     border: 0;
     border-radius: var(--field-radius);
     background: var(--surface-tertiary);
@@ -678,6 +679,8 @@
   }
   .ui-field__control--multiline {
     align-items: flex-start;
+    padding-inline: var(--field-padding-x);
+    border-radius: var(--radius-block);
   }
   .ui-field .ui-field__textarea {
     resize: vertical;

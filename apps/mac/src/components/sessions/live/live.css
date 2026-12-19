@@ -407,8 +407,11 @@
   line-height: 20px;
   border-radius: var(--radius-md);
 }
+/* A search field: one line, so a pill. */
 .live-directory .live-find {
   flex-direction: row;
+  padding-inline: calc(var(--space-3) + var(--curve-inset));
+  border-radius: var(--radius-control);
   margin: 0;
   color: var(--text-secondary);
   background: var(--bg-tint);

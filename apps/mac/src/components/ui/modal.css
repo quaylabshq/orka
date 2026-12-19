@@ -197,18 +197,22 @@
   padding: var(--space-2) var(--space-5) var(--space-5);
 }
 
-/* Dialog buttons are the design system's pill. The footer's are one size, so every dialog's actions
-   line up the same way. */
-.modal.ui-modal .ui-button,
-.drawer .ui-button {
-  border-radius: var(--radius-control);
-}
-
+/* The footer's buttons are one size, so every dialog's actions line up the same way. */
 .modal.ui-modal .ui-modal-footer .ui-button:not(.ui-icon-button) {
   min-height: var(--control-md);
   padding: 0 calc(var(--space-3) + var(--curve-inset));
   font: var(--text-label);
   letter-spacing: var(--text-label-tracking);
+}
+
+/* The quiet action beside the primary is a filled pill, whichever variant the caller passed. */
+.modal.ui-modal .ui-modal-footer .ui-button--tertiary {
+  background: var(--bg-tint);
+}
+
+.modal.ui-modal .ui-modal-footer .ui-button--tertiary:hover:not(:disabled),
+.modal.ui-modal .ui-modal-footer .ui-button--tertiary:active:not(:disabled) {
+  background: var(--bg-tint-strong);
 }
 
 /* Inside a dialog a block is open or one tint, never darker than the dialog. A disabled field keeps the

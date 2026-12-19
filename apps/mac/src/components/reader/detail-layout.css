@@ -223,13 +223,13 @@
 .detail-toolbar .segmented-control {
   gap: 4px;
   padding: 4px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 .detail-toolbar .segmented-control .ui-button {
   --control-height: 32px;
   --control-padding-y: 7px;
   --control-padding-x: 12px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   color: var(--text-tertiary);
 }
 .detail-toolbar .segmented-control .ui-button[aria-pressed="true"] {
@@ -850,7 +850,7 @@
 .version-pill {
   display: inline-flex;
   padding: 0 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--state-hover);
   font-weight: var(--font-weight-regular);
   color: var(--text-tertiary);
@@ -990,7 +990,7 @@
   gap: 8px;
   padding: 5px 12px;
   border: 1px solid var(--border-edge);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   font-size: 13px;
   line-height: 20px;
   font-weight: var(--font-weight-medium);

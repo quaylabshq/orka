@@ -11,7 +11,7 @@
     "apps/mac/src/components/sync/sync-menu.css": 5,
     "apps/mac/src/components/ui/item-menu.css": 3,
     "apps/mac/src/components/workspace/project-home.css": 1,
-    "apps/mac/src/style.css": 23
+    "apps/mac/src/style.css": 22
   },
   "spacing-literal": {
     "apps/mac/src/components/account/sign-in.css": 22,

@@ -70,7 +70,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-toolbar .inbox-status-filter .ui-button {
-  border-radius: var(--radius-detail);
+  border-radius: var(--radius-control);
 }
 
 .inbox-list {

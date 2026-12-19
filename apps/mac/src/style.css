@@ -173,7 +173,8 @@
   }
   input:not([type="checkbox"]),
   select {
-    @apply min-h-10 min-w-0 rounded-md border-0 bg-tint px-3 py-2 text-body-sm text-foreground;
+    @apply min-h-10 min-w-0 border-0 bg-tint px-3 py-2 text-body-sm text-foreground;
+    border-radius: var(--field-radius);
   }
   select {
     border-radius: var(--field-radius);
@@ -710,16 +711,17 @@
     max-width: var(--resource-detail-max-width);
     align-self: center;
   }
+  /* A pill holding pills: the chosen segment is a pill inside the track. */
   .segmented-control {
     @apply inline-flex p-0.5;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
     background: var(--surface-tertiary);
   }
   .segmented-control .ui-button {
     --control-height: 28px;
     --control-padding-y: 5px;
     --control-padding-x: 10px;
-    border-radius: calc(var(--radius-md) - 2px);
+    border-radius: var(--radius-control);
     color: var(--text-secondary);
   }
   .segmented-control .ui-button[aria-pressed="true"] {
@@ -760,7 +762,7 @@
     @apply flex justify-center;
   }
   .skill-origin-badge {
-    @apply inline-flex shrink-0 items-center rounded border border-edge bg-tint px-1.5 py-0.5 text-body-2xs text-secondary;
+    @apply inline-flex shrink-0 items-center rounded-full border border-edge bg-tint px-2 py-0.5 text-body-2xs text-secondary;
   }
   .resource-discovery-status {
     @apply mb-4 flex flex-col items-start gap-3 border border-card-edge bg-card p-4 text-body-xs text-secondary;
@@ -1390,7 +1392,7 @@
   color: var(--text-primary);
   background: var(--surface-tertiary);
   border: 1px solid var(--border-edge);
-  border-radius: var(--radius-md);
+  border-radius: var(--field-radius);
   padding: 8px;
 }
 /* The loading shape is an open block in the dialog; only its bars take the tint. */
@@ -1558,7 +1560,7 @@
   background: var(--surface-tertiary);
   color: var(--text-primary);
   border: 1px solid var(--border-edge);
-  border-radius: var(--radius-md);
+  border-radius: var(--field-radius);
   cursor: pointer;
   font: inherit;
   font-size: 14px;
