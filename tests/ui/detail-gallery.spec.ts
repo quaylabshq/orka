@@ -24,7 +24,7 @@ test("a memory conflict describes the versions and keeps its review controls vis
   const view = await open(page, compact, { kind: "memory", conflict: true });
   const panel = view.locator(".conflict");
   await expect(panel).toContainText("Two versions need a choice.");
-  await expect(panel).toHaveCSS("background-color", "rgb(33, 40, 39)");
+  await expect(panel).toHaveCSS("background-color", "rgb(18, 25, 24)");
   const incoming = panel.getByRole("button", { name: "View incoming version" });
   await expect(incoming).toHaveCSS(
     "background-color",

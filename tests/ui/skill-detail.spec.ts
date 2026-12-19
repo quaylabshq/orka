@@ -99,7 +99,7 @@ test("the wide reader shows frontmatter, facts, files, and header navigation", a
   const card = info.locator(".detail-info");
   await expect(card).toHaveCSS("padding", "0px");
   await card.hover();
-  await expect(card).toHaveCSS("background-color", "rgb(33, 40, 39)");
+  await expect(card).toHaveCSS("background-color", "rgb(18, 25, 24)");
   expect(await card.boundingBox()).toEqual({
     x: 1096,
     y: 92,
