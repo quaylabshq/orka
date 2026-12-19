@@ -87,9 +87,9 @@ import {
   LibraryTabs,
   isLibraryKind,
   libraryCounts,
+  libraryTabs,
   libraryPanelId,
   libraryTabId,
-  type LibraryKind,
 } from "./components/library/library-tabs.js";
 import {
   ReviewsPage,
@@ -456,10 +456,6 @@ function WorkspaceApp({
   useEffect(() => {
     if (requestedTab === "live" && !liveEnabled) setTab("home");
   }, [requestedTab, liveEnabled]);
-  const [libraryKind, setLibraryKind] = useState<LibraryKind>("memory");
-  useEffect(() => {
-    if (isLibraryKind(tab)) setLibraryKind(tab);
-  }, [tab]);
   const [resource, setResource] = useState("");
   const [comparison, setComparison] = useState<{
     resourceId: string;
@@ -1387,7 +1383,7 @@ function WorkspaceApp({
                   return;
                 }
                 setInboxScope(null);
-                setTab(kind === "library" ? libraryKind : kind);
+                setTab(kind === "library" ? libraryTabs[0].kind : kind);
                 setReview(null);
                 setResource("");
                 if (kind === "members") openManagement();

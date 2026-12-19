@@ -7,9 +7,9 @@ import "./library-tabs.css";
 export type LibraryKind = ProjectResource["kind"];
 
 export const libraryTabs: readonly { kind: LibraryKind; label: string }[] = [
-  { kind: "memory", label: "Memories" },
-  { kind: "skill", label: "Skills" },
   { kind: "session", label: "Sessions" },
+  { kind: "skill", label: "Skills" },
+  { kind: "memory", label: "Memories" },
   { kind: "plan", label: "Plans" },
 ];
 
