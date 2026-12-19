@@ -303,6 +303,16 @@ pub(crate) async fn remember_new_source(
     Ok(())
 }
 
+fn matches_unpinned_folder(source: &Value, root: &Path) -> bool {
+    match source["path"].as_str() {
+        None => true,
+        Some(saved) => source["folderIdentity"].as_str().map_or_else(
+            || Path::new(saved) == root,
+            |identity| crate::indexer::folder_identity_matches(root, identity).unwrap_or(false),
+        ),
+    }
+}
+
 pub(super) async fn folder_command(context: &Context, action: &str, input: Value) -> Result<Value> {
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
     let source_id = input["sourceId"].as_str().ok_or("Missing source")?;
@@ -362,23 +372,25 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     };
     let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
+    let location_ok = location.is_ok();
     let mut reply = match location {
         Ok(()) => verify(scope, project_id, &selected, &root, previous.as_deref()).await?,
         Err(message) if repairing => return Err(message),
         Err(message) => json!({"state":"different","message":message}),
     };
     if !repairing {
+        let local_fallback = location_ok
+            && previous.is_none()
+            && selected["repository"]["id"].is_null()
+            && !matches!(reply["state"].as_str(), Some("verified" | "repairable"))
+            && !(reply["state"] == "different" && reply["checkoutRemote"].is_string());
         if reply["state"] == "repairable" {
             reply["expectedRemoteKey"] = reply["remoteKey"].clone();
             reply["expectedRevision"] = reply["bindingRevision"].clone();
             reply["previousRemote"] = previous
                 .as_deref()
                 .map_or_else(|| reply["checkoutRemote"].clone(), |remote| json!(remote));
-        } else if !matches!(reply["state"].as_str(), Some("verified" | "different"))
-            && previous.is_none()
-            && selected["repository"]["id"].is_null()
-            && sources::matches_current_remote(&selected, &root)
-        {
+        } else if local_fallback && sources::matches_current_remote(&selected, &root) {
             reply = json!({"state":"verified"});
         }
         if lookup_alternate
@@ -405,6 +417,9 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                     );
                 }
             }
+        }
+        if local_fallback && !orka_core::sources::has_repository(&selected) {
+            reply = json!({"state": if matches_unpinned_folder(&selected, &root) { "verified" } else { "different" }});
         }
         return Ok(reply);
     }
