@@ -572,7 +572,6 @@
   flex-shrink: 0;
   color: var(--fg-success);
 }
-/* Onboarding marks and agent logos are drawn white and gray for the dark theme. Flip the one-color ones on the light theme so they keep their contrast. */
 [data-theme="light"]
   img[src*="onboarding-2/"][src$=".svg"]:not(
     [src$="app-mark.svg"],
