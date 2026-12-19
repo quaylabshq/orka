@@ -15,7 +15,7 @@ The gallery header switches the theme and the contrast mode. `?theme=dark` and `
 
 `src/registry.ts` is the only source. Never edit `src/tokens.css` by hand.
 
-- Tier 1 holds raw values: type, space, icons, layout, layers, opacity, control heights, radius, motion, and twelve-step color scales per theme. `--gray-a1` to `--gray-a12` are gray as translucent fills: over the app background each paints its gray step, and over any other surface it steps that surface by the same tone.
+- Tier 1 holds raw values: type, space, icons, layout, layers, opacity, control heights, radius, motion, and twelve-step color scales per theme. `--gray-a1` to `--gray-a12` are gray as translucent fills: over gray step 1, the content sheet, each paints its gray step, and over any other surface it steps that surface by the same tone.
 - Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and two roles mapped onto it, `--radius-control` and `--radius-block`. [Shape](#shape) says which one a component takes. `--curve-inset` adds inline padding inside pills so labels clear the curve.
 - Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step. A few, such as `--bg-app` and `--bg-panel`, point at a different step in dark.
 - Focus is four tokens from `focusStyle` in the registry: `--focus-ring` and `--focus-offset` outside controls, and `--focus-fill` and `--focus-row` inside rows and sidebar items. Rows and sidebar items step one tone; buttons and fields take a soft 1px ring. Components draw focus only for `:focus-visible`, and only with outline, background and box-shadow, so it never moves layout.

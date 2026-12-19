@@ -291,8 +291,8 @@ export const semanticTokens = {
   },
   "border-edge": {
     ref: "transparent",
-    use: "The edge of a control, banner, overlay or panel. None by default, since tone separates them; drawn when the person asks for more contrast",
-    more: ["gray", 9],
+    use: "The edge of a control, banner, overlay or panel. None by default, since tone separates them; drawn when the person asks for more contrast, at 3:1 or more on the frame and the sheet",
+    more: ["gray", 10],
   },
   "border-success": {
     ref: ["green", 7],

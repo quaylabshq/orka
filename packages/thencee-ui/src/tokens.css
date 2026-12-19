@@ -509,7 +509,7 @@
 [data-contrast="more"],
 [data-contrast="more"] [data-theme] {
   --border-subtle: var(--gray-8);
-  --border-edge: var(--gray-9);
+  --border-edge: var(--gray-10);
   --focus-width: 2px;
   --focus-offset: 1px;
   --focus-ring: 2px solid var(--gray-12);
@@ -521,7 +521,7 @@
   :root:not([data-contrast="standard"]),
   :root:not([data-contrast="standard"]) [data-theme]:not([data-contrast]) {
     --border-subtle: var(--gray-8);
-    --border-edge: var(--gray-9);
+    --border-edge: var(--gray-10);
     --focus-width: 2px;
     --focus-offset: 1px;
     --focus-ring: 2px solid var(--gray-12);
