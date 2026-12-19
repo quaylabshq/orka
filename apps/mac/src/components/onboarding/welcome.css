@@ -260,28 +260,6 @@
   gap: 12px;
   width: 100%;
 }
-.ob-welcome__back {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid var(--text-disabled);
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--text-disabled);
-  cursor: pointer;
-}
-.ob-welcome__back:hover:not(:disabled) {
-  background: var(--bg-tint);
-  color: var(--text-secondary);
-}
-.ob-welcome__back:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
 @media (min-width: 1440px) and (min-height: 900px) {
   .ob-welcome__title {
     top: 75px;

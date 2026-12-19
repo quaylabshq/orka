@@ -143,7 +143,7 @@
   text-align: left;
 }
 .ob-tile--loading {
-  color: var(--fg-info);
+  color: var(--text-secondary);
 }
 .ob-projects__list {
   flex: 1 1 0;

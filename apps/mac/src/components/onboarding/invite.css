@@ -306,7 +306,7 @@ button.ob-invite__project {
 .ob-invite__sending > svg {
   width: 12px;
   height: 12px;
-  color: var(--fg-info);
+  color: var(--text-secondary);
 }
 .ob-invite__copied {
   gap: 6px;

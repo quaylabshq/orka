@@ -80,7 +80,6 @@
     "apps/mac/src/components/onboarding/prompt-step.tsx": 3,
     "apps/mac/src/components/onboarding/setup-step.tsx": 1,
     "apps/mac/src/components/onboarding/sharing-step.tsx": 5,
-    "apps/mac/src/components/onboarding/welcome-step.tsx": 1,
     "apps/mac/src/components/reader/detail-document.tsx": 1,
     "apps/mac/src/components/sessions/live/conversation.tsx": 1,
     "apps/mac/src/components/sessions/live/live-controls.tsx": 23,

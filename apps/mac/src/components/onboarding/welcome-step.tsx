@@ -4,6 +4,7 @@ import {
   onboardingEvents,
   useOnboardingStep,
 } from "../platform/onboarding-events.js";
+import { IconButton } from "../ui/icon-button.js";
 import { OnboardingButton, onboardingArt } from "../ui/onboarding/shell.js";
 import "./welcome.css";
 
@@ -115,8 +116,9 @@ export function WelcomeStep({
           </section>
         </div>
         <div className="ob-welcome__footer">
-          <button
-            type="button"
+          <IconButton
+            icon={ArrowLeftIcon}
+            size="lg"
             className="ob-welcome__back"
             aria-label="Back"
             disabled={busy}
@@ -124,9 +126,7 @@ export function WelcomeStep({
               onboardingEvents.control("welcome", "back");
               onBack();
             }}
-          >
-            <ArrowLeftIcon size={16} strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          />
           <OnboardingButton
             variant="primary"
             disabled={busy}
