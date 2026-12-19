@@ -499,7 +499,7 @@ test("menus appear at once and fade out over 90ms however they close", async ({
   await expect(actions).toHaveCount(0);
   await more.click();
   await expect(actions).toBeVisible();
-  await page.getByRole("heading", { name: "Skills", level: 1 }).click();
+  await page.getByRole("heading", { name: "Library", level: 1 }).click();
   await expect(actions).toHaveCount(0);
   const opened = (overlay: string) => ({ overlay, motion: [], opacity: "1" });
   const closed = (overlay: string) => ({ overlay, motion: [fadeOut] });

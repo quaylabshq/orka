@@ -238,7 +238,7 @@ test("sorting by status puts the most urgent first and the direction reverses it
   await page
     .getByRole("menuitemradio", { name: "Status", exact: true })
     .click();
-  await expect(sort(page)).toContainText("Status");
+  await expect(sort(page)).toHaveAccessibleName("Sort: Status");
   await expect(
     page.getByRole("columnheader", { name: "Status" }),
   ).toHaveAttribute("aria-sort", "ascending");
@@ -694,7 +694,7 @@ test("navigation to Skills and its readers preserves the Plans repository", asyn
   await expect(
     page.getByRole("button", { name: "Back to Skills" }),
   ).toBeVisible();
-  await plans.click();
+  await openLibrary(page, "Plans");
   await expect(repository).toContainText("desktop");
   await expect(rows(page)).toHaveCount(1);
 });

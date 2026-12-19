@@ -326,7 +326,11 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   await expand.focus();
   await expand.press("Enter");
   await expect(page.locator(".sidebar")).toHaveCSS("width", "240px");
-  await nav.getByRole("button", { name: "Inbox" }).click();
+  await openLibrary(page, "Memories");
+  await page
+    .getByRole("button", { name: "Design decisions", exact: true })
+    .click();
+  await expect(page.locator(".workspace-heading h1")).toBeVisible();
   for (const width of ["240px", "88px"]) {
     if (width === "88px")
       await page

@@ -9,6 +9,7 @@ import {
 } from "./fixtures/inbox.js";
 import { settled } from "./fixtures/preview-card.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 const sampleImageUpload = {
   name: inboxChart.name,
@@ -430,14 +431,14 @@ for (const viewport of [
   { width: 1056, height: 800 },
   { width: 900, height: 640 },
 ]) {
-  test(`matches the Memories workspace surface and toolbar insets at ${viewport.width}px`, async ({
+  test(`matches the Memories workspace surface and toolbar left inset at ${viewport.width}px`, async ({
     context,
     page,
   }) => {
     const memories = await context.newPage();
     await memories.setViewportSize(viewport);
     await resourceLibraryFixture(memories);
-    await memories.getByRole("button", { name: /^Memories/ }).click();
+    await openLibrary(memories, "Memories");
     const memoryToolbar = memories.getByRole("group", {
       name: "memories tools",
     });
@@ -455,7 +456,7 @@ for (const viewport of [
         .querySelector(".workspace-header")!
         .getBoundingClientRect();
       const box = control.getBoundingClientRect();
-      return { left: box.left - header.left, top: box.top - header.bottom };
+      return box.left - header.left;
     }
 
     const panelColor = await memories

@@ -3,6 +3,7 @@ import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 test("records the desktop screens and a successful session launch from real navigation", async ({
   page,
@@ -26,14 +27,16 @@ test("records the desktop screens and a successful session launch from real navi
   };
 
   await expectEvent("project_home_viewed");
-  for (const [button, screen] of [
-    [/^Memories/, "resource_list_viewed:memory"],
-    [/^Skills/, "resource_list_viewed:skill"],
-    [/^Plans/, "resource_list_viewed:plan"],
-    [/^Reviews/, "review_list_viewed"],
-    [/^Sessions/, "resource_list_viewed:session"],
+  for (const [label, screen] of [
+    ["Memories", "resource_list_viewed:memory"],
+    ["Skills", "resource_list_viewed:skill"],
+    ["Plans", "resource_list_viewed:plan"],
+    ["Reviews", "review_list_viewed"],
+    ["Sessions", "resource_list_viewed:session"],
   ] as const) {
-    await page.getByRole("button", { name: button }).click();
+    if (label === "Reviews")
+      await page.getByRole("button", { name: /^Reviews/ }).click();
+    else await openLibrary(page, label);
     await expectEvent(screen);
   }
   await page

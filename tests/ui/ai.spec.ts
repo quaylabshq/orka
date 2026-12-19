@@ -94,10 +94,7 @@ for (const noProject of [false, true]) {
       await expect(navigation.getByRole("button")).toHaveText([
         "Home",
         "Inbox",
-        "Memories0",
-        "Skills0",
-        "Sessions0",
-        "Plans0",
+        "Library",
       ]);
       if (noProject) {
         await expect(

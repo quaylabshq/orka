@@ -980,9 +980,7 @@ test("adding locks the popover until the one request finishes", async ({
     )
     .toEqual(["skill_imported"]);
   await plans.click();
-  await expect(
-    page.getByRole("heading", { name: "Plans", exact: true }),
-  ).toBeVisible();
+  await expect(plans).toHaveAttribute("aria-selected", "true");
 });
 
 test("Add skills stays in the toolbar while the Skills list scrolls", async ({

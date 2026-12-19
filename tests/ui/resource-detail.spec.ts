@@ -1471,7 +1471,7 @@ for (const size of [
       .getByRole("menuitemradio", { name: "Name", exact: true })
       .click();
     await expect(page.getByRole("menu")).toHaveCount(0);
-    await expect(sort).toContainText("Name");
+    await expect(sort).toHaveAccessibleName("Sort: Name");
     await expect(sort).toBeFocused();
 
     await openLibrary(page, "Skills");
