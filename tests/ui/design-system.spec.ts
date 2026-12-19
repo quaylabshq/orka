@@ -44,16 +44,16 @@ test("a field shows hover on top of its resting fill", async ({ page }) => {
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   await page.getByRole("button", { name: "New message", exact: true }).click();
   const composer = page.getByRole("dialog", { name: "New message" });
-  const field = composer.locator(".ui-field__control").filter({
+  const field = composer.locator(".th-input").filter({
     has: page.getByRole("textbox", { name: "Title" }),
   });
-  const restingFill = await field.evaluate(
-    (element) => getComputedStyle(element).backgroundColor,
-  );
-  await expect(field).toHaveCSS("box-shadow", "none");
+  const resting = await field.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { fill: style.backgroundColor, border: style.borderColor };
+  });
   await field.hover();
-  await expect(field).toHaveCSS("box-shadow", /inset/);
-  await expect(field).toHaveCSS("background-color", restingFill);
+  await expect(field).not.toHaveCSS("border-color", resting.border);
+  await expect(field).toHaveCSS("background-color", resting.fill);
 });
 
 test("a compact modal opens at its fixed width with one title row", async ({

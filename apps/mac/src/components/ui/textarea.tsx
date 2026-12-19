@@ -38,7 +38,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
           ref={ref}
           id={inputId}
           rows={rows}
-          className="ui-field__input ui-field__textarea"
+          className="th-textarea"
           aria-describedby={description}
           aria-invalid={error ? true : invalid}
         />

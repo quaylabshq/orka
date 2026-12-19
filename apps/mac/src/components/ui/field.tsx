@@ -1,7 +1,6 @@
-import { TriangleAlertIcon } from "lucide-react";
 import { type IconGlyph } from "./icons.js";
 import React, { useId } from "react";
-import { Icon, type ControlSize } from "./icon.js";
+import { type ControlSize } from "./icon.js";
 
 export interface FieldProps {
   label?: string;
@@ -32,14 +31,15 @@ export function useFieldIds(
   };
 }
 
-const sizes = { lg: "ui-field--lg", md: "ui-field--md", sm: "ui-field--sm" };
+const sizes = { lg: " th-input--lg", md: "", sm: " th-input--sm" };
+
 export function Field({
   id,
   label,
   hint,
   error,
   size = "md",
-  icon,
+  icon: Glyph,
   className = "",
   disabled,
   readOnly,
@@ -56,39 +56,31 @@ export function Field({
 }) {
   return (
     <div
-      className={`ui-field ${sizes[size]} ${className}`}
+      className={`th-field ${className}`.trim()}
       data-disabled={disabled || undefined}
       data-readonly={readOnly || undefined}
-      data-invalid={!!error || undefined}
     >
       {label && (
-        <label className="ui-field__label" htmlFor={id}>
+        <label className="th-field__label" htmlFor={id}>
           {label}
         </label>
       )}
-      <div
-        className={`ui-field__control${multiline ? " ui-field__control--multiline" : ""}${trailing ? " ui-field__control--trailing" : ""}`}
-      >
-        {icon && <Icon icon={icon} size={size} />}
-        {children}
-        {trailing && <span className="ui-field__trailing">{trailing}</span>}
-      </div>
-      {(hint !== undefined || error !== undefined) && (
-        <div className="ui-field__support">
-          <p id={`${id}-error`} className="ui-field__error" role="alert">
-            {error && (
-              <>
-                <Icon icon={TriangleAlertIcon} size="sm" />
-                <span>{error}</span>
-              </>
-            )}
-          </p>
-          {!error && hint && (
-            <p id={`${id}-hint`} className="ui-field__hint">
-              {hint}
-            </p>
-          )}
+      {multiline ? (
+        children
+      ) : (
+        <div className={`th-input${sizes[size]}`}>
+          {Glyph && <Glyph aria-hidden="true" focusable="false" />}
+          {children}
+          {trailing}
         </div>
+      )}
+      {(hint !== undefined || error !== undefined) && (
+        <span className="th-field__message">
+          <span id={`${id}-error`} role="alert">
+            {error}
+          </span>
+          {!error && hint && <span id={`${id}-hint`}>{hint}</span>}
+        </span>
       )}
     </div>
   );

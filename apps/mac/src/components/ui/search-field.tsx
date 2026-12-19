@@ -58,7 +58,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(
             <IconButton
               type="button"
               variant="tertiary"
-              size={size}
+              size="sm"
               icon={XIcon}
               aria-label="Clear search"
               onClick={clear}
