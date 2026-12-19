@@ -123,10 +123,21 @@ async function offFamily(surface: Locator) {
 for (const scheme of ["dark", "light"] as const)
   test.describe(`menus, popovers and toasts match dialogs (${scheme})`, () => {
     test.use({ colorScheme: scheme });
+    // The app pins data-theme="dark" in index.html, so the color scheme alone leaves it dark.
+    const paint = (page: Page) =>
+      page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+      }, scheme);
 
     test("a row menu and the Sync panel", async ({ page }) => {
       await listsIndexFixture(page);
-      await page.getByRole("button", { name: /^Plans/ }).click();
+      await paint(page);
+      await page
+        .getByRole("button", { name: /^(Plans|Library)\b/ })
+        .first()
+        .click();
+      const plans = page.getByRole("tab", { name: /^Plans/ });
+      if (await plans.isVisible()) await plans.click();
       await page
         .getByRole("button", { name: "Conflicts panel handoff", exact: true })
         .click({ button: "right" });
@@ -154,6 +165,7 @@ for (const scheme of ["dark", "light"] as const)
       await page
         .getByRole("button", { name: "Show info", exact: true })
         .click();
+      await paint(page);
       const toast = page.locator("[data-orka-toast]");
       await expect(toast).toBeVisible();
       expect(await offFamily(toast)).toEqual([]);
