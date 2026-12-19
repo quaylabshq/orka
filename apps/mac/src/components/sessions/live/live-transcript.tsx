@@ -125,7 +125,6 @@ const TranscriptTurn = memo(
       </Notes>
     );
   },
-  // Regrouping a changing timeline can create new arrays for unchanged turns.
   (previous, next) => replaceEqualDeep(previous, next) === previous,
 );
 
