@@ -7,27 +7,23 @@ same policy evaluation, migrations and request implementation.
 ## Enable and configure
 
 New projects on a supported service use resource permissions. Existing projects
-retain their previous behavior until an owner opens **Members** in the sidebar, reviews published resources and queued changes, and enables the model.
+retain their previous behavior until an owner opens **Reviews** in the sidebar, reviews published resources and queued changes, and enables the model.
 Activation preserves previously published memory as shared knowledge. Unsupported
 clients must upgrade before accessing a governed project.
 
-Owners retain membership administration. **Members and permissions** has Members
-and Requests views. Select a member or **Default member permissions** to configure
-Memories, Skills, Plans, and Sessions. Memories groups the existing
-instruction and learned-memory policy classes; changing one field preserves the
-other fields in each class, including older differences. View only, Suggest
-changes, and Can edit explain consumption, reviewed proposals, and publication.
-New-item permissions and sharing delegation remain separate.
+Access follows project roles. In Settings, **Members** lists each person and
+their role. The Owner makes a person an Admin or a Member, transfers ownership,
+or removes them, and Admins can remove Members. **Permissions** sets what Admins
+and Members can do with Memories, Skills, Plans, and Sessions. The Owner always
+has full access and is the only one who edits these permissions.
 
-Changes are staged locally, reviewed, then saved with revision checks. The existing
-backend accepts one category per transaction. A multi-category save uses each
-returned revision, stops on failure, refreshes accepted settings, and retains any
-unsaved changes for another review. A policy change after review requires reviewing
-again. This interface does not claim an atomic multi-category save.
+Role permissions save together with a revision check. If someone saved first,
+the page shows the latest values beside your draft, and you choose which to keep
+before saving again.
 
-Individual file exceptions appear below a selected member. Open a file's More
-menu and choose **Permissions and updates** to review its exception. Each explicit member/resource rule replaces its default.
-**Use project defaults** and **Use member default** remove overrides.
+A member who needs more for a category requests View only, Suggest changes, or
+Can edit. The request appears in **Reviews**, and approving it replaces that
+member's role permission for the category.
 
 - Hidden excludes a resource from Orka access, sync and generated context.
 - Read permits consuming accepted content and authorized history.
@@ -36,8 +32,8 @@ menu and choose **Permissions and updates** to review its exception. Each explic
 - Manage sharing is independent. Delegates can grant existing members access up
   to their own current level; only owners delegate sharing management.
 
-For selected audiences, configure the relevant defaults as Hidden and grant the
-selected members resource access. Owners administer ordinary shared resources.
+For selected audiences, set the relevant role permissions to No access and
+approve requests from the selected members. Owners administer ordinary shared resources.
 Session originals retain their author's protection; teammates continue through copies.
 Known Orka source context constrains copies and derived plans.
 Governed ZIP imports remain private until submitted. A governed bundle retains
