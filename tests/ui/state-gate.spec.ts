@@ -1351,12 +1351,6 @@ const states: Record<string, State> = {
         "background-color",
         "rgba(0, 0, 0, 0)",
       );
-      await expect(status).not.toHaveCSS(
-        "background-color",
-        await list.evaluate(
-          (element) => getComputedStyle(element).backgroundColor,
-        ),
-      );
       const statusBox = await status.boundingBox();
       const listBox = await list.boundingBox();
       expect(

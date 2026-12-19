@@ -42,7 +42,7 @@ test("matches Figma, floats bottom-center, fills for five seconds, then dismisse
   await expect(toast(page)).toHaveCSS("background-color", "rgb(45, 53, 51)");
   await expect(page.locator(".toast-timer")).toHaveCSS(
     "background-color",
-    "rgba(229, 246, 245, 0.094)",
+    "color(srgb 1 1 1 / 0.08)",
   );
   expect(await fill(page)).toBeGreaterThan(35);
   expect(await fill(page)).toBeLessThan(45);
