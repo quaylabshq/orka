@@ -24,11 +24,6 @@
       "count": 2
     }
   },
-  "apps/mac/src/components/dev/design-system.tsx": {
-    "jsx-a11y/label-has-associated-control": {
-      "count": 4
-    }
-  },
   "apps/mac/src/components/inbox/inbox-thread.tsx": {
     "react/purity": {
       "count": 1
