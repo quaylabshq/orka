@@ -6,7 +6,14 @@ import {
   LockIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import type { ProjectResource as Resource } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
@@ -381,6 +388,15 @@ export function ResourceIndex({
     ? React.cloneElement(floatingAction, { compact: toolbarAction })
     : floatingAction;
   const separateAction = Boolean(tabs) && !toolbarAction;
+  const [actionHost] = useState(() =>
+    Object.assign(document.createElement("span"), {
+      className: "resource-index-action-host",
+    }),
+  );
+  const placeAction = useCallback(
+    (slot: HTMLElement | null) => slot?.append(actionHost),
+    [actionHost],
+  );
   const toolbar = (
     <IndexToolbar
       key="index-toolbar"
@@ -390,7 +406,11 @@ export function ResourceIndex({
       categories={categories}
       filters={filters}
       onChange={onFilters}
-      actions={separateAction ? undefined : action}
+      actions={
+        separateAction || !action ? undefined : (
+          <span className="resource-index-action-host" ref={placeAction} />
+        )
+      }
     />
   );
   const clearFilters = () => {
@@ -620,9 +640,10 @@ export function ResourceIndex({
         )}
         {!headShown && toolbar}
         {separateAction && action && (
-          <div className="resource-index-action">{action}</div>
+          <div className="resource-index-action" ref={placeAction} />
         )}
       </div>
+      {action && createPortal(action, actionHost)}
     </section>
   );
 }
