@@ -387,8 +387,7 @@
   margin: 12px 8px 0;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border-edge);
-  background: var(--bg-tint);
+  border: 1px solid var(--border-card);
   border-radius: var(--radius-surface);
   list-style: none;
 }
@@ -407,7 +406,7 @@
 
 .sync-next-row:hover,
 .sync-next-row:focus-within {
-  background: var(--state-pressed);
+  background: var(--state-hover);
 }
 
 .sync-next-row > .ui-icon {
