@@ -26,6 +26,11 @@ body {
   letter-spacing: var(--text-title-tracking);
 }
 
+/* Five directions: segments size to their labels instead of sharing one width. */
+.g-header .th-segmented__item {
+  flex: none;
+}
+
 .g-header__nav {
   display: flex;
   gap: var(--space-4);

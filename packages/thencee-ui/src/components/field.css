@@ -50,10 +50,12 @@
   padding: 0 calc(var(--space-2) + var(--curve-inset));
 }
 
+/* Several lines never fit a pill, so the textarea caps its radius at the banner radius. */
 .th-textarea {
   display: block;
   min-height: calc(var(--control-md) * 3);
   padding: var(--space-2) calc(var(--space-2) + var(--curve-inset));
+  border-radius: min(var(--radius-control), var(--radius-md));
   resize: vertical;
 }
 

@@ -18,6 +18,7 @@ type ThemeChoice = Theme | "system";
 type View = { direction: Direction; theme: ThemeChoice };
 
 const page = globalThis.window;
+const defaultDirection = directions.find(({ id }) => id === "d")!;
 
 function dialSummary({
   dials: { density, radius, borders, focus, motion },
@@ -48,7 +49,7 @@ function readUrl(): View {
   return {
     direction:
       directions.find(({ id }) => id === params.get("direction")) ??
-      directions[0],
+      defaultDirection,
     theme: theme === "light" || theme === "dark" ? theme : "system",
   };
 }

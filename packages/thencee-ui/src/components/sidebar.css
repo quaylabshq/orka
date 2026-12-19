@@ -13,6 +13,7 @@
 
 .th-sidebar__section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-half);
   padding: var(--space-2);
 }

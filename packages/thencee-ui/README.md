@@ -6,7 +6,7 @@ Thencee's design system: tokens and component stylesheets in plain CSS. It impor
 
 Run these from the repository root.
 
-- `bun run gallery` regenerates the tokens and opens the gallery at `http://127.0.0.1:5180/`. Add `?direction=a|b|c&theme=light|dark` to pin a direction and a theme.
+- `bun run gallery` regenerates the tokens and opens the gallery at `http://127.0.0.1:5180/`. It opens on direction D. Add `?direction=a|b|c|d|e&theme=light|dark` to pin a direction and a theme.
 - `bun packages/thencee-ui/scripts/build-tokens.ts` writes `src/tokens.css` from `src/registry.ts` and prints contrast pairs below WCAG AA. Add `--check` to fail when `tokens.css` is stale.
 
 ## Tokens
@@ -14,7 +14,7 @@ Run these from the repository root.
 `src/registry.ts` is the only source. Never edit `src/tokens.css` by hand.
 
 - Tier 1 holds raw values. Fixed scales cover type, space, icons, layout, layers, and opacity. Each direction sets twelve-step color scales and a few dials: control height, radius, border contrast, focus ring, and motion.
-- Borders are gray steps 6 to 8. The border dial scales how far each step sits from the app background, so a direction can quiet its hairlines without new greys.
+- Borders are gray steps 6 to 8. The border dial scales how far each step sits from the app background, so D and E keep Crisp's greys with quieter hairlines.
 - Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and four roles a direction maps onto it: `--radius-control`, `--radius-item`, `--radius-badge`, and `--radius-segmented`. Component CSS uses only these variables. A shape nested inside another subtracts the gap, as menu items do with `calc(var(--radius-lg) - var(--space-1))`. `--curve-inset` adds inline padding inside rounded controls so labels clear the curve.
 - Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step, and the mapping is the same in every direction. The exception is `--border-focus`, which each direction's focus dial picks along with the ring's width and gap.
 - Tier 3 holds component tokens such as `--switch-thumb`. Add one only when a component cannot use a semantic token.

@@ -86,7 +86,7 @@ export type Dials = {
 export const radiusValue = (radius: Dials["radius"], step: RadiusStep) =>
   step === "full" ? "full" : `${radius[step]}px`;
 
-export type DirectionId = "a" | "b" | "c";
+export type DirectionId = "a" | "b" | "c" | "d" | "e";
 export type Direction = {
   id: DirectionId;
   name: string;
@@ -474,6 +474,18 @@ const boldFocus: Dials["focus"] = {
   offset: 2,
   ring: ["verdigris", 9],
 };
+/** Thinner and closer, darker in light and dimmer in dark, so it stays 3:1 on selected rows. */
+const quietFocus: Dials["focus"] = {
+  name: "Quiet",
+  width: 1.5,
+  offset: 1,
+  ring: { light: ["verdigris", 11], dark: ["verdigris", 8] },
+};
+/** Crisp drops border contrast here; tone between surfaces does more of the separating. */
+const softHairline: Dials["borders"] = {
+  name: "Soft hairline",
+  contrast: [0.6, 0.8, 0.9],
+};
 
 const crispGray: GrayRecipe = {
   hue: verdigris.h,
@@ -614,6 +626,60 @@ export const directions: readonly Direction[] = [
       radius: { name: "Tight", sm: 3, md: 4, lg: 6, xl: 10, roles: scaleRoles },
       borders: { name: "Hairline, high contrast", contrast: asTuned },
       focus: boldFocus,
+      motion: crispMotion,
+    },
+    gray: crispGray,
+  }),
+  direction({
+    id: "d",
+    name: "Crisp Rounded",
+    rationale:
+      "Crisp's cool verdigris greys and snappy motion with generous corners. Controls round to 10px, menus, cards and dialogs round further, and badges and segmented controls are fully round. Softer hairlines and a quiet focus ring let tone do the separating.",
+    dials: {
+      density: { ...crispDensity, inset: 2 },
+      radius: {
+        name: "Rounded",
+        sm: 6,
+        md: 10,
+        lg: 16,
+        xl: 22,
+        roles: { control: "md", item: "md", badge: "full", segmented: "full" },
+      },
+      borders: softHairline,
+      focus: quietFocus,
+      motion: crispMotion,
+    },
+    gray: crispGray,
+  }),
+  direction({
+    id: "e",
+    name: "Crisp Pill",
+    rationale:
+      "Crisp's colors and motion with every control fully round. Buttons, fields, segmented controls, badges and list highlights are pills, and containers take large radii. Controls grow a step so labels clear the round ends.",
+    dials: {
+      density: {
+        name: "Mac-native, one step taller",
+        controlSm: 28,
+        controlMd: 32,
+        controlLg: 36,
+        row: 32,
+        inset: 4,
+      },
+      radius: {
+        name: "Pill",
+        sm: 8,
+        md: 12,
+        lg: 18,
+        xl: 24,
+        roles: {
+          control: "full",
+          item: "full",
+          badge: "full",
+          segmented: "full",
+        },
+      },
+      borders: softHairline,
+      focus: quietFocus,
       motion: crispMotion,
     },
     gray: crispGray,
