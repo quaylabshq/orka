@@ -489,6 +489,11 @@ export function ShareDialog({
               Include the complete Pi session
             </label>
           )}
+          {status.action !== "close" && (
+            <Button size="sm" onClick={onClose}>
+              Cancel
+            </Button>
+          )}
           {status.secondary && (
             <Button size="sm" onClick={() => act(status.secondary!.action)}>
               {status.secondary.label}

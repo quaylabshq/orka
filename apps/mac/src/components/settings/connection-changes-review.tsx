@@ -403,6 +403,15 @@ export function ConnectionChangesReview({
             >
               {step === "preview" ? "Cancel" : "Back"}
             </Button>
+            {step === "confirm" && (
+              <Button
+                size="sm"
+                disabled={applying || revertSent}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+            )}
             <Button
               size="sm"
               variant="primary"

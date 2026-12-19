@@ -397,7 +397,7 @@ test("archiving asks first, names what restoring won’t bring back, and Cancel 
       .getByRole("menuitem", { name: "Archive project", exact: true })
       .click();
   await archive();
-  const confirm = page.getByRole("dialog", { name: "Archive Website?" });
+  const confirm = page.getByRole("dialog", { name: "Archive project?" });
   await expect(confirm).toContainText(
     "Pending invites and public links will be removed and won’t come back if you restore.",
   );
@@ -414,7 +414,9 @@ test("archiving asks first, names what restoring won’t bring back, and Cancel 
   ).toBe(false);
 
   await archive();
-  await confirm.getByRole("button", { name: "Archive", exact: true }).click();
+  await confirm
+    .getByRole("button", { name: "Archive project", exact: true })
+    .click();
   await expect(
     page.getByText("Project archived", { exact: true }),
   ).toBeVisible();
@@ -439,8 +441,8 @@ test("archiving from the picker removes the option until an owner restores it in
   await expect(archive).toBeInViewport();
   await archive.click();
   await page
-    .getByRole("dialog", { name: "Archive Website?" })
-    .getByRole("button", { name: "Archive", exact: true })
+    .getByRole("dialog", { name: "Archive project?" })
+    .getByRole("button", { name: "Archive project", exact: true })
     .click();
   await expect(
     page.getByText("Project archived", { exact: true }),
@@ -626,8 +628,8 @@ test("archiving from the picker respects the unsaved settings guard", async ({
     .getByRole("button", { name: "Save", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Archive Unsaved project name?" })
-    .getByRole("button", { name: "Archive", exact: true })
+    .getByRole("dialog", { name: "Archive project?" })
+    .getByRole("button", { name: "Archive project", exact: true })
     .click();
   await expect(
     page.getByText("Project archived", { exact: true }),

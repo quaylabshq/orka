@@ -1,0 +1,95 @@
+/* Disclosure: a <details> that holds controls most people never change. Its summary names the group and
+   states the current values when closed, so nothing is hidden that the person needs to decide. The body
+   holds the controls for those values and never restates a fact shown elsewhere. One per dialog at most. */
+
+.th-disclosure {
+  min-width: 0;
+}
+
+/* One line, so a pill. Filled with the tint, like a select, because it opens. */
+.th-disclosure__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  height: var(--row-height);
+  padding: 0 calc(var(--space-2) + var(--curve-inset)) 0 var(--space-3);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-control);
+  background: var(--bg-tint);
+  color: var(--fg-default);
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+  list-style: none;
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.th-disclosure__summary::-webkit-details-marker {
+  display: none;
+}
+
+.th-disclosure__summary:is(:hover, [data-force~="hover"]) {
+  background: var(--bg-tint-strong);
+}
+
+.th-disclosure__summary:is(:active, [data-force~="active"]) {
+  background: var(--bg-tint-strong);
+}
+
+.th-disclosure__summary:is(:focus-visible, [data-force~="focus"]) {
+  outline: none;
+  background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
+  box-shadow: var(--focus-row);
+}
+
+.th-disclosure[aria-disabled="true"] > .th-disclosure__summary {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
+
+.th-disclosure__summary > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+/* The chevron is the last icon and turns when open. */
+.th-disclosure__summary > svg:last-child {
+  transition: transform var(--duration-base) var(--ease-out);
+}
+
+.th-disclosure[open] > .th-disclosure__summary > svg:last-child {
+  transform: rotate(90deg);
+}
+
+/* The label keeps its width, up to most of the row, so the values truncate first. */
+.th-disclosure__label {
+  flex: none;
+  max-width: 70%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The current values while closed. They give way to the label. */
+.th-disclosure__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: end;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-disclosure__body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-2) 0 0;
+}

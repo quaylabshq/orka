@@ -1021,6 +1021,11 @@ test("the revert flow works from the keyboard and keeps focus while busy", async
   await expect(
     dialog.getByRole("button", { name: "Back", exact: true }),
   ).toBeFocused();
+  // Confirming keeps a one-click way out beside Back.
+  await page.keyboard.press("Tab");
+  await expect(
+    dialog.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(

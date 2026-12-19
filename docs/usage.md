@@ -153,7 +153,7 @@ with their contents retained; submitted requests are not changed.
 
 In a session, select **Transcript** to scroll through messages and tool records. More text loads as you scroll. If a read takes time, placeholder lines appear where the text will arrive. If a page fails to load, **Retry** keeps your place and reads that page again. If the session has changed, the reader opens the new version from the beginning. Use **Start** or **End** in the transcript header, or press Home or End while the transcript has focus. If the transcript exceeds the preview limit, use its download button to save the full ZIP. When previewing a conflict, **Download incoming version** saves the version on screen.
 
-Native sessions above 128 MB appear in **Sessions** with the **Local transcript** status. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Use **Share handoff link…** to share the reviewed conversation text within the browser handoff limits. Open compressed Codex transcripts and those with inherited history in Codex. The original stays on this Mac, and teammates can still open any earlier shared snapshot.
+Native sessions above 128 MB appear in **Sessions** with the **Local transcript** status. For plain Codex, Claude Code, and Pi transcripts with self-contained history, Orka opens **Transcript** directly and reads the original file on this Mac as you scroll. Use **Share link…** to share the reviewed conversation text within the browser handoff limits. Open compressed Codex transcripts and those with inherited history in Codex. The original stays on this Mac, and teammates can still open any earlier shared snapshot.
 
 Synced Codex and Claude Code sessions stay in Orka's library. Explicitly opening a cached session in its original provider adds a local native copy. Incoming revisions remain available in Orka and preserve existing native conversations. Copies imported by earlier Orka versions remain in place.
 
@@ -172,15 +172,15 @@ Choose `codex` or `claude` and optionally `desktop`, `terminal`, `warp`, or `ite
 
 Same-tool resume uses native history. A cross-tool handoff exports a Markdown transcript and opens the target app's new-session composer with the prompt and project folder: `codex://threads/new` for Codex and the documented `claude://code/new` link for Claude. Confirm the folder and send the prefilled prompt to start the new conversation. Orka does not create or name an empty Codex rollout before the first message, or convert internal conversation state. A teammate's continuation is promoted durably to a new Orka identity with an owner activity notice. On latest-only services, promotion uses the exact cached source snapshot even if the teammate has since published an update. Hooks detect continuation immediately; scans also catch modified teammate snapshots.
 
-Use **Share handoff link** from a session’s menu to give someone a browser link. It works for Claude Code, Codex, Pi, OpenCode and Antigravity sessions; OpenCode and Antigravity links need an updated service and don’t include tool calls.
+Use **Share link…** from a session’s menu to give someone a browser link. It works for Claude Code, Codex, Pi, OpenCode and Antigravity sessions; OpenCode and Antigravity links need an updated service and don’t include tool calls.
 
-Review the included message count at the top. Only the conversation is selected initially. You can add a note, include supported tool calls, or attach up to 50 memories and 50 skills. The summary updates as you choose. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`.
+Review the included message count at the top. Only the conversation is selected initially. You can add a note, include supported tool calls, or attach up to 50 memories and 50 skills. After you create the link, **Link ready** lists what it includes. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`.
 
 A session can keep running while you create a handoff, fork it, or share it with the team. The action captures complete records at one point in time. Handoff links and Team shares include the reviewed snapshot. Later turns stay outside that copy.
 
-Choose who can view and download the copy before selecting **Create handoff link**.
+Choose who can view and download the copy in **Visible to** before selecting **Create link**.
 
-- On eligible projects, choose **Project members** to require sign-in and current membership in the named project. If your access changes, the dialog blocks creation until you review the audience.
+- On eligible projects, choose **Team** to require sign-in and current membership in the named project. If your access changes, the dialog blocks creation until you review the audience.
 - Choose **Anyone with the link** to create an unlisted link that anyone can open without signing in. Copy it before closing the dialog.
 
 Links expire in seven days. You can revoke them sooner in **Settings → Handoff links**.

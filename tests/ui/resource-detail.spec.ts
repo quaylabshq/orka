@@ -2076,18 +2076,18 @@ for (const [width, height] of [
         expect.objectContaining({ id }),
       );
       const handoffLink = view.getByRole("button", {
-        name: "Share handoff link…",
+        name: "Share link…",
       });
       await handoffLink.click();
-      const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+      const dialog = page.getByRole("dialog", { name: "Share link" });
       await expect(
-        dialog.getByText("This handoff includes conversation text only."),
+        dialog.getByText("This link includes conversation text only."),
       ).toBeVisible();
       await expect(
         dialog.getByRole("switch", { name: "Include tool calls" }),
       ).toBeDisabled();
       await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
-      await dialog.getByRole("button", { name: "Create handoff link" }).click();
+      await dialog.getByRole("button", { name: "Create link" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
         "Test stopped after recording the request.",
       );
@@ -2855,7 +2855,7 @@ test("Warp falls back to a copyable command without claiming the session opened"
     .click();
   const dialog = page.getByRole("dialog", { name: "Continue in Warp" });
   await expect(
-    dialog.getByRole("button", { name: "Close resume command" }),
+    dialog.getByRole("button", { name: "Close", exact: true }),
   ).toBeVisible();
   await expect(
     dialog.getByRole("textbox", { name: "Resume command" }),
@@ -4110,7 +4110,7 @@ test("hands off the reviewed incoming version from the detail menu and session l
     page.getByRole("menu", { name: "Open session", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("menuitem", { name: "Share handoff link…", exact: true }),
+    page.getByRole("menuitem", { name: "Share link…", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.evaluate(() =>
@@ -4131,11 +4131,11 @@ test("hands off the reviewed incoming version from the detail menu and session l
         .getByRole("menuitem", { name: "More actions", exact: true })
         .press("ArrowRight");
     await page
-      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .getByRole("menuitem", { name: "Share link…", exact: true })
       .click();
-    const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+    const dialog = page.getByRole("dialog", { name: "Share link" });
     await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
-    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await dialog.getByRole("button", { name: "Create link" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
       "Test stopped after recording the request.",
     );
@@ -4170,7 +4170,7 @@ test("a changed live conversation or full transcript must be reviewed before sha
 }) => {
   await detailFixture(page, { browserHandoffs: "live" });
   await openSession(page);
-  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const dialog = page.getByRole("dialog", { name: "Share link" });
   for (const mode of ["Conversation", "Transcript"]) {
     if (mode === "Transcript")
       await page
@@ -4180,13 +4180,13 @@ test("a changed live conversation or full transcript must be reviewed before sha
       .getByRole("button", { name: "Choose how to open session" })
       .click();
     await page
-      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .getByRole("menuitem", { name: "Share link…", exact: true })
       .click();
     await expect(dialog.getByRole("alert")).toContainText(
       "Reopen the session to review it",
     );
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toHaveCount(0);
     await dialog
       .getByRole("button", { name: "Close", exact: true })

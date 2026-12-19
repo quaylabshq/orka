@@ -42,6 +42,18 @@ export function SharingModeSelect({
   );
 }
 
+export function sharingSummary(value: ProjectSharing) {
+  const on = sharingChoices.filter(({ key }) => value[key]);
+  if (!on.length) return "Nothing shares automatically";
+  if (on.length === sharingChoices.length)
+    return "Everything shares automatically";
+  const names = on.map(({ label }, index) =>
+    index ? label.toLowerCase() : label,
+  );
+  const last = names.pop()!;
+  return `${names.length ? `${names.join(", ")} and ${last}` : last} share automatically`;
+}
+
 export const legacySharing: ProjectSharing = {
   memory: true,
   skill: true,
@@ -69,14 +81,14 @@ export function ProjectSharingChoices({
   value: ProjectSharing;
   disabled: boolean;
   onChange: (value: ProjectSharing, kind: keyof ProjectSharing) => void;
-  context?: "setup" | "settings";
+  context?: "setup" | "settings" | "dialog";
 }) {
   const id = useId();
   return (
     <fieldset
       className="project-sharing"
       disabled={disabled}
-      aria-label={context === "settings" ? "Share from this Mac" : undefined}
+      aria-label={context === "setup" ? undefined : "Share from this Mac"}
       aria-describedby={context === "setup" ? `${id}-help` : undefined}
     >
       {context === "setup" && <legend>Share from this Mac</legend>}
@@ -110,15 +122,16 @@ export function ProjectSharingChoices({
           </div>
         ))}
       </div>
-      {context === "setup" && !sharingChoices.some(({ key }) => value[key]) && (
-        <p
-          className="project-sharing-help project-sharing-summary"
-          role="status"
-        >
-          Automatic sharing is off. Only snapshots you explicitly share from
-          Thencee or through the plugin will be sent.
-        </p>
-      )}
+      {context !== "settings" &&
+        !sharingChoices.some(({ key }) => value[key]) && (
+          <p
+            className="project-sharing-help project-sharing-summary"
+            role="status"
+          >
+            Automatic sharing is off. Only snapshots you explicitly share from
+            Thencee or through the plugin will be sent.
+          </p>
+        )}
     </fieldset>
   );
 }

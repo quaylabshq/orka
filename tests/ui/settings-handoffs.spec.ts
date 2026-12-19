@@ -136,7 +136,7 @@ test("Settings -> Handoff links shows empty, unsupported, and error-retry states
   await expect(errorSettings.getByRole("listitem")).toHaveCount(2);
 });
 
-test("Manage links from receipt opens Settings -> Handoff links", async ({
+test("a link created from the Sessions menu shows in Settings -> Handoff links", async ({
   page,
 }) => {
   await resourceLibraryFixture(page, { browserHandoffs: true });
@@ -213,21 +213,26 @@ test("Manage links from receipt opens Settings -> Handoff links", async ({
     })
     .click({ button: "right", position: { x: 8, y: 8 } });
   await page
-    .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+    .getByRole("menuitem", { name: "Share link…", exact: true })
     .click();
 
-  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const dialog = page.getByRole("dialog", { name: "Share link" });
   await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
-  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  await dialog.getByRole("button", { name: "Create link" }).click();
 
-  const ready = page.getByRole("dialog", { name: "Handoff link ready" });
+  const ready = page.getByRole("dialog", { name: "Link ready" });
   await expect(ready).toBeVisible();
-  await ready
-    .getByRole("button", { name: "Manage links", exact: true })
-    .click();
+  await expect(ready.getByRole("button", { name: "Manage links" })).toHaveCount(
+    0,
+  );
+  await ready.getByRole("button", { name: "Close", exact: true }).click();
   await expect(ready).toBeHidden();
 
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings
+    .getByRole("button", { name: "Handoff links", exact: true })
+    .click();
   await expect(
     settings.getByRole("heading", { name: "Handoff links", exact: true }),
   ).toBeVisible();

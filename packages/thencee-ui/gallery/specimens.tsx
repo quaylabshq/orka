@@ -460,29 +460,36 @@ export function Specimens() {
           <div className="g-stage">
             <div className="th-dialog-overlay" />
             <div
-              className="th-dialog"
+              className="th-dialog th-dialog--sm"
               role="dialog"
               aria-modal="true"
               aria-labelledby="dialog-title"
             >
               <div className="th-dialog__header">
                 <h4 id="dialog-title" className="th-dialog__title">
-                  Delete this memory?
+                  Delete memory?
                 </h4>
+                <div className="th-dialog__subject">
+                  <NotebookText aria-hidden="true" />
+                  <span className="th-dialog__subject-name">
+                    Release checklist
+                  </span>
+                </div>
                 <p className="th-dialog__description">
-                  Teammates lose it on their next sync. You can’t undo this.
+                  Teammates lose it on their next sync, and this can’t be
+                  undone.
                 </p>
               </div>
-              <div className="th-dialog__body">
-                <span className="th-badge">Release checklist</span>
-              </div>
               <div className="th-dialog__footer">
-                <button type="button" className="th-button">
-                  <span className="th-button__content">Cancel</span>
-                </button>
-                <button type="button" className="th-button th-button--danger">
-                  <span className="th-button__content">Delete</span>
-                </button>
+                <p className="th-dialog__status" role="status" />
+                <div className="th-dialog__actions">
+                  <button type="button" className="th-button">
+                    <span className="th-button__content">Cancel</span>
+                  </button>
+                  <button type="button" className="th-button th-button--danger">
+                    <span className="th-button__content">Delete</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

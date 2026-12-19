@@ -7,7 +7,9 @@
 @import "./components/banner.css";
 @import "./components/button.css";
 @import "./components/card.css";
+@import "./components/choice.css";
 @import "./components/dialog.css";
+@import "./components/disclosure.css";
 @import "./components/dl.css";
 @import "./components/empty-state.css";
 @import "./components/facts.css";
@@ -16,6 +18,7 @@
 @import "./components/menu.css";
 @import "./components/page-header.css";
 @import "./components/page.css";
+@import "./components/path.css";
 @import "./components/prose.css";
 @import "./components/reading.css";
 @import "./components/row.css";

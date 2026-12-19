@@ -25,7 +25,7 @@ export function SessionFilesNotice({
       });
       setDismissed(true);
     } catch {
-      setError("Couldn’t save your acknowledgment. Try again.");
+      setError("Couldn’t save your choice. Try again.");
     } finally {
       setSaving(false);
     }
@@ -40,33 +40,23 @@ export function SessionFilesNotice({
       onClose={() => {
         if (!saving) setDismissed(true);
       }}
+      description="Automatically shared sessions include project file paths, which teammates can see. Sharing continues either way."
       error={error}
-      fullWidthError
+      progress={saving ? "Saving…" : undefined}
       footer={
         <>
-          <Button
-            size="sm"
-            disabled={saving}
-            onClick={() => setDismissed(true)}
-          >
-            Later
+          <Button disabled={saving} onClick={() => setDismissed(true)}>
+            Close
           </Button>
           <Button
-            size="sm"
             variant="primary"
             disabled={saving}
             onClick={() => void acknowledge()}
           >
-            Got it
+            Don’t show again
           </Button>
         </>
       }
-    >
-      <p>
-        Automatic session sharing will include project-relative file paths that
-        teammates can see. Conversation sync continues while this notice is
-        pending.
-      </p>
-    </Modal>
+    />
   );
 }

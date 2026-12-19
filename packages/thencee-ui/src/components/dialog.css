@@ -1,4 +1,7 @@
-/* Dialog. The frame, title and footer stay put; long content scrolls inside the body. */
+/* Dialog. Three fixed regions: the header names the task and its subject, the body holds the decision,
+   and the footer holds a reserved status line above the actions. Errors and progress take the status
+   line, so the dialog never changes size. Only the body scrolls. The README's Dialogs section says
+   which type goes at which width and what each region may hold. */
 
 .th-dialog-overlay {
   position: fixed;
@@ -8,6 +11,7 @@
 }
 
 .th-dialog {
+  --_width: var(--layout-dialog-width);
   position: fixed;
   top: 50%;
   left: 50%;
@@ -15,14 +19,26 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   box-sizing: border-box;
-  width: min(var(--layout-dialog-width), calc(100vw - var(--space-8)));
+  width: min(var(--_width), calc(100vw - var(--space-8)));
   max-height: calc(100vh - var(--space-16));
-  border: 1px solid var(--border-edge);
+  /* A dialog is a sheet over the dimmed page: the content tone, so it never reads brighter than the page
+     it covers. Its edge is a line and the shadow, the one overlay that draws a line at standard contrast. */
+  border: 1px solid var(--border-overlay);
   border-radius: var(--radius-xl);
-  background: var(--bg-panel);
+  background: var(--bg-content);
   box-shadow: var(--shadow-lg);
   color: var(--fg-default);
   transform: translate(-50%, -50%);
+}
+
+/* Confirm and notice. */
+.th-dialog--sm {
+  --_width: var(--layout-dialog-width-sm);
+}
+
+/* Review: longer content with a decision. */
+.th-dialog--lg {
+  --_width: var(--layout-dialog-width-lg);
 }
 
 .th-dialog[data-state="open"] {
@@ -38,16 +54,70 @@
 
 .th-dialog__header {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  min-width: 0;
   padding: var(--space-5) var(--space-5) 0;
 }
 
+/* A dialog with no body still keeps the status line clear of the header. */
+.th-dialog__header:has(+ .th-dialog__footer) {
+  padding-bottom: var(--space-3);
+}
+
+/* The title is one line. A name the person typed goes in the subject, never in the title. */
 .th-dialog__title {
+  overflow: hidden;
   margin: 0;
   font: var(--text-title);
   letter-spacing: var(--text-title-tracking);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
+/* What the dialog acts on: an icon, its name and quiet facts, all on one line. Information, not a control. */
+.th-dialog__subject {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: var(--space-6);
+  color: var(--fg-default);
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+  white-space: nowrap;
+}
+
+.th-dialog__subject > svg {
+  flex: none;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-dialog__subject-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Facts about the subject give way to its name first, then truncate themselves. */
+.th-dialog__subject-meta {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+  text-overflow: ellipsis;
+}
+
+.th-dialog__subject > .th-skeleton {
+  width: calc(var(--space-16) * 2);
+}
+
+/* One sentence: the consequence in a confirm, the fact in a notice. Other types leave it out. */
 .th-dialog__description {
   margin: 0;
   color: var(--fg-muted);
@@ -55,14 +125,75 @@
   letter-spacing: var(--text-body-tracking);
 }
 
+/* The bottom inset leaves room for a focus ring on the last control before the body clips it; the empty
+   status line below it makes up the rest of the space above the actions. */
 .th-dialog__body {
+  min-width: 0;
   overflow: auto;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-1);
+}
+
+.th-dialog__body:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1 - var(--focus-width));
 }
 
 .th-dialog__footer {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+/* Reserved one line for an error or progress. Empty, it keeps its height. */
+.th-dialog__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: var(--layout-field-message);
+  margin: 0;
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+  white-space: nowrap;
+}
+
+.th-dialog__status[role="alert"] {
+  color: var(--fg-danger);
+}
+
+.th-dialog__status > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-dialog__status > .th-spinner {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.th-dialog__status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The way out, then the one primary action, at the end. A secondary path sits in the aside at the start. */
+.th-dialog__actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-5) var(--space-5);
+  min-width: 0;
+}
+
+.th-dialog__aside {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }

@@ -53,11 +53,15 @@ export async function repositoryConnectionsFixture(
     reconnectSource?: string;
     firstSync?: boolean;
     folderSelections?: (string | null)[];
+    saveSelections?: (string | null)[];
     defaultDirectoryUnavailable?: boolean;
   } = {},
 ) {
   await page.addInitScript((options) => {
     const folderSelections = options.folderSelections ?? ["/chosen/workspace"];
+    const saveSelections = options.saveSelections ?? [
+      "/chosen/workspace/private-repo",
+    ];
     const repository = {
       id: "4242",
       fullName: "fixtures/private-repo",
@@ -504,6 +508,14 @@ export async function repositoryConnectionsFixture(
               context: null,
             });
             return folderSelections.shift() ?? null;
+          }
+          if (command === "plugin:dialog|save") {
+            window.repositoryCalls.push({
+              action: command,
+              input: args,
+              context: null,
+            });
+            return saveSelections.shift() ?? null;
           }
           if (command === "connect_project_sources") {
             source.path = "/chosen/workspace";

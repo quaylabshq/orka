@@ -16,6 +16,11 @@ async function choose(scope: Locator, label: string, value: string) {
   await scope.getByRole("combobox", { name: label, exact: true }).click();
   await scope.page().getByRole("option", { name: value, exact: true }).click();
 }
+// The invite's Access choice: View is the consumer role, Edit the contributor role.
+const access = (dialog: Locator, name: "View" | "Edit") =>
+  dialog
+    .getByRole("group", { name: "Access", exact: true })
+    .getByRole("radio", { name: new RegExp(`^${name}`) });
 const reviewDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Review roles", exact: true });
 const roles = (settings: Locator) =>
@@ -58,10 +63,10 @@ test("an older service keeps today’s permissions and invite", async ({
     settings.getByText(/Current permissions still apply/),
   ).toHaveCount(0);
   await button(settings, "Members").click();
-  await button(settings, "Invite member").click();
-  const dialog = page.getByRole("dialog", { name: "Invite member" });
-  await dialog.getByLabel("Email address").fill("person@example.com");
-  await expect(dialog.getByRole("combobox", { name: "Role" })).toHaveCount(0);
+  await button(settings, "Invite teammate").click();
+  const dialog = page.getByRole("dialog", { name: "Invite teammate" });
+  await dialog.getByLabel("Email", { exact: true }).fill("person@example.com");
+  await expect(dialog.getByRole("group", { name: "Access" })).toHaveCount(0);
   await button(dialog, "Send invite").click();
   await expect(dialog.getByRole("status")).toContainText("Invite sent");
   const invites = (await settingsCalls(page)).filter(
@@ -1006,7 +1011,7 @@ test("offline role selects wait for the connection", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("an invite needs a role, and a link carries the role it was made with", async ({
+test("an invite carries a role, View until Edit is picked, and a link carries the role it was made with", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
@@ -1014,25 +1019,18 @@ test("an invite needs a role, and a link carries the role it was made with", asy
     emailInvites: true,
   });
   await button(settings, "Members").click();
-  await button(settings, "Invite member").click();
-  const dialog = page.getByRole("dialog", { name: "Invite member" });
-  const address = dialog.getByLabel("Email address");
-  const role = dialog.getByRole("combobox", { name: "Role", exact: true });
+  await button(settings, "Invite teammate").click();
+  const dialog = page.getByRole("dialog", { name: "Invite teammate" });
+  const address = dialog.getByLabel("Email", { exact: true });
   await expect(address).toBeFocused();
-  await expect(role).toHaveText("Choose a role");
+  // View, the narrower access, is chosen until the person picks Edit.
+  await expect(access(dialog, "View")).toBeChecked();
+  await expect(access(dialog, "Edit")).not.toBeChecked();
   await address.fill("person@example.com");
-  await expect(button(dialog, "Send invite")).toBeDisabled();
-  // The role follows the address in the keyboard order.
+  await expect(button(dialog, "Send invite")).toBeEnabled();
+  // The access choice follows the address in the keyboard order.
   await page.keyboard.press("Tab");
-  await expect(role).toBeFocused();
-  await page.keyboard.press("Space");
-  await expect(page.getByRole("option")).toHaveText([
-    "Contributor: can publish to the team",
-    "Consumer: reads, and posts in the Inbox",
-  ]);
-  await page
-    .getByRole("option", { name: "Consumer: reads, and posts in the Inbox" })
-    .click();
+  await expect(access(dialog, "View")).toBeFocused();
   expect(
     (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
       .violations,
@@ -1041,23 +1039,22 @@ test("an invite needs a role, and a link carries the role it was made with", asy
   await expect(dialog.getByRole("status")).toContainText(
     "Invite sent to person@example.com",
   );
-  // Each invite asks again.
-  await expect(role).toHaveText("Choose a role");
 
   await dialog
     .getByRole("group", { name: "Invite method", exact: true })
     .getByRole("button", { name: "Link", exact: true })
     .click();
-  await expect(button(dialog, "Copy invite link")).toBeDisabled();
-  await choose(dialog, "Role", "Contributor: can publish to the team");
-  await button(dialog, "Copy invite link").click();
-  await expect(dialog.getByLabel("Invite link")).toHaveValue(
+  await expect(button(dialog, "Copy link")).toBeEnabled();
+  await access(dialog, "Edit").check();
+  await button(dialog, "Copy link").click();
+  await expect(dialog.locator(".th-path")).toHaveAttribute(
+    "title",
     "https://test.orka/join/join-once",
   );
-  await choose(dialog, "Role", "Consumer: reads, and posts in the Inbox");
-  await expect(dialog.getByLabel("Invite link")).toHaveCount(0);
-  await button(dialog, "Copy invite link").click();
-  await expect(dialog.getByLabel("Invite link")).toBeVisible();
+  await access(dialog, "View").check();
+  await expect(dialog.locator(".th-path")).toHaveCount(0);
+  await button(dialog, "Copy link").click();
+  await expect(dialog.locator(".th-path")).toBeVisible();
 
   const invites = (await settingsCalls(page)).filter(
     (call) => call.command === "cloud_action" && call.args.action === "invite",
@@ -1073,7 +1070,7 @@ test("an invite needs a role, and a link carries the role it was made with", asy
   ]);
 });
 
-test("a converted project still asks for a role when invite options can’t load", async ({
+test("a converted project still offers a role when invite options can’t load", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
@@ -1082,15 +1079,15 @@ test("a converted project still asks for a role when invite options can’t load
     failInviteCapabilities: true,
   });
   await button(settings, "Members").click();
-  await button(settings, "Invite member").click();
-  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await button(settings, "Invite teammate").click();
+  const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByRole("alert")).toHaveText(
     "Couldn’t check email delivery. You can still create an invite link.",
   );
-  await expect(button(dialog, "Copy invite link")).toBeDisabled();
-  await choose(dialog, "Role", "Contributor: can publish to the team");
-  await button(dialog, "Copy invite link").click();
-  await expect(dialog.getByLabel("Invite link")).toBeVisible();
+  await expect(access(dialog, "View")).toBeChecked();
+  await access(dialog, "Edit").check();
+  await button(dialog, "Copy link").click();
+  await expect(dialog.locator(".th-path")).toBeVisible();
   const invites = (await settingsCalls(page)).filter(
     (call) => call.command === "cloud_action" && call.args.action === "invite",
   );
@@ -1099,7 +1096,7 @@ test("a converted project still asks for a role when invite options can’t load
   ]);
 });
 
-test("an open invite asks for a role once the project converts", async ({
+test("an open invite offers a role once the project converts", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
@@ -1108,12 +1105,12 @@ test("an open invite asks for a role once the project converts", async ({
     failInviteCapabilities: true,
   });
   await button(settings, "Members").click();
-  await button(settings, "Invite member").click();
-  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await button(settings, "Invite teammate").click();
+  const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByRole("alert")).toHaveText(
     "Couldn’t check email delivery. You can still create an invite link.",
   );
-  const role = dialog.getByRole("combobox", { name: "Role", exact: true });
+  const role = dialog.getByRole("group", { name: "Access", exact: true });
   await expect(role).toHaveCount(0);
   // Another Mac converts the project, and this Mac's next refresh learns it.
   await convertElsewhere(page);
@@ -1124,7 +1121,7 @@ test("an open invite asks for a role once the project converts", async ({
     });
   });
   await expect(role).toBeVisible({ timeout: 10000 });
-  await expect(button(dialog, "Copy invite link")).toBeDisabled();
+  await expect(access(dialog, "View")).toBeChecked();
 });
 
 test("Members show each person’s role and each invite’s role, and Resend keeps it", async ({

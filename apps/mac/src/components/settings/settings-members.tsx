@@ -343,7 +343,7 @@ export function SettingsMembers({
               onClick={() => setInvite(true)}
             >
               <UserPlusIcon size={16} />
-              Invite member
+              Invite teammate
             </Button>
           )
         }
@@ -511,7 +511,7 @@ export function SettingsMembers({
       )}
       {invite && (
         <ProjectInviteDialog
-          title="Invite member"
+          title="Invite teammate"
           projectId={projectId}
           projectName={project.name}
           knowledgeRoles={Boolean(

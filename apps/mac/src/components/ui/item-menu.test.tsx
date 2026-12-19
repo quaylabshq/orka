@@ -255,7 +255,7 @@ test("shared session menu keeps top-level within cap and nests Share handoff lin
   );
   expect(topLevelLabels.length).toBeLessThanOrEqual(ITEM_MENU_CAP);
   expect(topLevelLabels).toContain("Manage public link…");
-  expect(topLevelLabels).not.toContain("Share handoff link…");
+  expect(topLevelLabels).not.toContain("Share link…");
 
   const more = within(menu).getByRole("menuitem", { name: "More actions" });
   fireEvent.keyDown(more, { key: "ArrowRight" });
@@ -264,7 +264,7 @@ test("shared session menu keeps top-level within cap and nests Share handoff lin
     within(submenu)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
-  ).toContain("Share handoff link…");
+  ).toContain("Share link…");
 });
 
 test("a shared skill keeps everyday actions and deletion at the top level", async () => {

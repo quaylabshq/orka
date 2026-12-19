@@ -70,8 +70,9 @@
   overflow: hidden;
   padding-bottom: 8px;
   border-radius: var(--radius-overlay);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-modal);
+  border: 1px solid var(--border-overlay);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-lg);
   transform-origin: var(--radix-popover-content-transform-origin);
 }
 

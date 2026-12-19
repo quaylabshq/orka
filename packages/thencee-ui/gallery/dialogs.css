@@ -1,0 +1,86 @@
+/* Gallery only: stages that show a dialog in place over a dimmed content sheet. */
+
+.g-dialog {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.g-dialog__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.g-dialog__name {
+  margin: 0;
+  font: var(--text-title);
+  letter-spacing: var(--text-title-tracking);
+}
+
+.g-dialog__modes {
+  margin-inline-start: auto;
+}
+
+.g-dialog__compare,
+.g-dialog__states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.g-dialog__figure {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.g-dialog__before {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--radius-lg);
+}
+
+/* The dialog sits in flow so the stage takes its size; the scrim over the content sheet stands in for the app. */
+.g-dialog-stage {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(var(--scrim), var(--scrim)), var(--bg-content);
+  color: var(--fg-default);
+}
+
+.g-dialog-stage > .th-dialog {
+  position: relative;
+  top: auto;
+  left: auto;
+  z-index: auto;
+  transform: none;
+}
+
+.g-dialog__removed {
+  max-width: calc(var(--layout-reading-width) * 2);
+}
+
+.g-dialog__behavior {
+  max-width: 72ch;
+  margin: 0;
+}
+
+.g-measure-sm {
+  width: calc(var(--layout-dialog-width-sm) - var(--space-10));
+  max-width: 100%;
+}
+
+.g-footer-specimen {
+  width: var(--layout-dialog-width-sm);
+  box-sizing: border-box;
+  padding-top: var(--space-4);
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--radius-lg);
+  background: var(--bg-content);
+}

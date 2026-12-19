@@ -70,6 +70,17 @@ export function measure({
       const size = resolve("font-size", name, "11px", "13px");
       if (size) allowed.fontSize.add(size);
     }
+    // @thencee/ui sets its type scale as font shorthands such as --text-body.
+    if (name.startsWith("--text-") && !name.endsWith("-tracking")) {
+      probe.style.setProperty("font", `var(${name})`);
+      host.style.setProperty("font-size", "11px");
+      const a = getComputedStyle(probe).fontSize;
+      host.style.setProperty("font-size", "13px");
+      const b = getComputedStyle(probe).fontSize;
+      probe.style.removeProperty("font");
+      host.style.removeProperty("font-size");
+      if (a === b) allowed.fontSize.add(a);
+    }
     if (name.startsWith("--font-") && !name.startsWith("--font-weight-")) {
       const font = resolve("font-family", name, "serif", "monospace");
       if (font) families.add(family(font));

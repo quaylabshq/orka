@@ -46,7 +46,7 @@ test("names the dialog by its visible title and closes on Escape", async () => {
     screen.getByRole("heading", { name: "Delete shared plan" }),
   ).toBeTruthy();
   expect(dialog.querySelectorAll("h2")).toHaveLength(1);
-  expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -74,7 +74,7 @@ test("keeps the accessible name when the visible heading is longer", () => {
   expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
 });
 
-test("shows a failure reason beside the footer actions", () => {
+test("shows a failure reason on its own line above the footer actions", () => {
   render(
     <Modal
       title="Share with team"
@@ -85,18 +85,42 @@ test("shows a failure reason beside the footer actions", () => {
   );
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toBe("The service is unavailable.");
-  expect(alert.closest("footer")).toBeTruthy();
+  expect(alert.nextElementSibling?.tagName).toBe("FOOTER");
 });
 
-test("opens with focus on the first action rather than the close button", async () => {
+test("opens with focus on the main action", async () => {
+  render(
+    <Modal
+      title="Archive project?"
+      onClose={() => {}}
+      footer={
+        <>
+          <Button size="sm">Cancel</Button>
+          <Button size="sm">Archive project</Button>
+        </>
+      }
+    >
+      <p>Sync pauses until you restore it in Settings.</p>
+    </Modal>,
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Archive project" }),
+    ),
+  );
+});
+
+test("opens with focus on Cancel when the main action destroys something", async () => {
   render(
     <Modal
       title="Remove from this Mac?"
       onClose={() => {}}
       footer={
         <>
-          <Button size="sm">Keep it</Button>
-          <Button size="sm">Remove</Button>
+          <Button size="sm">Cancel</Button>
+          <Button size="sm" className="project-lifecycle-danger">
+            Remove
+          </Button>
         </>
       }
     >
@@ -105,7 +129,56 @@ test("opens with focus on the first action rather than the close button", async 
   );
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Keep it" }),
+      screen.getByRole("button", { name: "Cancel" }),
+    ),
+  );
+});
+
+test("opens a form with focus on its first text field", async () => {
+  render(
+    <Modal
+      title="Create project"
+      onClose={() => {}}
+      footer={<Button size="sm">Create project</Button>}
+    >
+      <label>
+        Name
+        <input />
+      </label>
+    </Modal>,
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("textbox")),
+  );
+});
+
+test("opens on the first answer while the main action waits for one", async () => {
+  render(
+    <Modal
+      title="Plan questions"
+      onClose={() => {}}
+      footer={
+        <>
+          <Button size="sm">Cancel</Button>
+          <Button size="sm">Skip questions</Button>
+          <Button size="sm" variant="primary" disabled>
+            Send answers
+          </Button>
+        </>
+      }
+    >
+      <fieldset>
+        <legend>Where should it run?</legend>
+        <label>
+          <input type="radio" name="q" /> Preview
+        </label>
+        <input aria-label="Other answer" />
+      </fieldset>
+    </Modal>,
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("radio", { name: "Preview" }),
     ),
   );
 });

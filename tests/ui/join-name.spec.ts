@@ -124,7 +124,7 @@ test("an expired or used invite says so and blocks joining", async ({
 });
 
 for (const width of [1160, 900]) {
-  test(`a long project name keeps the close button and dialog anchors at ${width}`, async ({
+  test(`a long project name keeps Cancel and the dialog anchors at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
@@ -136,7 +136,7 @@ for (const width of [1160, 900]) {
     await openJoinDialog(page);
     const dialog = page.getByRole("dialog");
     await expect(dialog.locator(".ui-modal-header h2")).toHaveText("Join Acme");
-    const close = dialog.getByRole("button", { name: "Close join project" });
+    const close = dialog.getByRole("button", { name: "Cancel", exact: true });
     const anchors = async () => ({
       close: await close.boundingBox(),
       input: await dialog.getByLabel("Invite link or token").boundingBox(),

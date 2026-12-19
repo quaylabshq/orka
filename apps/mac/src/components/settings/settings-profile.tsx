@@ -477,8 +477,8 @@ export const SettingsProfile = forwardRef<
             <h3>Account ID</h3>
             <p>Share this when contacting support.</p>
           </div>
-          <code className="settings-copy-value">
-            {state.user}
+          <code className="settings-copy-value" title={state.user ?? undefined}>
+            <span className="settings-copy-value__text">{state.user}</span>
             <CopyLinkButton
               value={state.user ?? ""}
               label="Copy Account ID"

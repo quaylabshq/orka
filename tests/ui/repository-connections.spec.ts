@@ -152,17 +152,9 @@ for (const width of [1160, 900])
     expect(
       (await calls(page)).filter((call) => call.action === "clone"),
     ).toHaveLength(0);
-    const heading = await picker(page)
-      .locator(".ui-modal-header h2")
-      .boundingBox();
-    const close = await picker(page)
-      .getByRole("button", { name: "Close repository connection" })
-      .boundingBox();
-    expect(heading).not.toBeNull();
-    expect(close).not.toBeNull();
-    expect(
-      Math.abs(heading!.y + heading!.height / 2 - close!.y - close!.height / 2),
-    ).toBeLessThanOrEqual(1);
+    await expect(picker(page).locator(".ui-modal-header button")).toHaveCount(
+      0,
+    );
     await capture(page, info, `destination-after-${width}`);
     await picker(page)
       .getByRole("button", { name: "Connect repository", exact: true })
@@ -287,7 +279,10 @@ test("records a confirmed clone attachment after closing repository settings", a
 test("a failed clone retains its repository binding for retry", async ({
   page,
 }) => {
-  await fixture(page, { cloneFailsOnce: true });
+  await fixture(page, {
+    cloneFailsOnce: true,
+    saveSelections: ["/local/Orka/web-app-new"],
+  });
   await panel(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
@@ -302,10 +297,11 @@ test("a failed clone retains its repository binding for retry", async ({
   await expect(picker(page).getByRole("alert")).toContainText(
     "Destination already exists",
   );
-  await picker(page).getByText("Change location", { exact: true }).click();
-  await picker(page)
-    .getByRole("textbox", { name: "Checkout folder name" })
-    .fill("web-app-new");
+  await picker(page).getByRole("button", { name: "Change…" }).click();
+  await expect(picker(page).locator(".th-path").last()).toHaveAttribute(
+    "title",
+    "/local/Orka/web-app-new",
+  );
   await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
@@ -318,57 +314,49 @@ test("a failed clone retains its repository binding for retry", async ({
   ).toMatchObject({ sourceId: "added", folderName: "web-app-new" });
 });
 
-test("the workspace location can only change through the folder picker", async ({
+test("the clone location changes only through the save panel, which names the folder too", async ({
   page,
 }) => {
-  await fixture(page, { folderSelections: [null, "/chosen/workspace/"] });
+  await fixture(page, {
+    saveSelections: [null, "/chosen/workspace/my-checkout"],
+  });
   await panel(page)
     .getByRole("button", { name: "Connect", exact: true })
     .click();
-  await picker(page).getByText("Change location", { exact: true }).click();
-  const chooseFolder = picker(page).getByRole("button", {
-    name: "Choose folder",
+  const cloneTo = picker(page).locator(".th-path").last();
+  const change = picker(page).getByRole("button", {
+    name: "Change…",
     exact: true,
   });
-  await expect(picker(page).getByRole("textbox")).toHaveCount(1);
-  await expect(
-    picker(page).getByText("/local/Orka", { exact: true }),
-  ).toBeVisible();
-  await chooseFolder.press("Enter");
-  await expect(chooseFolder).toBeEnabled();
-  await expect(
-    picker(page).getByText("Clone to /local/Orka/private-repo"),
-  ).toBeVisible();
-  await chooseFolder.click();
-  await expect(
-    picker(page).getByText("/chosen/workspace/", { exact: true }),
-  ).toBeVisible();
+  await expect(picker(page).getByRole("textbox")).toHaveCount(0);
+  await expect(cloneTo).toHaveAttribute("title", "/local/Orka/private-repo");
+  await change.press("Enter");
+  await expect(change).toBeEnabled();
+  await expect(cloneTo).toHaveAttribute("title", "/local/Orka/private-repo");
+  await change.click();
+  await expect(cloneTo).toHaveAttribute(
+    "title",
+    "/chosen/workspace/my-checkout",
+  );
   expect(
     (await calls(page))
-      .filter((call) => call.action === "plugin:dialog|open")
+      .filter((call) => call.action === "plugin:dialog|save")
       .map((call) => call.input),
   ).toEqual(
     Array(2).fill({
       options: {
-        directory: true,
-        multiple: false,
-        title: "Choose workspace location",
+        title: "Choose where to clone",
+        defaultPath: "/local/Orka/private-repo",
       },
     }),
   );
-  await picker(page)
-    .getByRole("textbox", { name: "Checkout folder name" })
-    .fill("my-checkout");
-  await expect(
-    picker(page).getByText("Clone to /chosen/workspace/my-checkout"),
-  ).toBeVisible();
   await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
     .click();
   expect(
     (await calls(page)).find((call) => call.action === "clone")?.input,
   ).toMatchObject({
-    directory: "/chosen/workspace/",
+    directory: "/chosen/workspace",
     folderName: "my-checkout",
   });
 });
@@ -387,10 +375,9 @@ test("a chosen workspace works when the default location is unavailable", async 
   });
   await expect(connect).toBeDisabled();
   await expect(
-    dialog.getByText("Choose a workspace location to clone this repository."),
+    dialog.getByText("Choose where to clone this repository."),
   ).toBeVisible();
-  await dialog.getByText("Change location", { exact: true }).click();
-  await dialog.getByRole("button", { name: "Choose folder" }).click();
+  await dialog.getByRole("button", { name: "Change…" }).click();
   await connect.click();
   await expect(dialog).toBeHidden();
   expect(
@@ -635,7 +622,7 @@ test("existing local folders can be linked without cloning again", async ({
     "8484",
   );
   await expect(
-    picker(page).getByText("Change location", { exact: true }),
+    picker(page).getByRole("button", { name: "Change…" }),
   ).toHaveCount(0);
   await picker(page)
     .getByRole("button", { name: "Connect repository", exact: true })
@@ -770,7 +757,7 @@ test("GitHub authorization is shown only when needed and can be canceled", async
     picker(page).getByRole("button", { name: "Open GitHub", exact: true }),
   ).not.toHaveCSS("background-color", surface);
   await picker(page)
-    .getByRole("button", { name: "Close repository connection" })
+    .getByRole("button", { name: "Cancel", exact: true })
     .click();
   await expect(picker(page)).toHaveCount(0);
   expect(
@@ -896,7 +883,7 @@ test("project creation moves directly into repository selection", async ({
       .getByRole("button", { name: "GitHub repository", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await create
-    .getByRole("textbox", { name: "Project name", exact: true })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill("New product");
   await create
     .getByRole("button", { name: "Create project", exact: true })

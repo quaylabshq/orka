@@ -138,7 +138,7 @@ for (const viewport of [
       .click();
     const dialog = page.getByRole("dialog");
     await dialog
-      .getByRole("textbox", { name: "Project name" })
+      .getByRole("textbox", { name: "Name", exact: true })
       .fill("Product workspace");
     await dialog.getByRole("button", { name: "Scan parent folder" }).click();
     const desktop = dialog.getByRole("checkbox", {

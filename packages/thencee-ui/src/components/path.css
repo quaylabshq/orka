@@ -1,0 +1,48 @@
+/* Path: a file path or URL on one line in mono. Split it into a head and a tail, the last segment with its
+   leading slash in a <bdi>. The head truncates first, so the end stays visible: /Projects/long-wor…/private-repo.
+   Put the full value in title. A path the person may copy gets a ghost icon button after it, in a th-row. */
+
+.th-path {
+  display: flex;
+  align-items: baseline;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--fg-default);
+  font: var(--text-code);
+  letter-spacing: var(--text-code-tracking);
+  white-space: nowrap;
+  user-select: text;
+}
+
+.th-path__head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The tail keeps its width until it alone is wider than the path. Then it truncates at its start, so the
+   end still shows: …ease-automation-and-signing. That takes right-to-left overflow around a <bdi> that
+   holds the text, which keeps the slash and the letters in their order. */
+.th-path__tail {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+/* A path that no longer resolves, such as a folder missing from this Mac. */
+.th-path[aria-invalid="true"] {
+  color: var(--fg-danger);
+}
+
+.th-path[aria-disabled="true"] {
+  opacity: var(--opacity-disabled);
+}
+
+.th-path > .th-skeleton {
+  width: calc(var(--space-16) * 3);
+}

@@ -98,7 +98,7 @@ lists leaves the private collection. Its shared snapshot stays until someone
 deletes it, and deleting a shared OpenCode snapshot leaves the session in
 OpenCode untouched.
 
-**Share handoff link** and **Save as Only me** send the readable conversation.
+**Share link** and **Save as Only me** send the readable conversation.
 Orka doesn't read OpenCode's tool calls, so neither offers to include them. Only
 me copies, including those from **Save all as Only me**, record no consent to
 tool calls. Before it sends a handoff link, Orka checks that the service
@@ -174,7 +174,7 @@ sharing: their session sync reports an error for each conversation they pull. An
 conversations are also shared by
 [automatic sharing](#sharing-pi-opencode-and-antigravity-sessions-automatically).
 
-**Share handoff link** and **Save as Only me** work as they do for OpenCode:
+**Share link** and **Save as Only me** work as they do for OpenCode:
 they send the readable conversation without reasoning or tool calls. A handoff
 link needs a service that advertises `assistantSources: 1`, and an Only me copy
 one that advertises `antigravitySessions: 1`.

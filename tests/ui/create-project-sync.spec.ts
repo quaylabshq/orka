@@ -132,8 +132,10 @@ async function fixture(
       .getByRole("textbox", { name: "Invite link or token" })
       .fill(invite);
   } else {
-    await dialog.getByRole("textbox", { name: "Project name" }).fill("Atlas");
-    await dialog.getByRole("button", { name: "Browse folders" }).click();
+    await dialog
+      .getByRole("textbox", { name: "Name", exact: true })
+      .fill("Atlas");
+    await dialog.getByRole("button", { name: "Browse…" }).click();
   }
   const footer = dialog.locator(".ui-modal-footer");
   const restingFooter = await footer.boundingBox();
@@ -146,7 +148,7 @@ async function fixture(
 
 const invite = `orka://join/${"ab".repeat(24)}`;
 const progress = (dialog: ReturnType<Page["getByRole"]>) =>
-  dialog.getByRole("status", { name: "Project setup progress" });
+  dialog.locator(".ui-modal-progress");
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as Fixture).setupCalls);
@@ -164,7 +166,7 @@ test("one Create click waits for sync, keeps the choices and opens the project",
     dialog.getByRole("button", { name: "Waiting for sync…" }),
   ).toBeDisabled();
   await expect(
-    dialog.getByRole("textbox", { name: "Project name" }),
+    dialog.getByRole("textbox", { name: "Name", exact: true }),
   ).toHaveValue("Atlas");
   await expect(dialog.getByText("/new/backend")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();

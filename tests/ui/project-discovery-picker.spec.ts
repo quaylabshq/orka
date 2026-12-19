@@ -233,8 +233,8 @@ test("skipped onboarding user connects yesterday's non-Git workspace from Add Pr
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveAccessibleName("Create project");
 
-  // Leads with Recent projects: yesterday's non-Git workspace is visible; older & weak-signal Downloads are hidden behind All discovered.
-  await expect(dialog.getByText("Recent projects")).toBeVisible();
+  // Leads with recent folders: yesterday's non-Git workspace is visible; older & weak-signal Downloads are hidden behind All discovered.
+  await expect(dialog.getByText("Folders", { exact: true })).toBeVisible();
   await expect(dialog.getByText("client-notes", { exact: true })).toBeVisible();
   await expect(
     dialog.getByText("legacy-archive", { exact: true }),
@@ -244,21 +244,18 @@ test("skipped onboarding user connects yesterday's non-Git workspace from Add Pr
     dialog.getByText("Some history couldn’t be scanned."),
   ).toBeVisible();
 
-  // Search finds older projects without needing to click All discovered.
-  const search = dialog.getByRole("searchbox", { name: "Search projects" });
-  await search.fill("legacy");
+  // A short list has no search; All discovered shows the older projects.
+  await expect(dialog.getByRole("searchbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: /^All discovered/ }).click();
   await expect(
     dialog.getByText("legacy-archive", { exact: true }),
   ).toBeVisible();
-  await search.fill("");
 
   // Selecting yesterday's non-Git workspace auto-fills Project name.
   await dialog.getByRole("checkbox", { name: /client-notes/ }).check();
   await expect(
-    dialog.getByRole("textbox", { name: "Project name" }),
+    dialog.getByRole("textbox", { name: "Name", exact: true }),
   ).toHaveValue("client-notes");
-  await search.press("Enter");
-  await expect(dialog).toBeVisible();
   expect(
     await page.evaluate(() =>
       (window as unknown as { discoveryCalls: Call[] }).discoveryCalls.some(
@@ -299,7 +296,7 @@ test("folder with no agent history connects directly via Browse folders from Con
   await expect(dialog).toHaveAccessibleName("Connect folder to Orka");
   await expect(dialog.getByText("Suggested match")).toBeVisible();
 
-  await dialog.getByRole("button", { name: "Browse folders" }).click();
+  await dialog.getByRole("button", { name: "Browse…" }).click();
   await expect(
     dialog.getByRole("checkbox", { name: /brand-new-plain-folder/ }),
   ).toBeChecked();
@@ -337,7 +334,7 @@ test("failed discovery and folder browsing can be retried", async ({
   );
   await dialog.getByRole("button", { name: "Rescan" }).click();
   await expect(dialog.getByText("Suggested match")).toBeVisible();
-  const browse = dialog.getByRole("button", { name: "Browse folders" });
+  const browse = dialog.getByRole("button", { name: "Browse…" });
   await browse.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "Unable to open folder picker",
@@ -377,10 +374,17 @@ for (const state of ["recent", "incomplete", "connected"] as const) {
           .violations,
       ).toEqual([]);
     }
+    // The sharing selects sit in the Sharing disclosure, which starts closed.
+    await dialog
+      .locator(".th-disclosure__summary", { hasText: "Sharing" })
+      .click();
     for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
-      await expect(
-        dialog.getByRole("combobox", { name: `${label} sharing`, exact: true }),
-      ).toBeInViewport({ ratio: 1 });
+      const choice = dialog.getByRole("combobox", {
+        name: `${label} sharing`,
+        exact: true,
+      });
+      await choice.scrollIntoViewIfNeeded();
+      await expect(choice).toBeInViewport({ ratio: 1 });
     }
     await page.screenshot({
       path: info.outputPath(`add-project-${state}-compact.png`),
@@ -413,7 +417,7 @@ for (const mode of ["create", "connect"]) {
       name: /connected-folder/,
     });
     await expect(duplicate).toBeDisabled();
-    const browse = dialog.getByRole("button", { name: "Browse folders" });
+    const browse = dialog.getByRole("button", { name: "Browse…" });
     await browse.click();
     await expect(dialog.getByRole("alert")).toContainText(
       "Choose a folder that is not already connected.",

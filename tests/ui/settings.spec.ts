@@ -348,7 +348,7 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
   await name.fill("Draft name");
   await button(settings, "Reconnect orka folder").click();
   const relink = page.getByRole("dialog", { name: "Relink orka" });
-  await button(relink, "Browse folders").click();
+  await button(relink, "Browse…").click();
   await expect(button(relink, "Relink folder")).toBeDisabled();
   await button(relink, "Cancel").click();
   await expect(name).toHaveValue("Draft name");
@@ -758,12 +758,12 @@ test("folder recovery states expose paths in name tooltips and reconnect the sel
   }
   await button(folders, "Reconnect orka-website folder").click();
   const reconnect = page.getByRole("dialog", { name: "Relink orka-website" });
-  await button(reconnect, "Browse folders").click();
+  await button(reconnect, "Browse…").click();
   await button(reconnect, "Relink folder").click();
   await expect(button(folders, "Reconnect orka-website folder")).toHaveCount(0);
   await button(folders, "Locate Folder for documentation").click();
   const locate = page.getByRole("dialog", { name: "Relink documentation" });
-  await button(locate, "Browse folders").click();
+  await button(locate, "Browse…").click();
   await button(locate, "Relink folder").click();
   await button(folders, "Options for documentation").click();
   await expect(
@@ -1370,18 +1370,17 @@ test("members create a join link, promote explicitly, and confirm removal", asyn
     members.getByText("morgan@example.com", { exact: true }),
   ).toBeVisible();
   await expect(members.getByText("You", { exact: true })).toBeVisible();
-  await button(settings, "Invite member").click();
+  await button(settings, "Invite teammate").click();
   const invite = page.getByRole("dialog", {
-    name: "Invite member",
+    name: "Invite teammate",
     exact: true,
   });
-  await invite
-    .getByRole("button", { name: "Copy invite link", exact: true })
-    .click();
-  await expect(
-    invite.getByRole("textbox", { name: "Invite link" }),
-  ).toHaveValue("https://test.orka/join/join-once");
-  await invite.getByRole("button", { name: "Done", exact: true }).click();
+  await invite.getByRole("button", { name: "Copy link", exact: true }).click();
+  await expect(invite.locator(".th-path")).toHaveAttribute(
+    "title",
+    "https://test.orka/join/join-once",
+  );
+  await invite.getByRole("button", { name: "Close", exact: true }).click();
   await choose(settings, "Role for Jamie Rivera", "Admin");
   await expect(settings.getByText("Role updated.")).toBeVisible();
   await button(settings, "Actions for Jamie Rivera").click();
@@ -1989,7 +1988,7 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   const settings = await settingsFixture(page, { deferCatalog: true });
   await button(settings, "Members").click();
   await expect(settings.getByRole("status")).toHaveText("Loading members…");
-  await expect(button(settings, "Invite member")).toHaveCount(0);
+  await expect(button(settings, "Invite teammate")).toHaveCount(0);
   await expect(settings.getByRole("listitem")).toHaveCount(0);
   await expect(settings.locator('[aria-hidden="true"][inert]')).not.toHaveCount(
     0,
@@ -2308,14 +2307,16 @@ for (const width of [1160, 900])
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     const settings = await settingsFixture(page, { emailInvites: true });
     await button(settings, "Members").click();
-    await button(settings, "Invite member").click();
+    await button(settings, "Invite teammate").click();
     const dialog = page.getByRole("dialog", {
-      name: "Invite member",
+      name: "Invite teammate",
       exact: true,
     });
-    await expect(dialog.getByLabel("Email address")).toBeFocused();
+    await expect(dialog.getByLabel("Email", { exact: true })).toBeFocused();
     await expect(button(dialog, "Send invite")).toBeDisabled();
-    await dialog.getByLabel("Email address").fill("Person@Example.com");
+    await dialog
+      .getByLabel("Email", { exact: true })
+      .fill("Person@Example.com");
     expect(
       (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
         .violations,
@@ -2329,7 +2330,7 @@ for (const width of [1160, 900])
     );
     expect(invitations).toHaveLength(1);
     expect(invitations[0].args.input.email).toBe("person@example.com");
-    await button(dialog, "Done").click();
+    await button(dialog, "Close").click();
     const pending = settings.getByRole("region", {
       name: "Pending invites",
       exact: true,
@@ -2392,7 +2393,7 @@ test("ordinary members do not render invite recipients", async ({ page }) => {
     settings.getByRole("list").getByText("Jamie Rivera", { exact: true }),
   ).toBeVisible();
   await expect(settings.getByText("private@example.com")).toHaveCount(0);
-  await expect(button(settings, "Invite member")).toHaveCount(0);
+  await expect(button(settings, "Invite teammate")).toHaveCount(0);
 });
 test("failed email invite preserves the address and offers an invite link", async ({
   page,
@@ -2402,23 +2403,26 @@ test("failed email invite preserves the address and offers an invite link", asyn
     failEmailInvite: true,
   });
   await button(settings, "Members").click();
-  await button(settings, "Invite member").click();
+  await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", {
-    name: "Invite member",
+    name: "Invite teammate",
     exact: true,
   });
-  await dialog.getByLabel("Email address").fill("teammate@example.com");
+  await dialog
+    .getByLabel("Email", { exact: true })
+    .fill("teammate@example.com");
   await button(dialog, "Send invite").click();
   await expect(dialog.getByRole("alert")).toContainText("could not be sent");
-  await expect(dialog.getByLabel("Email address")).toHaveValue(
+  await expect(dialog.getByLabel("Email", { exact: true })).toHaveValue(
     "teammate@example.com",
   );
   await dialog
     .getByRole("group", { name: "Invite method", exact: true })
     .getByRole("button", { name: "Link", exact: true })
     .click();
-  await button(dialog, "Copy invite link").click();
-  await expect(dialog.getByLabel("Invite link")).toHaveValue(
+  await button(dialog, "Copy link").click();
+  await expect(dialog.locator(".th-path")).toHaveAttribute(
+    "title",
     "https://test.orka/join/join-once",
   );
 });

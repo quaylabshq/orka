@@ -28,11 +28,12 @@ Tokens live on `:root`. The theme follows `prefers-color-scheme` and the contras
 
 Tone separates regions and shows what is a control. A border is the exception, and every component follows the same rule.
 
-- **Surfaces are opaque**: `--bg-app` for the window frame, `--bg-subtle` for the sidebar, `--bg-content` for the content sheet, `--bg-card` for cards, `--bg-panel` for overlays. In both themes the frame and sidebar share the darker tone and the content rests on a lighter sheet: a soft gray under white in light, the darkest tone under a step lighter in dark. Overlays also take `--shadow-md` or `--shadow-lg`. In dark the overlay is the lightest surface, so its tone is its edge; in light it is white, so its shadow is.
+- **Surfaces are opaque**: `--bg-app` for the window frame, `--bg-subtle` for the sidebar, `--bg-content` for the content sheet, `--bg-card` for cards, `--bg-panel` for menus, popovers, toasts and tooltips. In both themes the frame and sidebar share the darker tone and the content rests on a lighter sheet: a soft gray under white in light, the darkest tone under a step lighter in dark. These small overlays also take `--shadow-md` or `--shadow-lg`. In dark the panel is the lightest surface, so its tone is its edge; in light it is white, so its shadow is.
+- **A dialog is a sheet, not a panel.** It takes `--bg-content`, the same tone as the content sheet in both themes, so it never reads brighter than the page it covers. `--border-overlay` (an 8% tint) and `--shadow-lg` separate it from the dimmed page. Inside it, a block is open (no fill, the `--border-card` line) or one tint; never a block darker than the dialog, and never two tints stacked under muted text.
 - **Fills are two tints**, a flat layer of ink over whatever surface is beneath: white in dark, the gray text color in light. `--bg-tint` (6%) is hover on rows, menu items and ghost buttons, the fill of fields, select triggers and code, the resting fill of secondary buttons, segmented tracks and badges, and the current sidebar item. `--bg-tint-strong` (8% in dark, 9% in light, so the step reads the same) is pressed, and hover on anything that already rests on the tint. A hovered selected row lays `--bg-tint` over `--bg-selected`.
 - **Cards are open.** A card, table, list or grouped block (`.th-card`, `.th-dl`, a quote or table in prose) takes `--bg-card` and `--border-card`. In both themes it has no fill of its own, so the sheet shows inside the 6% line. Never wrap cards in a gray area. Code stays a tinted well, like a field.
 - **A control's edge is `--border-edge`.** It is transparent, so the shape keeps its size, and it draws when the person asks for more contrast.
-- **A visible line is allowed only** for focus, for an error (`--border-danger`), as a table header rule, as a divider inside a card, panel or menu, as the edge of a card, and under more contrast. The header rule and dividers are `--border-subtle` and the card edge is `--border-card`, both a 6% tint of the same ink as the fills. Fields, dialogs and menus have no outline at standard contrast; tone separates them. A thematic break an author wrote in prose stays a line. Name the reason in a comment where you draw a line.
+- **A visible line is allowed only** for focus, for an error (`--border-danger`), as a table header rule, as a divider inside a card, panel or menu, as the edge of a card, as the edge of a dialog, and under more contrast. The header rule and dividers are `--border-subtle` and the card edge is `--border-card`, both a 6% tint of the same ink as the fills; the dialog edge is `--border-overlay`, 8%. Fields and menus have no outline at standard contrast; tone separates them. A thematic break an author wrote in prose stays a line. Name the reason in a comment where you draw a line.
 - `surfaceSteps` in the registry lists every pair of neighbors that tone must separate. Add a new pair there when a component puts two surfaces side by side; the build reports it if the step is too flat.
 
 ## Shape
@@ -55,6 +56,34 @@ Layout owns spacing. Regions have fixed sizes, and nothing sets an outer margin,
 - `th-reading` sets the measure, centers itself and owns the inset around it and the gap between its blocks.
 - Regions never pad their content. The piece that fills a region insets itself: a toolbar, a list, an empty state or a reading column. Components pad only their own insides.
 - `th-prose` is the one exception that spaces its own children, because Markdown arrives as bare elements.
+
+## Dialogs
+
+Every dialog is one of five types. Each has the same three regions: `th-dialog__header` names the task and, in `th-dialog__subject`, the thing it acts on; `th-dialog__body` holds the decision; `th-dialog__footer` holds the reserved `th-dialog__status` line above `th-dialog__actions`.
+
+| Type    | Job                                                          | Width           | Header and body                                                                                                                                                    | Footer                                                                    |
+| ------- | ------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Confirm | Ask before an action that loses something or is hard to undo | `th-dialog--sm` | A question title, a subject, and one sentence in `th-dialog__description`: what is lost and for whom. No body, except one typed-name field for a permanent delete. | Cancel, then the title’s verb. `th-button--danger` only when it destroys. |
+| Notice  | One fact to acknowledge                                      | `th-dialog--sm` | A statement title and at most two sentences.                                                                                                                       | One verb, or Close and one verb.                                          |
+| Form    | Make or change one thing, including picking from a list      | default         | A task title. Five controls at most, facts in `th-dl--plain`, one `th-disclosure` at most.                                                                         | Cancel, then one primary. A second path goes in `th-dialog__aside`.       |
+| Share   | Decide who can see something, then get the link              | default         | A subject naming what is shared, Visible to as a `th-choice`, then what is included. Once created, the link as a `th-path` and its facts in `th-dl--plain`.        | Cancel, then Create or Share. Once created, Close, then Copy link.        |
+| Review  | Read longer content, then decide                             | `th-dialog--lg` | The only body that scrolls as a whole.                                                                                                                             | Cancel, then the decision.                                                |
+
+A Settings section opened in a modal belongs on its page, and an image preview is a viewer; neither is a dialog.
+
+Content rules, in dialogs and everywhere else:
+
+- **Paths and URLs** use `th-path`: one line, mono, the head truncates so the last segment stays visible, the full value in `title`. A path the person may copy gets a ghost icon button after it. A path appears once per screen.
+- **A fact is not a control.** Facts sit in `th-dl--plain`: a muted term, plain text, no fill. Decisions are controls. A fact the person can change gets a ghost button beside it (“Change…”), not a field.
+- **Disclosure** is only for controls most people never change. Its summary states their current values, its body never repeats a fact shown above it, and a dialog has one at most.
+- **One primary action**, last in the footer. Cancel, or Close when nothing can be cancelled, comes before it. The header has no close button; Cancel and Escape close.
+- **Focus on open** goes to the first field of a form, otherwise to the primary action, so Return does what the title says. A confirm whose action destroys something (`th-button--danger`) focuses Cancel instead, so a stray Return never deletes; a reversible one, such as Archive, focuses its action.
+- **A read-only value is a fact**, in `th-dl--plain` or a `th-path`, never a disabled or read-only field. A disabled field is for a value the person can change once something else allows it.
+- **Errors and progress** take the status line. It is one line and keeps its height when empty, so showing or clearing either never moves the buttons. A busy button keeps its width and the status line names the work in three words or fewer. A field’s own error takes its `th-field__message` slot.
+- **Length.** A confirm or notice says at most two sentences, a form holds five controls at most, and neither a form nor a share body scrolls. When one would, the content belongs on a page or in a review.
+- **Long lists** sit in one open block, `th-choice__options`, outlined like a card; the chosen option takes the one tint. Past five options add `th-choice__options--scroll`, which shows four and a half rows and scrolls inside, so the dialog never grows past the window.
+- **Titles** are one line and never hold a name the person typed; the subject does, and truncates.
+- **Copy** follows the twelve rules in the copy draft. `bun packages/thencee-ui/scripts/check-dialogs.ts <gallery url>` checks the gallery’s dialogs against these rules, and that an error or a busy state never changes a dialog’s size or moves its buttons.
 
 ## Fonts
 

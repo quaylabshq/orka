@@ -81,7 +81,7 @@ const repositoryPanel = (page: Page) =>
 const reviewRoles = (page: Page) =>
   page.getByRole("button", { name: "Review roles", exact: true });
 const inviteMember = (page: Page) =>
-  page.getByRole("button", { name: "Invite member", exact: true });
+  page.getByRole("button", { name: "Invite teammate", exact: true });
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 const consumerNotice =
@@ -274,8 +274,11 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
   const dialog = page.getByRole("dialog", {
     name: "File paths in automatic sharing",
   });
-  await expect(dialog.getByText(/project-relative file paths/)).toBeVisible();
-  await dialog.getByRole("button", { name: "Later" }).click();
+  await expect(dialog.getByText(/include project file paths/)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Don’t show again" }),
+  ).toBeFocused();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const noticePending = () =>
     page.evaluate(
@@ -288,7 +291,7 @@ test("automatic sharing waits for the upgraded account to acknowledge file paths
     );
   expect(await noticePending()).toBe(true);
   await page.reload();
-  await dialog.getByRole("button", { name: "Got it" }).click();
+  await dialog.getByRole("button", { name: "Don’t show again" }).click();
   await expect(dialog).toHaveCount(0);
   expect(await noticePending()).toBe(false);
 });
@@ -432,9 +435,9 @@ const states: Record<string, State> = {
       const dialog = page.getByRole("dialog", {
         name: "File paths in automatic sharing",
       });
-      await dialog.getByRole("button", { name: "Got it" }).click();
+      await dialog.getByRole("button", { name: "Don’t show again" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
-        "Couldn’t save your acknowledgment",
+        "Couldn’t save your choice",
       );
       return dialog;
     },
@@ -494,11 +497,11 @@ const states: Record<string, State> = {
         })
         .click({ button: "right", position: { x: 8, y: 8 } });
       await page
-        .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+        .getByRole("menuitem", { name: "Share link…", exact: true })
         .click();
-      const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+      const dialog = page.getByRole("dialog", { name: "Share link" });
       await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
-      await dialog.getByRole("button", { name: "Create handoff link" }).click();
+      await dialog.getByRole("button", { name: "Create link" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
         "Update the service and try again.",
       );
@@ -978,19 +981,16 @@ const states: Record<string, State> = {
       }),
     open: async (page) => {
       await repositoryConnectionsFixture(page, {
-        folderSelections: [`/Projects/${"long-workspace-".repeat(8)}`],
+        saveSelections: [`/Projects/${"long-workspace-".repeat(8)}/web-app`],
       });
       await repositoryPanel(page)
         .getByRole("button", { name: "Connect", exact: true })
         .click();
       const dialog = repositoryDialog(page);
-      await dialog.getByText("Change location", { exact: true }).click();
       await dialog
-        .getByRole("button", { name: "Choose folder", exact: true })
+        .getByRole("button", { name: "Change…", exact: true })
         .click();
-      await expect(
-        dialog.getByText("Clone to", { exact: false }),
-      ).toContainText("long-workspace-");
+      await expect(dialog.getByTitle(/long-workspace-/)).toBeVisible();
       return dialog;
     },
   },
@@ -1690,20 +1690,20 @@ async function openBrowserHandoff(
     .filter({ has: handoffSession(page) })
     .click({ button: "right", position: { x: 8, y: 8 } });
   await page
-    .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+    .getByRole("menuitem", { name: "Share link…", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const dialog = page.getByRole("dialog", { name: "Share link" });
   await expect(
     dialog.getByRole("radio", { name: "Anyone with the link" }),
   ).not.toBeChecked();
   await expect(
-    dialog.getByRole("button", { name: "Create handoff link" }),
+    dialog.getByRole("button", { name: "Create link" }),
   ).toBeDisabled();
   return dialog;
 }
 
 const restrictHandoff = (dialog: Locator) =>
-  dialog.getByRole("radio", { name: "Project members" });
+  dialog.getByRole("radio", { name: "Team" });
 const projectHandoffState: State = {
   kind: "dialog",
   trapFocus: true,
@@ -1715,9 +1715,11 @@ const projectHandoffState: State = {
     await page.keyboard.press("Space");
     await expect(restriction).toBeChecked();
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toBeEnabled();
-    await expect(dialog.getByText("Sign in to Library")).toBeInViewport();
+    await expect(
+      dialog.getByText("Sign-in required", { exact: true }),
+    ).toBeInViewport();
     return dialog;
   },
 };
@@ -1737,7 +1739,7 @@ const consumerHandoffState: State = {
     await expect(restrictHandoff(dialog)).toBeDisabled();
     await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toBeEnabled();
     return dialog;
   },
@@ -1765,12 +1767,12 @@ const refusedHandoffState: State = {
         return invoke(command, args);
       };
     }, consumerHandoffRefusal);
-    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await dialog.getByRole("button", { name: "Create link" }).click();
     await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
     await expect(restrictHandoff(dialog)).toBeDisabled();
     await expect(restrictHandoff(dialog)).toBeChecked();
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toBeDisabled();
     return dialog;
   },
@@ -1783,8 +1785,8 @@ async function openInvite(page: Page, knowledgeRoles: boolean) {
   });
   await settings.getByRole("button", { name: "Members", exact: true }).click();
   await inviteMember(page).click();
-  const dialog = page.getByRole("dialog", { name: "Invite member" });
-  await expect(dialog.getByLabel("Email address")).toBeFocused();
+  const dialog = page.getByRole("dialog", { name: "Invite teammate" });
+  await expect(dialog.getByLabel("Email", { exact: true })).toBeFocused();
   return dialog;
 }
 const inviteRoleState: State = {
@@ -1794,8 +1796,10 @@ const inviteRoleState: State = {
   open: async (page) => {
     const dialog = await openInvite(page, true);
     await expect(
-      dialog.getByRole("combobox", { name: "Role", exact: true }),
-    ).toHaveText("Choose a role");
+      dialog
+        .getByRole("group", { name: "Access" })
+        .getByRole("radio", { name: /View/ }),
+    ).toBeChecked();
     return dialog;
   },
 };

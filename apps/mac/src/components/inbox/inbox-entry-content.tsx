@@ -88,14 +88,19 @@ function InboxAttachment({
           size="wide"
           onClose={() => setPreviewMode(null)}
           footer={
-            <Button
-              size="sm"
-              onClick={() =>
-                setPreviewMode(previewMode === "fit" ? "actual" : "fit")
-              }
-            >
-              {previewMode === "fit" ? "Actual size" : "Fit to window"}
-            </Button>
+            <>
+              <Button
+                size="sm"
+                onClick={() =>
+                  setPreviewMode(previewMode === "fit" ? "actual" : "fit")
+                }
+              >
+                {previewMode === "fit" ? "Actual size" : "Fit to window"}
+              </Button>
+              <Button size="sm" onClick={() => setPreviewMode(null)}>
+                Close
+              </Button>
+            </>
           }
         >
           <div
@@ -104,6 +109,7 @@ function InboxAttachment({
             role="region"
             aria-label="Image preview"
             tabIndex={0}
+            data-autofocus
           >
             <img src={src} alt={image.name} />
           </div>

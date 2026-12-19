@@ -184,8 +184,8 @@ test("owner can archive and restore through the account Projects section", async
     .getByRole("button", { name: "Archive project", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Archive Orka?" })
-    .getByRole("button", { name: "Archive", exact: true })
+    .getByRole("dialog", { name: "Archive project?" })
+    .getByRole("button", { name: "Archive project", exact: true })
     .click();
   await expect(
     settings.getByRole("heading", { name: "Projects", exact: true }),

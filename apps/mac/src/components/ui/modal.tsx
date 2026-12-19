@@ -1,8 +1,8 @@
 import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { XIcon } from "lucide-react";
+import { CircleAlertIcon, type LucideIcon } from "lucide-react";
 import { motion } from "motion/react";
-import { IconButton } from "./icon-button.js";
+import { Button } from "./button.js";
 import { useUiMotion } from "./use-ui-motion.js";
 import { ToastViewport, useToastEscape } from "./toasts.js";
 import "./modal.css";
@@ -20,6 +20,9 @@ interface DialogEvents {
 export interface ModalProps extends DialogEvents {
   title: string;
   heading?: string;
+  subject?: { icon: LucideIcon; name: string; meta?: string };
+  description?: React.ReactNode;
+  progress?: string;
   onClose: () => void;
   size?: ModalSize;
   footer?: React.ReactNode;
@@ -36,6 +39,9 @@ export interface ModalProps extends DialogEvents {
 export function Modal({
   title,
   heading,
+  subject,
+  description,
+  progress,
   onClose,
   size = "default",
   footer,
@@ -49,7 +55,18 @@ export function Modal({
   legacyFrame = false,
   ...events
 }: ModalProps) {
-  const hasFooter = Boolean(footer || error);
+  const actions =
+    footer ??
+    (closeButton ? (
+      <Button
+        aria-label={closeLabel === "Close" ? undefined : closeLabel}
+        disabled={closeDisabled}
+        onClick={onClose}
+      >
+        Close
+      </Button>
+    ) : undefined);
+  const hasFooter = Boolean(actions || error);
   if (legacyFrame)
     return (
       <DialogFrame
@@ -71,39 +88,44 @@ export function Modal({
     >
       <div className="ui-modal-header">
         <Dialog.Title title={heading ?? title}>{heading ?? title}</Dialog.Title>
-        {closeButton && (
-          <IconButton
-            icon={XIcon}
-            size="sm"
-            variant="tertiary"
-            aria-label={closeLabel}
-            title="Close"
-            disabled={closeDisabled}
-            onClick={onClose}
-          />
+        {subject && (
+          <div className="ui-modal-subject">
+            <subject.icon aria-hidden="true" />
+            <span className="ui-modal-subject-name" title={subject.name}>
+              {subject.name}
+            </span>
+            {subject.meta && (
+              <span className="ui-modal-subject-meta" title={subject.meta}>
+                {subject.meta}
+              </span>
+            )}
+          </div>
         )}
+        {description && <p className="ui-modal-description">{description}</p>}
       </div>
       <div className="ui-modal-body" data-has-footer={hasFooter || undefined}>
         {children}
       </div>
-      {hasFooter && (
-        <footer
-          className="ui-modal-footer"
-          data-full-width-error={error && fullWidthError ? true : undefined}
-        >
-          {error && (
-            <p
-              className="ui-modal-error"
-              role="alert"
-              title={error}
-              tabIndex={fullWidthError ? 0 : undefined}
-            >
-              {error}
-            </p>
-          )}
-          {footer}
-        </footer>
-      )}
+      {hasFooter &&
+        (error ? (
+          <p
+            className="ui-modal-status ui-modal-error"
+            role="alert"
+            title={error}
+            tabIndex={fullWidthError ? 0 : undefined}
+            data-full-width-error={fullWidthError || undefined}
+          >
+            <CircleAlertIcon aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+        ) : progress ? (
+          <p className="ui-modal-status ui-modal-progress" role="status">
+            {progress}
+          </p>
+        ) : (
+          <div className="ui-modal-status" aria-hidden="true" />
+        ))}
+      {actions && <footer className="ui-modal-footer">{actions}</footer>}
     </DialogFrame>
   );
 }
@@ -133,14 +155,35 @@ export function Drawer({
   );
 }
 
+const focusable = "input, select, textarea, button, a[href], [tabindex]";
+const textEntry =
+  "input:not([type=checkbox], [type=radio], [type=button], [type=hidden]), textarea";
+
 function focusModalContent(event: Event) {
   const frame = event.currentTarget as HTMLElement;
   event.preventDefault();
-  const candidates = frame.querySelectorAll<HTMLElement>(
-    ":is(.ui-modal-body, .ui-modal-footer) :is(input, select, textarea, button, a[href], [tabindex])",
+  const enabled = (selector: string) =>
+    Array.from(frame.querySelectorAll<HTMLElement>(selector)).filter(
+      (element) => element.tabIndex >= 0 && !element.matches(":disabled"),
+    );
+  const actions = enabled(".ui-modal-footer button");
+  const waiting = !!frame.querySelector(
+    ".ui-modal-footer > button:last-child:disabled",
   );
-  for (const candidate of Array.from(candidates)) {
-    if (candidate.tabIndex < 0 || candidate.matches(":disabled")) continue;
+  const main = waiting ? undefined : actions.pop();
+  const footer = !main
+    ? actions
+    : main.matches("[class*=danger]")
+      ? [...actions, main]
+      : [main, ...actions];
+  const body = enabled(`.ui-modal-body :is(${focusable})`);
+  const candidates = [
+    ...enabled("[data-autofocus]"),
+    ...(waiting
+      ? [...body, ...footer]
+      : [...enabled(`.ui-modal-body :is(${textEntry})`), ...footer, ...body]),
+  ];
+  for (const candidate of candidates) {
     candidate.focus();
     if (document.activeElement === candidate) return;
   }

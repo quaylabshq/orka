@@ -56,8 +56,8 @@
   height: 28px;
   align-items: center;
   gap: 6px;
-  padding: 4px 4px 4px 8px;
-  border-radius: var(--radius-md);
+  padding: 4px 4px 4px calc(8px + var(--curve-inset));
+  border-radius: var(--radius-control);
   background: var(--surface-tertiary);
   color: var(--text-tertiary);
   font-size: 12px;
@@ -83,7 +83,7 @@
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: var(--radius-detail);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-tertiary);
 }
@@ -96,7 +96,7 @@
 .index-filter-clear {
   padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-detail);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
@@ -147,10 +147,10 @@
   flex-direction: column;
   gap: 8px;
   padding: 16px;
-  border: 1px solid var(--border-edge);
+  border: 1px solid var(--border-overlay);
   border-radius: var(--radius-surface);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-workspace);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-lg);
   outline: none;
 }
 

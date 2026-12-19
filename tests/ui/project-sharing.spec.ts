@@ -1,5 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { test, expect, type Page } from "./support/test.js";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Project, ProjectSharing } from "../../apps/mac/src/types.js";
 
@@ -11,6 +11,14 @@ const off: ProjectSharing = {
 };
 const automaticDefault = { ...off, memory: true, skill: true };
 const inviteToken = "ab".repeat(24);
+// Create project keeps its sharing selects in a Sharing disclosure that starts closed.
+const openSharing = async (dialog: Locator) => {
+  const summary = dialog.locator(".th-disclosure__summary", {
+    hasText: "Sharing",
+  });
+  if ((await summary.locator("..").getAttribute("open")) === null)
+    await summary.click();
+};
 
 async function fixture(
   page: Page,
@@ -175,11 +183,14 @@ for (const size of [
       .click();
     const dialog = page.getByRole("dialog", { name: "Create project" });
     await expect(
-      dialog.getByText(
-        "Share individual snapshots from an item’s menu or with the Thencee plugin.",
-        { exact: true },
-      ),
+      dialog.getByText("Memories and skills share automatically", {
+        exact: true,
+      }),
     ).toBeVisible();
+    await expect(
+      dialog.getByRole("combobox", { name: /sharing$/ }),
+    ).toHaveCount(0);
+    await openSharing(dialog);
     await expect(
       dialog.getByRole("combobox", { name: /sharing$/ }),
     ).toHaveCount(4);
@@ -193,7 +204,7 @@ for (const size of [
       );
     }
     await dialog
-      .getByRole("textbox", { name: "Project name" })
+      .getByRole("textbox", { name: "Name", exact: true })
       .fill("My workspace");
     const memory = dialog.getByRole("combobox", {
       name: "Memories sharing",
@@ -275,9 +286,10 @@ for (const size of [
         await expect(folder).toHaveAttribute("aria-pressed", "true");
         await expect(github).toHaveAttribute("aria-pressed", "false");
         await expect(
-          dialog.getByRole("button", { name: "Browse folders", exact: true }),
+          dialog.getByRole("button", { name: "Browse…", exact: true }),
         ).toBeInViewport();
       }
+      await openSharing(dialog);
       for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
         const choice = dialog.getByRole("combobox", {
           name: `${label} sharing`,
@@ -319,6 +331,7 @@ test("cancel creates nothing and reopening resets choices", async ({
   await fixture(page);
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await openSharing(dialog);
   await setSharingMode(
     dialog.getByRole("combobox", { name: "Skills sharing", exact: true }),
     false,
@@ -328,6 +341,7 @@ test("cancel creates nothing and reopening resets choices", async ({
     false,
   );
   await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await openSharing(dialog);
   await expect(
     dialog.getByRole("combobox", { name: "Skills sharing", exact: true }),
   ).toContainText("Share automatically");
@@ -340,11 +354,9 @@ test("connecting a folder keeps the default sharing choices", async ({
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog
-    .getByRole("textbox", { name: "Project name" })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill("Private project");
-  await dialog
-    .getByRole("button", { name: "Browse folders", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Browse…", exact: true }).click();
   await expect(
     dialog.getByRole("checkbox", { name: /new-project/ }),
   ).toBeVisible();
@@ -381,6 +393,7 @@ test("manual-only sharing explains both explicit sharing routes without enabling
   await fixture(page);
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create project" });
+  await openSharing(dialog);
   for (const label of ["Memories", "Sessions", "Plans", "Skills"])
     await setSharingMode(
       dialog.getByRole("combobox", { name: `${label} sharing`, exact: true }),
@@ -400,8 +413,9 @@ test("failed creation retains selections for retry", async ({ page }) => {
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog
-    .getByRole("textbox", { name: "Project name" })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill("Retry project");
+  await openSharing(dialog);
   await setSharingMode(
     dialog.getByRole("combobox", { name: "Skills sharing", exact: true }),
     true,
@@ -436,6 +450,7 @@ test("join carries explicit sharing choices before connecting a folder", async (
   await dialog
     .getByRole("textbox", { name: "Invite link or token" })
     .fill(`orka://join/${inviteToken}`);
+  await openSharing(dialog);
   await expect(
     dialog.getByRole("combobox", { name: "Sessions sharing", exact: true }),
   ).toContainText("Only when asked");
@@ -532,16 +547,16 @@ for (const browserInvites of [true, false]) {
       .getByRole("button", { name: "Members", exact: true })
       .click();
     const addMember = settings.getByRole("button", {
-      name: "Invite member",
+      name: "Invite teammate",
       exact: true,
     });
     await addMember.click();
     const invite = page.getByRole("dialog", {
-      name: "Invite member",
+      name: "Invite teammate",
       exact: true,
     });
     await invite
-      .getByRole("button", { name: "Copy invite link", exact: true })
+      .getByRole("button", { name: "Copy link", exact: true })
       .click();
     await expect
       .poll(() =>
@@ -563,7 +578,7 @@ for (const browserInvites of [true, false]) {
         )
         .map((call) => call.args),
     ).toEqual([{ action: "invite", input: { projectId: "project" } }]);
-    await invite.getByRole("button", { name: "Done", exact: true }).click();
+    await invite.getByRole("button", { name: "Close", exact: true }).click();
     await expect(invite).toHaveCount(0);
     await expect(addMember).toBeFocused();
   });

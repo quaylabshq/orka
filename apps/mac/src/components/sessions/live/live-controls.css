@@ -301,9 +301,9 @@
   gap: 2px;
   max-height: min(320px, 40vh);
   overflow: auto;
-  border: 1px solid var(--border-edge);
-  box-shadow: var(--shadow-workspace);
-  background: var(--bg-panel);
+  border: 1px solid var(--border-overlay);
+  box-shadow: var(--shadow-lg);
+  background: var(--bg-content);
   color: var(--text-primary);
   border-radius: var(--radius-list);
   padding: 6px;

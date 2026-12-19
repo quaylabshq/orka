@@ -79,6 +79,9 @@ export function AccessRequestDialog({
       footer={
         canDecide && (
           <>
+            <Button size="sm" disabled={deciding !== null} onClick={onClose}>
+              Cancel
+            </Button>
             <Button
               size="sm"
               variant="secondary"

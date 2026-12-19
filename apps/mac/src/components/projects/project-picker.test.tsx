@@ -76,7 +76,7 @@ test("partitionDiscoveredProjects leads with recent non-Git projects and searche
   ]);
 });
 
-test("ProjectPicker renders Recent Projects, All discovered, Browse folders, Connect GitHub, and incomplete notice", () => {
+test("ProjectPicker renders Folders, All discovered, Browse…, Connect GitHub, and incomplete notice", () => {
   const onToggle = vi.fn();
   const onRescan = vi.fn();
   const onBrowse = vi.fn();
@@ -117,7 +117,9 @@ test("ProjectPicker renders Recent Projects, All discovered, Browse folders, Con
     />,
   );
 
-  expect(screen.getByText("Recent projects")).toBeTruthy();
+  expect(screen.getByText("Folders")).toBeTruthy();
+  // Search appears only once the list is long enough to need it.
+  expect(screen.queryByRole("searchbox")).toBeNull();
   expect(screen.getByText("Suggested match")).toBeTruthy();
   expect(screen.getByText("Connected to Core")).toBeTruthy();
   expect(screen.getByText("Some history couldn’t be scanned.")).toBeTruthy();
@@ -131,11 +133,28 @@ test("ProjectPicker renders Recent Projects, All discovered, Browse folders, Con
   expect(screen.getByText("old-workspace")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
-  fireEvent.click(screen.getByRole("button", { name: "Browse folders" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
   fireEvent.click(screen.getByRole("button", { name: "Connect GitHub" }));
   expect(onRescan).toHaveBeenCalledTimes(1);
   expect(onBrowse).toHaveBeenCalledTimes(1);
   expect(onGitHub).toHaveBeenCalledTimes(1);
+});
+
+test("search appears once there are more than ten folders and finds older ones", () => {
+  const projects = Array.from({ length: 11 }, (_, index) =>
+    makeProject({
+      path: `/Users/dev/Work/folder-${index}`,
+      name: `folder-${index}`,
+      lastActiveAt: NOW - (index === 10 ? 90 : 1) * DAY,
+    }),
+  );
+  render(
+    <ProjectPicker projects={projects} selected={[]} onToggle={vi.fn()} />,
+  );
+  const search = screen.getByRole("searchbox", { name: "Search projects" });
+  fireEvent.change(search, { target: { value: "folder-10" } });
+  expect(screen.getByText("folder-10")).toBeTruthy();
+  expect(screen.queryByText("folder-1")).toBeNull();
 });
 
 test("a selected folder can be removed when discovery finds it is connected", () => {

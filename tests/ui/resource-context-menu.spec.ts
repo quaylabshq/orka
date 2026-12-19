@@ -494,7 +494,7 @@ test("the session launcher stays compact while checking apps and keeps its split
     exact: true,
   });
   const close = dialog.getByRole("button", {
-    name: "Close session launcher",
+    name: "Cancel",
     exact: true,
   });
   const choose = dialog.getByRole("button", {
@@ -521,7 +521,8 @@ test("the session launcher stays compact while checking apps and keeps its split
   });
   await expect(open).toBeEnabled();
   expect(await dialog.boundingBox()).toEqual(initialBounds);
-  expect(await close.boundingBox()).toEqual(closeBounds);
+  // Cancel sits beside the launcher, whose label shortens once apps load.
+  expect((await close.boundingBox())!.y).toBe(closeBounds!.y);
   expect(await choose.boundingBox()).toEqual(chooseBounds);
   const splitBounds = (await dialog
     .locator(".session-launcher")
@@ -602,7 +603,7 @@ test("a pending session launch keeps its manual continuation available", async (
   });
   await launcher.getByRole("button", { name: "Open in Pi" }).click();
   await expect(
-    launcher.getByRole("button", { name: "Close session launcher" }),
+    launcher.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(launcher).toBeVisible();
@@ -615,7 +616,7 @@ test("a pending session launch keeps its manual continuation available", async (
   ).toHaveValue("pi --resume example");
   await page.keyboard.press("Escape");
   await expect(
-    launcher.getByRole("button", { name: "Close session launcher" }),
+    launcher.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeEnabled();
 });
 
@@ -761,7 +762,7 @@ test("public links use the saved shared revision and can be revoked after reopen
       },
     },
   ]);
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click();
   await expect(
     resourceRow(page, "My shared session").getByRole("button", {
       name: "My shared session",
@@ -780,7 +781,7 @@ test("public links use the saved shared revision and can be revoked after reopen
   await expect(
     dialog.getByRole("button", { name: "Create public link" }),
   ).toBeVisible();
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await collection(page, "Memories");
   await resourceMenu(page, "My shared memory");
   await expect(
@@ -1079,7 +1080,7 @@ test("the complete Pi snapshot needs fresh consent for every frozen preview", as
   );
   await expect(consent).not.toBeChecked();
   await expect(action).toBeDisabled();
-  expect(await dialog.boundingBox()).toMatchObject({ width: 390, height: 438 });
+  expect(await dialog.boundingBox()).toMatchObject({ width: 440, height: 438 });
   const card = (await dialog
     .locator(".share-dialog-card")
     .last()
@@ -1133,7 +1134,7 @@ test("sharing a snapshot shows what goes where and submits the exact frozen toke
     "ProjectLibrary",
   );
   await expect(statusPill(dialog)).toHaveText("On your Mac");
-  await expect(dialog.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toHaveCount(1);
   expect(await resourceCalls(page, "share")).toEqual([]);
   await dialog
     .getByRole("button", { name: "Share with team", exact: true })
@@ -1492,7 +1493,7 @@ for (const close of [false, true]) {
     await review.click();
     await expect(statusPill(dialog)).toHaveText("Refreshing project");
     if (close)
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
     await page.clock.runFor(3100);
     await page.evaluate(() =>
@@ -1724,7 +1725,7 @@ test("canceled snapshot preparation cannot update a reopened review", async ({
   });
   await resourceMenu(page, "Private memory notes", "Share with team…");
   const dialog = shareDialog(page);
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await resourceMenu(page, "Private memory notes", "Share with team…");
   await page.evaluate(() => {
@@ -2166,7 +2167,7 @@ test("Antigravity manual launch is a new conversation", async ({ page }) => {
   expect(calls.map((call) => call.args)).toEqual([
     { id: "session-agy", tool: "antigravity", destination: "warp" },
   ]);
-  await manual.getByRole("button", { name: "Close start command" }).click();
+  await manual.getByRole("button", { name: "Close", exact: true }).click();
   await expect(manual).toBeHidden();
 });
 
