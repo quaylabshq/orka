@@ -100,6 +100,8 @@ export type Local = Connection & {
   running?: boolean;
   folder?: string;
   continued?: boolean;
+  sourceTurnId?: string | null;
+  forkedMidTurn?: boolean;
   connection?: "shared" | "peer" | "queue" | null;
   deliveryPaused?: boolean;
   pendingDelivery?: boolean;

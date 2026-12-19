@@ -89,6 +89,9 @@ export async function openLive(
       review: "baseline",
       folder: "/workspace/checkout",
       continued: false,
+      sourceTurnId:
+        mode === "moving" || mode === "private-active" ? "original-turn" : null,
+      forkedMidTurn: false,
       running: true,
       waitingForRelease: false,
       pendingDelivery: false,
@@ -420,21 +423,13 @@ export async function openLive(
         case "open":
         case "local":
           opened = true;
-          if (
-            (mode === "released" || mode === "private-active") &&
-            local.waitingForRelease
-          ) {
+          if (mode === "released" && local.waitingForRelease) {
             await new Promise<void>((resolve) =>
-              window.addEventListener(
-                privateWriter ? "finishTurn" : "writerClosed",
-                () => resolve(),
-                {
-                  once: true,
-                },
-              ),
+              window.addEventListener("writerClosed", () => resolve(), {
+                once: true,
+              }),
             );
-            local.continued = privateWriter;
-            local.control = privateWriter ? "steer" : "redirect";
+            local.control = "redirect";
             local.waitingForRelease = false;
             local.shareable = true;
           }
@@ -494,6 +489,7 @@ export async function openLive(
         case "fork":
           if (
             input.review !== "baseline" ||
+            (input.interruptTurnId ?? null) !== local.sourceTurnId ||
             Boolean(input.allowContinuation) !==
               (params.action === "move" && local.source === "codex")
           )
@@ -516,15 +512,13 @@ export async function openLive(
             failedOnce = true;
             throw new Error("Couldn’t move this session.");
           }
-          if (
-            mode === "waiting" ||
-            mode === "released" ||
-            mode === "private-active"
-          ) {
+          if (mode === "waiting" || mode === "released") {
             local.waitingForRelease = true;
             return { ...local };
           }
           local.continued = params.action === "fork" || privateWriter;
+          local.forkedMidTurn = local.continued && !!local.sourceTurnId;
+          local.sourceTurnId = null;
           if (!local.continued) {
             if (mode === "peer") local.connection = "peer";
             if (mode === "moving") local.connection = "shared";

@@ -1,17 +1,17 @@
 use super::*;
 
 #[test]
-fn only_native_turn_boundaries_release_a_pending_continuation() {
+fn only_a_running_native_turn_can_be_targeted_during_a_move() {
     let mut events = vec![
         json!({"type":"event_msg","payload":{"type":"task_complete"}}),
-        json!({"type":"event_msg","payload":{"type":"task_started"}}),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"active"}}),
         json!({"type":"response_item","payload":{"type":"turn_aborted"}}),
         json!({"type":"event_msg","payload":{"type":"item_completed"}}),
     ];
-    assert!(transcript::turn_running(&events));
+    assert_eq!(transcript::active_turn(&events), Some("active"));
     for end in ["turn_aborted", "task_complete"] {
         events.push(json!({"type":"event_msg","payload":{"type":end}}));
-        assert!(!transcript::turn_running(&events));
+        assert_eq!(transcript::active_turn(&events), None);
         events.pop();
     }
 }
@@ -202,13 +202,20 @@ fn watched(tool: &str, session: &str, cwd: &std::path::Path) -> Host {
     host
 }
 
-pub(crate) fn join_shared(session: &str, cwd: &std::path::Path) -> Arc<Runtime> {
+pub(crate) fn join_shared(
+    session: &str,
+    cwd: &std::path::Path,
+    interrupt: Option<&str>,
+) -> Arc<Runtime> {
     let host = watched("codex", session, cwd);
     let before = host.view().unwrap();
+    if let Some(turn) = interrupt {
+        assert_eq!(before["sourceTurnId"], turn);
+    }
     let after = host
         .local_action(
             "move",
-            &json!({"review":before["review"],"allowContinuation":true}),
+            &json!({"review":before["review"],"allowContinuation":true, "interruptTurnId":interrupt}),
         )
         .unwrap();
     assert_eq!(after["continued"], false);
@@ -304,27 +311,15 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
     let host = Arc::new(watched("codex", session, cwd));
     let before = host.view().unwrap();
     events::observe(&host).unwrap();
-    let input = json!({"review":before["review"],"allowContinuation":true});
-    let moving = host.local_action("move", &input).unwrap();
     let mode = std::env::var("TEST_SERVER").unwrap();
     let active = matches!(mode.as_str(), "active" | "finishing");
-    assert_eq!(moving["waitingForRelease"], active);
-    if active {
-        assert_eq!(moving["control"], "watch");
-        #[cfg(target_os = "macos")]
-        handover::watch_reply(&host).unwrap();
-        host.cancel_connection().unwrap();
-        assert_eq!(
-            host.local_action("move", &input).unwrap()["waitingForRelease"],
-            true
-        );
-        // Only the transcript watcher can finish this handoff. The writer stays open.
-        #[cfg(target_os = "macos")]
-        handover::watch_reply(&host).unwrap();
-    } else {
-        events::observe(&host).unwrap();
-    }
-    finish();
+    assert_eq!(before["sourceTurnId"].is_string(), active);
+    let input = json!({"review":before["review"],"allowContinuation":true,"interruptTurnId":before["sourceTurnId"]});
+    let moved = host.local_action("move", &input).unwrap();
+    assert_eq!(moved["waitingForRelease"], false);
+    assert_eq!(moved["forkedMidTurn"], active);
+    assert_eq!(moved["control"], "steer");
+    events::observe(&host).unwrap();
     let until = |ready: fn(&Value) -> bool| {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -351,7 +346,7 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
     assert_eq!(ready["integrations"], true);
     assert_eq!(ready["permissionMode"], before["permissionMode"]);
     assert!(ready["messages"].to_string().contains("probe-private"));
-    if mode == "finishing" {
+    if mode == "finished" {
         assert!(ready["messages"].to_string().contains("Reply-1"));
     }
     if mode == "stopped" {
@@ -372,6 +367,14 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
     )
     .unwrap();
     until(|v| v["partial"].as_str().is_some_and(|s| !s.is_empty()));
+    // Even the first new response must start before the original is
+    // released. Late parent output must never be copied into the room.
+    finish();
+    if active {
+        assert!(!host.view().unwrap()["messages"]
+            .to_string()
+            .contains("Reply-1"));
+    }
     host.local_action("interrupt", &json!({})).unwrap();
     host.local_action("send", &json!({"text":"probe-immediate"}))
         .unwrap();
@@ -488,7 +491,6 @@ pub(crate) fn reopen(
             state.waiting = Some(handover::Waiting::new(
                 preview["review"].as_str().unwrap(),
                 None,
-                handover::Intent::Original,
             ));
         };
         arm(&host);

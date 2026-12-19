@@ -483,8 +483,19 @@ impl Runtime {
     }
 
     pub(crate) fn interrupt(&self) -> Result<()> {
+        self.stop_turn(None)
+    }
+
+    pub(crate) fn interrupt_if_current(&self, expected: &str) -> Result<()> {
+        self.stop_turn(Some(expected))
+    }
+
+    fn stop_turn(&self, expected: Option<&str>) -> Result<()> {
         let mut c = self.connection.lock().map_err(|_| OFFLINE)?;
         c.drain()?;
+        if expected.is_some() && (!c.session.joined || c.session.turn.as_deref() != expected) {
+            return Ok(());
+        }
         let turn = c.session.turn.clone().ok_or(STALE)?;
         match c.session.protocol {
             Protocol::Server => {
