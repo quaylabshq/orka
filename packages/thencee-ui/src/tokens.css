@@ -317,7 +317,7 @@
     0 24px 64px rgb(0 0 0 / 0.6);
   --bg-panel: var(--gray-4);
   --switch-thumb: var(--gray-12);
-  --segmented-thumb: var(--gray-5);
+  --segmented-thumb: var(--gray-6);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -436,7 +436,7 @@
       0 24px 64px rgb(0 0 0 / 0.6);
     --bg-panel: var(--gray-4);
     --switch-thumb: var(--gray-12);
-    --segmented-thumb: var(--gray-5);
+    --segmented-thumb: var(--gray-6);
   }
 }
 

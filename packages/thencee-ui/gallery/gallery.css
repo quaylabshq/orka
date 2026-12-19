@@ -515,8 +515,10 @@ body {
   background: var(--bg-raised);
 }
 
+/* A table sits on the page, as it does in a window. */
 .g-frame--table {
   max-width: calc(var(--space-16) * 11);
+  background: none;
 }
 
 .g-toast {
@@ -594,6 +596,7 @@ body {
   min-height: 0;
 }
 
+/* The list and detail panes share the app tone, so a hairline divides them. */
 .g-window__list {
   align-content: start;
   overflow: auto;

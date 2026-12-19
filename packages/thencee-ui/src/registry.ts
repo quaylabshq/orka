@@ -297,7 +297,7 @@ export const semanticTokens = {
   "border-info": { ref: ["blue", 7], use: "Info edge, when one is allowed" },
   "border-focus": {
     ref: ["gray", 9],
-    use: "Neutral focus color: the text color at reduced strength, as an opaque step. The focus tokens below draw it",
+    use: "Neutral focus color as one opaque step, for code that needs a single color. Components draw focus from the --focus-* tokens",
   },
 } as const satisfies Record<string, Token>;
 
@@ -307,8 +307,8 @@ export const componentTokens = {
     use: "Switch knob stays light in both themes, as on macOS",
   },
   "segmented-thumb": {
-    ref: { light: ["gray", 1], dark: ["gray", 5] },
-    use: "Selected segment sits above its track",
+    ref: { light: ["gray", 1], dark: ["gray", 6] },
+    use: "Selected segment sits above its track: white in light, two steps lighter in dark",
   },
 } as const satisfies Record<string, Token>;
 
@@ -354,9 +354,9 @@ export function paint(
 }
 
 /**
- * Pairs the gallery reports against WCAG AA. Text needs 4.5:1, focus rings 3:1 against
- * every surface they are drawn on: outside controls, and inside rows and sidebar items.
- * `on` names the surface under a translucent background, the app background unless set.
+ * Text pairs the gallery reports against WCAG AA, 4.5:1. `on` names the surface under a
+ * translucent background, the app background unless set. Focus is measured per style in
+ * the gallery's Focus section.
  */
 export const contrastPairs: readonly {
   fg: TokenName;
@@ -400,13 +400,6 @@ export const contrastPairs: readonly {
   { fg: "fg-on-danger", bg: "bg-danger", min: 4.5 },
   { fg: "fg-on-danger", bg: "bg-danger-hover", min: 4.5 },
   { fg: "fg-on-info", bg: "bg-info", min: 4.5 },
-  { fg: "border-focus", bg: "bg-app", min: 3 },
-  { fg: "border-focus", bg: "bg-subtle", min: 3 },
-  { fg: "border-focus", bg: "bg-panel", min: 3 },
-  { fg: "border-focus", bg: "bg-hover", min: 3 },
-  { fg: "border-focus", bg: "bg-current", on: "bg-subtle", min: 3 },
-  { fg: "border-focus", bg: "bg-selected", min: 3 },
-  { fg: "border-focus", bg: "bg-selected-hover", min: 3 },
 ];
 
 /** A scale step at an opacity. */

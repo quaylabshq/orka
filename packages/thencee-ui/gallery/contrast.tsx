@@ -12,9 +12,9 @@ export function ContrastReport() {
     <section id="contrast" className="g-section">
       <h2 className="g-section__title">Contrast</h2>
       <p className="g-muted">
-        WCAG 2 contrast in both themes. Text needs 4.5:1 and the focus ring
-        needs 3:1. A translucent fill is measured over the surface named after
-        it. Reported, not blocking.{" "}
+        WCAG 2 contrast of text in both themes, which needs 4.5:1. A translucent
+        fill is measured over the surface named after it. Focus has its own
+        numbers in Focus. Reported, not blocking.{" "}
         {failures === 0
           ? "Every pair meets AA."
           : `${failures} pairs are below AA and marked.`}
