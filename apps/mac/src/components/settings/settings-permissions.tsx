@@ -739,6 +739,7 @@ export const SettingsPermissions = forwardRef<
           (checkingOwner ||
             (owner && supported && (!legacy || record?.submission))) && (
             <Button
+              size="sm"
               variant={rolesOffered ? "secondary" : "primary"}
               disabled={
                 checkingOwner ||

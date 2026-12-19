@@ -1233,9 +1233,6 @@
   .settings-panel .settings-member-controls .permission-select-trigger {
     background: var(--bg-tint);
   }
-  .settings-add-member {
-    background: var(--state-hover);
-  }
   .settings-content > .settings-role-tables {
     display: flex;
     min-height: 0;

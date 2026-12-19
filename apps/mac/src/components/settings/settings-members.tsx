@@ -365,7 +365,7 @@ export function SettingsMembers({
         action={
           (owner || admin) && (
             <Button
-              className="settings-add-member"
+              size="sm"
               disabled={Boolean(busy) || staleAuthority}
               onClick={() => setInvite(true)}
             >
