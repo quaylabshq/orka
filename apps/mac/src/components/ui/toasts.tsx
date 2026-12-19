@@ -4,6 +4,7 @@ import {
   ClockIcon,
   InfoIcon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react";
 import React, {
   createContext,
@@ -21,9 +22,9 @@ import {
   motion,
   useMotionValue,
   useReducedMotion,
-  useTransform,
 } from "motion/react";
 import { Button } from "./button.js";
+import { IconButton } from "./icon-button.js";
 import { spring } from "../../lib/springs.js";
 import { noticeToast } from "./toast-copy.js";
 
@@ -413,6 +414,14 @@ export function ToastViewport({ modal = false }: { modal?: boolean }) {
             ? CircleCheckIcon
             : InfoIcon;
   const Glyph = icon;
+  const tone =
+    active?.kind === "error"
+      ? " th-toast--danger"
+      : active?.kind === "warning"
+        ? " th-toast--warning"
+        : active?.kind === "success"
+          ? " th-toast--success"
+          : "";
   return (
     <div
       ref={ref}
@@ -427,99 +436,72 @@ export function ToastViewport({ modal = false }: { modal?: boolean }) {
           : undefined
       }
     >
-      <>
-        {active && (
-          <motion.div
-            key={active.id}
-            className="toast-stack"
-            initial={reduced ? false : { opacity: 0, y: 4 }}
-            animate={{ opacity: context.closing === active.id ? 0 : 1, y: 0 }}
-            transition={
-              context.closing === active.id
-                ? reduced
-                  ? { duration: 0 }
-                  : spring.slow.exit
-                : spring.moderate
-            }
+      {active && (
+        <motion.div
+          key={active.id}
+          className="toast-stack"
+          initial={reduced ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: context.closing === active.id ? 0 : 1, y: 0 }}
+          transition={
+            context.closing === active.id
+              ? reduced
+                ? { duration: 0 }
+                : spring.slow.exit
+              : spring.moderate
+          }
+        >
+          <div
+            className={`th-toast${tone}`}
+            data-orka-toast=""
+            data-kind={active.kind ?? "info"}
+            onPointerEnter={() => context.pause("hover", true)}
+            onPointerLeave={() => context.pause("hover", false)}
+            onFocusCapture={() => context.pause("focus", true)}
+            onBlurCapture={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                context.pause("focus", false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                context.dismiss(active.id);
+              }
+            }}
           >
-            {context.queue.length > 2 && (
-              <div
-                className="toast-queued toast-queued--back"
-                aria-hidden="true"
-              />
-            )}
-            {context.queue.length > 1 && (
-              <div className="toast-queued" aria-hidden="true" />
-            )}
-            <div
-              className="orka-toast"
-              data-orka-toast=""
-              data-kind={active.kind ?? "info"}
-              onPointerEnter={() => context.pause("hover", true)}
-              onPointerLeave={() => context.pause("hover", false)}
-              onFocusCapture={() => context.pause("focus", true)}
-              onBlurCapture={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget))
-                  context.pause("focus", false);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  context.dismiss(active.id);
-                }
-              }}
+            <Glyph aria-hidden="true" />
+            <span
+              className="th-toast__title"
+              role={active.kind === "error" ? "alert" : "status"}
+              aria-atomic="true"
             >
-              <span className="toast-icon">
-                <Glyph size={16} aria-hidden="true" />
-              </span>
-              <span
-                className="toast-title"
-                role={active.kind === "error" ? "alert" : "status"}
-                aria-atomic="true"
-              >
-                {active.title}
-              </span>
-              <Button
+              {active.title}
+            </span>
+            <div className="th-toast__actions">
+              {active.action && (
+                <Button
+                  size="sm"
+                  disabled={context.closing === active.id}
+                  onClick={() => {
+                    context.dismiss(active.id, true);
+                    active.action?.onClick();
+                  }}
+                >
+                  {active.action.label}
+                </Button>
+              )}
+              <IconButton
+                icon={XIcon}
                 size="sm"
-                className="toast-action"
+                variant="tertiary"
+                aria-label="Dismiss"
                 disabled={context.closing === active.id}
-                onClick={() => {
-                  context.dismiss(active.id, true);
-                  active.action?.onClick();
-                }}
-              >
-                <TimerFill
-                  progress={context.progress}
-                  reduced={Boolean(reduced)}
-                />
-                <span className="toast-action-label">
-                  {active.action?.label ?? "Dismiss"}
-                </span>
-              </Button>
+                onClick={() => context.dismiss(active.id, true)}
+              />
             </div>
-          </motion.div>
-        )}
-      </>
+          </div>
+        </motion.div>
+      )}
     </div>
-  );
-}
-
-function TimerFill({
-  progress,
-  reduced,
-}: {
-  progress: ReturnType<typeof useMotionValue<number>>;
-  reduced: boolean;
-}) {
-  const scale = useTransform(progress, (value) =>
-    reduced ? Math.floor(value * 5) / 5 : value,
-  );
-  return (
-    <motion.span
-      className="toast-timer"
-      aria-hidden="true"
-      style={{ scaleX: scale }}
-    />
   );
 }

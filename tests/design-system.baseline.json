@@ -47,7 +47,7 @@
     "apps/mac/src/components/ui/empty-state.css": 3,
     "apps/mac/src/components/ui/item-menu.css": 33,
     "apps/mac/src/components/ui/onboarding/shell.css": 46,
-    "apps/mac/src/components/ui/toasts.css": 6,
+    "apps/mac/src/components/ui/toasts.css": 2,
     "apps/mac/src/components/workspace/project-home.css": 17,
     "apps/mac/src/style.css": 252
   },
@@ -65,7 +65,6 @@
     "apps/mac/src/components/skills/global-skill-import.css": 3,
     "apps/mac/src/components/sync/sync-menu.css": 4,
     "apps/mac/src/components/ui/item-menu.css": 5,
-    "apps/mac/src/components/ui/toasts.css": 1,
     "apps/mac/src/components/workspace/project-home.css": 2,
     "apps/mac/src/style.css": 231
   },
@@ -124,7 +123,6 @@
     "apps/mac/src/components/sync/sync-menu.tsx": 1,
     "apps/mac/src/components/ui/onboarding/toast.tsx": 1,
     "apps/mac/src/components/ui/switch.tsx": 2,
-    "apps/mac/src/components/ui/toasts.tsx": 1,
     "apps/mac/src/components/workspace/project-home.tsx": 1,
     "apps/mac/src/components/workspace/project-navigation.tsx": 1
   }
