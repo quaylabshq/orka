@@ -8,6 +8,9 @@ export async function openLive(
     | "owner"
     | "moving"
     | "peer"
+    | "queue"
+    | "paused"
+    | "shared-queue"
     | "waiting"
     | "released"
     | "disabled"
@@ -78,6 +81,8 @@ export async function openLive(
       continued: false,
       running: true,
       waitingForRelease: false,
+      pendingDelivery: false,
+      deliveryPaused: mode === "paused",
       connection: "",
       pendingShare: false,
       timeline: {
@@ -94,8 +99,11 @@ export async function openLive(
       roomId: "",
       messages,
     };
-    if (mode === "waiting") local.roomId = "ours";
-    if (mode === "moving") {
+    const nativeQueue =
+      mode === "queue" || mode === "paused" || mode === "shared-queue";
+    if (mode === "waiting" || mode === "shared-queue") local.roomId = "ours";
+    if (mode === "moving") local.state = "working";
+    if (mode === "moving" || nativeQueue) {
       local.source = "codex";
       local.permissionMode = "Full access";
     }
@@ -177,6 +185,7 @@ export async function openLive(
             { id: "last", description: "Run the release checks once" },
           ]
         : [];
+    let openedOriginal = false;
     let failedOnce = false;
     const notes: Record<string, string>[] = [];
     const evidence: Record<string, string | number>[] = [];
@@ -383,23 +392,6 @@ export async function openLive(
           return {};
         case "open":
         case "local":
-          if (
-            mode === "moving" &&
-            params?.action === "local" &&
-            local.control === "watch"
-          ) {
-            await new Promise<void>((resolve) =>
-              window.addEventListener("finishTurn", () => resolve(), {
-                once: true,
-              }),
-            );
-            local.messages.push({
-              role: "assistant",
-              text: "Ready to review.",
-              files: [],
-            });
-            return { ...local, review: "appended" };
-          }
           if (mode === "released" && local.waitingForRelease) {
             await new Promise<void>((resolve) =>
               window.addEventListener("writerClosed", () => resolve(), {
@@ -459,9 +451,6 @@ export async function openLive(
             throw new Error("Expected denial");
           requests.shift();
           return {};
-        case "prepare-move":
-          if (!mine) throw new Error("Wrong room");
-          return {};
         case "cancel-move":
           local.waitingForRelease = false;
           return {};
@@ -469,9 +458,23 @@ export async function openLive(
         case "fork":
           if (input.review !== "baseline" || "allowContinuation" in input)
             throw new Error("Missing review or implicit fork");
+          if (mode === "moving") {
+            await new Promise<void>((resolve) =>
+              window.addEventListener("finishTurn", () => resolve(), {
+                once: true,
+              }),
+            );
+            local.messages.push({
+              role: "assistant",
+              text: "Ready to review.",
+              files: [],
+            });
+            local.state = "idle";
+            local.review = "appended";
+          }
           if (mode === "released" && !failedOnce) {
             failedOnce = true;
-            throw new Error("Couldn’t connect to this session.");
+            throw new Error("Couldn’t move this session.");
           }
           if (mode === "waiting" || mode === "released") {
             local.waitingForRelease = true;
@@ -480,12 +483,39 @@ export async function openLive(
           local.continued = params.action === "fork";
           if (!local.continued) {
             if (mode === "peer") local.connection = "peer";
+            if (nativeQueue) local.connection = "queue";
             if (mode === "moving") local.connection = "shared";
           }
-          local.control = local.source === "codex" ? "steer" : "redirect";
+          local.control = local.connection === "shared" ? "steer" : "redirect";
           local.shareable = true;
           return local;
+        case "open-original":
+          if (!nativeQueue || input.localId !== local.localId)
+            throw new Error("No local session");
+          openedOriginal = true;
+          return {};
+        case "cancel-delivery":
+          if (
+            !local.pendingDelivery ||
+            input.roomId ||
+            input.localId !== local.localId
+          )
+            throw new Error("Expected a pending private message");
+          if (mode === "paused" && !openedOriginal)
+            throw new Error("Expected to visit the original session first");
+          local.pendingDelivery = false;
+          return {};
         case "send":
+          if (nativeQueue) {
+            if (
+              input.turnId ||
+              local.pendingDelivery ||
+              (mode === "queue" && !input.images?.length)
+            )
+              throw new Error("Unexpected delivery");
+            local.pendingDelivery = true;
+            return {};
+          }
           if (mode !== "peer" || input.images || input.turnId)
             throw new Error("Expected plain text");
           local.messages.push({
@@ -510,6 +540,11 @@ export async function openLive(
           local.roomId = "";
           return {};
         case "queue":
+          if (mode === "shared-queue") {
+            if (input.turnId || !input.images?.length || !mine)
+              throw new Error("Expected a queued shared image");
+            local.pendingDelivery = true;
+          }
           prompts.push({
             text: input.text,
             images: Array.isArray(input.images) ? input.images : undefined,

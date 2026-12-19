@@ -657,6 +657,12 @@ pub(crate) trait Host {
 }
 
 struct MacHost;
+
+pub(crate) fn show_running_thread(id: &str) -> Result<()> {
+    let session = Uuid::parse_str(id).map_err(|_| "Invalid session identifier.")?;
+    MacHost.open_url(Tool::Codex, &format!("codex://threads/{session}"))
+}
+
 impl Host for MacHost {
     fn fork(&self, db: &Connection, project: &Value, resource: &Value) -> Result<Value> {
         if resource["source"] == "pi" {

@@ -339,11 +339,7 @@ function liveDialog(
           .click();
       if (action === "Share live") {
         await page
-          .getByRole("button", { name: "Connect", exact: true })
-          .click();
-        await page
-          .getByRole("dialog")
-          .getByRole("button", { name: "Connect", exact: true })
+          .getByRole("button", { name: "Move session", exact: true })
           .click();
       }
       await trigger(page).click();
@@ -373,7 +369,17 @@ const states: Record<string, State> = {
   },
   "live: new session": liveDialog("New chat"),
   "live: edit session": liveDialog("Edit session", "owner", true),
-  "live: connect": liveDialog("Connect"),
+  "live: move failed": {
+    kind: "error",
+    open: async (page) => {
+      await openLive(page, "released");
+      await page.getByRole("button", { name: /Review the migration/ }).click();
+      await page
+        .getByRole("button", { name: "Move session", exact: true })
+        .click();
+      return page.getByRole("alert").filter({ hasText: "Couldn’t move" });
+    },
+  },
   "live: fork": liveDialog("Fork session", "owner", true),
   "live: share": liveDialog("Share live"),
   "live: access": liveDialog("Access", "shared", true),

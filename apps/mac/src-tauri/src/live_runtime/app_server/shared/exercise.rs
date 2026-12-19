@@ -180,4 +180,31 @@ fn exercise_shared_start() {
     assert_eq!(messages[2]["text"], "probe-native-follow");
     assert!(messages[2].get("commandId").is_none());
     assert_eq!(messages[3]["text"], "Reply-2 from local fixture.");
+
+    prompt(&mut native, "probe-native-stop");
+    wait(&mut native, |s| s.partial.starts_with("Reply-3"));
+    let turn = native.session.turn.clone().unwrap();
+    rpc(
+        &mut native,
+        "turn/interrupt",
+        json!({"threadId":id,"turnId":turn}),
+    )
+    .unwrap();
+    wait(&mut native, |s| s.turn.is_none());
+    wait(&mut live.connection.lock().unwrap(), |s| s.turn.is_none());
+    let resumed = Uuid::new_v4().to_string();
+    live.send("probe-after-stop", &resumed, None)
+        .expect("continue stopped thread");
+    wait(&mut native, |s| {
+        s.messages
+            .last()
+            .is_some_and(|m| m["text"] == "Reply-4 from local fixture.")
+    });
+    wait(&mut live.connection.lock().unwrap(), |s| s.turn.is_none());
+    assert!(live.snapshot()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["commandId"] == resumed));
+    assert_eq!(native.session.id, id);
 }

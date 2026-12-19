@@ -30,6 +30,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { effortLabel, ModelPicker } from "./model-picker.js";
+import { Button } from "../../ui/button.js";
 import { Modal } from "../../ui/modal.js";
 import type { Provider } from "./session.js";
 import { modes, modeDescription } from "./session-settings.js";
@@ -393,6 +394,12 @@ type Props = {
   allowImages: boolean;
   peer?: boolean;
   pendingDelivery?: boolean;
+  deliveryBlocked?: boolean;
+  nativeQueue?: {
+    paused: boolean;
+    open: () => void;
+    cancel?: () => void;
+  };
   reading: boolean;
   readFiles: (preparing: boolean) => void;
   setImages: (images: string[]) => void;
@@ -430,6 +437,8 @@ export function Composer({
   allowImages,
   peer,
   pendingDelivery,
+  deliveryBlocked,
+  nativeQueue,
   reading,
   readFiles,
   setImages,
@@ -609,7 +618,13 @@ export function Composer({
     }
   }
   async function deliver(immediate: boolean) {
-    if (!payload.trim() || disabled || full || (immediate && steerReason))
+    if (
+      !payload.trim() ||
+      disabled ||
+      full ||
+      deliveryBlocked ||
+      (immediate && steerReason)
+    )
       return;
     close();
     if (await send(payload, immediate)) {
@@ -799,7 +814,7 @@ export function Composer({
               type="submit"
               title={action}
               aria-label={action}
-              disabled={disabled || full || !payload.trim()}
+              disabled={disabled || full || deliveryBlocked || !payload.trim()}
             >
               {disabled ? (
                 <LoaderCircle className="session-spin" size={16} />
@@ -973,7 +988,27 @@ export function Composer({
           </div>
         )}
       </form>
-      {peer ? (
+      {nativeQueue ? (
+        <div className="session-foot" role="status">
+          {nativeQueue.paused
+            ? pendingDelivery
+              ? "Queue paused. Start the message in the original session."
+              : "After Stop, start queued messages in the original session."
+            : pendingDelivery
+              ? "Queued in the original session. Delivery can take a few seconds."
+              : "Review requests and change settings in the original session."}
+          {nativeQueue.paused && (
+            <Button size="sm" disabled={busy} onClick={nativeQueue.open}>
+              Open original
+            </Button>
+          )}
+          {pendingDelivery && nativeQueue.cancel && (
+            <Button size="sm" disabled={busy} onClick={nativeQueue.cancel}>
+              Cancel message
+            </Button>
+          )}
+        </div>
+      ) : peer ? (
         <div className="session-foot" role="status">
           {pendingDelivery
             ? "Waiting for delivery. Check the original session for a request."

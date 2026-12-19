@@ -100,7 +100,8 @@ export type Local = Connection & {
   running?: boolean;
   folder?: string;
   continued?: boolean;
-  connection?: "shared" | "peer" | null;
+  connection?: "shared" | "peer" | "queue" | null;
+  deliveryPaused?: boolean;
   pendingDelivery?: boolean;
   waitingForRelease?: boolean;
   roomId?: string;
@@ -112,6 +113,10 @@ export type Local = Connection & {
   warning?: string;
   error?: string;
 };
+export function usesOriginalControls(host?: Local) {
+  return host?.connection === "peer" || host?.connection === "queue";
+}
+
 export type Directory = {
   open: Pick<
     Local,

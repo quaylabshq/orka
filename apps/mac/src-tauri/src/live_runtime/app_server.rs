@@ -5,6 +5,8 @@ use super::{
 use crate::native;
 use std::{fs::OpenOptions, io::ErrorKind, path::Path};
 
+mod external_queue;
+pub(crate) use external_queue::ExternalQueue;
 mod shared;
 pub(super) use shared::join;
 
@@ -207,7 +209,7 @@ fn mode(settings: &Value) -> Result<String> {
     Ok(format!("{access} · {approval}{reviewer}"))
 }
 
-fn initialize(session: Session, pipe: Pipe, home: &Path) -> Result<Connection> {
+fn handshake(session: Session, pipe: Pipe, home: &Path) -> Result<Connection> {
     let mut c = Connection { pipe, session };
     let init = rpc(
         &mut c,
@@ -221,6 +223,11 @@ fn initialize(session: Session, pipe: Pipe, home: &Path) -> Result<Connection> {
         return Err(MISMATCH.into());
     }
     c.write(json!({"method":"initialized"}))?;
+    Ok(c)
+}
+
+fn initialize(session: Session, pipe: Pipe, home: &Path) -> Result<Connection> {
+    let mut c = handshake(session, pipe, home)?;
     // Request display names alongside the handshake without blocking startup.
     let id = Uuid::new_v4().to_string();
     if c.pipe
@@ -295,18 +302,23 @@ fn checked_servers(session: &Session, effective: &Value) -> Result<Value> {
     Ok(servers)
 }
 
+fn private_pipe(root: &Path, home: &Path) -> Result<Pipe> {
+    let mut cmd = pipe::command("codex", root)?;
+    cmd.env("CODEX_HOME", home)
+        .args(["app-server", "--stdio", "-c", "notify=[]"]);
+    for feature in DISABLED {
+        cmd.args(["--disable", feature]);
+    }
+    Pipe::start(&mut cmd)
+}
+
 pub(super) fn open(
     session: Session,
     parent: Option<(&str, Option<&Access>)>,
 ) -> Result<Connection> {
     let home = native::codex_home()?;
-    let mut cmd = pipe::command("codex", &session.root)?;
-    cmd.env("CODEX_HOME", &home)
-        .args(["app-server", "--stdio", "-c", "notify=[]"]);
-    for feature in DISABLED {
-        cmd.args(["--disable", feature]);
-    }
-    let mut c = initialize(session, Pipe::start(&mut cmd)?, &home)?;
+    let pipe = private_pipe(&session.root, &home)?;
+    let mut c = initialize(session, pipe, &home)?;
     let cwd = c.session.root.clone();
     let effective = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
     let servers = checked_servers(&c.session, &effective)?;
@@ -415,6 +427,48 @@ pub(super) fn verify(c: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+fn enqueue(c: &mut Connection, text: &str, id: &str, images: &Images) -> Result<Value> {
+    let input = json!({
+        "threadId":c.session.id, "clientUserMessageId":id, "input":images.content(Protocol::Server, text)
+    });
+    let mut reply = rpc(c, "thread/queue/add", input)?;
+    let queued = reply["queuedSubmission"].take();
+    if queued["clientUserMessageId"] != id
+        || !images.matches(Protocol::Server, text, &queued["input"])
+    {
+        return Err(MISMATCH.into());
+    }
+    Ok(queued)
+}
+
+// Stop pauses automatic delivery on the shared server. An explicit new
+// message can resume the queue, but never jump ahead of an older submission.
+fn send_shared(c: &mut Connection, text: &str, id: &str, images: &Images) -> Result<()> {
+    let queued = enqueue(c, text, id, images)?;
+    if c.session.pending.is_none() || c.session.turn.is_some() {
+        return Ok(());
+    }
+    let params = json!({"threadId":c.session.id,"limit":1});
+    let page = rpc(c, "thread/queue/list", params)?;
+    if c.session.pending.is_some()
+        && c.session.turn.is_none()
+        && page["nextCursor"].is_null()
+        && page["data"]
+            .as_array()
+            .is_some_and(|rows| rows.as_slice() == std::slice::from_ref(&queued))
+    {
+        let submission = queued["id"].as_str().ok_or(MISMATCH)?;
+        super::valid_id(submission)?;
+        let start = json!({"threadId":c.session.id,"queuedSubmissionId":submission});
+        // The server rejects this if another turn won the race or consumed
+        // this exact entry. The matching input echo still decides delivery.
+        if rpc(c, "thread/queue/start", start).is_err() {
+            c.drain()?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn send(
     c: &mut Connection,
     text: &str,
@@ -422,22 +476,17 @@ pub(super) fn send(
     target: Option<&str>,
     images: &Images,
 ) -> Result<()> {
+    if c.session.joined && target.is_none() {
+        // turn/start can implicitly steer if another client wins the race.
+        // The native queue starts immediately when idle and otherwise waits.
+        return send_shared(c, text, id, images);
+    }
     let mut input = json!({
         "threadId":c.session.id, "clientUserMessageId":id, "input":images.content(Protocol::Server, text)
     });
     if let Some(turn) = target {
         input["expectedTurnId"] = json!(turn);
         if rpc(c, "turn/steer", input)?["turnId"] != turn {
-            return Err(MISMATCH.into());
-        }
-    } else if c.session.joined {
-        // turn/start can implicitly steer if another client wins the race.
-        // The native queue starts immediately when idle and otherwise waits.
-        let reply = rpc(c, "thread/queue/add", input)?;
-        let queued = &reply["queuedSubmission"];
-        if queued["clientUserMessageId"] != id
-            || !images.matches(Protocol::Server, text, &queued["input"])
-        {
             return Err(MISMATCH.into());
         }
     } else {
