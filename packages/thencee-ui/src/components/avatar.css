@@ -1,0 +1,38 @@
+/* Avatar: a person's initials on a round mark. It holds one or two letters and never grows with the name.
+   With no person known it holds an icon. aria-busy turns it into its own skeleton. */
+
+.th-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--bg-control-pressed);
+  color: var(--fg-default);
+  font: var(--text-caption);
+  letter-spacing: var(--text-caption-tracking);
+  white-space: nowrap;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.th-avatar > svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  color: var(--fg-muted);
+  stroke-width: var(--icon-stroke);
+}
+
+.th-avatar[aria-busy="true"] {
+  background: var(--bg-control);
+  color: transparent;
+  animation: th-skeleton-pulse calc(var(--duration-slow) * 5) var(--ease-in-out)
+    infinite alternate;
+}
+
+.th-avatar[aria-busy="true"] > svg {
+  visibility: hidden;
+}

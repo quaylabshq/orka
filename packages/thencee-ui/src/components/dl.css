@@ -1,0 +1,47 @@
+/* Definition list: terms beside their values, such as a file's front matter properties.
+   Terms stay on one line and truncate; values wrap and break long unbroken strings. Wrap keys in <code> to set them in mono.
+   Pairs can sit in a <div>, which the grid ignores. */
+
+.th-dl {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-block);
+  background: var(--bg-subtle);
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+}
+
+.th-dl > div {
+  display: contents;
+}
+
+.th-dl__term {
+  max-width: calc(var(--space-16) * 2.5);
+  overflow: hidden;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-dl__value {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.th-dl__value > .th-skeleton {
+  display: inline-block;
+  width: calc(var(--space-16) * 3);
+  vertical-align: middle;
+}
+
+.th-dl > :nth-child(3n + 2) > .th-dl__value > .th-skeleton {
+  width: calc(var(--space-16) * 2);
+}
