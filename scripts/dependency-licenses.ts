@@ -28,7 +28,14 @@ const registryManifest = (spec: string) =>
 const installRoot = mkdtempSync(join(tmpdir(), "orka-licenses-"));
 const javascript = (() => {
   try {
-    for (const file of ["package.json", "bun.lock", "apps/mac/package.json"])
+    const { workspaces } = JSON.parse(readFileSync("package.json", "utf8")) as {
+      workspaces: string[];
+    };
+    for (const file of [
+      "package.json",
+      "bun.lock",
+      ...workspaces.map((workspace) => `${workspace}/package.json`),
+    ])
       cpSync(file, join(installRoot, file));
     cpSync("vendor", join(installRoot, "vendor"), { recursive: true });
     execFileSync(

@@ -2,7 +2,6 @@ import "./lib/webkit-compat.js";
 import { UsersIcon } from "lucide-react";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/inter";
 import "./style.css";
 import {
   OnboardingButton,

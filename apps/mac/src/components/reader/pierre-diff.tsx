@@ -65,7 +65,7 @@ const options: FileDiffOptions<undefined, undefined> = {
   unsafeCSS: `
     :host {
       --diffs-font-family: var(--font-mono);
-      --diffs-header-font-family: "Inter Variable", sans-serif;
+      --diffs-header-font-family: var(--font-body);
       --diffs-font-size: 14px;
       --diffs-line-height: 26px;
       --diffs-gap-block: 0px;

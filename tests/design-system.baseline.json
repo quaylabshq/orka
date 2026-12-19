@@ -5,7 +5,7 @@
     "apps/mac/src/components/library/index-menus.css": 8,
     "apps/mac/src/components/library/index-table.css": 8,
     "apps/mac/src/components/menu-bar/menu-bar.css": 15,
-    "apps/mac/src/components/reader/detail-layout.css": 60,
+    "apps/mac/src/components/reader/detail-layout.css": 57,
     "apps/mac/src/components/settings/settings.css": 5,
     "apps/mac/src/components/sharing/browser-handoff-dialog.css": 1,
     "apps/mac/src/components/sharing/reviews-page.css": 6,

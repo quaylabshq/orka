@@ -386,11 +386,6 @@
       "count": 1
     }
   },
-  "tests/ui/fixtures/design-measure.ts": {
-    "import/no-named-as-default-member": {
-      "count": 1
-    }
-  },
   "tests/ui/fixtures/detail-gallery.ts": {
     "typescript/no-base-to-string": {
       "count": 1
