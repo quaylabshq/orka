@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.3.51
+
+- Move control while a session is running. If the original is still open,
+  Live continues from its saved messages in the same folder. Both sessions
+  can edit the same files. New replies stay in their respective windows.
+- Running sessions appear sooner while the Mac checks for new conversations
+  in the background. You can start reading as soon as a session opens.
+- Hover over a sender’s avatar or focus it to see their name. Live shows the
+  host once and removes the repeated project name from the sidebar.
+
 ## 0.3.50
 
 - New local sessions start sharing with your project on the first prompt.
