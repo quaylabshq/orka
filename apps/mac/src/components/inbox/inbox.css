@@ -60,7 +60,7 @@ main[data-inbox] .workspace-header .sync-status-count {
   @apply flex-1;
 }
 
-.inbox-list-scroll > .ui-button {
+.inbox-list-scroll > .th-button {
   @apply mx-1 shrink-0;
 }
 
@@ -382,7 +382,7 @@ main[data-inbox] .workspace-header .sync-status-count {
   @apply m-0 text-label-xs text-secondary;
 }
 
-.inbox-thread > .ui-button {
+.inbox-thread > .th-button {
   @apply mb-2 justify-self-start;
 }
 
@@ -469,29 +469,14 @@ main[data-inbox] .workspace-header .sync-status-count {
   border-color: var(--border-focus);
 }
 
-.inbox-reply-form .ui-field .ui-field__control {
-  @apply bg-transparent px-1.5 py-1;
-}
-
-.inbox-reply-form
-  .ui-field:not([data-disabled]):not([data-readonly])
-  .ui-field__control:hover {
-  @apply shadow-none;
-}
-
-.inbox-reply-form
-  .ui-field:not([data-disabled])
-  .ui-field__control:focus-within {
-  @apply outline-none;
-}
-
-.inbox-reply-form .ui-field .ui-field__textarea {
-  @apply min-h-8 max-h-28 resize-none;
+.inbox-reply-form .th-textarea,
+.inbox-reply-form .th-textarea:is(:hover, :focus-visible) {
+  @apply min-h-8 max-h-28 resize-none border-0 bg-transparent px-1.5 py-1 outline-none;
   field-sizing: content;
 }
 
 @media (max-height: 44rem) {
-  .inbox-reply-form .ui-field .ui-field__textarea {
+  .inbox-reply-form .th-textarea {
     @apply max-h-20;
   }
 }
@@ -504,7 +489,7 @@ main[data-inbox] .workspace-header .sync-status-count {
   @apply flex-1;
 }
 
-.inbox-reply-actions > .ui-button {
+.inbox-reply-actions > .th-button {
   @apply ml-auto shrink-0;
 }
 
@@ -536,7 +521,7 @@ main[data-inbox] .workspace-header .sync-status-count {
   @apply min-w-0 truncate;
 }
 
-.inbox-image-picker li > .ui-button {
+.inbox-image-picker li > .th-button {
   @apply shrink-0;
 }
 
@@ -588,11 +573,11 @@ main[data-inbox] .workspace-header .sync-status-count {
   overflow-wrap: anywhere;
 }
 
-.inbox-compose .ui-field .inbox-destination {
+.inbox-compose .inbox-destination {
+  appearance: none;
   color-scheme: dark;
-  padding-right: var(--field-height);
 }
 
 .inbox-destination-chevron {
-  @apply pointer-events-none absolute right-3;
+  @apply pointer-events-none;
 }

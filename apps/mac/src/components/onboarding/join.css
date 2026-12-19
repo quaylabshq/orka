@@ -1,4 +1,4 @@
-.ob-join .ob-button.ob-join__busy.ui-button:disabled {
+.ob-join .ob-button.ob-join__busy.th-button:disabled {
   border-color: transparent;
   background: var(--action-solid);
   color: var(--text-on-solid);

@@ -226,7 +226,7 @@ export function InboxComposer({
         <Field id={destinationId} label="Destination" disabled={busy}>
           <select
             id={destinationId}
-            className="ui-field__input inbox-destination"
+            className="th-input__control inbox-destination"
             value={destination}
             required
             disabled={busy}

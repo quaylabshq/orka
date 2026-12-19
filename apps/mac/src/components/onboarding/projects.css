@@ -131,11 +131,12 @@
   flex-direction: column;
   align-items: stretch;
 }
-.ob-projects__actions .ob-button.ui-button {
+.ob-projects__actions .ob-button.th-button {
   min-height: 36px;
   padding: 8px 20px;
 }
-.ob-projects__actions .ob-button.ui-button--secondary {
+.ob-projects__actions
+  .ob-button.th-button:not(.th-button--primary, .th-button--ghost) {
   background: var(--surface-tertiary);
   color: var(--text-secondary);
 }

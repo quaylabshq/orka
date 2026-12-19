@@ -5,7 +5,7 @@
   .repository-panel .actions {
     @apply flex flex-wrap gap-2;
   }
-  .repository-requests > .ui-button {
+  .repository-requests > .th-button {
     @apply self-start;
   }
   .repository-request-review,
@@ -113,7 +113,7 @@
   .repository-folder-option label {
     @apply m-0 block text-label-xs;
   }
-  .repository-folder-option .ui-switch-control,
+  .repository-folder-option .th-switch,
   .repository-connection-folder > button {
     @apply shrink-0;
   }
@@ -420,11 +420,11 @@
   .settings-project-name {
     @apply flex min-w-0 items-start gap-2.5;
   }
-  .settings-project-name > .ui-field {
+  .settings-project-name > .th-field {
     @apply min-w-0 flex-1;
   }
-  .settings-project-name > .ui-button {
-    @apply mt-8;
+  .settings-project-name > .th-button {
+    margin-top: calc(var(--space-5) + var(--space-half));
   }
   .settings-panel .ui-field__control > .ui-icon {
     --icon-container: 16px;
@@ -908,7 +908,7 @@
   #settings-sharing > h3 {
     @apply text-muted;
   }
-  .settings-panel .project-sharing-choice--switch .ui-switch-control {
+  .settings-panel .project-sharing-choice--switch .th-switch {
     @apply order-1;
   }
   .settings-migration--permissions .ui-modal-body {

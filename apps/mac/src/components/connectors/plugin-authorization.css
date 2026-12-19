@@ -184,7 +184,7 @@
   color: var(--text-tertiary);
 }
 
-.connector-consent-trigger.ui-button {
+.connector-consent-trigger.th-button {
   @apply w-full justify-between text-left;
 }
 

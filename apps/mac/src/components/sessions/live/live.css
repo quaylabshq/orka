@@ -144,7 +144,7 @@
 .live-heading > div > strong {
   font-size: var(--body-lg-font-size);
 }
-.live-back.ui-button {
+.live-back.th-button {
   display: none;
 }
 .live-transcript {
@@ -240,7 +240,7 @@
   .live-page > .live-empty {
     display: none;
   }
-  .live-back.ui-button {
+  .live-back.th-button {
     display: inline-flex;
   }
   .live-heading {
@@ -288,7 +288,7 @@
     .live-page > .live-empty {
       display: none;
     }
-    .live-back.ui-button {
+    .live-back.th-button {
       display: inline-flex;
     }
   }

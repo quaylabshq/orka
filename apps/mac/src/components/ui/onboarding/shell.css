@@ -196,7 +196,7 @@
   inset: 0;
 }
 
-.ob-button.ui-button {
+.ob-button.th-button {
   gap: 8px;
   min-height: 40px;
   padding: 10px 24px;
@@ -205,24 +205,24 @@
   line-height: var(--onboarding-body-line-height);
   letter-spacing: var(--onboarding-body-letter-spacing);
 }
-.ob-button--wide.ui-button {
+.ob-button--wide.th-button {
   width: 100%;
   padding-inline: 16px;
 }
-.ob-button.ui-button--secondary {
+.ob-button.th-button:not(.th-button--primary, .th-button--ghost) {
   border-color: transparent;
   background: var(--surface-secondary);
   color: var(--text-primary);
 }
-.ob-modal .ob-button.ui-button--secondary {
+.ob-modal .ob-button.th-button:not(.th-button--primary, .th-button--ghost) {
   background: var(--surface-tertiary);
   color: var(--text-secondary);
 }
-.ob-button--hug.ui-button {
+.ob-button--hug.th-button {
   width: auto;
   padding-inline: 16px;
 }
-.ob-button.ui-button:disabled {
+.ob-button.th-button:disabled {
   opacity: 0.4;
 }
 
@@ -310,17 +310,17 @@
   background: var(--onboarding-panel-wash), var(--surface-tertiary);
   color: var(--text-primary);
 }
-.ob-button.ui-button--tertiary {
+.ob-button.th-button--ghost {
   color: var(--text-tertiary);
 }
-.ob-button.ui-button--primary:disabled {
+.ob-button.th-button--primary:disabled {
   opacity: 0.6;
 }
-.ob-button--dimmed.ui-button {
+.ob-button--dimmed.th-button {
   opacity: 0.4;
 }
-.ob-shell__footer .ob-button.ui-button--primary:disabled,
-.ob-button--waiting.ui-button--primary:disabled {
+.ob-shell__footer .ob-button.th-button--primary:disabled,
+.ob-button--waiting.th-button--primary:disabled {
   background: var(--action-solid);
   color: var(--text-on-solid);
   opacity: 0.4;
