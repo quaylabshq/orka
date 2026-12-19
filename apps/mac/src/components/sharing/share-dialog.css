@@ -156,7 +156,7 @@
 }
 
 .share-dialog-pill > .ui-icon,
-.share-dialog-pill > .activity-indicator {
+.share-dialog-pill > .th-spinner {
   width: 12px;
   height: 12px;
   flex: 0 0 12px;

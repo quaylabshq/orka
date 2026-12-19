@@ -1,3 +1,5 @@
+import { LoaderCircleIcon } from "lucide-react";
+
 export function ActivityIndicator() {
-  return <span className="activity-indicator" aria-hidden="true" />;
+  return <LoaderCircleIcon className="th-spinner" aria-hidden="true" />;
 }

@@ -260,7 +260,7 @@ test("local removal shows progress and blocks dismissal until it finishes", asyn
   const remove = dialog.getByRole("button", { name: "Remove", exact: true });
   await remove.click();
   await expect(remove).toHaveAttribute("aria-busy", "true");
-  await expect(remove.locator(".activity-indicator")).toBeVisible();
+  await expect(remove.locator(".th-spinner")).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Keep it", exact: true }),
   ).toBeDisabled();
