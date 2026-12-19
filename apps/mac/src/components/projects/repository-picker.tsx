@@ -483,44 +483,42 @@ export function RepositoryPicker({
         </>
       ) : (
         <>
-          {!linked && (
-            <div className="repository-account-row">
-              <span>GitHub connected</span>
-              <ActionPopover
-                label="GitHub account options"
-                trigger={
-                  <Button
-                    className="repository-account-trigger"
-                    aria-label={`GitHub account options for @${status?.identity?.login}`}
-                    disabled={busy}
-                  >
-                    <GithubMarkIcon size={16} aria-hidden="true" />
-                    <span>@{status?.identity?.login}</span>
-                    <ChevronDownIcon size={14} aria-hidden="true" />
-                  </Button>
-                }
+          <div className="repository-account-row">
+            <span>GitHub connected</span>
+            <ActionPopover
+              label="GitHub account options"
+              trigger={
+                <Button
+                  className="repository-account-trigger"
+                  aria-label={`GitHub account options for @${status?.identity?.login}`}
+                  disabled={busy}
+                >
+                  <GithubMarkIcon size={16} aria-hidden="true" />
+                  <span>@{status?.identity?.login}</span>
+                  <ChevronDownIcon size={14} aria-hidden="true" />
+                </Button>
+              }
+            >
+              <Button size="sm" onClick={() => void run(manageAccess)}>
+                <Icon icon={ShieldUserIcon} variant="secondary" />
+                Manage GitHub access
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void run(controller.connectGitHub)}
               >
-                <Button size="sm" onClick={() => void run(manageAccess)}>
-                  <Icon icon={ShieldUserIcon} variant="secondary" />
-                  Manage GitHub access
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void run(controller.connectGitHub)}
-                >
-                  <Icon icon={UserPlusIcon} variant="secondary" />
-                  Connect another GitHub account
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void run(controller.disconnectGitHub)}
-                >
-                  <Icon icon={UnplugIcon} variant="secondary" />
-                  Disconnect GitHub
-                </Button>
-              </ActionPopover>
-            </div>
-          )}
+                <Icon icon={UserPlusIcon} variant="secondary" />
+                Connect another GitHub account
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void run(controller.disconnectGitHub)}
+              >
+                <Icon icon={UnplugIcon} variant="secondary" />
+                Disconnect GitHub
+              </Button>
+            </ActionPopover>
+          </div>
           {awaitingGitHubAccess && (
             <div className="repository-access-setup" role="status">
               <p>Choose repository access on GitHub, then return to Thencee.</p>
