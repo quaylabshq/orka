@@ -2,18 +2,22 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { contrast } from "../src/color.js";
 import {
   componentTokens,
   contrastPairs,
   foundations,
+  grayAlpha,
   isThemed,
+  measureStep,
+  pairContrast,
   radiusRoles,
-  resolveToken,
   scaleNames,
   scales,
   semanticTokens,
+  stepMinimum,
+  stepVar,
   steps,
+  surfaceSteps,
   themeValues,
   themes,
   type Ref,
@@ -24,12 +28,17 @@ const path = fileURLToPath(new URL("../src/tokens.css", import.meta.url));
 const px = (value: number) => `${value}px`;
 const rule = (selector: string, lines: string[]) =>
   `${selector} {\n${lines.map((line) => `  ${line}`).join("\n")}\n}`;
-const darkRules = (lines: string[]) =>
-  `${rule(':root[data-theme="dark"]', lines)}\n\n@media (prefers-color-scheme: dark) {\n${rule(
-    ':root:not([data-theme="light"])',
-    lines,
-  )}\n}`;
-const ref = ([scale, step]: Ref) => `var(--${scale}-${step})`;
+const ref = (value: Ref) => `var(${stepVar(value)})`;
+
+// Tokens live on :root. Any element can set data-theme or data-contrast to restyle its subtree,
+// so every scope redeclares the tokens that point at a themed step.
+const scopes = ":root, [data-theme], [data-contrast]";
+const light = ':root, [data-theme="light"]';
+const dark = '[data-theme="dark"]';
+const systemDark = ':root:not([data-theme="light"])';
+const more = '[data-contrast="more"], [data-contrast="more"] [data-theme]';
+const systemMore =
+  ':root:not([data-contrast="standard"]), :root:not([data-contrast="standard"]) [data-theme]:not([data-contrast])';
 
 function fixed() {
   const {
@@ -108,6 +117,7 @@ const themed = (theme: Theme) => [
     ),
     `--${name}-contrast: ${scales[theme][name].contrast};`,
   ]),
+  ...steps.map((step) => `--gray-a${step}: ${grayAlpha[theme][step - 1]};`),
   `--scrim: ${themeValues[theme].scrim};`,
   ...Object.entries(themeValues[theme].shadow).map(
     ([name, value]) => `--shadow-${name}: ${value};`,
@@ -117,7 +127,12 @@ const themed = (theme: Theme) => [
   ),
 ];
 const shared = allTokens.flatMap(([name, { ref: value }]) =>
-  isThemed(value) ? [] : [`--${name}: ${ref(value)};`],
+  isThemed(value)
+    ? []
+    : [`--${name}: ${value === "transparent" ? value : ref(value)};`],
+);
+const moreContrast = allTokens.flatMap(([name, token]) =>
+  "more" in token && token.more ? [`--${name}: ${ref(token.more)};`] : [],
 );
 
 const css = [
@@ -125,10 +140,14 @@ const css = [
   "/* Tier 1, fixed: type, space, layout, layers, shape, motion. */",
   rule(":root", fixed()),
   "/* Tier 1, color: scales and the values that flip with the theme. Light unless the theme says dark. */",
-  rule(":root", themed("light")),
-  darkRules(themed("dark")),
+  rule(light, themed("light")),
+  rule(dark, themed("dark")),
+  `@media (prefers-color-scheme: dark) {\n${rule(systemDark, themed("dark"))}\n}`,
   "/* Tiers 2 and 3: semantic and component tokens that point at the same step in both themes. */",
-  rule(":root", shared),
+  rule(scopes, shared),
+  "/* More contrast draws the edges that tone carries by default. data-contrast forces either mode. */",
+  rule(more, moreContrast),
+  `@media (prefers-contrast: more) {\n${rule(systemMore, moreContrast)}\n}`,
   "/* Motion tokens collapse when the person asks for reduced motion. */",
   `@media (prefers-reduced-motion: reduce) {\n${rule(":root", [
     "--duration-fast: 0ms;",
@@ -156,10 +175,13 @@ if (process.argv.includes("--check")) {
 }
 
 const failures = themes.flatMap((theme) =>
-  contrastPairs.flatMap(({ fg, bg, min }) => {
-    const ratio = contrast(resolveToken(theme, fg), resolveToken(theme, bg));
+  contrastPairs.flatMap((pair) => {
+    const ratio = pairContrast(theme, pair);
+    const { fg, bg, on, min } = pair;
     return ratio < min
-      ? [`${theme}: ${fg} on ${bg} ${ratio.toFixed(2)} < ${min}`]
+      ? [
+          `${theme}: ${fg} on ${bg}${on ? ` over ${on}` : ""} ${ratio.toFixed(2)} < ${min}`,
+        ]
       : [];
   }),
 );
@@ -167,4 +189,18 @@ console.log(
   failures.length
     ? `${failures.length} contrast pairs below AA:\n${failures.join("\n")}`
     : "Every contrast pair meets AA.",
+);
+
+const flat = themes.flatMap((theme) =>
+  surfaceSteps.flatMap(({ label, a, b, kind, shadow }) => {
+    const { ratio } = measureStep(theme, a, b);
+    return shadow !== theme && ratio < stepMinimum[kind]
+      ? [`${theme}: ${label} ${ratio.toFixed(3)} < ${stepMinimum[kind]}`]
+      : [];
+  }),
+);
+console.log(
+  flat.length
+    ? `${flat.length} surface steps too flat to separate without a line:\n${flat.join("\n")}`
+    : "Every surface step clears its minimum.",
 );

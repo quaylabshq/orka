@@ -8,6 +8,7 @@ import { Foundations } from "./foundations.js";
 import { SampleScreen } from "./sample-screen.js";
 import { Shape } from "./shape.js";
 import { Specimens } from "./specimens.js";
+import { Surfaces } from "./surfaces.js";
 
 type ThemeChoice = Theme | "system";
 
@@ -71,6 +72,7 @@ function Choice<T extends string>({
 
 const sections = [
   ["foundations", "Foundations"],
+  ["surfaces", "Surfaces"],
   ["shape", "Shape"],
   ["specimens", "Specimens"],
   ["sample", "Sample screen"],
@@ -121,6 +123,7 @@ function Gallery() {
         </section>
 
         <Foundations theme={theme} />
+        <Surfaces />
         <Shape />
         <Specimens />
         <SampleScreen />

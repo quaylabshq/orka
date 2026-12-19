@@ -2,7 +2,9 @@ import { useState } from "react";
 import {
   componentTokens,
   foundations,
+  grayAlpha,
   isThemed,
+  stepVar,
   radiusRoles,
   radiusValue,
   scaleNames,
@@ -12,9 +14,16 @@ import {
   steps,
   type Ref,
   type Theme,
+  type TokenValue,
 } from "../src/registry.js";
 
 const refLabel = ([scale, step]: Ref) => `${scale} ${step}`;
+const valueLabel = (value: TokenValue) =>
+  value === "transparent"
+    ? "transparent"
+    : isThemed(value)
+      ? `${refLabel(value.light)} light, ${refLabel(value.dark)} dark`
+      : refLabel(value);
 
 const monoWeights = [
   [400, "regular"],
@@ -65,6 +74,22 @@ function Scales({ theme }: { theme: Theme }) {
           ))}
         </div>
       ))}
+      <div className="g-scales__row">
+        <span className="g-scales__name">gray-a</span>
+        {steps.map((step) => (
+          <span
+            key={step}
+            className="g-swatch"
+            title={stepVar(["gray-a", step])}
+          >
+            <span
+              className="g-swatch__color"
+              style={{ background: `var(${stepVar(["gray-a", step])})` }}
+            />
+            {grayAlpha[theme][step - 1]}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -80,11 +105,12 @@ function TokenTable({
         <tr>
           <th>Token</th>
           <th>Maps to</th>
+          <th>More contrast</th>
           <th>Use</th>
         </tr>
       </thead>
       <tbody>
-        {Object.entries(tokens).map(([name, { ref, use }]) => (
+        {Object.entries(tokens).map(([name, token]) => (
           <tr key={name}>
             <td>
               <code className="g-token">
@@ -95,12 +121,9 @@ function TokenTable({
                 --{name}
               </code>
             </td>
-            <td>
-              {isThemed(ref)
-                ? `${refLabel(ref.light)} light, ${refLabel(ref.dark)} dark`
-                : refLabel(ref)}
-            </td>
-            <td className="g-muted">{use}</td>
+            <td>{valueLabel(token.ref)}</td>
+            <td>{"more" in token ? refLabel(token.more) : ""}</td>
+            <td className="g-muted">{token.use}</td>
           </tr>
         ))}
       </tbody>

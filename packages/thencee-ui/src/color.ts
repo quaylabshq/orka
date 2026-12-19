@@ -85,6 +85,54 @@ const luminance = (hex: Hex) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
+/** Gamma-encoded channels from 0 to 1, then alpha. Six-digit hex is opaque. */
+const channels = (hex: Hex) =>
+  [1, 3, 5, 7].map((start) =>
+    start === 7 && hex.length === 7
+      ? 1
+      : Number.parseInt(hex.slice(start, start + 2), 16) / 255,
+  );
+const toHex = (values: number[]) =>
+  `#${values
+    .map((value) =>
+      Math.round(Math.min(1, Math.max(0, value)) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}` as Hex;
+
+/** Paints a translucent color over an opaque one, as the browser blends them. */
+export function composite(fill: Hex, base: Hex): Hex {
+  const [r, g, b, alpha] = channels(fill);
+  const under = channels(base);
+  return toHex(
+    [r, g, b].map((value, i) => value * alpha + under[i] * (1 - alpha)),
+  );
+}
+
+/**
+ * The most transparent color that paints `target` over `base`, as Radix derives its alpha
+ * scales. `toward` is white for a scale that lightens and black for one that darkens.
+ */
+export function alphaOver(
+  target: Hex,
+  base: Hex,
+  toward: "black" | "white",
+): Hex {
+  const ink = toward === "white" ? 1 : 0;
+  const goal = channels(target).slice(0, 3);
+  const under = channels(base).slice(0, 3);
+  const needed = Math.max(
+    ...goal.map((value, i) => (value - under[i]) / (ink - under[i])),
+  );
+  if (needed <= 0) return "#00000000";
+  const alpha = Math.ceil(needed * 255) / 255;
+  return toHex([
+    ...goal.map((value, i) => under[i] + (value - under[i]) / alpha),
+    alpha,
+  ]);
+}
+
 /** WCAG 2 contrast ratio between two opaque colors. */
 export function contrast(a: Hex, b: Hex): number {
   const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);

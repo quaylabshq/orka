@@ -1,14 +1,11 @@
-import { contrast } from "../src/color.js";
-import { contrastPairs, resolveToken, themes } from "../src/registry.js";
+import { contrastPairs, pairContrast, themes } from "../src/registry.js";
 
 export function ContrastReport() {
   const failures = themes.reduce(
     (count, theme) =>
       count +
-      contrastPairs.filter(
-        ({ fg, bg, min }) =>
-          contrast(resolveToken(theme, fg), resolveToken(theme, bg)) < min,
-      ).length,
+      contrastPairs.filter((pair) => pairContrast(theme, pair) < pair.min)
+        .length,
     0,
   );
   return (
@@ -16,7 +13,8 @@ export function ContrastReport() {
       <h2 className="g-section__title">Contrast</h2>
       <p className="g-muted">
         WCAG 2 contrast in both themes. Text needs 4.5:1 and the focus ring
-        needs 3:1. Reported, not blocking.{" "}
+        needs 3:1. A translucent fill is measured over the surface named after
+        it. Reported, not blocking.{" "}
         {failures === 0
           ? "Every pair meets AA."
           : `${failures} pairs are below AA and marked.`}
@@ -33,23 +31,29 @@ export function ContrastReport() {
           </tr>
         </thead>
         <tbody>
-          {contrastPairs.map(({ fg, bg, min }) => (
-            <tr key={`${fg}-${bg}`}>
+          {contrastPairs.map((pair) => (
+            <tr key={`${pair.fg}-${pair.bg}-${pair.on ?? ""}`}>
               <td>
-                <code>--{fg}</code>
+                <code>--{pair.fg}</code>
               </td>
               <td>
-                <code>--{bg}</code>
+                <code>--{pair.bg}</code>
+                {pair.on && (
+                  <>
+                    {" over "}
+                    <code>--{pair.on}</code>
+                  </>
+                )}
               </td>
-              <td>{min}:1</td>
+              <td>{pair.min}:1</td>
               {themes.map((theme) => {
-                const ratio = contrast(
-                  resolveToken(theme, fg),
-                  resolveToken(theme, bg),
-                );
+                const value = pairContrast(theme, pair);
                 return (
-                  <td key={theme} className={ratio < min ? "g-fail" : "g-pass"}>
-                    {ratio.toFixed(2)} {ratio < min ? "Below AA" : "AA"}
+                  <td
+                    key={theme}
+                    className={value < pair.min ? "g-fail" : "g-pass"}
+                  >
+                    {value.toFixed(2)} {value < pair.min ? "Below AA" : "AA"}
                   </td>
                 );
               })}

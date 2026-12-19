@@ -314,6 +314,47 @@ body {
   transform: translateX(calc(var(--space-16) * 3 - var(--space-4)));
 }
 
+/* Surfaces */
+
+.g-theme {
+  background: var(--bg-app);
+  color: var(--fg-default);
+}
+
+.g-ladder {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-ladder__strip {
+  display: grid;
+}
+
+/* Bars touch, so the step between neighbors is what the eye judges. */
+.g-ladder__rung {
+  display: grid;
+  grid-template-columns: calc(var(--space-16) * 1.5) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  font: var(--text-small);
+}
+
+.g-ladder__swatch {
+  grid-row: 1 / span 3;
+  min-height: var(--space-12);
+}
+
+.g-ladder__name {
+  padding-top: var(--space-1);
+  font: var(--text-label);
+}
+
+.g-steps td:not(:first-child) {
+  font-variant-numeric: tabular-nums;
+}
+
 /* Shape */
 
 .g-shape__list {
