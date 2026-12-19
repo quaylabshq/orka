@@ -725,6 +725,7 @@ function WorkspaceApp({
     if (actionNotice) setNotice(actionNotice.title);
   }, [actionNotice, setNotice]);
   const index = useIndexFilters(projectScope);
+  const offline = state.sync ? !state.sync.online : false;
   const inactiveProject = state.inactive?.find((item) => item.id === project);
   const selectedProject =
     state.projects.find((p) => p.id === project) ?? inactiveProject;
@@ -1673,6 +1674,7 @@ function WorkspaceApp({
               key={inactiveProject.id}
               project={inactiveProject}
               busy={busy}
+              offline={offline}
               run={(action, feedback) => run(action, true, feedback)}
             />
           ) : !selectedProject ? (
@@ -1808,7 +1810,7 @@ function WorkspaceApp({
                     view={view}
                     act={act}
                     state={state}
-                    offline={state.sync ? !state.sync.online : false}
+                    offline={offline}
                     onRefresh={refresh}
                     onGovernance={() =>
                       selected.local

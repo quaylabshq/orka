@@ -47,7 +47,7 @@ function renderBanner(value: Project) {
   });
   render(
     <ToastProvider scope="test">
-      <InactiveProject project={value} busy={false} run={run} />
+      <InactiveProject project={value} busy={false} offline={false} run={run} />
       <ToastViewport modal />
     </ToastProvider>,
   );
