@@ -21,6 +21,15 @@ export interface HeadingWarning {
 
 type Attempt = { id: string; fixed: string };
 
+function focusUntilBlur(element: HTMLElement | null) {
+  if (!element) return;
+  element.tabIndex = -1;
+  element.addEventListener("blur", () => element.removeAttribute("tabindex"), {
+    once: true,
+  });
+  element.focus();
+}
+
 export function PageHeading({
   children,
   warnings,
@@ -35,19 +44,14 @@ export function PageHeading({
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <div className="page-heading">
-      <h1
-        ref={heading}
-        className="page-heading-title"
-        title={children}
-        tabIndex={-1}
-      >
+      <h1 ref={heading} className="page-heading-title" title={children}>
         {children}
       </h1>
       <div className="page-heading-trailing">
         {warnings && warnings.length > 0 && (
           <HeadingWarnings
             warnings={warnings}
-            onRemoved={() => heading.current?.focus()}
+            onRemoved={() => focusUntilBlur(heading.current)}
           />
         )}
         {status}
