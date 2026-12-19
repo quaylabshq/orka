@@ -1,4 +1,5 @@
-/* Switch. Radix sets data-state="checked" or "unchecked" on the root and the thumb. */
+/* Switch. Radix sets data-state="checked" or "unchecked" on the root and the thumb.
+   A native checkbox works too: put .th-switch__input inside .th-switch, before the thumb, and its :checked, :disabled and :focus-visible drive the track. */
 
 .th-switch {
   position: relative;
@@ -28,20 +29,24 @@
   transition: transform var(--duration-base) var(--ease-out);
 }
 
-.th-switch:is([data-state="checked"], [aria-checked="true"]) {
+.th-switch:is([data-state="checked"], [aria-checked="true"], :has(> :checked)) {
   border-color: transparent;
   background: var(--bg-accent);
 }
 
-.th-switch:is([data-state="checked"], [aria-checked="true"]) .th-switch__thumb {
+.th-switch:is([data-state="checked"], [aria-checked="true"], :has(> :checked))
+  .th-switch__thumb {
   transform: translateX(calc(var(--space-3) + var(--space-half)));
 }
 
-.th-switch:is(:hover, [data-force~="hover"]):not([data-state="checked"]) {
+.th-switch:is(:hover, [data-force~="hover"]):not(
+    [data-state="checked"],
+    :has(> :checked)
+  ) {
   border-color: var(--border-strong);
 }
 
-.th-switch:is(:focus-visible, [data-force~="focus"]) {
+.th-switch:is(:focus-visible, [data-force~="focus"], :has(> :focus-visible)) {
   outline: var(--focus-width) solid var(--border-focus);
   outline-offset: var(--focus-offset);
 }
@@ -50,7 +55,17 @@
   border-color: var(--border-danger);
 }
 
-.th-switch:is(:disabled, [data-disabled]) {
+.th-switch:is(:disabled, [data-disabled], :has(> :disabled)) {
   opacity: var(--opacity-disabled);
   pointer-events: none;
+}
+
+.th-switch__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: inherit;
 }
