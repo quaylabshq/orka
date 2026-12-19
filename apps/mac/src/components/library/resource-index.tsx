@@ -257,7 +257,7 @@ export function ResourceIndex({
     !toolbarShown &&
     !discoveryFailed &&
     !restrictedEmpty;
-  const toolbarAction = kind === "skill" && (toolbarShown || Boolean(tabs));
+  const toolbarAction = kind === "skill" && toolbarShown;
   const inlineAction = Boolean(
     floatingAction &&
     !resources.length &&
@@ -375,6 +375,10 @@ export function ResourceIndex({
         details: discoveryErrors,
       };
   const headShown = toolbarShown || Boolean(tabs);
+  const action = React.isValidElement<{ compact?: boolean }>(floatingAction)
+    ? React.cloneElement(floatingAction, { compact: toolbarAction })
+    : floatingAction;
+  const separateAction = Boolean(tabs) && !toolbarAction;
   const toolbar = (
     <IndexToolbar
       key="index-toolbar"
@@ -384,11 +388,7 @@ export function ResourceIndex({
       categories={categories}
       filters={filters}
       onChange={onFilters}
-      actions={
-        React.isValidElement<{ compact?: boolean }>(floatingAction)
-          ? React.cloneElement(floatingAction, { compact: toolbarAction })
-          : floatingAction
-      }
+      actions={separateAction ? undefined : action}
     />
   );
   const clearFilters = () => {
@@ -617,6 +617,9 @@ export function ResourceIndex({
           />
         )}
         {!headShown && toolbar}
+        {separateAction && action && (
+          <div className="resource-index-action">{action}</div>
+        )}
       </div>
     </section>
   );
