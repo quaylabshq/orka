@@ -1,59 +1,69 @@
+/* The shared dialog, built to the design system's dialog rules (packages/thencee-ui/README.md, Dialogs).
+   A dialog is a sheet over the dimmed page: the content tone, an 8% edge and the large shadow. The header
+   names the task once and has no close button; Cancel or Close in the footer and Escape close. A reserved
+   line above the actions holds an error, so showing one never moves the buttons. */
+
 .modal.toast-host-modal.ui-modal {
   display: flex;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100vh - var(--space-16));
   flex-direction: column;
   overflow: hidden;
   padding: 0;
-  border-radius: var(--radius-overlay);
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--radius-xl);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-lg);
 }
 
+/* Confirm and notice. */
 .modal.ui-modal--compact {
-  width: min(340px, calc(100vw - 48px));
+  width: min(var(--layout-dialog-width-sm), calc(100vw - var(--space-8)));
 }
 
+/* Form and share. */
 .modal.ui-modal--default {
-  width: min(390px, calc(100vw - 48px));
+  width: min(var(--layout-dialog-width), calc(100vw - var(--space-8)));
 }
 
+/* Review: longer content with a decision. */
 .modal.ui-modal--wide {
-  width: min(640px, calc(100vw - 48px));
+  width: min(var(--layout-dialog-width-lg), calc(100vw - var(--space-8)));
 }
 
 .ui-modal-header {
   display: flex;
-  flex: 0 0 48px;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px 0 20px;
-  border-bottom: 1px solid var(--border-edge);
+  min-width: 0;
+  padding: var(--space-5) var(--space-5) 0;
 }
 
-.ui-modal-header:has(> h2:only-child) {
-  padding-right: 20px;
-}
-
+/* One line. A name the person typed belongs in the body, never in the title. */
 .modal.ui-modal .ui-modal-header > h2 {
-  @apply truncate;
+  min-width: 0;
+  overflow: hidden;
   margin: 0;
-  color: var(--text-primary);
-  font-size: var(--body-md-font-size);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--body-md-line-height);
+  color: var(--fg-default);
+  font: var(--text-title);
+  letter-spacing: var(--text-title-tracking);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
+/* The bottom inset leaves room for a focus ring on the last control before the body clips it; the
+   status line below makes up the rest of the space above the actions. */
 .ui-modal-body {
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   overflow-y: auto;
-  padding: 16px 20px 0;
+  padding: var(--space-4) var(--space-5) var(--space-1);
 }
 
 .ui-modal-body:not([data-has-footer]) {
-  padding-bottom: 20px;
+  padding-bottom: var(--space-5);
 }
 
 .ui-modal-body:empty {
@@ -62,9 +72,9 @@
 
 .modal.ui-modal .ui-modal-body > p {
   margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--body-xs-font-size);
-  line-height: var(--body-xs-line-height);
+  color: var(--fg-muted);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
   overflow-wrap: anywhere;
 }
 
@@ -72,37 +82,83 @@
   color: var(--fg-danger);
 }
 
-.ui-modal-footer {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 16px 20px 20px;
+/* Reserved for an error. Empty, it keeps one line, so an error never moves the actions. Two lines at
+   most; the full text is in the title. */
+.ui-modal-status {
+  flex: none;
+  min-height: var(--layout-field-message);
+  margin: 0 var(--space-5);
 }
 
 .modal.ui-modal .ui-modal-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-height: calc(var(--layout-field-message) * 2);
+  overflow: hidden;
+  color: var(--fg-danger);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+}
+
+.ui-modal-error > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--layout-field-message);
+  stroke-width: var(--icon-stroke);
+}
+
+.ui-modal-error > span {
   display: -webkit-box;
   min-width: 0;
-  flex: 1;
   overflow: hidden;
-  margin: 0;
-  max-height: 32px;
-  color: var(--fg-danger);
-  font-size: var(--body-xs-font-size);
-  line-height: 16px;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
-.ui-modal-footer[data-full-width-error] {
-  flex-wrap: wrap;
-}
-
-.modal.ui-modal .ui-modal-footer[data-full-width-error] .ui-modal-error {
-  display: block;
-  flex: 0 0 100%;
+.modal.ui-modal .ui-modal-error[data-full-width-error] {
   max-height: 20vh;
   overflow: auto;
-  overflow-wrap: anywhere;
+}
+
+.ui-modal-error[data-full-width-error] > span {
+  display: block;
+}
+
+/* The way out, then the main action, at the end. */
+.ui-modal-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-5) var(--space-5);
+}
+
+/* Dialog buttons are the design system's pill. The footer's are one size, so every dialog's actions
+   line up the same way. */
+.modal.ui-modal .ui-button,
+.drawer .ui-button {
+  border-radius: var(--radius-control);
+}
+
+.modal.ui-modal .ui-modal-footer .ui-button:not(.ui-icon-button) {
+  min-height: var(--control-md);
+  padding: 0 calc(var(--space-3) + var(--curve-inset));
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+/* Inside a dialog a block is open or one tint, never darker than the dialog. A disabled field keeps the
+   field's tint and dims its text. A read-only field is open, with the card line, since it shows a value
+   rather than asking for one. */
+.modal.ui-modal .ui-field[data-disabled] .ui-field__control {
+  background: var(--bg-tint);
+}
+
+.modal.ui-modal .ui-field[data-readonly] .ui-field__control {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--border-card);
 }

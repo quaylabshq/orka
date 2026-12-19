@@ -790,7 +790,7 @@
   width: 640px;
   max-width: 100vw;
   padding: 0;
-  background: var(--bg-panel);
+  background: var(--bg-content);
   box-shadow: none;
   overflow: hidden;
 }
@@ -947,7 +947,7 @@
     to bottom,
     rgb(18 18 18 / 0%),
     rgb(18 18 18 / 50%) 55%,
-    var(--bg-panel)
+    var(--bg-content)
   );
   opacity: 0;
   pointer-events: none;

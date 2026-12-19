@@ -1126,8 +1126,11 @@
     @apply fixed inset-0 z-10;
     background: var(--state-scrim);
   }
+  /* A dialog takes the content tone and the dialog edge, not the lighter panel tone of menus. */
   .modal {
-    @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-edge bg-panel p-7;
+    @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border p-7;
+    border-color: var(--border-overlay);
+    background: var(--bg-content);
     box-shadow: var(--shadow-modal);
   }
   .modal h2 {
@@ -1269,8 +1272,11 @@
   .folder-connection p strong {
     @apply font-medium;
   }
+  /* A drawer is a dialog at the window's edge: the content tone and the dialog edge on its open side. */
   .drawer {
-    @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l border-edge bg-panel p-7;
+    @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l p-7;
+    border-color: var(--border-overlay);
+    background: var(--bg-content);
     box-shadow: var(--shadow-drawer);
   }
   .drawer > .actions {

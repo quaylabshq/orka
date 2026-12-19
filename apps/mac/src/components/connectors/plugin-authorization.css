@@ -1,5 +1,5 @@
 .modal.toast-host-modal.ui-modal.plugin-authorization {
-  background: var(--bg-panel);
+  background: var(--bg-content);
   color: var(--text-primary);
 }
 

@@ -109,7 +109,7 @@
   height: 32px;
   place-items: center;
   border-radius: var(--radius-detail);
-  background: var(--bg-panel);
+  background: var(--bg-tint);
 }
 
 .artifact-link-item-name {

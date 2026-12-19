@@ -700,9 +700,9 @@
   width: 360px;
   padding: 24px;
   overflow: hidden;
-  border: 1px solid var(--border-edge);
+  border: 1px solid var(--border-overlay);
   border-radius: var(--onboarding-radius-panel);
-  background: var(--bg-panel);
+  background: var(--bg-content);
   box-shadow: var(--onboarding-shadow-modal);
   translate: -50% 0;
   transform: none;
