@@ -128,8 +128,6 @@
     --button-sm-gap: 6px;
     --icon-xs-container: 16px;
     --icon-xs-size: 12px;
-    --font-mono:
-      "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
     --heading-lg-font-size: 32px;
     --heading-lg-line-height: 40px;
@@ -210,8 +208,7 @@
     --label-2xs-letter-spacing: var(--body-2xs-letter-spacing);
 
     --brand-accent: #5dafa4;
-    --onboarding-font-family:
-      "Orka Display Inter", "Inter Variable", sans-serif;
+    --onboarding-font-family: var(--font-display);
     --onboarding-radius-pill: 28px;
     --onboarding-radius-panel: 20px;
     --onboarding-radius-block: 16px;
@@ -825,22 +822,6 @@
       transform: var(--ui-preview-from) scale(0.98);
     }
   }
-}
-@font-face {
-  font-family: "Orka Display Inter";
-  src: url("@fontsource-variable/inter/files/inter-latin-standard-normal.woff2")
-    format("woff2");
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Orka Display Inter";
-  src: url("@fontsource-variable/inter/files/inter-latin-standard-italic.woff2")
-    format("woff2");
-  font-style: italic;
-  font-weight: 100 900;
-  font-display: swap;
 }
 
 @supports (

@@ -2866,7 +2866,7 @@ test.describe("Hosted MCP", () => {
       ).toHaveText(mode);
     await expect(
       plugins.locator("code", { hasText: "codex mcp login orka" }),
-    ).toHaveCSS("font-family", /IBM Plex Mono/);
+    ).toHaveCSS("font-family", /Geist Mono/);
     const hosted = hostedCard(page);
     await expect(hosted.getByRole("listitem")).toHaveText([
       "Claude CodeLast used Nov 19, 2026 · Expires Dec 2, 2026",
@@ -3114,7 +3114,7 @@ for (const viewport of [
     );
     await expect(
       claude.locator("code", { hasText: "claude mcp logout plugin:orka:orka" }),
-    ).toHaveCSS("font-family", /IBM Plex Mono/);
+    ).toHaveCSS("font-family", /Geist Mono/);
     await expect(antigravity).toHaveText(
       "Sign out of Thencee in Antigravity from MCP Servers → Sign Out.Done",
     );

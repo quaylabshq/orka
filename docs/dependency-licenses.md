@@ -38,8 +38,6 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [@floating-ui/utils](https://www.npmjs.com/package/@floating-ui/utils/v/0.2.12) | 0.2.12 | MIT |
 | [@fontsource-variable/geist-mono](https://www.npmjs.com/package/@fontsource-variable/geist-mono/v/5.3.1) | 5.3.1 | OFL-1.1 |
 | [@fontsource-variable/inter](https://www.npmjs.com/package/@fontsource-variable/inter/v/5.3.0) | 5.3.0 | OFL-1.1 |
-| [@fontsource/ibm-plex-mono](https://www.npmjs.com/package/@fontsource/ibm-plex-mono/v/5.3.0) | 5.3.0 | OFL-1.1 |
-| [@fontsource/ibm-plex-sans](https://www.npmjs.com/package/@fontsource/ibm-plex-sans/v/5.3.0) | 5.3.0 | OFL-1.1 |
 | [@iconify/types](https://www.npmjs.com/package/@iconify/types/v/2.0.0) | 2.0.0 | MIT |
 | [@iconify/utils](https://www.npmjs.com/package/@iconify/utils/v/3.1.7) | 3.1.7 | MIT |
 | [@jridgewell/gen-mapping](https://www.npmjs.com/package/@jridgewell/gen-mapping/v/0.3.13) | 0.3.13 | MIT |

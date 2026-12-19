@@ -1,30 +1,32 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import type { Page } from "../support/test.js";
-import postcss from "postcss";
+import { parse } from "postcss";
 
-const tokens: [string, string][] = [];
+const tokens: [string, string | null][] = [];
 const designSystem = new URL(
   "../../../apps/mac/src/design-system.css",
   import.meta.url,
 );
-postcss.parse(readFileSync(designSystem, "utf8")).walkRules(":root", (rule) => {
+parse(readFileSync(designSystem, "utf8")).walkRules(":root", (rule) => {
   rule.walkDecls(/^--/, ({ prop, value }) => {
     tokens.push([prop, value]);
   });
 });
-const require = createRequire(import.meta.url);
-const [appFont] = require("../../../apps/mac/tailwind.config.cjs").theme.extend
-  .fontFamily.sans as string[];
+// The @thencee/ui tokens resolve on the page, so the active theme picks their values.
+const packageTokens = new URL(
+  "../../../packages/thencee-ui/src/tokens.css",
+  import.meta.url,
+);
+parse(readFileSync(packageTokens, "utf8")).walkDecls(/^--/, ({ prop }) => {
+  if (!tokens.some(([name]) => name === prop)) tokens.push([prop, null]);
+});
 
 export type Audit = Record<string, string[]>;
 
 export function measure({
   tokens,
-  appFont,
 }: {
-  tokens: [string, string][];
-  appFont: string;
+  tokens: [string, string | null][];
 }): Audit {
   const family = (value: string) =>
     value
@@ -36,7 +38,8 @@ export function measure({
   const probe = document.createElement("div");
   host.style.cssText =
     "position:absolute;visibility:hidden;width:0;height:0;overflow:hidden";
-  for (const [name, value] of tokens) host.style.setProperty(name, value);
+  for (const [name, value] of tokens)
+    if (value !== null) host.style.setProperty(name, value);
   host.append(probe);
   document.body.append(host);
   const resolve = (
@@ -59,7 +62,7 @@ export function measure({
     radius: new Set(["0px"]),
     shadow: new Set(["none"]),
   };
-  const families = new Set([family(appFont)]);
+  const families = new Set<string>();
   for (const [name] of tokens) {
     const color = resolve("color", name, "rgb(1, 2, 3)", "rgb(3, 2, 1)");
     if (color) allowed.color.add(color);
@@ -223,5 +226,5 @@ export async function settled(page: Page) {
     ]),
   );
   await page.waitForTimeout(150);
-  return page.evaluate(measure, { tokens, appFont });
+  return page.evaluate(measure, { tokens });
 }

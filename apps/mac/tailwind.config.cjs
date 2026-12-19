@@ -52,8 +52,8 @@ module.exports = {
         semibold: "var(--font-weight-semibold)",
       },
       fontFamily: {
-        sans: ["Inter Variable", "sans-serif"],
-        mono: ["Inter Variable", "sans-serif"],
+        sans: ["var(--font-body)"],
+        mono: ["var(--font-mono)"],
       },
     },
     fontSize: {

@@ -1,3 +1,5 @@
+@import "@thencee/ui/fonts.css";
+@import "@thencee/ui/tokens.css";
 @import "./design-system.css";
 @import "./components/settings/settings.css";
 @import "./components/connectors/plugin-connections.css";
@@ -140,6 +142,12 @@
   }
   body {
     @apply m-0 text-body-sm;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
   }
   button,
   input,
