@@ -2,66 +2,31 @@ import "../src/index.css";
 import "./gallery.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  copperJob,
-  directions,
-  radiusValue,
-  type Direction,
-  type Theme,
-} from "../src/registry.js";
+import { copperJob, type Theme } from "../src/registry.js";
 import { ContrastReport } from "./contrast.js";
 import { Foundations } from "./foundations.js";
 import { SampleScreen } from "./sample-screen.js";
 import { Specimens } from "./specimens.js";
 
 type ThemeChoice = Theme | "system";
-type View = { direction: Direction; theme: ThemeChoice };
 
 const page = globalThis.window;
-const defaultDirection = directions.find(({ id }) => id === "d")!;
-
-function dialSummary({
-  dials: { density, radius, borders, focus, motion },
-}: Direction): readonly (readonly [string, string])[] {
-  const contrast = borders.contrast.every((k) => k === 1)
-    ? ""
-    : `, ${borders.contrast.map((k) => `${k * 100}%`).join("/")} contrast`;
-  return [
-    [
-      "Density",
-      `${density.name}, controls ${density.controlSm}/${density.controlMd}/${density.controlLg}px`,
-    ],
-    [
-      "Radius",
-      `${radius.name}, controls ${radiusValue(radius, radius.roles.control)}, menus ${radius.lg}px, dialogs ${radius.xl}px`,
-    ],
-    ["Borders", `${borders.name}${contrast}`],
-    ["Focus", `${focus.name}, ${focus.width}px ring, ${focus.offset}px gap`],
-    ["Motion", `${motion.name}, ${motion.base}ms`],
-  ];
-}
-
 const darkQuery = page.matchMedia("(prefers-color-scheme: dark)");
 
-function readUrl(): View {
-  const params = new URLSearchParams(page.location.search);
-  const theme = params.get("theme");
-  return {
-    direction:
-      directions.find(({ id }) => id === params.get("direction")) ??
-      defaultDirection,
-    theme: theme === "light" || theme === "dark" ? theme : "system",
-  };
+function readTheme(): ThemeChoice {
+  const theme = new URLSearchParams(page.location.search).get("theme");
+  return theme === "light" || theme === "dark" ? theme : "system";
 }
 
-function apply({ direction, theme }: View) {
+function apply(theme: ThemeChoice) {
   const root = page.document.documentElement;
-  root.dataset.direction = direction.id;
   if (theme === "system") delete root.dataset.theme;
   else root.dataset.theme = theme;
-  const params = new URLSearchParams({ direction: direction.id });
-  if (theme !== "system") params.set("theme", theme);
-  page.history.replaceState(null, "", `?${params}`);
+  page.history.replaceState(
+    null,
+    "",
+    theme === "system" ? page.location.pathname : `?theme=${theme}`,
+  );
 }
 
 function useSystemTheme(): Theme {
@@ -111,39 +76,24 @@ const sections = [
 ] as const;
 
 function Gallery() {
-  const [view, setView] = useState(readUrl);
+  const [choice, setChoice] = useState(readTheme);
   const systemTheme = useSystemTheme();
-  const theme = view.theme === "system" ? systemTheme : view.theme;
-  const { direction } = view;
-  useEffect(() => apply(view), [view]);
+  const theme = choice === "system" ? systemTheme : choice;
+  useEffect(() => apply(choice), [choice]);
 
   return (
     <div className="g-page">
       <header className="g-header">
-        <strong className="g-header__title">Thencee UI</strong>
-        <Choice
-          label="Direction"
-          value={direction.id}
-          options={directions.map(({ id, name }) => ({
-            value: id,
-            label: `${id.toUpperCase()} ${name}`,
-          }))}
-          onChange={(id) =>
-            setView({
-              ...view,
-              direction: directions.find((item) => item.id === id) ?? direction,
-            })
-          }
-        />
+        <h1 className="g-header__title">Thencee UI</h1>
         <Choice
           label="Theme"
-          value={view.theme}
+          value={choice}
           options={[
             { value: "system", label: "System" },
             { value: "light", label: "Light" },
             { value: "dark", label: "Dark" },
           ]}
-          onChange={(choice) => setView({ ...view, theme: choice })}
+          onChange={setChoice}
         />
         <nav className="g-header__nav" aria-label="Sections">
           {sections.map(([id, label]) => (
@@ -155,27 +105,20 @@ function Gallery() {
       </header>
 
       <main className="g-main">
-        <section className="g-intro" aria-labelledby="direction-name">
-          <h1 id="direction-name" className="g-intro__name">
-            {direction.id.toUpperCase()}. {direction.name}
-          </h1>
-          <p className="g-intro__rationale">{direction.rationale}</p>
-          <dl className="g-dials">
-            {dialSummary(direction).map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
+        <section className="g-intro" aria-label="About">
+          <p className="g-intro__rationale">
+            Cool greys tinted toward verdigris, soft hairlines and a quiet focus
+            ring. Inter sets the interface, Inter Display the headings and Geist
+            Mono the code. Controls are pills and containers take large radii.
+          </p>
           <p className="g-intro__copper">
             <span className="th-badge th-badge--unread th-badge--dot" />
             {copperJob}
           </p>
         </section>
 
-        <Foundations direction={direction} theme={theme} />
-        <Specimens direction={direction} theme={theme} />
+        <Foundations theme={theme} />
+        <Specimens />
         <SampleScreen />
         <ContrastReport />
       </main>
@@ -183,7 +126,7 @@ function Gallery() {
   );
 }
 
-apply(readUrl());
+apply(readTheme());
 createRoot(page.document.getElementById("root")!).render(
   <StrictMode>
     <Gallery />

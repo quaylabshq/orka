@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Direction, Theme } from "../src/registry.js";
+import { foundations } from "../src/registry.js";
 
 type ButtonState =
   "default" | "hover" | "focus" | "active" | "disabled" | "loading";
@@ -360,13 +360,7 @@ function FocusSet() {
   );
 }
 
-export function Specimens({
-  direction,
-  theme,
-}: {
-  direction: Direction;
-  theme: Theme;
-}) {
+export function Specimens() {
   return (
     <section id="specimens" className="g-section">
       <h2 className="g-section__title">Specimens</h2>
@@ -379,19 +373,13 @@ export function Specimens({
         Focus
       </h3>
       <p className="g-muted">
-        Keyboard focus on a button, a field, a list row and a sidebar item,
-        beside Crisp for comparison.
+        Keyboard focus on a button, a field, a list row and a sidebar item.
       </p>
       <div className="g-grid">
         <Specimen
-          title={`${direction.id.toUpperCase()} ${direction.name}, ${direction.dials.focus.width}px ring, ${direction.dials.focus.offset}px gap`}
+          title={`${foundations.focus.width}px ring, ${foundations.focus.offset}px gap`}
         >
           <div className="g-island">
-            <FocusSet />
-          </div>
-        </Specimen>
-        <Specimen title="C Crisp, 2px ring, 2px gap">
-          <div className="g-island" data-direction="c" data-theme={theme}>
             <FocusSet />
           </div>
         </Specimen>

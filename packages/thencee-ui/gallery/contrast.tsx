@@ -1,25 +1,13 @@
 import { contrast } from "../src/color.js";
-import {
-  contrastPairs,
-  directions,
-  resolveToken,
-  themes,
-} from "../src/registry.js";
-
-const columns = directions.flatMap((direction) =>
-  themes.map((theme) => ({ direction, theme })),
-);
+import { contrastPairs, resolveToken, themes } from "../src/registry.js";
 
 export function ContrastReport() {
-  const failures = columns.reduce(
-    (count, { direction, theme }) =>
+  const failures = themes.reduce(
+    (count, theme) =>
       count +
       contrastPairs.filter(
         ({ fg, bg, min }) =>
-          contrast(
-            resolveToken(direction, theme, fg),
-            resolveToken(direction, theme, bg),
-          ) < min,
+          contrast(resolveToken(theme, fg), resolveToken(theme, bg)) < min,
       ).length,
     0,
   );
@@ -27,8 +15,8 @@ export function ContrastReport() {
     <section id="contrast" className="g-section">
       <h2 className="g-section__title">Contrast</h2>
       <p className="g-muted">
-        WCAG 2 contrast for every direction and theme. Text needs 4.5:1 and the
-        focus ring needs 3:1. Reported, not blocking.{" "}
+        WCAG 2 contrast in both themes. Text needs 4.5:1 and the focus ring
+        needs 3:1. Reported, not blocking.{" "}
         {failures === 0
           ? "Every pair meets AA."
           : `${failures} pairs are below AA and marked.`}
@@ -39,10 +27,8 @@ export function ContrastReport() {
             <th>Text or mark</th>
             <th>On</th>
             <th>Needs</th>
-            {columns.map(({ direction, theme }) => (
-              <th key={`${direction.id}-${theme}`}>
-                {direction.id.toUpperCase()} {theme}
-              </th>
+            {themes.map((theme) => (
+              <th key={theme}>{theme === "light" ? "Light" : "Dark"}</th>
             ))}
           </tr>
         </thead>
@@ -56,16 +42,13 @@ export function ContrastReport() {
                 <code>--{bg}</code>
               </td>
               <td>{min}:1</td>
-              {columns.map(({ direction, theme }) => {
+              {themes.map((theme) => {
                 const ratio = contrast(
-                  resolveToken(direction, theme, fg),
-                  resolveToken(direction, theme, bg),
+                  resolveToken(theme, fg),
+                  resolveToken(theme, bg),
                 );
                 return (
-                  <td
-                    key={`${direction.id}-${theme}`}
-                    className={ratio < min ? "g-fail" : "g-pass"}
-                  >
+                  <td key={theme} className={ratio < min ? "g-fail" : "g-pass"}>
                     {ratio.toFixed(2)} {ratio < min ? "Below AA" : "AA"}
                   </td>
                 );

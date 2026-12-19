@@ -6,11 +6,10 @@ import {
   radiusRoles,
   radiusValue,
   scaleNames,
+  scales,
   semanticTokens,
   stepRoles,
   steps,
-  type Direction,
-  type RadiusRole,
   type Ref,
   type Theme,
 } from "../src/registry.js";
@@ -29,7 +28,7 @@ const monoSamples = [
   "const synced = await queue.drain({ retries: 3 });",
 ] as const;
 
-function Scales({ direction, theme }: { direction: Direction; theme: Theme }) {
+function Scales({ theme }: { theme: Theme }) {
   return (
     <div className="g-scales">
       <div className="g-scales__row">
@@ -61,7 +60,7 @@ function Scales({ direction, theme }: { direction: Direction; theme: Theme }) {
                 className="g-swatch__color"
                 style={{ background: `var(--${name}-${step})` }}
               />
-              {direction.tokens[theme][name].steps[step - 1]}
+              {scales[theme][name].steps[step - 1]}
             </span>
           ))}
         </div>
@@ -109,9 +108,9 @@ function TokenTable({
   );
 }
 
-function MotionDemo({ direction }: { direction: Direction }) {
+function MotionDemo() {
   const [moved, setMoved] = useState(false);
-  const { motion } = direction.dials;
+  const { motion } = foundations;
   const tracks = [
     ["fast", "out", motion.fast],
     ["base", "out", motion.base],
@@ -148,20 +147,13 @@ function MotionDemo({ direction }: { direction: Direction }) {
   );
 }
 
-export function Foundations({
-  direction,
-  theme,
-}: {
-  direction: Direction;
-  theme: Theme;
-}) {
-  const { density } = direction.dials;
+export function Foundations({ theme }: { theme: Theme }) {
   return (
     <section id="foundations" className="g-section">
       <h2 className="g-section__title">Foundations</h2>
 
       <h3 className="g-subtitle">Color scales, {theme}</h3>
-      <Scales direction={direction} theme={theme} />
+      <Scales theme={theme} />
 
       <h3 className="g-subtitle">Semantic tokens</h3>
       <TokenTable tokens={semanticTokens} />
@@ -241,28 +233,21 @@ export function Foundations({
                   style={{ borderRadius: `var(--radius-${name})` }}
                 />
                 <code>--radius-{name}</code>
-                <span className="g-muted">
-                  {radiusValue(direction.dials.radius, name)}
-                </span>
+                <span className="g-muted">{radiusValue(name)}</span>
               </div>
             ))}
           </div>
           <dl className="g-pairs g-pairs--roles">
-            {Object.entries(radiusRoles).map(([role, use]) => {
-              const step = direction.dials.radius.roles[role as RadiusRole];
-              return (
-                <div key={role} title={use}>
-                  <dt>
-                    <code>--radius-{role}</code>
-                  </dt>
-                  <dd>
-                    {step === "full"
-                      ? "full"
-                      : `${step}, ${radiusValue(direction.dials.radius, step)}`}
-                  </dd>
-                </div>
-              );
-            })}
+            {Object.entries(radiusRoles).map(([role, { step, use }]) => (
+              <div key={role} title={use}>
+                <dt>
+                  <code>--radius-{role}</code>
+                </dt>
+                <dd>
+                  {step === "full" ? "full" : `${step}, ${radiusValue(step)}`}
+                </dd>
+              </div>
+            ))}
           </dl>
         </div>
         <div>
@@ -292,15 +277,11 @@ export function Foundations({
 
       <div className="g-columns">
         <div>
-          <h3 className="g-subtitle">
-            Motion, {direction.dials.motion.name.toLowerCase()}
-          </h3>
-          <MotionDemo direction={direction} />
+          <h3 className="g-subtitle">Motion</h3>
+          <MotionDemo />
         </div>
         <div>
-          <h3 className="g-subtitle">
-            Control heights, {density.name.toLowerCase()}
-          </h3>
+          <h3 className="g-subtitle">Control heights</h3>
           <div className="g-row g-row--end">
             {(["sm", "md", "lg"] as const).map((size) => (
               <div key={size} className="g-tile">

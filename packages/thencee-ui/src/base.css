@@ -1,6 +1,6 @@
-/* Text and surface defaults for the element that carries data-direction, usually <html>. */
+/* Text and surface defaults for the page. */
 
-[data-direction] {
+:root {
   background: var(--bg-app);
   color: var(--fg-default);
   font: var(--text-body);
@@ -10,7 +10,7 @@
 }
 
 /* Inline code takes the size of the text around it, scaled so mono and Inter look the same size. */
-:where([data-direction]) code {
+code {
   font-family: var(--font-mono);
   font-size: calc(1em * var(--font-mono-scale));
 }

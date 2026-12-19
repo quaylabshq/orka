@@ -1,4 +1,4 @@
-// One composed window at the 1160 by 800 minimum size, to judge a direction in context.
+// One composed window at the 1160 by 800 minimum size, to judge the system in context.
 import {
   ChevronsUpDown,
   Ellipsis,

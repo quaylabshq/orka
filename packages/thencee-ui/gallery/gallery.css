@@ -22,13 +22,9 @@ body {
 }
 
 .g-header__title {
+  margin: 0;
   font: var(--text-title);
   letter-spacing: var(--text-title-tracking);
-}
-
-/* Five directions: segments size to their labels instead of sharing one width. */
-.g-header .th-segmented__item {
-  flex: none;
 }
 
 .g-header__nav {
@@ -57,12 +53,6 @@ body {
   gap: var(--space-3);
 }
 
-.g-intro__name {
-  margin: 0;
-  font: var(--text-display);
-  letter-spacing: var(--text-display-tracking);
-}
-
 .g-intro__rationale {
   max-width: 72ch;
   margin: 0;
@@ -80,22 +70,10 @@ body {
   color: var(--fg-muted);
 }
 
-.g-dials {
-  display: flex;
-  gap: var(--space-8);
-  margin: 0;
-}
-
-.g-dials dt,
 .g-specimen__title {
   color: var(--fg-muted);
   font: var(--text-caption);
   letter-spacing: var(--text-caption-tracking);
-}
-
-.g-dials dd {
-  margin: 0;
-  font: var(--text-label);
 }
 
 .g-section {
