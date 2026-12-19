@@ -87,7 +87,11 @@ export function useLocalResources({
       refresh: false,
     })
       .then((value) => {
-        entry.catalog = value ?? { resources: [], errors: [] };
+        entry.catalog = {
+          resources: value?.resources ?? [],
+          errors: value?.errors ?? [],
+          refreshPending: value?.refreshPending,
+        };
         entry.restoredAt = Date.now();
         entry.restoreFailed = false;
       })
