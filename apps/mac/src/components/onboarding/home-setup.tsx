@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Project, ProjectResource, Snapshot } from "../../types.js";
-import { invoke } from "../platform/product-command.js";
 import {
   onboardingEvents,
   useOnboardingStep,
 } from "../platform/onboarding-events.js";
 import type { OnboardingToastKind } from "../platform/onboarding-vocabulary.js";
+import { WorkspaceCache } from "../platform/workspace-cache.js";
 import { activeSources } from "../projects/project-sources.js";
 import { useRepositoryCommand } from "../projects/use-repositories.js";
 import {
@@ -17,11 +17,14 @@ import {
   BackgroundSyncModal,
   type BackgroundModalState,
 } from "./background-modal.js";
+import { HomeChecklist, type HomeStepAction } from "./home-checklist.js";
 import {
-  HomeChecklist,
-  type HomeStep,
-  type HomeStepAction,
-} from "./home-checklist.js";
+  isTeammateSkill,
+  readHomeChecklist,
+  visibleSteps,
+  writeHomeChecklist,
+  type HomeStepId,
+} from "./home-steps.js";
 import {
   nothingShared,
   promptActivity,
@@ -75,9 +78,8 @@ function useGitHub(state: Snapshot) {
   return enabled;
 }
 
-function useSignals(
+function useAgentSignals(
   scope: Scope,
-  projectId: string,
   kind: keyof AgentActivity,
   promptProjectId?: string,
 ) {
@@ -85,7 +87,6 @@ function useSignals(
     count: number;
     activity: AgentActivity | null;
   } | null>(null);
-  const [invited, setInvited] = useState(false);
   const { user, service } = scope;
   useEffect(() => {
     let live = true;
@@ -101,19 +102,6 @@ function useSignals(
             activity: status?.activity ?? null,
           });
       });
-      void onboardingCommand<{
-        invited?: { projectIds?: string[] }[];
-      }>("invites", { projectIds: [projectId] }, context).then(
-        (found) => {
-          if (live)
-            setInvited(
-              (found?.invited ?? []).some((entry) =>
-                entry.projectIds?.includes(projectId),
-              ),
-            );
-        },
-        () => {},
-      );
     };
     read();
     window.addEventListener("focus", read);
@@ -121,8 +109,8 @@ function useSignals(
       live = false;
       window.removeEventListener("focus", read);
     };
-  }, [user, service, projectId, kind, promptProjectId]);
-  return { agents, invited };
+  }, [user, service, kind, promptProjectId]);
+  return agents;
 }
 
 export function HomeSetup({
@@ -193,14 +181,13 @@ function HomeSetupBody({
     set === "c"
       ? chosen.find((candidate) => candidate.status !== "skipped")
       : undefined;
-  const { agents, invited } = useSignals(
-    scope,
-    project.id,
-    kind,
-    promptProject?.projectId,
-  );
+  const agents = useAgentSignals(scope, kind, promptProject?.projectId);
   const github = useGitHub(state);
-  const [copied, setCopied] = useState<string | null>(null);
+  const workspaceScope = WorkspaceCache.scope(state);
+  const [record, setRecord] = useState(() =>
+    readHomeChecklist(workspaceScope, project.id),
+  );
+  const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const backgroundOn = state.background === true;
   const [modal, setModal] = useState<BackgroundModalState | null>(() =>
@@ -228,158 +215,102 @@ function HomeSetupBody({
     ).catch(() => {});
   }, [modal, key, state.user, state.config?.apiUrl]);
 
-  const flash = (id: string) => {
-    clearTimeout(timer.current);
-    setCopied(id);
-    timer.current = setTimeout(() => setCopied(null), COPIED_MS);
-  };
   const copyPrompt = () => {
     onboardingEvents.control("home", "prompt_copy", "first");
     void beginAgentSetup(scope, kind, promptProject?.projectId).catch(() => {});
     void navigator.clipboard
       .writeText(promptText(promptSets[set][0], promptProject?.name))
       .then(
-        () => flash("prompt"),
+        () => {
+          clearTimeout(timer.current);
+          setCopied(true);
+          timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+        },
         () =>
           toast.show({ kind: "other", message: "Couldn’t copy the prompt." }),
       );
   };
-  const copyLink = async () => {
-    onboardingEvents.control("home", "invite_copy_link");
-    toast.clear("invite_copy");
-    let url: string;
-    try {
-      const made = await invoke<{ token: string; url?: string }>(
-        "cloud_action",
-        { action: "invite", input: { projectId: project.id } },
-      );
-      url = made.url ?? `orka://join/${made.token}`;
-    } catch {
-      toast.show({
-        kind: "invite_copy",
-        message: "Couldn’t make the invite link.",
-        action: { label: "Try again", onClick: () => void copyLink() },
-      });
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-      flash("invite");
-    } catch {
-      toast.show({
-        kind: "invite_copy",
-        message: `Couldn’t copy. Select the link: ${url.replace(/^https?:\/\//, "")}`,
-      });
-    }
-  };
 
-  const sharingOff =
-    chosen.length > 0 &&
-    nothingShared(
-      home,
-      chosen.map((row) => row.path),
-    );
-  const shared = Boolean(
-    project.sharing &&
-    (project.sharing.memory ||
-      project.sharing.skill ||
-      project.sharing.session ||
-      project.sharing.plan),
+  const teammateSkill = resources.find((item) =>
+    isTeammateSkill(item, project.id, state.user),
   );
-  const members =
-    state.governance?.find((entry) => entry.projectId === project.id)?.catalog
-      .members?.length ?? 0;
-  const repository = activeSources(project.sources).some(
-    (source) => source.repository,
-  );
-  const teammateSkill = resources.find(
-    (item) =>
-      item.projectId === project.id &&
-      item.kind === "skill" &&
-      !item.deleted &&
-      !item.local &&
-      Boolean(item.owner) &&
-      item.owner !== state.user,
-  );
-  const step = (
-    id: HomeStep["id"],
-    title: string,
-    done: boolean,
-    todo: HomeStepAction,
-  ): HomeStep =>
-    done
-      ? { id, title, state: "done" }
-      : copied === id
-        ? { id, title, state: "todo", ...todo, label: "Copied", icon: "copied" }
-        : { id, title, state: "todo", ...todo };
-  const steps: HomeStep[] = [
-    ...(sharingOff
-      ? [
-          step("sharing", "Turn on sharing", shared, {
-            label: "Turn on",
-            onAction: () => {
-              onboardingEvents.control("home", "type_toggle", "on");
-              actions.projectSettings("sharing");
-            },
-          }),
-        ]
-      : []),
-    step(
-      "prompt",
-      "Run your first prompt",
-      Boolean(agents?.activity && promptWorked(set, agents.activity)),
-      { label: "Copy", icon: "copy", onAction: copyPrompt },
+  const steps = visibleSteps({
+    members:
+      state.governance?.find((entry) => entry.projectId === project.id)?.catalog
+        .members?.length ?? 0,
+    sharingOff:
+      chosen.length > 0 &&
+      nothingShared(
+        home,
+        chosen.map((row) => row.path),
+      ),
+    shared: Boolean(
+      project.sharing &&
+      (project.sharing.memory ||
+        project.sharing.skill ||
+        project.sharing.session ||
+        project.sharing.plan),
     ),
-    step("background", "Turn on background sync", backgroundOn, {
+    prompted: Boolean(agents?.activity && promptWorked(set, agents.activity)),
+    background: backgroundOn,
+    github,
+    repository: activeSources(project.sources).some(
+      (source) => source.repository,
+    ),
+    teammateSkill,
+    triedTeammateSkill: record.triedTeammateSkill === true,
+    agents: agents?.count ?? 0,
+  });
+  const complete = steps.every((step) => step.done);
+  useEffect(() => {
+    if (complete && !record.closed)
+      setRecord(
+        writeHomeChecklist(workspaceScope, project.id, { closed: "completed" }),
+      );
+  }, [complete, record.closed, workspaceScope, project.id]);
+  const stepActions: Record<HomeStepId, HomeStepAction> = {
+    sharing: {
+      label: "Turn on",
+      onAction: () => {
+        onboardingEvents.control("home", "type_toggle", "on");
+        actions.projectSettings("sharing");
+      },
+    },
+    prompt: copied
+      ? { label: "Copied", icon: "copied", onAction: copyPrompt }
+      : { label: "Copy", icon: "copy", onAction: copyPrompt },
+    background: {
       label: "Turn on",
       onAction: () => {
         onboardingEvents.control("home", "background_on");
         setModal("ask");
       },
-    }),
-    step("invite", "Invite a teammate", invited || members > 1, {
-      label: "Copy link",
+    },
+    invite: { label: "Invite", onAction: () => actions.settings("members") },
+    github: {
+      label: "Connect",
       icon: "link",
-      onAction: () => void copyLink(),
-    }),
-    ...(github === false && !repository
-      ? []
-      : [
-          step("github", "Connect a GitHub repo", repository, {
-            label: "Connect",
-            icon: "link",
-            onAction: () => {
-              onboardingEvents.control("home", "github");
-              actions.repository();
-            },
-          }),
-        ]),
-    teammateSkill
-      ? {
-          id: "skill",
-          title: "Try a teammate’s skill",
-          state: "todo",
-          label: "View",
-          onAction: () => {
-            onboardingEvents.control("home", "view");
-            actions.open(teammateSkill);
-          },
-        }
-      : {
-          id: "skill",
-          title: "Try a teammate’s skill",
-          state: "locked",
-          label: "Invite",
-          onAction: () => {},
-        },
-    step("agent", "Connect a second agent", (agents?.count ?? 0) >= 2, {
+      onAction: () => {
+        onboardingEvents.control("home", "github");
+        actions.repository();
+      },
+    },
+    skill: {
+      label: "View",
+      onAction: () => {
+        if (!teammateSkill) return;
+        onboardingEvents.control("home", "view");
+        actions.open(teammateSkill);
+      },
+    },
+    agent: {
       label: "Connect",
       onAction: () => {
         onboardingEvents.control("home", "agent_connect");
         actions.settings("connections");
       },
-    }),
-  ];
+    },
+  };
 
   const turnOn = async (done?: () => void) => {
     setModal("turning");
@@ -422,7 +353,20 @@ function HomeSetupBody({
   return (
     <>
       {children({
-        checklist: <HomeChecklist steps={steps} />,
+        checklist:
+          record.closed || complete ? null : (
+            <HomeChecklist
+              steps={steps}
+              actions={stepActions}
+              onDismiss={() =>
+                setRecord(
+                  writeHomeChecklist(workspaceScope, project.id, {
+                    closed: "dismissed",
+                  }),
+                )
+              }
+            />
+          ),
         toast: modal ? null : (
           <div className="ob-home-toast">
             <OnboardingToastSlot />

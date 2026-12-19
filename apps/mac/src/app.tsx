@@ -116,6 +116,10 @@ import {
 } from "./components/inbox/use-inbox.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { HomeSetup } from "./components/onboarding/home-setup.js";
+import {
+  isTeammateSkill,
+  writeHomeChecklist,
+} from "./components/onboarding/home-steps.js";
 import { firstSyncPill } from "./components/onboarding/model.js";
 import { SyncPill } from "./components/ui/onboarding/sync-pill.js";
 import { SignIn } from "./components/account/sign-in.js";
@@ -865,6 +869,13 @@ function WorkspaceApp({
     state.deviceId,
     selected?.oversizedLocalSession ? sharedConflict : undefined,
   );
+  const teammateSkillOpen = Boolean(
+    selected && isTeammateSkill(selected, project, state.user),
+  );
+  useEffect(() => {
+    if (teammateSkillOpen)
+      writeHomeChecklist(workspaceScope, project, { triedTeammateSkill: true });
+  }, [teammateSkillOpen, workspaceScope, project]);
   useEffect(() => {
     if (comparison && selected?.resourceId === comparison.resourceId) {
       if (comparison.target === "changes") view.setChanges(true);
