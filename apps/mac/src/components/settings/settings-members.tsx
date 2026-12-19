@@ -595,11 +595,6 @@ export function SettingsMembers({
               ? "Remove teammate?"
               : "Transfer ownership?"
           }
-          subject={{
-            icon: UserRoundIcon,
-            name: targetName ?? "",
-            meta: targetAccount !== targetName ? targetAccount : undefined,
-          }}
           error={error || undefined}
           className="settings-confirm"
           onClose={() => {
@@ -642,6 +637,10 @@ export function SettingsMembers({
             </>
           }
         >
+          <div className="settings-confirm-member">
+            <h3>{targetName}</h3>
+            {targetAccount !== targetName && <p>{targetAccount}</p>}
+          </div>
           <p>
             {confirmation.action === "remove-member"
               ? "Their access to shared content will end. Private local work stays on their Mac, and queued writes are checked again when they reconnect."

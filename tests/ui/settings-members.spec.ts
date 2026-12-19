@@ -121,12 +121,18 @@ test("removal and ownership transfer identify the selected member in full", asyn
     await settings.getByRole("button", { name: `Actions for ${name}` }).click();
     await page.getByRole("menuitem", { name: action, exact: true }).click();
     const dialog = page.getByRole("dialog", { name: title, exact: true });
-    const target = dialog.getByText(name, { exact: true });
+    const target = dialog.getByRole("heading", { name, exact: true });
     await expect(target).toBeVisible();
-    await expect(target).toHaveAttribute("title", name);
     const address = dialog.getByText(email, { exact: true });
     await expect(address).toBeVisible();
-    await expect(address).toHaveAttribute("title", email);
+    for (const text of [target, address])
+      expect(
+        await text.evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth &&
+            el.scrollHeight <= el.clientHeight,
+        ),
+      ).toBe(true);
     await dialog.getByRole("button", { name: "Cancel" }).click();
   }
 });

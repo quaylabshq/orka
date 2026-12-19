@@ -297,12 +297,12 @@ test("a failed sharing autosave shows the saved mode and can retry the exact cha
   const sessions = settings.getByRole("combobox", { name: "Sessions sharing" });
   await expect(sessions).toContainText("Only when asked");
   await choose(settings, "Sessions sharing", "Share automatically");
+  await expect(sessions).toContainText("Only when asked");
   await button(settings, "Sharing not saved").click();
   const failed = page.getByRole("dialog", {
     name: "Couldn’t save the sharing choice",
   });
   await expect(failed).toContainText("Sync is busy.");
-  await expect(sessions).toContainText("Only when asked");
   await button(failed, "Retry sharing change").click();
   await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
   await expect(sessions).toContainText("Share automatically");
