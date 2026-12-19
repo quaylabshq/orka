@@ -1,0 +1,30 @@
+/* Split: a list pane of fixed width beside a detail pane. Each pane scrolls on its own.
+   Panes set size and scrolling only; the list or reading column inside a pane sets its own inset. */
+
+.th-split {
+  display: grid;
+  grid-template-columns: var(--layout-list-width) minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.th-split__list,
+.th-split__detail {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.th-split__list {
+  overflow-x: hidden;
+}
+
+:is(.th-split__list, .th-split__detail):is(
+  :focus-visible,
+  [data-force~="focus"]
+) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: calc(var(--focus-width) * -1);
+}

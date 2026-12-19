@@ -120,6 +120,8 @@ export const foundations = {
     "sidebar-width": 232,
     "toolbar-height": 52,
     "list-width": 340,
+    /** Measure of a reading column: about 80 characters of body text. */
+    "reading-width": 520,
     "banner-slot": 40,
     "field-message": 16,
     "dialog-width": 440,

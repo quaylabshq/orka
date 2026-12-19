@@ -42,6 +42,18 @@ Every component takes its radius from what it is, never from taste. New componen
 - A component that can be either defaults to one line and takes a modifier for more, as `.th-list__item--multiline` does. A pill never holds two lines.
 - Nested shapes stay concentric: the outer radius is the inner radius plus the gap. That is why a menu's `--radius-lg` is half of `--control-sm` plus its padding.
 
+## Layout
+
+Layout owns spacing. Regions have fixed sizes, and nothing sets an outer margin, so pieces compose without extra space.
+
+- `th-app` paints the window frame, which the sidebar shares, sizes the sidebar and insets the content region as a sheet on the frame. It also starts the sidebar one toolbar height down, under the title bar.
+- `th-page` fixes the header slot and the banner slot and scrolls the body, on the content surface. The banner slot is reserved when empty, so a warning or error moves nothing.
+- `th-split` fixes the list width and scrolls each pane on its own. Put `th-split` on the header slot as well to line toolbars up with the panes.
+- `th-stack` and `th-row` set the gap between their children from the spacing scale, through `--gap-*` modifiers.
+- `th-reading` sets the measure, centers itself and owns the inset around it and the gap between its blocks.
+- Regions never pad their content. The piece that fills a region insets itself: a toolbar, a list, an empty state or a reading column. Components pad only their own insides.
+- `th-prose` is the one exception that spaces its own children, because Markdown arrives as bare elements.
+
 ## Fonts
 
 `index.css` imports `fonts.css`, which loads every face from the package's dependencies, so nothing needs installing. All three are under the SIL Open Font License.
