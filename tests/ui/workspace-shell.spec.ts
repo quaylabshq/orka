@@ -121,6 +121,8 @@ test.beforeEach(async ({ page }) => {
           if (name === "cloud_action" && args?.action === "invite")
             return { token: "test-invite" };
           if (name.startsWith("plugin:")) return null;
+          if (name === "inbox_command" && args?.action === "list")
+            return { items: [], projects: [], nextCursor: null };
           return {};
         },
       },
@@ -326,11 +328,8 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   await expand.focus();
   await expand.press("Enter");
   await expect(page.locator(".sidebar")).toHaveCSS("width", "240px");
-  await openLibrary(page, "Memories");
-  await page
-    .getByRole("button", { name: "Design decisions", exact: true })
-    .click();
-  await expect(page.locator(".workspace-heading h1")).toBeVisible();
+  await nav.getByRole("button", { name: "Inbox" }).click();
+  await expect(page.locator(".workspace-heading h1")).toHaveText("Inbox");
   for (const width of ["240px", "88px"]) {
     if (width === "88px")
       await page

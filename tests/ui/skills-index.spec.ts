@@ -25,6 +25,10 @@ const names = (page: Page) => page.locator(".index-table-open");
 const filter = (page: Page) => page.getByRole("button", { name: /^Filter/ });
 const sort = (page: Page) => page.getByRole("button", { name: /^Sort/ });
 const pills = (page: Page) => page.locator(".index-status-pill");
+const scrollToEnd = (page: Page) =>
+  page.locator(".resource-index-body").evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
 const pick = async (page: Page, category: string, option: string) => {
   await filter(page).click();
   await page.getByRole("menuitem", { name: category }).click();
@@ -249,11 +253,13 @@ test("sorting by status puts the most urgent first and the direction reverses it
     .getByRole("menuitemradio", { name: "Least urgent first", exact: true })
     .click();
   await expect(rows(page).first().locator(".index-status-pill")).toHaveCount(0);
+  await scrollToEnd(page);
   await expect(pills(page).last()).toHaveText("Conflict");
   await sort(page).click();
   await page
     .getByRole("menuitemradio", { name: "Status", exact: true })
     .click();
+  await scrollToEnd(page);
   await expect(pills(page).last()).toHaveText("Conflict");
   await sort(page).click();
   await page.getByRole("menuitemradio", { name: "Name", exact: true }).click();

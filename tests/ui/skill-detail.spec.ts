@@ -166,11 +166,13 @@ test("file selection reads each type and scopes the editor action", async ({
     0,
   );
   await files.filter({ hasText: "assets/platform-checks.csv" }).click();
+  await expect(source).toHaveCount(1);
   await expect(source.locator(".source-card-type")).toHaveText("CSV");
   await expect(source.locator(".source-plain")).toContainText(
     "platform,check,required",
   );
   await files.filter({ hasText: "references/review-checklist.pdf" }).click();
+  await expect(source).toHaveCount(1);
   await expect(source.locator(".source-card-type")).toHaveText("PDF");
   await expect(
     rail(page).getByRole("button", { name: "View changes", exact: true }),
