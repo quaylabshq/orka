@@ -73,10 +73,8 @@ import {
   projectLabel,
 } from "./components/workspace/project-navigation.js";
 import { InactiveProject } from "./components/projects/inactive-project.js";
-import {
-  changeProjectArchive,
-  SettingsDanger,
-} from "./components/settings/settings-danger.js";
+import { changeProjectArchive } from "./components/projects/project-inactive.js";
+import { SettingsDanger } from "./components/settings/settings-danger.js";
 import {
   FolderConnectionPrompt,
   ProjectEmptyState,

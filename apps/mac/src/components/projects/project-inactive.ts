@@ -1,4 +1,6 @@
+import { createRequestId } from "../../lib/request-id.js";
 import type { Project } from "../../types.js";
+import { invoke } from "../platform/product-command.js";
 
 export type InactiveReason = "archived" | "deleted" | "purged" | "removed";
 
@@ -8,6 +10,20 @@ export function inactiveReason(project: Project): InactiveReason | null {
   if (project.deletedAt) return "deleted";
   if (project.archivedAt) return "archived";
   return null;
+}
+
+export function changeProjectArchive(
+  target: Project,
+  action: "archive" | "restore",
+) {
+  return invoke("project_command", {
+    action,
+    input: {
+      projectId: target.id,
+      requestId: createRequestId(),
+      expectedRevision: target.lifecycleRevision ?? 0,
+    },
+  });
 }
 
 function restoreDeadline(project: Project): string | null {
