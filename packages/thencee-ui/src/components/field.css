@@ -7,6 +7,8 @@
 }
 
 .th-field__label {
+  display: block;
+  margin: 0;
   color: var(--fg-default);
   font: var(--text-label);
   letter-spacing: var(--text-label-tracking);
@@ -59,9 +61,11 @@
   resize: vertical;
 }
 
-.th-input__control {
+/* Scoped to the wrapper so a host page's bare input rules never reach the control. */
+.th-input .th-input__control {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   padding: 0;
   border: 0;
@@ -118,4 +122,13 @@
 
 .th-input--lg {
   height: var(--control-lg);
+}
+
+/* A search input clears through the field's own button, so WebKit's cancel button and search styling stay off. */
+.th-input__control[type="search"] {
+  appearance: none;
+}
+
+.th-input__control::-webkit-search-cancel-button {
+  display: none;
 }
