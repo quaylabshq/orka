@@ -16,7 +16,7 @@
   height: 100%;
   padding: 0 calc(var(--space-1) + var(--curve-inset)) 0 var(--space-3);
   border: 1px solid var(--border-info);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-block);
   background: var(--bg-info-subtle);
   color: var(--fg-default);
   font: var(--text-body);

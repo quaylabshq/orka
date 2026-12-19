@@ -8,7 +8,7 @@
   height: var(--space-5);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-badge);
+  border-radius: var(--radius-control);
   background: var(--bg-control);
   color: var(--fg-muted);
   font: var(--text-caption);

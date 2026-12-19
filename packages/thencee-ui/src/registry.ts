@@ -35,19 +35,24 @@ export type RawScales = Record<ScaleName, Scale>;
 
 /** A step of the radius scale. `full` is a pill. */
 export type RadiusStep = "sm" | "md" | "lg" | "xl" | "full";
-export type RadiusRole = "control" | "item" | "badge" | "segmented";
-/** Shapes that pick a radius by what they are. Containers use the scale directly. */
+export type RadiusRole = "control" | "block";
+/**
+ * The shape rule. A shape takes its role from what it is: one line at control height is a
+ * pill, anything taller or holding a block of content is rounded. Containers such as
+ * menus, toasts and dialogs use the scale directly.
+ */
 export const radiusRoles: Record<
   RadiusRole,
   { step: RadiusStep; use: string }
 > = {
   control: {
     step: "full",
-    use: "Buttons, icon buttons, fields, search and select triggers",
+    use: "One line at control height: buttons, fields, search, select triggers, segmented controls, badges, and one-line sidebar items, menu items and list rows",
   },
-  item: { step: "full", use: "List and sidebar item highlights" },
-  badge: { step: "full", use: "Badges" },
-  segmented: { step: "full", use: "Segmented control track and thumb" },
+  block: {
+    step: "md",
+    use: "Taller than one line or holding content: two-line list rows, cards, textareas, code blocks, banners",
+  },
 };
 
 // Tier 1, fixed: identical in both themes.
@@ -122,9 +127,13 @@ export const foundations = {
   row: 32,
   /** Extra inline padding inside rounded controls and items, so content clears the curve. */
   curveInset: 4,
-  /** Small shapes to large: sm for badges and tooltips, md for banners, lg for menus and toasts, xl for dialogs. */
+  /**
+   * Small shapes to large: sm for tooltips and inline marks, md for blocks, lg for menus
+   * and toasts, xl for dialogs. lg is half of --control-sm plus a menu's 4px padding, so
+   * pill menu items sit concentric inside it.
+   */
   radius: {
-    sm: 8,
+    sm: 6,
     md: 12,
     lg: 18,
     xl: 24,

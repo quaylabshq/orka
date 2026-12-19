@@ -67,15 +67,13 @@
   --control-lg: 36px;
   --row-height: 32px;
   --curve-inset: 4px;
-  --radius-sm: 8px;
+  --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 18px;
   --radius-xl: 24px;
   --radius-full: 999px;
   --radius-control: var(--radius-full);
-  --radius-item: var(--radius-full);
-  --radius-badge: var(--radius-full);
-  --radius-segmented: var(--radius-full);
+  --radius-block: var(--radius-md);
   --focus-width: 1.5px;
   --focus-offset: 1px;
   --duration-fast: 90ms;

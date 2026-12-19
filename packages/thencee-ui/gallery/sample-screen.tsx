@@ -153,7 +153,7 @@ export function SampleScreen() {
               {memories.map((memory, index) => (
                 <div
                   key={memory.title}
-                  className="th-list__item"
+                  className="th-list__item th-list__item--multiline"
                   role="option"
                   aria-selected={index === 0}
                 >

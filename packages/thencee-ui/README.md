@@ -15,11 +15,20 @@ Run these from the repository root.
 
 - Tier 1 holds raw values: type, space, icons, layout, layers, opacity, control heights, radius, focus ring width, motion, and twelve-step color scales per theme.
 - Borders are gray steps 6 to 8, kept close to the app background so tone between surfaces does more of the separating than lines do.
-- Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and four roles mapped onto it: `--radius-control`, `--radius-item`, `--radius-badge`, and `--radius-segmented`. Component CSS uses only these variables. A shape nested inside another subtracts the gap, as menu items do with `calc(var(--radius-lg) - var(--space-1))`. `--curve-inset` adds inline padding inside rounded controls so labels clear the curve.
+- Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and two roles mapped onto it, `--radius-control` and `--radius-block`. [Shape](#shape) says which one a component takes. `--curve-inset` adds inline padding inside pills so labels clear the curve.
 - Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step. A few, such as `--bg-panel` and `--border-focus`, point at a different step in dark.
 - Tier 3 holds component tokens such as `--switch-thumb`. Add one only when a component cannot use a semantic token.
 
 Tokens live on `:root`. The theme follows `prefers-color-scheme`. Set `data-theme="light"` or `data-theme="dark"` to override it.
+
+## Shape
+
+Every component takes its radius from what it is, never from taste. New components follow the same rule.
+
+- **Pill**, `--radius-control`: one line at control height. Buttons, icon buttons, fields, search, select triggers, segmented controls, badges, and one-line sidebar items, menu items and list rows.
+- **Rounded**, `--radius-block` (12px): anything taller than one line or holding content. Two-line list rows, cards, textareas, code blocks and banners. Tooltips and inline marks take `--radius-sm`, menus and toasts `--radius-lg`, dialogs `--radius-xl`.
+- A component that can be either defaults to one line and takes a modifier for more, as `.th-list__item--multiline` does. A pill never holds two lines.
+- Nested shapes stay concentric: the outer radius is the inner radius plus the gap. That is why a menu's `--radius-lg` is half of `--control-sm` plus its padding.
 
 ## Fonts
 

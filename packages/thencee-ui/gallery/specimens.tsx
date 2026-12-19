@@ -327,7 +327,7 @@ function FocusSet() {
         {["Focused row", "Focused selected row"].map((title, index) => (
           <div
             key={title}
-            className="th-list__item"
+            className="th-list__item th-list__item--multiline"
             role="option"
             aria-selected={index === 1}
             data-force="focus"

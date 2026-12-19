@@ -65,7 +65,7 @@ body {
   margin: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-block);
   background: var(--bg-subtle);
   color: var(--fg-muted);
 }
@@ -360,7 +360,7 @@ body {
   display: grid;
   place-items: center;
   border: 1px dashed var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-block);
 }
 
 .g-reserved::after {
@@ -407,10 +407,11 @@ body {
   width: calc(var(--space-16) * 3.5);
 }
 
+/* Pill items sit 8px in, so the frame takes their 16px half height plus the gap. */
 .g-sidebar-specimen {
   height: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
 }
 
 /* Sample screen */
@@ -557,7 +558,7 @@ body {
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-block);
   background: var(--bg-subtle);
 }
 
