@@ -1,5 +1,5 @@
 import { test, expect } from "./support/test.js";
-import { openLibrary } from "./support/library.js";
+import { expectCollection, openLibrary } from "./support/library.js";
 
 async function resourceFixture(
   page: import("@playwright/test").Page,
@@ -172,8 +172,6 @@ async function resourceFixture(
   ).toBeVisible();
 }
 
-const heading = (page: import("@playwright/test").Page) =>
-  page.locator(".workspace-header h1");
 const backButton = (
   page: import("@playwright/test").Page,
   collection: string,
@@ -269,7 +267,7 @@ test("session deep links reset memory diff mode and keep the segmented modes", a
       payload: ["orka://project/one/session-c"],
     }),
   );
-  await expect(heading(page)).toHaveText("Sessions");
+  await expectCollection(page, "Sessions");
   await expect(backButton(page, "Sessions")).toBeVisible();
   await expect(page.locator(".diff-card")).toHaveCount(0);
   const conversation = page.getByLabel("Conversation", { exact: true });
@@ -326,7 +324,7 @@ test("memories list in a table and open the full-width reading view", async ({
   await expect(view).toContainText("Some content");
   await expect(view.locator(".resource-summary")).toHaveCount(0);
   await expect(page.getByRole("table")).toHaveCount(0);
-  await expect(heading(page)).toHaveText("Memories");
+  await expectCollection(page, "Memories");
   await backButton(page, "Memories").click();
   await expect(page.getByRole("table")).toContainText("Design decisions");
   await expect(page.locator(".resource-detail")).toHaveCount(0);
@@ -380,7 +378,7 @@ test("sessions list in a table, open a reading view, and page turns on demand", 
       ),
     )
     .toContain(40);
-  await expect(heading(page)).toHaveText("Sessions");
+  await expectCollection(page, "Sessions");
   await backButton(page, "Sessions").click();
   await expect(page.getByRole("table")).toContainText("Polish navigation");
   await expect(page.locator(".session-view")).toHaveCount(0);
@@ -419,7 +417,7 @@ test("skills switch files from the rail or the compact selector", async ({
   await expect(view).toHaveAttribute("data-layout", "compact");
   await expect(rail).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Files, 2" })).toBeVisible();
-  await expect(heading(page)).toHaveText("Skills");
+  await expectCollection(page, "Skills");
   await backButton(page, "Skills").click();
   await expect(grid.locator("tbody tr")).toHaveCount(2);
 });

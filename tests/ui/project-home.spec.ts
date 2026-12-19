@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
-import { openLibrary } from "./support/library.js";
+import { expectCollection, openLibrary } from "./support/library.js";
 
 declare global {
   interface Window {
@@ -347,7 +347,7 @@ test("recent memory, skill, session, and plan rows open their existing reading v
     ["home-plan", "Plans"],
   ]) {
     await updates(page).locator(`[data-resource-id="${id}"]`).click();
-    await expect(page.locator(".workspace-header h1")).toHaveText(collection);
+    await expectCollection(page, collection);
     await expect(
       page.getByRole("button", {
         name: `Back to ${collection}`,
@@ -358,7 +358,7 @@ test("recent memory, skill, session, and plan rows open their existing reading v
     await expect(updates(page)).toBeVisible();
   }
   await openLibrary(page, "Skills");
-  await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  await expectCollection(page, "Skills");
 });
 
 test("each project total opens its collection instead of the previously selected detail", async ({
@@ -376,7 +376,7 @@ test("each project total opens its collection instead of the previously selected
     await totals(page)
       .getByRole("button", { name: new RegExp(`^View ${label} [0-9]+$`, "i") })
       .click();
-    await expect(page.locator(".workspace-header h1")).toHaveText(collection);
+    await expectCollection(page, collection);
     await expect(
       page.getByRole("button", { name: `Back to ${collection}`, exact: true }),
     ).toHaveCount(0);
@@ -438,7 +438,7 @@ test("project totals support keyboard navigation and have no accessibility viola
       .violations,
   ).toEqual([]);
   await page.keyboard.press("Enter");
-  await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  await expectCollection(page, "Skills");
 });
 
 for (const viewport of [
@@ -494,7 +494,7 @@ test("an empty project keeps folder connection available and shows an honest emp
   await totals(page)
     .getByRole("button", { name: /^View Plans [0-9]+$/ })
     .click();
-  await expect(page.locator(".workspace-header h1")).toHaveText("Plans");
+  await expectCollection(page, "Plans");
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page
     .getByRole("combobox", { name: "Select project", exact: true })

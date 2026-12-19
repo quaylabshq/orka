@@ -216,8 +216,8 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   expect(header).toMatchObject({ x: 248, y: 8, height: 52 });
   const expandedToggle = (await page.locator(".sidebar-toggle").boundingBox())!;
   expect(expandedToggle).toMatchObject({ width: 32, height: 32 });
-  const title = (await page.locator(".workspace-heading h1").boundingBox())!;
-  expect(title.x - expandedToggle.x - expandedToggle.width).toBe(8);
+  // Home shows its title as the page heading, so the title bar has none.
+  await expect(page.locator(".workspace-heading h1")).toHaveCount(0);
   const nav = page.getByRole("navigation", { name: "Sidebar navigation" });
   await expect(nav.getByRole("button")).toHaveText([
     "Home",
@@ -290,10 +290,6 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
     width: expandedToggle.width,
     height: expandedToggle.height,
   });
-  const collapsedTitle = (await page
-    .locator(".workspace-heading h1")
-    .boundingBox())!;
-  expect(collapsedTitle.x - collapsedToggle.x - collapsedToggle.width).toBe(8);
   const rail = (await page.locator(".sidebar").boundingBox())!;
   for (const icon of [
     nav.locator(".project-section-icon").first(),

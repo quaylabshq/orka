@@ -1,9 +1,7 @@
-import type { Page } from "@playwright/test";
-
-export type LibraryTab = "Memories" | "Skills" | "Sessions" | "Plans";
+import { expect, type Page } from "@playwright/test";
 
 /** Opens a Library tab, from the sidebar's Library item when the tabs are not shown. */
-export async function openLibrary(page: Page, tab: LibraryTab | string) {
+export async function openLibrary(page: Page, tab: string) {
   const tabs = page.getByRole("tablist", { name: "Library", exact: true });
   if (!(await tabs.isVisible()))
     await page
@@ -11,4 +9,13 @@ export async function openLibrary(page: Page, tab: LibraryTab | string) {
       .getByRole("button", { name: "Library", exact: true })
       .click();
   await tabs.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
+}
+
+/** The list shows its tab as selected; a detail page names its list in the window title. */
+export async function expectCollection(page: Page, label: string) {
+  await expect(
+    page
+      .locator(".workspace-header h1")
+      .or(page.getByRole("tab", { selected: true })),
+  ).toHaveText(new RegExp(`^${label}`));
 }

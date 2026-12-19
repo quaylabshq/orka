@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
-import { openLibrary } from "./support/library.js";
+import { expectCollection, openLibrary } from "./support/library.js";
 
 type Options = {
   browserHandoffs?: "conflict" | "live";
@@ -674,8 +674,6 @@ async function detailFixture(page: Page, options: Options = {}) {
   ).toBeVisible();
 }
 
-const heading = (page: Page) => page.locator(".workspace-header h1");
-
 for (const [action, row, title] of [
   ["Resolve", "Imported session", "Polish navigation"],
 ])
@@ -1211,7 +1209,7 @@ test("Plans supports both providers, Markdown, editor actions, and search", asyn
     page.getByRole("button", { name: "Library", exact: true }),
   ).toBeVisible();
   await openLibrary(page, "Plans");
-  await expect(heading(page)).toHaveText("Plans");
+  await expectCollection(page, "Plans");
   const index = page.getByRole("region", { name: "plans", exact: true });
   await expect(
     index.getByRole("button", {
@@ -1311,7 +1309,7 @@ test("Plans supports both providers, Markdown, editor actions, and search", asyn
   await expect(
     page.getByRole("region", { name: "Plan details" }).locator("h2").first(),
   ).toHaveText("Claude release plan");
-  await expect(heading(page)).toHaveText("Plans");
+  await expectCollection(page, "Plans");
   const axe = await new AxeBuilder({ page })
     .include(".resource-detail")
     .analyze();
@@ -1560,7 +1558,7 @@ test("switching project clears the index filters", async ({ page }) => {
   const selector = page.getByRole("combobox", { name: "Select project" });
   await selector.click();
   await page.getByRole("option", { name: "Studio" }).click();
-  await expect(heading(page)).toHaveText("Memories");
+  await expectCollection(page, "Memories");
   await selector.click();
   await page.getByRole("option", { name: "Orka" }).click();
   await expect(search).toHaveValue("");
@@ -1587,7 +1585,7 @@ test("a project-only deep link shows that project's index instead of the open de
   ).toContainText("Studio");
   await expect(page.locator(".resource-detail")).toHaveCount(0);
   await expect(page.locator(".resource-index")).toBeVisible();
-  await expect(heading(page)).toHaveText("Memories");
+  await expectCollection(page, "Memories");
 });
 
 test("Home recent rows and collection rows open the reading view", async ({
@@ -1608,7 +1606,7 @@ test("Home recent rows and collection rows open the reading view", async ({
     .click();
   const view = page.locator(".resource-detail--memory");
   await expect(view.locator("h2").first()).toHaveText("Design decisions");
-  await expect(heading(page)).toHaveText("Memories");
+  await expectCollection(page, "Memories");
   await page
     .getByRole("button", { name: "Back to Memories", exact: true })
     .click();
@@ -1617,7 +1615,7 @@ test("Home recent rows and collection rows open the reading view", async ({
   await expect(page.locator(".resource-detail--skill h2").first()).toHaveText(
     "Review checklist",
   );
-  await expect(heading(page)).toHaveText("Skills");
+  await expectCollection(page, "Skills");
   await expect(
     page.getByRole("button", { name: "Back to Skills", exact: true }),
   ).toBeVisible();
@@ -1755,7 +1753,7 @@ test("a deep link that arrives before the first snapshot still opens the memory"
     deepLink: "orka://project/one/memory-a",
     slowSnapshot: true,
   });
-  await expect(heading(page)).toHaveText("Memories");
+  await expectCollection(page, "Memories");
   const view = page.locator(".resource-detail--memory");
   await expect(view.locator("h2").first()).toHaveText("Design decisions");
   await expect(view).toContainText("Some content");

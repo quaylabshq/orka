@@ -8,6 +8,7 @@ import {
   type SignedOutOptions,
 } from "./fixtures/onboarding-2.js";
 import { expect, test, type Page } from "./support/test.js";
+import { expectCollection } from "./support/library.js";
 
 test.use({ viewport: { width: 1160, height: 800 } });
 
@@ -228,7 +229,7 @@ test("a team project adds Invite a teammate, already done, and Try a teammate’
   await step(page, "Try a teammate’s skill")
     .getByRole("button", { name: "View" })
     .click();
-  await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  await expectCollection(page, "Skills");
   await expect(
     page.getByRole("heading", { name: "deploy-checklist" }),
   ).toBeVisible();
