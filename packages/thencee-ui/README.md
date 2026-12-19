@@ -78,7 +78,7 @@ Content rules, in dialogs and everywhere else:
 - **One primary action**, last in the footer. Cancel, or Close when nothing can be cancelled, comes before it. The header has no close button; Cancel and Escape close.
 - **Errors and progress** take the status line. It is one line and keeps its height when empty, so showing or clearing either never moves the buttons. A busy button keeps its width and the status line names the work in three words or fewer. A field’s own error takes its `th-field__message` slot.
 - **Length.** A confirm or notice says at most two sentences, a form holds five controls at most, and neither a form nor a share body scrolls. When one would, the content belongs on a page or in a review.
-- **Long lists** scroll inside `th-choice--scroll`, which shows four and a half rows. The dialog never grows past the window.
+- **Long lists** sit in one filled well, `th-choice__options`. Past five options add `th-choice__options--scroll`, which shows four and a half rows and scrolls inside, so the dialog never grows past the window.
 - **Titles** are one line and never hold a name the person typed; the subject does, and truncates.
 - **Copy** follows the twelve rules in the copy draft. `bun packages/thencee-ui/scripts/check-dialogs.ts <gallery url>` checks the gallery’s dialogs against these rules, and that an error or a busy state never changes a dialog’s size or moves its buttons.
 
