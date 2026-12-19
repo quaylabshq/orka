@@ -1338,29 +1338,16 @@ const states: Record<string, State> = {
     open: async (page) => {
       await metadataLoadingFixture(page);
       await failHomeSessionTitle(page);
-      const updates = page.getByRole("region", { name: "Recent Updates" });
-      await expect(updates.getByRole("status")).toHaveText(
-        "Some session titles are unavailable.",
-      );
-      const status = updates.locator(".home-updates-status");
-      const list = updates.getByRole("list", {
-        name: "Recently updated resources",
+      const pill = page.getByRole("button", {
+        name: "Titles missing",
+        exact: true,
       });
-      await expect(status).toBeVisible();
-      await expect(list).toBeVisible();
-      await expect(status).not.toHaveCSS(
-        "background-color",
-        "rgba(0, 0, 0, 0)",
-      );
-      const statusBox = await status.boundingBox();
-      const listBox = await list.boundingBox();
-      expect(
-        listBox!.y - statusBox!.y - statusBox!.height,
-      ).toBeGreaterThanOrEqual(12);
-      await status
-        .getByRole("button", { name: "Retry", exact: true })
-        .click({ trial: true });
-      return status;
+      await expect(pill).toBeVisible();
+      await expect(
+        page.getByRole("list", { name: "Recently updated resources" }),
+      ).toBeVisible();
+      await pill.click({ trial: true });
+      return pill;
     },
   },
   "memories: empty": {
@@ -2064,14 +2051,13 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
       open: async (page) => {
         await listsIndexFixture(page, { sessions: 3, discovery: "failed" });
         await openLibrary(page, "Sessions");
-        const banner = page.locator(".resource-discovery-status");
-        await expect(banner.getByRole("alert")).toHaveText(
-          "Some local sessions couldn’t be read",
-        );
-        const details = banner.getByText("Details", { exact: true });
-        await details.focus();
-        await expect(details).toBeFocused();
-        return banner;
+        const pill = page.getByRole("button", {
+          name: "Files skipped",
+          exact: true,
+        });
+        await pill.focus();
+        await expect(pill).toBeFocused();
+        return pill;
       },
     },
   ],

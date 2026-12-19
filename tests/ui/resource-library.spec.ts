@@ -245,9 +245,9 @@ for (const { kind, label } of kinds)
       if (outcome === "success") await expect(success).toBeVisible();
       else {
         await expect(success).toHaveCount(0);
-        await expect(page.getByRole("alert")).toContainText(
-          `Couldn’t refresh local ${label.toLowerCase()}`,
-        );
+        await expect(
+          page.getByRole("button", { name: "Refresh failed", exact: true }),
+        ).toBeVisible();
       }
       await expect(refresh).toBeEnabled();
       await expect(item).toBeVisible();
@@ -502,7 +502,7 @@ test("refresh failures retain private entries and retry discovery without syncin
 
 for (const { kind, label } of kinds) {
   for (const width of [1160, 900]) {
-    test(`${label} discovery banner keeps its action left and reports retry outcomes at ${width}px`, async ({
+    test(`${label} refresh warning is a heading pill whose dialog retries at ${width}px`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
@@ -522,69 +522,66 @@ for (const { kind, label } of kinds) {
       await page
         .getByRole("button", { name: "Refresh local items", exact: true })
         .click();
-      const banner = page.locator(".resource-discovery-status");
-      await expect(banner.getByRole("alert")).toContainText(
-        "A sync or project operation is in progress",
-      );
-      const action = banner.getByRole("button", {
+      const pill = page.getByRole("button", {
+        name: "Refresh failed",
+        exact: true,
+      });
+      await expect(pill).toBeVisible();
+      if (width === 1160) {
+        const toolbar = await page.locator(".index-toolbar").boundingBox();
+        expect(toolbar!.height).toBeLessThanOrEqual(32);
+      }
+      await pill.click();
+      const dialog = page.getByRole("dialog", {
+        name: `Couldn’t refresh local ${label.toLowerCase()}`,
+      });
+      const action = dialog.getByRole("button", {
         name: "Try again",
         exact: true,
       });
-      await expect(action).toBeEnabled();
-      const geometry = await banner.evaluate((element) => {
-        const style = getComputedStyle(element);
-        const left =
-          element.getBoundingClientRect().left +
-          parseFloat(style.borderLeftWidth) +
-          parseFloat(style.paddingLeft);
-        return {
-          left,
-          button: element.querySelector("button")!.getBoundingClientRect().left,
-          border: style.borderTopWidth,
-          overflow: element.scrollWidth > element.clientWidth,
-        };
-      });
-      expect(geometry.border).toBe("1px");
-      expect(Math.abs(geometry.left - geometry.button)).toBeLessThanOrEqual(1);
-      expect(geometry.overflow).toBe(false);
+      await expect(action).toBeFocused();
+      await expect(dialog).not.toContainText("A sync or project operation");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(pill).toBeFocused();
       const search = page.getByRole("searchbox", {
         name: `Search ${label.toLowerCase()}`,
       });
       await search.fill("Mira");
-      await expect(banner).toBeVisible();
+      await expect(pill).toBeVisible();
       await search.clear();
-      await expect(banner).toBeVisible();
+      await expect(pill).toBeVisible();
       await page.evaluate(() => {
         (window as unknown as LibraryWindow).library.deferCatalog = true;
       });
-      await action.focus();
+      await pill.click();
+      await expect(action).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(
-        banner.getByRole("button", { name: "Checking…", exact: true }),
-      ).toBeDisabled();
-      await expect(banner.getByRole("status")).toContainText(
-        `Checking local ${label.toLowerCase()}…`,
-      );
-      await expect(banner).not.toContainText("A sync or project operation");
+      await expect(dialog).toHaveCount(0);
+      const checking = page.getByRole("button", {
+        name: "Checking…",
+        exact: true,
+      });
+      await expect(checking).toBeVisible();
       await expect(item).toBeVisible();
       await page.evaluate(() =>
         (window as unknown as LibraryWindow).library.finishCatalog?.(),
       );
-      await expect(action).toBeEnabled();
-      await expect(banner.getByRole("alert")).toContainText(
-        `Couldn’t refresh local ${label.toLowerCase()}`,
-      );
+      await expect(pill).toBeVisible();
       await page.evaluate(() => {
         (window as unknown as LibraryWindow).library.failCatalog = false;
       });
+      await pill.click();
       await action.click();
-      await expect(
-        banner.getByRole("button", { name: "Checking…", exact: true }),
-      ).toBeDisabled();
+      await expect(checking).toBeVisible();
       await page.evaluate(() =>
         (window as unknown as LibraryWindow).library.finishCatalog?.(),
       );
-      await expect(banner).toHaveCount(0);
+      await expect(checking).toHaveCount(0);
+      await expect(pill).toHaveCount(0);
+      await expect(
+        page.getByRole("heading", { name: "Library", level: 1 }),
+      ).toBeFocused();
       await expect(
         page.getByText(`Local ${label.toLowerCase()} refreshed`, {
           exact: true,
@@ -634,18 +631,21 @@ for (const width of [1160, 900]) {
       exact: true,
     });
     await refresh.click();
-    const banner = page.locator(".resource-discovery-status");
-    const alert = banner.getByRole("alert");
-    await expect(alert).toHaveText("Some local sessions couldn’t be read");
-    const diagnostic = banner.getByText("Session exceeds 128 MB", {
-      exact: false,
+    const pill = page.getByRole("button", {
+      name: "Files skipped",
+      exact: true,
     });
-    await expect(diagnostic).toBeHidden();
-    const details = banner.getByText("Details", { exact: true });
-    await details.focus();
-    await details.press("Enter");
-    await expect(diagnostic).toBeVisible();
-    await expect(banner.getByRole("button", { name: /again/i })).toHaveCount(0);
+    await pill.click();
+    const dialog = page.getByRole("dialog", {
+      name: "Couldn’t read some local sessions",
+    });
+    await expect(dialog).toContainText("Session exceeds 128 MB");
+    await expect(dialog.getByRole("button", { name: /again/i })).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Close", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
 
     await page.evaluate(() => {
       (window as unknown as LibraryWindow).library.deferCatalog = true;
@@ -656,14 +656,8 @@ for (const width of [1160, 900]) {
       (window as unknown as LibraryWindow).library.finishCatalog?.(),
     );
     await expect(refresh).toBeEnabled();
-    await expect(alert).toHaveText("Some local sessions couldn’t be read");
-    await expect(diagnostic).toBeVisible();
+    await expect(pill).toBeVisible();
     await expect(item).toBeVisible();
-    expect(
-      await banner.evaluate(
-        (element) => element.scrollWidth <= element.clientWidth,
-      ),
-    ).toBe(true);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 
     await page.evaluate(() => {
@@ -673,7 +667,7 @@ for (const width of [1160, 900]) {
     await page.evaluate(() =>
       (window as unknown as LibraryWindow).library.finishCatalog?.(),
     );
-    await expect(banner).toHaveCount(0);
+    await expect(pill).toHaveCount(0);
     await expect(
       page.getByText("Local sessions refreshed", { exact: true }),
     ).toBeVisible();
@@ -689,9 +683,14 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
   await expect(
     page.getByRole("button", { name: "Private session notes", exact: true }),
   ).toBeVisible();
-  const banner = page.locator(".resource-discovery-status");
-  const title = banner.locator(".resource-discovery-title");
-  const retry = banner.getByRole("button", { name: "Try again", exact: true });
+  const failed = page.getByRole("button", {
+    name: "Refresh failed",
+    exact: true,
+  });
+  const skipped = page.getByRole("button", {
+    name: "Files skipped",
+    exact: true,
+  });
   const library = (update: Partial<LibraryWindow["library"]>) =>
     page.evaluate(
       (update) =>
@@ -701,8 +700,7 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
 
   await library({ failCatalog: true });
   await page.clock.runFor(70_000);
-  await expect(title).toHaveText("Couldn’t refresh local sessions");
-  await expect(retry).toBeEnabled();
+  await expect(failed).toBeVisible();
 
   await library({
     failCatalog: false,
@@ -711,21 +709,24 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
     ],
   });
   await page.clock.runFor(70_000);
-  await expect(title).toHaveText("Some local sessions couldn’t be read");
-  await expect(retry).toHaveCount(0);
+  await expect(skipped).toBeVisible();
+  await expect(failed).toHaveCount(0);
 
   await library({ failCatalog: true });
   await page
     .getByRole("button", { name: "Refresh local items", exact: true })
     .click();
-  await expect(title).toHaveText("Couldn’t refresh local sessions");
-  await expect(retry).toBeEnabled();
-  await retry.click();
-  await expect(retry).toBeEnabled();
+  await expect(failed).toBeVisible();
+  await failed.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Try again", exact: true })
+    .click();
+  await expect(failed).toBeVisible();
   await library({ failCatalog: false });
   await page.clock.runFor(70_000);
-  await expect(title).toHaveText("Some local sessions couldn’t be read");
-  await expect(retry).toHaveCount(0);
+  await expect(skipped).toBeVisible();
+  await expect(failed).toHaveCount(0);
 });
 
 test("empty discovery failures explain the error and offer a retry", async ({
@@ -764,7 +765,7 @@ test("empty discovery failures explain the error and offer a retry", async ({
   ).toHaveCount(0);
 });
 
-test("partial discovery errors wrap inside the banner with the sidebar collapsed", async ({
+test("partial discovery errors wrap inside the warning dialog with the sidebar collapsed", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
@@ -776,24 +777,24 @@ test("partial discovery errors wrap inside the banner with the sidebar collapsed
     ];
   });
   await openLibrary(page, "Plans");
-  const banner = page.locator(".resource-discovery-status");
-  await expect(banner.getByRole("alert")).toHaveText(
-    "Some local plans couldn’t be read",
-  );
-  const diagnostic = banner.getByText(
-    "One repository is temporarily unavailable.",
-  );
-  await expect(diagnostic).toBeHidden();
-  await banner.getByText("Details", { exact: true }).click();
-  await expect(diagnostic).toBeVisible();
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();
+  await page
+    .getByRole("button", { name: "Files skipped", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Couldn’t read some local plans",
+  });
+  await expect(
+    dialog.getByText("One repository is temporarily unavailable."),
+  ).toBeVisible();
   expect(
-    await banner.evaluate(
+    await dialog.evaluate(
       (element) => element.scrollWidth <= element.clientWidth,
     ),
   ).toBe(true);
+  await page.keyboard.press("Escape");
   await expect(
     page.getByRole("button", { name: "Private plan notes", exact: true }),
   ).toBeVisible();

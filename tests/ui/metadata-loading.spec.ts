@@ -145,12 +145,8 @@ test("Home settles failed and missing metadata into usable fallback rows", async
     Object.values(state.finishes).forEach((finish) => finish());
   });
   await expect(list.locator(".home-update-title-skeleton")).toHaveCount(0);
-  const titleStatus = home.getByRole("status");
-  await expect(titleStatus).toContainText(
-    "Some session titles are unavailable.",
-  );
   await expect(
-    home.getByRole("button", { name: "Retry", exact: true }),
+    page.getByRole("button", { name: "Titles missing", exact: true }),
   ).toBeVisible();
   for (const title of [
     "Review skill 1",
@@ -204,43 +200,46 @@ test("Home reuses skill names read more than five minutes earlier", async ({
   expect(await skillReads()).toBe(3);
 });
 
-test("Home announces title errors in the existing status region", async ({
-  page,
-}) => {
+test("Home announces title errors from the heading line", async ({ page }) => {
   await metadataLoadingFixture(page);
   const updates = page.getByRole("region", { name: "Recent Updates" });
   const status = updates.getByRole("status");
   await expect(status).toHaveText("Loading recent updates…");
-  const liveRegion = await status.elementHandle();
 
   await failHomeSessionTitle(page);
 
-  await expect(updates.getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(
-    await status.evaluate(
-      (element, previous) => element === previous,
-      liveRegion,
-    ),
-  ).toBe(true);
-  await expect(status).toHaveText("Some session titles are unavailable.");
-  await expect(status).toHaveAttribute("aria-atomic", "true");
-  await expect(status.getByRole("button")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Titles missing", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".page-heading").getByRole("status")).toHaveText(
+    "Couldn’t load some session titles",
+  );
+  await expect(status).toHaveText("");
 });
 
 for (const preserveOtherFocus of [false, true]) {
-  test(`Home keeps Retry focused through failure and ${preserveOtherFocus ? "preserves moved focus" : "hands off focus"} on recovery`, async ({
+  test(`Home keeps the titles pill focused through failure and ${preserveOtherFocus ? "preserves moved focus" : "hands off focus"} on recovery`, async ({
     page,
   }) => {
     if (preserveOtherFocus)
       await page.setViewportSize({ width: 900, height: 640 });
     await metadataLoadingFixture(page);
     const updates = page.getByRole("region", { name: "Recent Updates" });
-    const heading = updates.getByRole("heading", { name: "Recent Updates" });
     const list = updates.getByRole("list", {
       name: "Recently updated resources",
     });
     const status = updates.getByRole("status");
-    const retry = updates.getByRole("button", { name: "Retry", exact: true });
+    const pill = page.getByRole("button", {
+      name: "Titles missing",
+      exact: true,
+    });
+    const checking = page.getByRole("button", {
+      name: "Checking…",
+      exact: true,
+    });
+    const dialog = page.getByRole("dialog", {
+      name: "Couldn’t load some session titles",
+    });
     const fallback = list.getByRole("button", { name: /^Project session 1/ });
     const titleCalls = () =>
       page.evaluate(() =>
@@ -272,36 +271,36 @@ for (const preserveOtherFocus of [false, true]) {
     const callsBeforeRetry = await titleCalls();
     expect(callsBeforeRetry.filter((id) => id === "session-1")).toHaveLength(1);
     await holdRetry();
-    await retry.focus();
+    await pill.click();
+    await expect(
+      dialog.getByRole("button", { name: "Try again", exact: true }),
+    ).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(retry).toBeFocused();
-    await expect(retry).toBeDisabled();
-    await expect(updates.locator(".home-updates-status")).toContainText(
-      "Retrying session titles…",
-    );
-    await expect(status).toHaveText("Retrying session titles…");
+    await expect(dialog).toHaveCount(0);
+    await expect(checking).toBeFocused();
+    await expect(status).toHaveText("Checking session titles…");
     await expect(fallback).toBeEnabled();
-    await page.keyboard.press("Enter");
     await finishRetry(false);
-    await expect(retry).toBeFocused();
-    await expect(retry).toBeEnabled();
-    await expect(status).toHaveText("Some session titles are unavailable.");
+    await expect(pill).toBeFocused();
     expect(await titleCalls()).toEqual([...callsBeforeRetry, "session-1"]);
 
     await holdRetry();
     await page.keyboard.press("Enter");
-    await expect(retry).toBeDisabled();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(checking).toBeVisible();
     if (preserveOtherFocus) await fallback.focus();
     await finishRetry(true);
     await expect(
       list.getByRole("button", { name: /^Session decisions 1/ }),
     ).toBeVisible();
-    await expect(retry).toHaveCount(0);
+    await expect(pill).toHaveCount(0);
+    await expect(checking).toHaveCount(0);
     await expect(status).toHaveText("Finished checking session titles.");
     await expect(
       preserveOtherFocus
         ? list.getByRole("button", { name: /^Session decisions 1/ })
-        : heading,
+        : page.getByRole("heading", { name: "Home", level: 1 }),
     ).toBeFocused();
     expect(await titleCalls()).toEqual([
       ...callsBeforeRetry,
@@ -370,15 +369,18 @@ test("Sessions reuses ready and in-flight Home titles and retries failed reads",
     state.finishes["session-3"]();
     state.held = false;
   });
-  await expect(
-    page.getByText("Some session titles are unavailable."),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const pill = page.getByRole("button", {
+    name: "Titles missing",
+    exact: true,
+  });
+  await pill.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Try again", exact: true })
+    .click();
   await expect(table).toHaveAttribute("aria-busy", "false");
   await expect(table).toContainText("Session decisions 2");
-  await expect(
-    page.getByText("Some session titles are unavailable."),
-  ).toHaveCount(0);
+  await expect(pill).toHaveCount(0);
 
   await page.getByRole("button", { name: /^Home/ }).click();
   await sessions.click();

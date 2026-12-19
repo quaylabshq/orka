@@ -510,7 +510,9 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   ).toBeVisible();
   await expect(reader.getByText("Team · Studio")).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "1px");
-  await expect(page.locator(".workspace-header")).toContainText("New message");
+  await expect(
+    page.locator(".page-heading").getByRole("button", { name: "New message" }),
+  ).toBeVisible();
   await expect(
     page
       .locator(".inbox-list-pane")
@@ -603,9 +605,7 @@ test("focuses the thread at compact widths and keeps the subject pinned while sc
   await expect(back).toBeFocused();
   await expect(list).toBeHidden();
   await expect(
-    page
-      .locator(".workspace-header")
-      .getByRole("button", { name: "New message" }),
+    page.locator(".page-heading").getByRole("button", { name: "New message" }),
   ).toBeVisible();
   await expect(
     reader.getByRole("complementary", { name: "Thread details" }),

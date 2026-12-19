@@ -104,6 +104,11 @@ function HeadingWarnings({
           className="page-heading-dialog"
           closeButton={false}
           onClose={() => setOpen(false)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (pill.current?.isConnected) pill.current.focus();
+            else removed.current();
+          }}
           footer={
             <>
               <Button size="sm" onClick={() => setOpen(false)}>

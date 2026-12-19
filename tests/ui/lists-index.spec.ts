@@ -121,8 +121,9 @@ for (const scene of pages) {
     page,
   }) => {
     await open(page, scene.label);
-    await expect(page.getByRole("button", { name: /^Sort/ })).toContainText(
-      "Last updated",
+    await expect(page.getByRole("button", { name: /^Sort/ })).toHaveAttribute(
+      "title",
+      "Sort: Last updated",
     );
     await expect(
       page.getByRole("columnheader", { name: "Updated", exact: true }),
@@ -719,36 +720,38 @@ test("at the minimum window Updated leaves the table and joins the peek", async 
 
 const tools = (page: Page, noun: string) =>
   page.getByRole("group", { name: `${noun} tools` });
+const headingLine = (page: Page) => page.locator(".page-heading");
 const visit = async (page: Page, label: string, scene: ListsScene) => {
   await listsIndexFixture(page, scene);
   await openLibrary(page, label);
 };
 
 for (const platform of ["macos", "linux", "windows"] as const) {
-  test(`Home labels the disconnected project on ${platform}`, async ({
+  test(`Home flags the disconnected project on its heading line on ${platform}`, async ({
     page,
   }) => {
     await listsIndexFixture(page, { disconnected: true, platform });
     const title =
       platform === "macos" ? "Connect this Mac" : "Connect this device";
-    const prompt = page.getByRole("region", { name: title, exact: true });
+    await headingLine(page)
+      .getByRole("button", { name: "Not on this Mac", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: title, exact: true });
     await expect(
-      prompt.getByRole("heading", { name: title, exact: true }),
-    ).toBeVisible();
-    await expect(
-      prompt.getByRole("button", { name: "Connect folder" }),
-    ).toBeEnabled();
+      dialog.getByRole("button", { name: "Connect folder" }),
+    ).toBeFocused();
+    await expect(page.getByRole("region", { name: title })).toHaveCount(0);
   });
 }
 
-test("a project not on this Mac keeps its rows and explains itself in a pill beside the toolbar", async ({
+test("a project not on this Mac keeps its rows and explains itself in a pill on the heading line", async ({
   page,
 }) => {
   await open(page, "Sessions", { disconnected: true });
   await expect(
     page.getByRole("region", { name: "Connect this Mac" }),
   ).toHaveCount(0);
-  const pill = tools(page, "sessions").getByRole("button", {
+  const pill = headingLine(page).getByRole("button", {
     name: "Not on this Mac",
   });
   await pill.click();
@@ -803,9 +806,7 @@ test("a role that hides shared plans lists the ones on this Mac with a Restricte
 }) => {
   await open(page, "Plans", { access: "hidden" });
   await expect(rows(page)).toHaveCount(3);
-  await tools(page, "plans")
-    .getByRole("button", { name: "Restricted" })
-    .click();
+  await headingLine(page).getByRole("button", { name: "Restricted" }).click();
   const panel = page.getByRole("dialog", {
     name: "Shared plans are restricted",
   });
@@ -852,23 +853,25 @@ test("with nothing on this Mac either, No access offers Request access without a
   ).toBeVisible();
 });
 
-test("a view-only member asks for editing access from beside the toolbar", async ({
+test("a view-only member asks for editing access from the heading line", async ({
   page,
 }) => {
   await open(page, "Sessions", { access: "read" });
-  const toolbar = tools(page, "sessions");
-  const request = toolbar.getByRole("button", {
+  const request = headingLine(page).getByRole("button", {
     name: "Ask to edit",
   });
   await expect(request).toBeVisible();
-  const [refresh, ask] = await Promise.all([
-    toolbar.getByRole("button", { name: "Refresh local items" }).boundingBox(),
+  await expect(
+    tools(page, "sessions").getByRole("button", { name: "Ask to edit" }),
+  ).toHaveCount(0);
+  const [heading, ask] = await Promise.all([
+    page.getByRole("heading", { name: "Library", level: 1 }).boundingBox(),
     request.boundingBox(),
   ]);
-  expect(ask!.x).toBeGreaterThan(refresh!.x);
+  expect(ask!.x).toBeGreaterThan(heading!.x + heading!.width);
   expect(
-    Math.abs(ask!.y + ask!.height / 2 - (refresh!.y + refresh!.height / 2)),
-  ).toBeLessThan(2);
+    Math.abs(ask!.y + ask!.height / 2 - (heading!.y + heading!.height / 2)),
+  ).toBeLessThan(4);
 });
 
 test("one warning opens the folder and editing access actions in the same dialog", async ({
@@ -876,27 +879,15 @@ test("one warning opens the folder and editing access actions in the same dialog
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await open(page, "Plans", { disconnected: true, access: "read" });
-  const toolbar = tools(page, "plans");
-  const warning = toolbar.getByRole("button", { name: "Access limited" });
+  const line = headingLine(page);
+  const warning = line.getByRole("button", { name: "Access limited" });
   await expect(warning).toBeVisible();
   await expect(
-    toolbar.getByRole("button", { name: "Not on this Mac" }),
+    line.getByRole("button", { name: "Not on this Mac" }),
   ).toHaveCount(0);
-  await expect(
-    toolbar.getByRole("button", { name: "Ask to edit" }),
-  ).toHaveCount(0);
-  await page.evaluate(() => document.fonts.ready.then(() => {}));
-  const [searchBox, warningBox] = await Promise.all([
-    toolbar.getByRole("searchbox").boundingBox(),
-    warning.boundingBox(),
-  ]);
-  expect(
-    Math.abs(
-      searchBox!.y +
-        searchBox!.height / 2 -
-        (warningBox!.y + warningBox!.height / 2),
-    ),
-  ).toBeLessThan(2);
+  await expect(line.getByRole("button", { name: "Ask to edit" })).toHaveCount(
+    0,
+  );
   await warning.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Project access" });
   await expect(page.getByRole("dialog")).toHaveCount(1);
@@ -1003,7 +994,7 @@ test("Could not load gives the cause and one action, Try again", async ({
   await expect(
     page.getByRole("button", { name: "Refresh local items" }),
   ).toHaveCount(0);
-  await expect(page.locator(".resource-discovery-status")).toHaveCount(0);
+  await expect(page.locator(".page-heading-pill")).toHaveCount(0);
   await page.evaluate(() => ((window as any).listsDiscovery = "ok"));
   await state.getByRole("button", { name: "Try again" }).click();
   await expect(

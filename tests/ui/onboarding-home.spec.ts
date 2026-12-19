@@ -151,7 +151,9 @@ test("nothing shared in setup adds Turn on sharing first, which opens the projec
   await step(page, "Turn on sharing")
     .getByRole("button", { name: "Turn on" })
     .click();
-  await expect(page.locator(".workspace-header h1")).toHaveText("Settings");
+  await expect(
+    page.getByRole("button", { name: "Settings", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Sharing", { exact: true })).toBeVisible();
 });
 
@@ -322,7 +324,9 @@ test("Connect on a GitHub repo opens the repository setup, and Connect on a seco
   await step(page, "Connect a second agent")
     .getByRole("button", { name: "Connect" })
     .click();
-  await expect(page.locator(".workspace-header h1")).toHaveText("Settings");
+  await expect(
+    page.getByRole("button", { name: "Settings", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   await expect(
     page.getByRole("heading", { name: "Connections", level: 2 }),
   ).toBeVisible();

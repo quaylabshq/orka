@@ -583,8 +583,9 @@ test("index toolbar searches title, path, and agent, filters by agent, sorts, an
   await page.getByRole("button", { name: /^Sort/ }).click();
   await page.getByRole("menuitemradio", { name: "Name", exact: true }).click();
   await expect.poll(titles).toEqual(["Architecture notes", "Design decisions"]);
-  await expect(page.getByRole("button", { name: /^Sort/ })).toContainText(
-    "Name",
+  await expect(page.getByRole("button", { name: /^Sort/ })).toHaveAttribute(
+    "title",
+    "Sort: Name",
   );
   await search.fill("design");
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
@@ -602,7 +603,7 @@ test("skill title sorting follows frontmatter names instead of folder titles", a
   await openLibrary(page, "Skills");
   const titles = page.locator(".index-table-open");
   await expect(titles).toHaveText(["Alpha writing", "Zebra review"]);
-  await page.getByRole("button", { name: "Sort Name", exact: true }).click();
+  await page.getByRole("button", { name: "Sort: Name", exact: true }).click();
   await page
     .getByRole("menuitemradio", { name: "Z to A", exact: true })
     .click();
