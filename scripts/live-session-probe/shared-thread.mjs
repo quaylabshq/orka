@@ -193,54 +193,53 @@ void test("an interrupted private thread starts its exact pending input on relea
   });
 });
 
-void test("move after Stop resumes in place with both clients still open", async () => {
-  await run("exercise_moved_stop", "default", async (local) => {
-    const stopped = await local.request(0);
-    await stopped.untilClosed();
-    const resumed = await local.request(1);
-    assert.match(
-      JSON.stringify(resumed.input),
-      /probe-before-move.*probe-after-move/,
-    );
-    resumed.release();
-    const original = await local.request(2);
-    assert.match(
-      JSON.stringify(original.input),
-      /probe-after-move.*Reply-2.*probe-back-in-place/,
-    );
-    original.release();
-    await (await local.request(3)).untilClosed();
-    const next = await local.request(4);
-    const history = JSON.stringify(next.input);
-    assert.match(
-      history,
-      /probe-back-in-place.*Reply-3.*probe-stop-here.*probe-immediate/,
-    );
-    assert.equal(history.match(/probe-immediate/g)?.length, 1);
-    next.release();
-  });
-});
-
+for (const mode of ["after", "during"]) {
+  void test(
+    "move " + mode + " a reply continues in place with both clients open",
+    async () => {
+      await run("exercise_moved_stop", mode, async (local) => {
+        const stopped = await local.request(0);
+        await stopped.untilClosed();
+        const resumed = await local.request(1);
+        assert.match(
+          JSON.stringify(resumed.input),
+          /probe-before-move.*probe-after-move/,
+        );
+        resumed.release();
+        const original = await local.request(2);
+        assert.match(
+          JSON.stringify(original.input),
+          /probe-after-move.*Reply-2.*probe-back-in-place/,
+        );
+        original.release();
+        await (await local.request(3)).untilClosed();
+        const next = await local.request(4);
+        const history = JSON.stringify(next.input);
+        assert.match(
+          history,
+          /probe-back-in-place.*Reply-3.*probe-stop-here.*probe-immediate/,
+        );
+        assert.equal(history.match(/probe-immediate/g)?.length, 1);
+        next.release();
+      });
+    },
+  );
+}
 for (const mode of ["active", "stopped", "finished", "finishing"]) {
   void test(
     "continue from a private " + mode + " turn without a shared server",
     async () => {
-      await run("exercise_private_continue", mode, async (local, cwd) => {
-        const complete = mode === "finished" || mode === "finishing";
-        if (mode === "finishing") {
-          for await (const event of watch(cwd, {
-            signal: AbortSignal.timeout(10000),
-          })) {
-            if (event.filename === "handoff-ready") break;
-          }
-        }
+      await run("exercise_private_continue", mode, async (local) => {
         const first = await local.request(0);
-        if (complete) first.release();
-        else await first.untilClosed();
+        if (mode === "finished") first.release();
+        if (mode === "stopped") await first.untilClosed();
         const next = await local.request(1);
+        if (mode === "finishing") first.release();
+        if (mode === "active") await first.untilClosed();
         const input = JSON.stringify(next.input);
         assert.match(input, /probe-private.*probe-controlled/);
-        if (complete) assert.match(input, /Reply-1/);
+        if (mode === "finished") assert.match(input, /Reply-1/);
+        else assert.doesNotMatch(input, /Reply-1/);
         assert.match(input, /data:image\/jpeg;base64,/);
         await next.untilClosed();
         const resumed = await local.request(2);

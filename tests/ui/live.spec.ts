@@ -256,18 +256,18 @@ for (const mode of ["paused", "private-active"] as const) {
       expect(await button.boundingBox()).toEqual(action);
     }
     await button.click();
-    if (mode === "private-active") {
-      const cancel = page.getByRole("button", { name: "Cancel move" });
-      await expect(cancel).toBeFocused();
-      expect(await cancel.boundingBox()).toEqual(action);
-      await expect(page.locator(".live-byline")).toContainText(
-        "Waiting for reply",
-      );
-      await page.evaluate(() => window.dispatchEvent(new Event("finishTurn")));
-    }
     const prompt = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(prompt).toBeFocused();
-    await expect(page.locator(".live-byline")).toContainText("Fork");
+    await expect(page.getByRole("button", { name: "Cancel move" })).toHaveCount(
+      0,
+    );
+    const byline = page.locator(".live-byline");
+    await expect(byline).toContainText("Fork");
+    if (mode === "private-active") {
+      await expect(byline).toContainText("Original left running");
+    } else {
+      await expect(byline).not.toContainText("Original left running");
+    }
     await expect(page.locator(".session-model")).toBeEnabled();
     await expect(page.locator(".session-permission")).toBeEnabled();
     await expect(

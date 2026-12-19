@@ -191,16 +191,17 @@ On an upgraded server with a public service URL, **Invite member** copies a brow
 
 ## Continue a running session in Live
 
-Open the running session on its Mac and choose **Continue here**. If Live can
-control the original session, it keeps the same thread. If the original app
-holds exclusive control, Live opens a **Fork** with the saved history in the
-same folder. The original stays open. Further messages in the two sessions
-are independent, and both sessions can edit the same files.
+Open the running session on its Mac and choose **Continue here**. When Live
+can control the original thread, it stops the reply you were watching and
+keeps the same thread. A newer reply that starts during the move is left alone.
 
-Live waits for an active private reply to finish before continuing. To move
-sooner, stop that reply in the original app. **Cancel move** leaves the session
-there. Once the composer is ready, you can change settings, review requests
-and send messages in Live. After **Stop** in Live, send the next message here.
+If the original app holds exclusive control, Live immediately opens a **Fork**
+with the saved messages. **Original left running** means the original app can
+keep working in the same folder. Both sessions can edit the same files. Later
+replies stay in their own sessions.
+
+You can change settings, review requests and send messages in Live. After
+**Stop** in Live, send the next message here.
 
 For agents with a text inbox, choose **Move session** to send messages to
 the original window. Review requests and change settings there. To start a
