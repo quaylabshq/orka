@@ -594,10 +594,16 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                     {
                         source["mergedIntoSourceId"] = local["mergedIntoSourceId"].clone();
                     }
-                    if source["repositoryIdentity"] == local["repositoryIdentity"]
+                    let unchanged = source["repositoryIdentity"] == local["repositoryIdentity"]
                         && source["repository"]["id"] == local["repository"]["id"]
                         && source["repositoryRevision"] == local["repositoryRevision"]
-                        && source["remoteKey"] == local["remoteKey"]
+                        && source["remoteKey"] == local["remoteKey"];
+                    if unchanged
+                        || crate::sources::sharing_private_repository(
+                            local,
+                            &source["repository"],
+                            &source["repositoryRevision"],
+                        )
                     {
                         if let Some(verified) = local.get("verifiedRepositoryCheckout") {
                             source["verifiedRepositoryCheckout"] = verified.clone();

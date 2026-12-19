@@ -956,8 +956,14 @@ fn cache_link(
         {
             return Ok(());
         }
+        if sources::sharing_private_repository(source, &repository, &receipt["revision"]) {
+            source["remoteKey"] = json!(repository["cloneUrl"]
+                .as_str()
+                .and_then(crate::onboarding::discovery::key_for_remote));
+        } else {
+            source["verifiedRepositoryCheckout"] = Value::Null;
+        }
         source["repositoryIdentity"] = Value::Null;
-        source["verifiedRepositoryCheckout"] = Value::Null;
         source["repository"] = repository;
         source["repositoryRevision"] = json!(revision);
     } else if adding {
@@ -991,6 +997,60 @@ async fn refresh_catalog(context: &Context) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharing_after_a_move_keeps_the_verified_checkout_only_for_the_same_binding() {
+        use crate::onboarding::discovery::{github_checkout_identity, key_for_remote};
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().canonicalize().unwrap();
+        let old = "https://github.com/example/old.git";
+        let new = "https://github.com/team/moved.git";
+        for args in [&["init", "-q"][..], &["remote", "add", "origin", old]] {
+            assert!(std::process::Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+        let db = db::open_at(&root.join("profile")).unwrap();
+        let project = Uuid::new_v4().to_string();
+        let id = Uuid::new_v4().to_string();
+        let private = json!({"id":project,"name":"Project","role":"owner","sources":[{
+            "id":id,"name":"app","path":root,"folderIdentity":crate::indexer::folder_identity(&root).unwrap(),
+            "remoteKey":key_for_remote(old),"repositoryIdentity":true,"repositoryRevision":1,
+            "verifiedRepositoryCheckout":{"remoteKey":key_for_remote(old),"gitIdentity":github_checkout_identity(&root).unwrap()}
+        }]});
+        let repository = json!({"id":"42","fullName":"team/moved","cloneUrl":new});
+        let read = || crate::governance::project(&db, &project).unwrap()["sources"][0].clone();
+        for (revision, local) in [(2, true), (2, false), (4, false)] {
+            db::upsert(&db, "projects", &project, &project, &private).unwrap();
+            if local {
+                cache_link(
+                    &db,
+                    "bind",
+                    &project,
+                    &json!({"sourceId":id,"repositoryId":"42"}),
+                    &json!({"revision":revision,"repository":repository}),
+                )
+                .unwrap();
+                assert_eq!(read()["remoteKey"], json!(key_for_remote(new)));
+                assert_eq!(sources::source_folder_state(&read()), "connected");
+            }
+            let catalog = json!([{"id":project,"name":"Project","role":"owner","sources":[{
+                "id":id,"name":"app","repositoryRevision":revision,"repository":repository,"remoteKey":key_for_remote(new)
+            }]}]);
+            projects::merge_catalog(&db, &catalog).unwrap();
+            assert_eq!(
+                sources::source_folder_state(&read()),
+                if revision == 2 {
+                    "connected"
+                } else {
+                    "repository-conflict"
+                }
+            );
+        }
+    }
 
     #[cfg(unix)]
     #[test]

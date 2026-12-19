@@ -24,7 +24,7 @@ test("an owner can reset a conflicting Git repository even with queued work", as
     name: "Reset Git repository?",
   });
   await expect(
-    settings.getByText("Sync paused · Git repository mismatch"),
+    settings.getByText("Sync paused · Check this folder"),
   ).toBeVisible();
   await expect(
     settings.getByRole("button", { name: "Reconnect desktop folder" }),
@@ -47,7 +47,7 @@ test("an owner can reset a conflicting Git repository even with queued work", as
     .click();
   await expect(confirmation).toHaveCount(0);
   await expect(
-    settings.getByText("Sync paused · Git repository mismatch"),
+    settings.getByText("Sync paused · Check this folder"),
   ).toHaveCount(0);
   const call = (await settingsCalls(page)).find(
     (call) => call.args.action === "reset-source-remote",
@@ -55,14 +55,17 @@ test("an owner can reset a conflicting Git repository even with queued work", as
   expect(call?.args.input).toEqual({ projectId: "one", sourceId: "source" });
 });
 
-for (const [label, scenario] of [
+for (const [label, scenario, privateIdentity] of [
   ["members", { role: "member" }],
   ["older services", { olderService: true }],
+  ["privately verified folders", {}, true],
 ] as const) {
   test(`reset is not offered to ${label}`, async ({ page }) => {
     const settings = await settingsFixture(page, {
       ...scenario,
-      sourceRows: [mismatchedFolder],
+      sourceRows: [
+        { ...mismatchedFolder, repositoryIdentity: privateIdentity },
+      ],
     });
     await settings.getByRole("button", { name: "Options for desktop" }).click();
     await expect(page.getByRole("menu")).toBeVisible();

@@ -7,7 +7,7 @@ async function setupDiscoveryApp(
   page: Page,
   options: {
     hasExistingProject?: boolean;
-    privateCheckout?: boolean;
+    privateCheckout?: boolean | "legacy";
     incomplete?: boolean;
     discoveryFails?: boolean;
     browseFails?: boolean;
@@ -137,7 +137,7 @@ async function setupDiscoveryApp(
                         {
                           id: "private",
                           name: "desktop",
-                          repositoryIdentity: true,
+                          repositoryIdentity: privateCheckout === true,
                           remoteKey: "a".repeat(64),
                         },
                       ]
@@ -182,7 +182,9 @@ async function setupDiscoveryApp(
             }
             calls.push({ command, args });
             if (command === "auth_capabilities") {
-              return { repositories: { github: 0 } };
+              return {
+                repositories: { github: privateCheckout === "legacy" ? 1 : 0 },
+              };
             }
             if (command === "discover_projects") {
               if (failDiscovery) {
@@ -453,17 +455,18 @@ for (const mode of ["create", "connect"]) {
   });
 }
 
-test("a private project can reopen its local folder picker when capabilities are unavailable", async ({
-  page,
-}) => {
-  await setupDiscoveryApp(page, {
-    hasExistingProject: true,
-    privateCheckout: true,
+for (const privateCheckout of [true, "legacy"] as const)
+  test(`reopen the local folder picker for a ${privateCheckout === true ? "private" : "legacy"} checkout after dismissing setup`, async ({
+    page,
+  }) => {
+    await setupDiscoveryApp(page, {
+      hasExistingProject: true,
+      privateCheckout,
+    });
+    await page
+      .getByRole("button", { name: "Connect folder", exact: true })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Connect local folders" }),
+    ).toBeVisible();
   });
-  await page
-    .getByRole("button", { name: "Connect folder", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "Connect local folders" }),
-  ).toBeVisible();
-});

@@ -1248,7 +1248,9 @@ function WorkspaceApp({
     busy,
     onConnect: () =>
       activeSources(selectedProject?.sources).some(
-        (source) => source.repositoryIdentity,
+        (source) =>
+          source.repositoryIdentity ||
+          (setup.repositoryEnabled && source.remoteKey && !source.repository),
       )
         ? setRepositorySetup(project, [])
         : repositoryProject

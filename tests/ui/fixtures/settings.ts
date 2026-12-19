@@ -214,6 +214,7 @@ export async function settingsFixture(
       path: string | null;
       folderState: "connected" | "reconnect" | "locate" | "repository-conflict";
       remoteKey?: string;
+      repositoryIdentity?: boolean;
       removedAt?: string | null;
       mergedIntoSourceId?: string | null;
       repository?: NonNullable<Project["sources"]>[number]["repository"];

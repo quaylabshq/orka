@@ -232,6 +232,21 @@ fn check_link(repository: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
     }
 }
 
+// Sharing the name of a private repository requires the same GitHub ID.
+// A skipped revision could include an unlink or a different binding.
+pub(crate) fn sharing_private_repository(
+    local: &Value,
+    repository: &Value,
+    revision: &Value,
+) -> bool {
+    local["repositoryIdentity"] == true
+        && repository["id"].is_string()
+        && local["repositoryRevision"]
+            .as_u64()
+            .and_then(|n| n.checked_add(1))
+            .is_some_and(|next| revision == next)
+}
+
 fn verified_repository_checkout(
     source: &Value,
     root: &Path,
