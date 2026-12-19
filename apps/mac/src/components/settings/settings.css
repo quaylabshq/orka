@@ -624,8 +624,14 @@
     @apply absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-edge bg-panel;
   }
   .settings-copy-value {
-    @apply flex h-10 min-w-0 items-center gap-2.5 rounded-lg bg-tint pl-3 pr-1 text-body-sm text-secondary;
-    overflow-wrap: anywhere;
+    @apply flex h-10 min-w-0 items-center gap-2.5 bg-tint pl-4 pr-1 text-body-sm text-secondary;
+    border-radius: var(--field-radius);
+  }
+  .settings-copy-value__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .settings-account-rows > h3 {
     @apply text-muted;
@@ -651,7 +657,6 @@
   }
   .settings-sign-out {
     color: var(--fg-danger);
-    background: var(--bg-danger-subtle);
   }
   .settings-service-setup {
     @apply w-full space-y-4;
@@ -989,9 +994,6 @@
       @apply grid-cols-1;
     }
     .settings-heading {
-      @apply flex-wrap;
-    }
-    .settings-copy-value {
       @apply flex-wrap;
     }
     .settings-account-rows > .settings-row {

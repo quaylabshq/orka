@@ -15,6 +15,7 @@ const controls = [
   ".ui-field__control:not(.ui-field__control--multiline)",
   ".segmented-control",
   ".sync-status",
+  ".settings-copy-value",
 ].join(", ");
 const rows = [
   ".sidebar *",
