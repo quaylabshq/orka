@@ -3,7 +3,8 @@
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import { type ReactNode, useId } from "react";
 
-export type Mode = "default" | "error" | "loading" | "long" | "done";
+export type Mode =
+  "default" | "error" | "loading" | "long" | "done" | "options";
 export type Size = "sm" | "md" | "lg";
 export type Status = { kind: "error" | "busy"; text: string } | null;
 
@@ -206,23 +207,25 @@ export function Setting({
   disabled?: boolean;
 }) {
   return (
-    <label className="th-choice__item th-choice__item--wrap">
-      <span className="th-choice__text">
-        <span className="th-choice__title" title={title} data-one-line>
-          {title}
+    <div className="th-choice__options">
+      <label className="th-choice__item th-choice__item--wrap">
+        <span className="th-choice__text">
+          <span className="th-choice__title" title={title} data-one-line>
+            {title}
+          </span>
+          {hint && <span className="th-choice__hint">{hint}</span>}
         </span>
-        {hint && <span className="th-choice__hint">{hint}</span>}
-      </span>
-      <button
-        type="button"
-        role="switch"
-        className="th-switch"
-        aria-checked={on ? "true" : "false"}
-        disabled={disabled}
-      >
-        <span className="th-switch__thumb" />
-      </button>
-    </label>
+        <button
+          type="button"
+          role="switch"
+          className="th-switch"
+          aria-checked={on ? "true" : "false"}
+          disabled={disabled}
+        >
+          <span className="th-switch__thumb" />
+        </button>
+      </label>
+    </div>
   );
 }
 
@@ -254,7 +257,13 @@ export function ChoiceGroup({
         {legend}
         {meta && <span className="th-choice__legend-meta">{meta}</span>}
       </legend>
-      <div className={scroll ? "th-choice th-choice--scroll" : "th-choice"}>
+      <div
+        className={
+          scroll
+            ? "th-choice__options th-choice__options--scroll"
+            : "th-choice__options"
+        }
+      >
         {options.map((option) => (
           <Choice key={option.title} name={name} type={type} {...option} />
         ))}

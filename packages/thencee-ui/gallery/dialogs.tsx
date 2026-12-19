@@ -193,29 +193,33 @@ function ChoiceSpecimen({
         Visible to
         <span className="th-choice__legend-meta">Expires in 7 days</span>
       </legend>
-      <label className="th-choice__item" data-force={force}>
-        <input
-          className="th-choice__input"
-          type="radio"
+      <div className="th-choice__options">
+        <label className="th-choice__item" data-force={force}>
+          <input
+            className="th-choice__input"
+            type="radio"
+            name={`choice-${force ?? ""}${disabled ? "d" : ""}${invalid ? "i" : ""}${long ? "l" : ""}`}
+            defaultChecked={!invalid}
+          />
+          <span className="th-choice__text">
+            <span className="th-choice__title">
+              {long
+                ? "Teammates in Thencee desktop and service release"
+                : "Team"}
+            </span>
+            <span className="th-choice__hint">
+              {long
+                ? "Sign-in required, with an account in this project on this service"
+                : "Sign-in required"}
+            </span>
+          </span>
+        </label>
+        <Choice
           name={`choice-${force ?? ""}${disabled ? "d" : ""}${invalid ? "i" : ""}${long ? "l" : ""}`}
-          defaultChecked={!invalid}
+          title="Anyone with the link"
+          hint="No sign-in required"
         />
-        <span className="th-choice__text">
-          <span className="th-choice__title">
-            {long ? "Teammates in Thencee desktop and service release" : "Team"}
-          </span>
-          <span className="th-choice__hint">
-            {long
-              ? "Sign-in required, with an account in this project on this service"
-              : "Sign-in required"}
-          </span>
-        </span>
-      </label>
-      <Choice
-        name={`choice-${force ?? ""}${disabled ? "d" : ""}${invalid ? "i" : ""}${long ? "l" : ""}`}
-        title="Anyone with the link"
-        hint="No sign-in required"
-      />
+      </div>
     </fieldset>
   );
 }
@@ -232,9 +236,11 @@ const choiceRows: readonly Row[] = [
   state(
     "Loading",
     <div className="th-choice g-measure-sm" aria-busy="true">
-      <div className="th-choice__item">
-        <span className="th-choice__input" />
-        <span className="th-skeleton" />
+      <div className="th-choice__options">
+        <div className="th-choice__item">
+          <span className="th-choice__input" />
+          <span className="th-skeleton" />
+        </div>
       </div>
     </div>,
   ),
@@ -274,23 +280,25 @@ function DisclosureSpecimen({
         <ChevronRight aria-hidden="true" />
       </summary>
       <div className="th-disclosure__body">
-        <label className="th-choice__item th-choice__item--wrap">
-          <span className="th-choice__text">
-            <span className="th-choice__title">Include tool previews</span>
-            <span className="th-choice__hint">
-              Tool names always show. Previews are redacted but may include
-              private code.
+        <div className="th-choice__options">
+          <label className="th-choice__item th-choice__item--wrap">
+            <span className="th-choice__text">
+              <span className="th-choice__title">Include tool previews</span>
+              <span className="th-choice__hint">
+                Tool names always show. Previews are redacted but may include
+                private code.
+              </span>
             </span>
-          </span>
-          <button
-            type="button"
-            role="switch"
-            className="th-switch"
-            aria-checked="false"
-          >
-            <span className="th-switch__thumb" />
-          </button>
-        </label>
+            <button
+              type="button"
+              role="switch"
+              className="th-switch"
+              aria-checked="false"
+            >
+              <span className="th-switch__thumb" />
+            </button>
+          </label>
+        </div>
       </div>
     </details>
   );
@@ -434,12 +442,16 @@ function Compare({ spec }: { spec: Spec }) {
                 ? "Long content"
                 : item[0].toUpperCase() + item.slice(1)}
             </figcaption>
-            <div
-              className="g-dialog-stage"
-              data-proof-static={`${spec.id}-${item}`}
-            >
-              {spec.render(item)}
-            </div>
+            {item === "long" && spec.longNote ? (
+              <p className="g-states__note">{spec.longNote}</p>
+            ) : (
+              <div
+                className="g-dialog-stage"
+                data-proof-static={`${spec.id}-${item}`}
+              >
+                {spec.render(item)}
+              </div>
+            )}
           </figure>
         ))}
       </div>

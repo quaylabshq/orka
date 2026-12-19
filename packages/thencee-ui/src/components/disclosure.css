@@ -6,7 +6,7 @@
   min-width: 0;
 }
 
-/* One line, so a pill, like a list row. */
+/* One line, so a pill. A filled well, like a select, because it opens. */
 .th-disclosure__summary {
   display: flex;
   align-items: center;
@@ -16,6 +16,7 @@
   padding: 0 calc(var(--space-2) + var(--curve-inset)) 0 var(--space-3);
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
+  background: var(--bg-field);
   color: var(--fg-default);
   font: var(--text-label);
   letter-spacing: var(--text-label-tracking);
@@ -29,11 +30,11 @@
 }
 
 .th-disclosure__summary:is(:hover, [data-force~="hover"]) {
-  background: var(--bg-hover);
+  background: var(--bg-control);
 }
 
 .th-disclosure__summary:is(:active, [data-force~="active"]) {
-  background: var(--bg-pressed);
+  background: var(--bg-control-pressed);
 }
 
 .th-disclosure__summary:is(:focus-visible, [data-force~="focus"]) {
@@ -88,5 +89,5 @@
 .th-disclosure__body {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3) 0;
+  padding: var(--space-2) 0 0;
 }

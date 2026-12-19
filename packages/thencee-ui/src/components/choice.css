@@ -1,13 +1,14 @@
 /* Choice list: pick one option (radios) or several (checkboxes) when each needs a one-line hint, such as
    who can see a link or which folders a project connects. Two or three short options with no hints take
-   th-segmented instead. Put it on a <fieldset> with a <legend class="th-choice__legend">, or on an element
-   with role="radiogroup" and aria-labelledby. Each option is a <label class="th-choice__item"> holding a
-   native input, so the browser owns checked, disabled and keyboard state. The option's title and hint each
-   stay on one line and truncate. */
+   th-segmented instead. Put th-choice on a <fieldset> with a <legend class="th-choice__legend">, then the
+   options in th-choice__options, one filled well, so the list lines up with the fields around it. Each
+   option is a <label class="th-choice__item"> holding a native input, so the browser owns checked,
+   disabled and keyboard state. A title and a hint each stay on one line and truncate. An on and off
+   setting is the same item with a th-switch at its end. */
 
 .th-choice {
   display: grid;
-  gap: var(--space-half);
+  gap: var(--space-1);
   box-sizing: border-box;
   min-width: 0;
   margin: 0;
@@ -15,22 +16,40 @@
   border: 0;
 }
 
-/* A long list scrolls inside itself, so the dialog around it keeps its size. It shows four and a half rows,
-   so a cut row says there is more. */
-.th-choice--scroll {
+/* The well. Its edge lines up with the fields; the options inset inside it, concentric with its corners. */
+.th-choice__options {
+  display: grid;
+  gap: var(--space-half);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-half);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-block);
+  background: var(--bg-field);
+}
+
+/* A long list scrolls inside its well, so the dialog around it keeps its size. It shows four and a half
+   rows, so a cut row says there is more. */
+.th-choice__options--scroll {
   max-height: calc(
     (var(--row-height) + var(--space-5) + var(--space-half)) * 4.5
   );
   overflow: auto;
 }
 
+.th-choice[aria-invalid="true"] > .th-choice__options {
+  border-color: var(--border-danger);
+}
+
 .th-choice__legend {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: var(--space-2);
   box-sizing: border-box;
   width: 100%;
-  padding: 0 0 var(--space-1);
+  min-height: var(--control-sm);
+  padding: 0;
   color: var(--fg-default);
   font: var(--text-label);
   letter-spacing: var(--text-label-tracking);
@@ -52,9 +71,8 @@
   box-sizing: border-box;
   min-width: 0;
   height: calc(var(--row-height) + var(--space-5));
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-edge);
-  border-radius: var(--radius-block);
+  padding: 0 calc(var(--space-3) - var(--space-half));
+  border-radius: calc(var(--radius-block) - var(--space-half));
   color: var(--fg-default);
   cursor: default;
   transition: background-color var(--duration-fast) var(--ease-out);
@@ -93,10 +111,6 @@
 .th-choice__item:has(:disabled) {
   opacity: var(--opacity-disabled);
   pointer-events: none;
-}
-
-.th-choice[aria-invalid="true"] .th-choice__item {
-  border-color: var(--border-danger);
 }
 
 .th-choice__text {

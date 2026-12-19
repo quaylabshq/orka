@@ -84,6 +84,8 @@ for (const theme of themes) {
       .locator(`[data-proof-dialog="${dialog.id}"] [data-proof-mode="default"]`)
       .click();
     for (const state of states) {
+      const frame = `[data-proof-static="${dialog.id}-${state}"]`;
+      if ((await page.locator(frame).count()) === 0) continue;
       const file = await shoot(
         page,
         `[data-proof-static="${dialog.id}-${state}"] .th-dialog`,
