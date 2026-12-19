@@ -1,12 +1,11 @@
-/* Button and icon button. Default look is secondary; modifiers pick the variant and size. */
+/* Button and icon button. Default look is secondary, a filled control with no outline; modifiers pick the variant and size. */
 
 .th-button {
   --_bg: var(--bg-control);
   --_bg-hover: var(--bg-control-hover);
   --_bg-pressed: var(--bg-control-pressed);
   --_fg: var(--fg-default);
-  --_border: var(--border-subtle);
-  --_border-hover: var(--border-default);
+  --_border: var(--border-edge);
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -37,7 +36,6 @@
 }
 
 .th-button:is(:hover, [data-force~="hover"]) {
-  border-color: var(--_border-hover);
   background: var(--_bg-hover);
 }
 
@@ -46,7 +44,7 @@
 }
 
 .th-button:is(:focus-visible, [data-force~="focus"]) {
-  outline: var(--focus-width) solid var(--border-focus);
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
@@ -61,7 +59,6 @@
   --_bg-pressed: var(--bg-inverse);
   --_fg: var(--fg-inverse);
   --_border: transparent;
-  --_border-hover: transparent;
 }
 
 /* Gray 12 has no hover step, so the primary button fades instead. */
@@ -78,8 +75,6 @@
   --_bg: transparent;
   --_bg-hover: var(--bg-hover);
   --_bg-pressed: var(--bg-pressed);
-  --_border: transparent;
-  --_border-hover: transparent;
 }
 
 .th-button--danger {
@@ -88,7 +83,6 @@
   --_bg-pressed: var(--bg-danger-hover);
   --_fg: var(--fg-on-danger);
   --_border: transparent;
-  --_border-hover: transparent;
 }
 
 .th-button--sm {

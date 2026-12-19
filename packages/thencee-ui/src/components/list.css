@@ -54,7 +54,9 @@
   background: var(--bg-selected);
 }
 
+/* Focus draws inside the row: a tone over its own fill, and an inset line. */
 .th-list__item:is(:focus-visible, [data-force~="focus"]) {
-  outline: var(--focus-width) solid var(--border-focus);
-  outline-offset: calc(var(--focus-width) * -1);
+  outline: none;
+  background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
+  box-shadow: var(--focus-row);
 }

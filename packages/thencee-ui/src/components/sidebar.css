@@ -1,4 +1,5 @@
-/* Sidebar. Fixed width; the project picker stays at the bottom. aria-current marks the open page. */
+/* Sidebar. Fixed width; the project picker stays at the bottom. aria-current marks the open page.
+   Its tone separates it from the content; the edge lines appear only under more contrast. */
 
 .th-sidebar {
   display: flex;
@@ -6,7 +7,7 @@
   box-sizing: border-box;
   width: var(--layout-sidebar-width);
   height: 100%;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-edge);
   background: var(--bg-subtle);
   color: var(--fg-default);
 }
@@ -86,8 +87,9 @@
 }
 
 .th-sidebar__item:is(:focus-visible, [data-force~="focus"]) {
-  outline: var(--focus-width) solid var(--border-focus);
-  outline-offset: calc(var(--focus-width) * -1);
+  outline: none;
+  background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
+  box-shadow: var(--focus-row);
 }
 
 .th-sidebar__item:is([data-disabled], [aria-disabled="true"]) {
@@ -98,5 +100,5 @@
 .th-sidebar__footer {
   margin-top: auto;
   padding: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-edge);
 }

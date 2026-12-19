@@ -1,0 +1,43 @@
+/* Page: a header slot and a banner slot of fixed height above a body that scrolls, on the content surface.
+   The banner slot is reserved even when empty, so a warning or error showing or hiding moves nothing.
+   Split panes and the reading column paint nothing, so they sit on this surface. */
+
+.th-page {
+  display: grid;
+  grid-template-rows:
+    var(--layout-toolbar-height)
+    calc(var(--layout-banner-slot) + var(--space-2))
+    minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-content, var(--bg-app));
+}
+
+/* Its one child, usually .th-toolbar, fills the slot. */
+.th-page__header {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Its one child, a .th-banner, fills the slot height. */
+.th-page__banner {
+  display: grid;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3) 0;
+}
+
+.th-page__body {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.th-page__body:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: calc(var(--focus-width) * -1);
+}

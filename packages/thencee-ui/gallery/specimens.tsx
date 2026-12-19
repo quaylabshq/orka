@@ -20,7 +20,6 @@ import {
   X,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { foundations } from "../src/registry.js";
 
 type ButtonState =
   "default" | "hover" | "focus" | "active" | "disabled" | "loading";
@@ -338,71 +337,6 @@ export function MemoryMenu() {
   );
 }
 
-/** One of each focus target, so the ring can be judged on neutral, selected and filled surfaces. */
-function FocusSet() {
-  return (
-    <div className="g-focus">
-      <div className="g-inline">
-        <button type="button" className="th-button" data-force="focus">
-          <span className="th-button__content">Share…</span>
-        </button>
-        <button
-          type="button"
-          className="th-button th-button--primary"
-          data-force="focus"
-        >
-          <span className="th-button__content">
-            <Plus />
-            New memory
-          </span>
-        </button>
-      </div>
-      <label className="th-input" data-force="focus">
-        <Search />
-        <input
-          className="th-input__control"
-          placeholder="Search memories"
-          aria-label="Search memories"
-          tabIndex={-1}
-        />
-      </label>
-      <div className="th-list g-focus__list" role="listbox" aria-label="Focus">
-        {["Focused row", "Focused selected row"].map((title, index) => (
-          <div
-            key={title}
-            className="th-list__item th-list__item--multiline"
-            role="option"
-            aria-selected={index === 1}
-            data-force="focus"
-          >
-            <span className="th-list__title">{title}</span>
-            <span />
-            <span className="th-list__meta">Updated 2 hours ago by Maya</span>
-          </div>
-        ))}
-      </div>
-      <nav className="th-sidebar g-sidebar-specimen" aria-label="Focus">
-        <div className="th-sidebar__section">
-          <a className="th-sidebar__item" href="#focus" data-force="focus">
-            <NotebookText />
-            <span className="th-sidebar__label">Focused item</span>
-          </a>
-          <a
-            className="th-sidebar__item"
-            href="#focus"
-            aria-current="page"
-            data-force="focus"
-          >
-            <NotebookText />
-            <span className="th-sidebar__label">Focused current item</span>
-            <span className="th-sidebar__count">128</span>
-          </a>
-        </div>
-      </nav>
-    </div>
-  );
-}
-
 export function Specimens() {
   return (
     <section id="specimens" className="g-section">
@@ -411,22 +345,6 @@ export function Specimens() {
         Package component classes in every state. Hover, pressed and focus are
         forced with data-force so all states show at once.
       </p>
-
-      <h3 id="focus" className="g-subtitle">
-        Focus
-      </h3>
-      <p className="g-muted">
-        Keyboard focus on a button, a field, a list row and a sidebar item.
-      </p>
-      <div className="g-grid">
-        <Specimen
-          title={`${foundations.focus.width}px ring, ${foundations.focus.offset}px gap`}
-        >
-          <div className="g-island">
-            <FocusSet />
-          </div>
-        </Specimen>
-      </div>
 
       <h3 className="g-subtitle">Buttons</h3>
       <Matrix columns={buttonStates} rows={buttonRows} />

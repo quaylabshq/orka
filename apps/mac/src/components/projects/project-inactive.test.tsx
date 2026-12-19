@@ -13,6 +13,7 @@ import {
   inactiveReason,
   inactiveMessage,
   removalWarning,
+  restoreProblem,
 } from "./project-inactive.js";
 import { ToastProvider, ToastViewport } from "../ui/toasts.js";
 
@@ -46,7 +47,7 @@ function renderBanner(value: Project) {
   });
   render(
     <ToastProvider scope="test">
-      <InactiveProject project={value} busy={false} run={run} />
+      <InactiveProject project={value} busy={false} offline={false} run={run} />
       <ToastViewport modal />
     </ToastProvider>,
   );
@@ -95,6 +96,35 @@ test("each inactive state uses its current lifecycle status", () => {
   expect(inactiveReason({ ...deleted, purged: true, revoked: true })).toBe(
     "purged",
   );
+});
+
+test("a failed restore explains the problem without a status code", () => {
+  const cases: [unknown, string][] = [
+    [
+      "Cloud unavailable; local work stays queued",
+      "Thencee couldn’t reach the service. Check your connection and try again.",
+    ],
+    [
+      new Error("409: The project restore window has expired"),
+      "This project can no longer be restored. Its restore window has ended.",
+    ],
+    [
+      "409: Project changed; refresh and review it again",
+      "This project changed. Try again.",
+    ],
+    [
+      "403: Only project owners can change the project lifecycle",
+      "Only the project owner can restore it.",
+    ],
+    [
+      new Error("Another operation is in progress. Try again shortly."),
+      "Another operation is in progress. Try again shortly.",
+    ],
+    ["503: Service unavailable", "Couldn’t restore this project. Try again."],
+    [undefined, "Couldn’t restore this project. Try again."],
+  ];
+  for (const [error, message] of cases)
+    expect(restoreProblem(error)).toBe(message);
 });
 
 test("export writes the project to the path the user picks", async () => {

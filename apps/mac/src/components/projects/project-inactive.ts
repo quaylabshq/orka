@@ -1,4 +1,6 @@
+import { createRequestId } from "../../lib/request-id.js";
 import type { Project } from "../../types.js";
+import { invoke } from "../platform/product-command.js";
 
 export type InactiveReason = "archived" | "deleted" | "purged" | "removed";
 
@@ -8,6 +10,20 @@ export function inactiveReason(project: Project): InactiveReason | null {
   if (project.deletedAt) return "deleted";
   if (project.archivedAt) return "archived";
   return null;
+}
+
+export function changeProjectArchive(
+  target: Project,
+  action: "archive" | "restore",
+) {
+  return invoke("project_command", {
+    action,
+    input: {
+      projectId: target.id,
+      requestId: createRequestId(),
+      expectedRevision: target.lifecycleRevision ?? 0,
+    },
+  });
 }
 
 function restoreDeadline(project: Project): string | null {
@@ -48,6 +64,31 @@ export function inactiveMessage(project: Project): string {
     default:
       return "";
   }
+}
+
+const restoreProblems: [RegExp, string][] = [
+  [
+    /^Cloud unavailable; local work stays queued$/,
+    "Thencee couldn’t reach the service. Check your connection and try again.",
+  ],
+  [
+    /^409: The project restore window has expired/,
+    "This project can no longer be restored. Its restore window has ended.",
+  ],
+  [/^409: /, "This project changed. Try again."],
+  [/^403: /, "Only the project owner can restore it."],
+  [
+    /^Another operation is in progress\. Try again shortly\.$/,
+    "Another operation is in progress. Try again shortly.",
+  ],
+];
+
+export function restoreProblem(error: unknown): string {
+  const text = String(error).replace(/^Error:\s*/, "");
+  return (
+    restoreProblems.find(([pattern]) => pattern.test(text))?.[1] ??
+    "Couldn’t restore this project. Try again."
+  );
 }
 
 export function removalWarning(project?: Project): string {

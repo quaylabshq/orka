@@ -7,7 +7,7 @@
   box-sizing: border-box;
   height: var(--space-5);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-control);
   background: var(--bg-control);
   color: var(--fg-muted);
@@ -17,7 +17,6 @@
 }
 
 .th-badge--accent {
-  border-color: transparent;
   background: var(--bg-accent-subtle);
   color: var(--fg-accent);
 }

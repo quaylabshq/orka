@@ -16,7 +16,11 @@ import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { TextField } from "../ui/text-field.js";
 import { Icon } from "../ui/icon.js";
-import { inactiveReason } from "../projects/project-inactive.js";
+import {
+  changeProjectArchive,
+  inactiveReason,
+} from "../projects/project-inactive.js";
+import { ArchiveProjectDialog } from "../projects/archive-project-dialog.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 
 const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
@@ -81,20 +85,6 @@ function groupProjects(catalog?: ProjectCatalog) {
   return groups;
 }
 
-export function changeProjectArchive(
-  target: Project,
-  action: "archive" | "restore",
-) {
-  return invoke("project_command", {
-    action,
-    input: {
-      projectId: target.id,
-      requestId: createRequestId(),
-      expectedRevision: target.lifecycleRevision ?? 0,
-    },
-  });
-}
-
 export function SettingsDanger({
   project,
   catalog,
@@ -126,6 +116,7 @@ export function SettingsDanger({
       ? { kind: "delete", project }
       : null,
   );
+  const [archiving, setArchiving] = useState<Project | null>(null);
   const [typed, setTyped] = useState("");
   const [memberCount, setMemberCount] = useState<number | null>(members);
   const [policyRevision, setPolicyRevision] = useState(0);
@@ -379,10 +370,9 @@ export function SettingsDanger({
                     aria-busy={lifecycleProjectId === project.id}
                     disabled={disabled}
                     onClick={() =>
-                      void lifecycle(
-                        project,
-                        project.archivedAt ? "restore" : "archive",
-                      )
+                      project.archivedAt
+                        ? void lifecycle(project, "restore")
+                        : setArchiving(project)
                     }
                   >
                     {lifecycleProjectId === project.id ? (
@@ -552,6 +542,16 @@ export function SettingsDanger({
         <p className="project-lifecycle-feedback" role="status">
           {notice}
         </p>
+      )}
+      {archiving && (
+        <ArchiveProjectDialog
+          project={archiving}
+          onClose={() => setArchiving(null)}
+          onArchive={() => {
+            setArchiving(null);
+            void lifecycle(archiving, "archive");
+          }}
+        />
       )}
       {dialog && (
         <Modal

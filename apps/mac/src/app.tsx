@@ -72,11 +72,10 @@ import {
   ProjectPicker,
   projectLabel,
 } from "./components/workspace/project-navigation.js";
+import { ArchiveProjectDialog } from "./components/projects/archive-project-dialog.js";
 import { InactiveProject } from "./components/projects/inactive-project.js";
-import {
-  changeProjectArchive,
-  SettingsDanger,
-} from "./components/settings/settings-danger.js";
+import { changeProjectArchive } from "./components/projects/project-inactive.js";
+import { SettingsDanger } from "./components/settings/settings-danger.js";
 import {
   FolderConnectionPrompt,
   ProjectEmptyState,
@@ -494,21 +493,12 @@ function WorkspaceApp({
         )
       : undefined;
   useEffect(() => {
-    if (!projectLifecycle) return;
-    if (!lifecycleTarget) {
-      setProjectLifecycle(null);
-      return;
-    }
-    const { action } = projectLifecycle;
-    if (action === "delete") return;
-    setProjectLifecycle(null);
-    void act(() => changeProjectArchive(lifecycleTarget, action), {
-      successTitle: "Project archived",
-      errorTitle: "Couldn’t archive project",
-    });
-  }, [act, projectLifecycle, lifecycleTarget]);
+    if (projectLifecycle && !lifecycleTarget) setProjectLifecycle(null);
+  }, [projectLifecycle, lifecycleTarget]);
   const deleteTarget =
     projectLifecycle?.action === "delete" ? lifecycleTarget : undefined;
+  const archiveTarget =
+    projectLifecycle?.action === "archive" ? lifecycleTarget : undefined;
   const leaveSettings = (
     action: () => void,
     onGuardCloseAutoFocus?: (accepted: boolean) => void,
@@ -527,8 +517,7 @@ function WorkspaceApp({
     leaveSettings(
       () => setProjectLifecycle({ id, scope: workspaceScope, action }),
       (accepted) => {
-        if (!accepted || action !== "delete")
-          projectPickerTrigger.current?.focus();
+        if (!accepted) projectPickerTrigger.current?.focus();
       },
     );
   const openProjectSettings = (id: string, section: SettingsSection) => {
@@ -731,6 +720,7 @@ function WorkspaceApp({
     if (actionNotice) setNotice(actionNotice.title);
   }, [actionNotice, setNotice]);
   const index = useIndexFilters(projectScope);
+  const offline = state.sync ? !state.sync.online : false;
   const inactiveProject = state.inactive?.find((item) => item.id === project);
   const selectedProject =
     state.projects.find((p) => p.id === project) ?? inactiveProject;
@@ -1217,6 +1207,7 @@ function WorkspaceApp({
     connectorDialog ||
     governance ||
     deleteTarget ||
+    archiveTarget ||
     (repositorySetupProject && !alreadyConnectedRepositories)
   );
   const workspaceUsageScreen =
@@ -1686,6 +1677,7 @@ function WorkspaceApp({
               key={inactiveProject.id}
               project={inactiveProject}
               busy={busy}
+              offline={offline}
               run={(action, feedback) => run(action, true, feedback)}
             />
           ) : !selectedProject ? (
@@ -1821,7 +1813,7 @@ function WorkspaceApp({
                     view={view}
                     act={act}
                     state={state}
-                    offline={state.sync ? !state.sync.online : false}
+                    offline={offline}
                     onRefresh={refresh}
                     onGovernance={() =>
                       selected.local
@@ -1915,6 +1907,24 @@ function WorkspaceApp({
                   event.preventDefault();
                   projectPickerTrigger.current?.focus();
                 },
+              }}
+            />
+          )}
+          {archiveTarget && (
+            <ArchiveProjectDialog
+              key={archiveTarget.id}
+              project={archiveTarget}
+              onClose={() => setProjectLifecycle(null)}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                projectPickerTrigger.current?.focus();
+              }}
+              onArchive={() => {
+                setProjectLifecycle(null);
+                void act(() => changeProjectArchive(archiveTarget, "archive"), {
+                  successTitle: "Project archived",
+                  errorTitle: "Couldn’t archive project",
+                });
               }}
             />
           )}

@@ -1,0 +1,46 @@
+/* Row: children side by side, centered on one line, with one gap from the spacing scale between them.
+   Children keep their own width; .th-row__fill takes the rest and lets its text truncate. */
+
+.th-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.th-row--gap-1 {
+  gap: var(--space-1);
+}
+
+.th-row--gap-3 {
+  gap: var(--space-3);
+}
+
+.th-row--gap-4 {
+  gap: var(--space-4);
+}
+
+.th-row--gap-6 {
+  gap: var(--space-6);
+}
+
+.th-row--start {
+  align-items: flex-start;
+}
+
+.th-row--baseline {
+  align-items: baseline;
+}
+
+.th-row--between {
+  justify-content: space-between;
+}
+
+.th-row--wrap {
+  flex-wrap: wrap;
+}
+
+.th-row__fill {
+  flex: 1;
+  min-width: 0;
+}

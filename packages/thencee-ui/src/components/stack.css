@@ -1,0 +1,42 @@
+/* Stack: children in a column with one gap from the spacing scale between them. It sets no padding,
+   and its children set no margin. */
+
+.th-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.th-stack--gap-1 {
+  gap: var(--space-1);
+}
+
+.th-stack--gap-2 {
+  gap: var(--space-2);
+}
+
+.th-stack--gap-3 {
+  gap: var(--space-3);
+}
+
+.th-stack--gap-6 {
+  gap: var(--space-6);
+}
+
+.th-stack--gap-8 {
+  gap: var(--space-8);
+}
+
+/* Children stretch to the stack's width unless an alignment keeps their own width. */
+.th-stack--start {
+  align-items: flex-start;
+}
+
+.th-stack--center {
+  align-items: center;
+}
+
+.th-stack--end {
+  align-items: flex-end;
+}

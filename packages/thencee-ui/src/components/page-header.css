@@ -1,0 +1,57 @@
+/* Page header: a title on one line, an optional meta line under it, and actions on the right.
+   A long title truncates; put the full title in the element's title attribute. */
+
+.th-page-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.th-page-header__text {
+  display: grid;
+  flex: 1;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.th-page-header__title,
+.th-page-header__meta {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-page-header__title {
+  color: var(--fg-default);
+  font: var(--text-heading);
+  letter-spacing: var(--text-heading-tracking);
+}
+
+.th-page-header__meta {
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+}
+
+.th-page-header__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* A skeleton sits inline in the title or meta line, so the line keeps its height while it loads. */
+:is(.th-page-header__title, .th-page-header__meta) > .th-skeleton {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.th-page-header__title > .th-skeleton {
+  width: calc(var(--space-16) * 4);
+}
+
+.th-page-header__meta > .th-skeleton {
+  width: calc(var(--space-16) * 2.5);
+}

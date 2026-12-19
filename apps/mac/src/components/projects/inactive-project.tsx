@@ -1,14 +1,25 @@
 import { useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { save } from "@tauri-apps/plugin-dialog";
-import { DownloadIcon, FolderIcon, PauseIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  FolderIcon,
+  PauseIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import type { Project } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { Icon } from "../ui/icon.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { projectLabel } from "../workspace/project-navigation.js";
-import { inactiveMessage, removalWarning } from "./project-inactive.js";
+import {
+  changeProjectArchive,
+  inactiveMessage,
+  inactiveReason,
+  removalWarning,
+  restoreProblem,
+} from "./project-inactive.js";
 import { useToasts } from "../ui/toasts.js";
 import type { Run } from "../library/use-resource-actions.js";
 
@@ -17,10 +28,12 @@ const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 export function InactiveProject({
   project,
   busy,
+  offline,
   run,
 }: {
   project: Project;
   busy: boolean;
+  offline: boolean;
   run: Run;
 }) {
   const { notify } = useToasts();
@@ -28,8 +41,27 @@ export function InactiveProject({
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removalError, setRemovalError] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState("");
   const [error, setError] = useState("");
   const name = projectLabel(project);
+  const reason = inactiveReason(project);
+  const restorable = reason === "archived" || reason === "deleted";
+  const canRestore = restorable && project.role === "owner";
+  const restoreProject = async () => {
+    if (busy || restoring || offline) return;
+    setRestoreError("");
+    setRestoring(true);
+    try {
+      await run(() => changeProjectArchive(project, "restore"), {
+        successTitle: "Project restored",
+      });
+    } catch (cause) {
+      setRestoreError(restoreProblem(cause));
+    } finally {
+      setRestoring(false);
+    }
+  };
   const removeProject = async () => {
     if (busy || removing) return;
     setRemoving(true);
@@ -87,22 +119,44 @@ export function InactiveProject({
         <div className="inactive-project-copy">
           <h2>Sync paused</h2>
           <p>{inactiveMessage(project)}</p>
+          {restorable && !canRestore && (
+            <p>Only the project owner can restore it.</p>
+          )}
         </div>
         <p className="inactive-project-hint">
           Export the content saved on this Mac before removing the project.
         </p>
         <div className="inactive-project-actions">
+          {canRestore && (
+            <Button
+              variant="primary"
+              aria-busy={restoring}
+              disabled={busy || restoring || exporting || offline}
+              onClick={() => void restoreProject()}
+            >
+              {restoring ? (
+                <ActivityIndicator />
+              ) : (
+                <Icon icon={RotateCcwIcon} />
+              )}
+              {restoring
+                ? "Restoring…"
+                : restoreError
+                  ? "Try again"
+                  : "Restore project"}
+            </Button>
+          )}
           <Button
-            variant="primary"
+            variant={canRestore ? "secondary" : "primary"}
             aria-busy={exporting}
-            disabled={busy || exporting}
+            disabled={busy || exporting || restoring}
             onClick={() => void exportProject()}
           >
             {exporting ? <ActivityIndicator /> : <Icon icon={DownloadIcon} />}
             {exporting ? "Exporting…" : "Export"}
           </Button>
           <Button
-            disabled={busy || exporting}
+            disabled={busy || exporting || restoring}
             onClick={() => {
               setRemovalError("");
               setConfirming(true);
@@ -111,6 +165,17 @@ export function InactiveProject({
             Remove from this Mac
           </Button>
         </div>
+        {canRestore && offline ? (
+          <p className="project-lifecycle-feedback" role="status">
+            You’re offline. Reconnect to restore this project.
+          </p>
+        ) : (
+          restoreError && (
+            <p className="project-lifecycle-feedback" role="alert">
+              {restoreError}
+            </p>
+          )
+        )}
         {error && (
           <p className="project-lifecycle-feedback" role="alert">
             {error}

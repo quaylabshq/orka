@@ -1,0 +1,11 @@
+/* Reading column: a measure-limited column for a memory's header, facts and content, centered in its region.
+   It owns the inset around the content and the gap between its blocks. */
+
+.th-reading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: var(--layout-reading-width);
+  margin-inline: auto;
+  padding: var(--space-6);
+}
