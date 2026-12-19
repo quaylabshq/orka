@@ -392,9 +392,13 @@ test("Setup choice: choosing a card moves nothing and resizes nothing", async ({
       await rects(page, ".ob-setup .ob-choice, .ob-setup .ob-choice__text *"),
     ).toEqual(inside);
   }
-  await expect(page.getByRole("radio", { name: /Just for me/ })).toHaveCSS(
-    "box-shadow",
-    /inset/,
+  await expect(page.getByRole("radio", { name: /Just for me/ })).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(page.getByRole("radio", { name: /With my team/ })).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
   );
   expect(await rects(page, ".ob-shell__footer > button")).toEqual(footer);
 });
