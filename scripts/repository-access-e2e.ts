@@ -63,6 +63,7 @@ const movedAgain = {
 };
 const inaccessibleRemote = "fixtures/inaccessible";
 const matchRequests: string[] = [];
+const additionalMatches = new Map<string, string>();
 let unavailableRemoteReason = "github-access";
 let recovery:
   | {
@@ -170,6 +171,11 @@ const server = createServer((req, res) => {
       }
       if (input.action === "match-source") {
         matchRequests.push(input.input?.remote ?? "");
+        const other = additionalMatches.get(input.input?.remote ?? "");
+        if (other) {
+          res.end(JSON.stringify({ state: "matched", sourceId: other }));
+          return;
+        }
         res.end(
           JSON.stringify(
             recovery.unavailable
@@ -781,6 +787,38 @@ try {
     path: home,
     sources: [originalSource, staleSource],
   });
+  recovery.registered = [staleSource];
+  additionalMatches.set("new-team/renamed", sourceId);
+  additionalMatches.set("new-team/other", staleSourceId);
+  additionalMatches.set(addedRepository.fullName, staleSourceId);
+  for (const cached of [true, false]) {
+    const path = createCheckout(
+      `ambiguous-${cached}`,
+      "git@github.com:new-team/renamed.git",
+    );
+    addRemote(
+      path,
+      "upstream",
+      cached ? addedRepository.cloneUrl : "git@github.com:new-team/other.git",
+    );
+    for (const separateOnUnavailable of [false, true]) {
+      await assert.rejects(
+        command("connect-source-folder", {
+          projectId,
+          path,
+          separateOnUnavailable,
+        }),
+        /Several sources match/,
+      );
+    }
+    assert.equal(
+      recovery.registered.length,
+      1,
+      "An ambiguous checkout cannot create another source",
+    );
+  }
+  additionalMatches.clear();
+  recovery.registered = [];
   const withStaleAlias = createCheckout("stale-alias", inaccessibleUrl);
   addRemote(withStaleAlias, "upstream", movedAgain.cloneUrl);
   assert.equal(

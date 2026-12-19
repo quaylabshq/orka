@@ -1120,29 +1120,42 @@ pub(crate) async fn connect_sources_locked(
         } else {
             let local = checkout_source_match(&sources, &root, &remote);
             let allow_separate = options.separate_on_unavailable && project["role"] == "owner";
-            let matched = if recovery
-                && !matches!(local, Ok(CheckoutSourceMatch::Existing(_)))
-                && sources.iter().any(|source| {
-                    is_active_source(source) && source["repository"]["id"].is_string()
-                }) {
-                if let Some((owner, origin)) = identity_scope {
-                    match recovery::matching_source((owner, origin), &id, &root).await {
-                        Ok(Some(matched)) => Some(sources.iter().position(|source| {
-                            is_active_source(source)
-                                && source["id"] == matched
-                                && source["repository"]["id"].is_string()
-                        }).ok_or("The matching source changed. Refresh the project before connecting.")?),
-                        Ok(None) => None,
-                        Err(_) if allow_separate && matches!(local,
-                            Ok(CheckoutSourceMatch::New | CheckoutSourceMatch::DifferentNamedRepository(_))) => None,
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    None
+            let check_remotes = match &local {
+                Ok(CheckoutSourceMatch::Existing(index)) => {
+                    // One cached URL can hide a second, transferred repository.
+                    remote.as_ref().is_ok_and(|keys| keys.len() > 1)
+                        && sources[*index]["path"]
+                            .as_str()
+                            .is_none_or(|path| Path::new(path) != root)
                 }
-            } else {
-                None
+                _ => true,
             };
+            let linked = sources
+                .iter()
+                .any(|source| is_active_source(source) && source["repository"]["id"].is_string());
+            let mut matched = None;
+            if let Some((owner, origin)) =
+                identity_scope.filter(|_| recovery && check_remotes && linked)
+            {
+                if let Some(id) =
+                    recovery::matching_source((owner, origin), &id, &root, allow_separate).await?
+                {
+                    let index = sources
+                        .iter()
+                        .position(|source| {
+                            is_active_source(source)
+                                && source["id"] == id
+                                && source["repository"]["id"].is_string()
+                        })
+                        .ok_or(
+                            "The matching source changed. Refresh the project before connecting.",
+                        )?;
+                    if matches!(local, Ok(CheckoutSourceMatch::Existing(other)) if other != index) {
+                        return Err(recovery::AMBIGUOUS.into());
+                    }
+                    matched = Some(index);
+                }
+            }
             match matched {
                 Some(index) => Some(index),
                 None => match local? {

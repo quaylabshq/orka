@@ -189,6 +189,7 @@ export async function settingsFixture(
     repositoryRecovery?:
       | "repair"
       | "retry"
+      | "denied-member"
       | "github-sign-in"
       | "github-access"
       | "original-clone"
@@ -1046,7 +1047,14 @@ export async function settingsFixture(
               };
             if (action === "poll") return { connected: true };
             if (action === "open-github") return;
-            if (action === "access-status") return { state: "ready" };
+            if (action === "access-status")
+              return {
+                state:
+                  options.repositoryRecovery === "denied-member"
+                    ? "access_unavailable"
+                    : "ready",
+              };
+            if (action === "requests") return { items: [] };
             if (action === "review-source-folders") {
               if (options.failFolderReviewAfterFirst && folderReviews++ > 0)
                 throw new Error("Couldn’t check source folders");
@@ -1084,6 +1092,8 @@ export async function settingsFixture(
               return true;
             }
             if (action === "verify-source-folder") {
+              if (options.repositoryRecovery === "denied-member")
+                return { state: "unavailable", reason: "github-access" };
               if (
                 options.repositoryRecovery === "github-sign-in" ||
                 options.repositoryRecovery === "github-access"

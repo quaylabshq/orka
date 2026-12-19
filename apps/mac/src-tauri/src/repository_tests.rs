@@ -275,6 +275,12 @@ mod transfer {
         fs::rename(&f.root, &moved).unwrap();
         f.root = moved;
         git(&f.root, &["remote", "set-url", "origin", CURRENT]);
+        if !linked {
+            let log = f.root.join(".git/logs/HEAD");
+            let entry = fs::read_to_string(&log).unwrap();
+            let (prefix, _) = entry.split_once('\t').unwrap();
+            fs::write(log, format!("{prefix}\tclone: from {ORIGINAL}\n")).unwrap();
+        }
         (listener, context)
     }
 
@@ -427,13 +433,54 @@ mod transfer {
     }
 
     #[tokio::test]
+    async fn a_clone_hint_that_conflicts_with_an_existing_link_offers_that_source() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, false).await;
+        let id = f.project["id"].as_str().unwrap();
+        let mut project = crate::governance::project(&f.db, id).unwrap();
+        let other = uuid::Uuid::new_v4().to_string();
+        project["sources"].as_array_mut().unwrap().push(json!({
+            "id":other,"name":"linked","repository":verified()["repository"],"repositoryRevision":1
+        }));
+        db::upsert(&f.db, "projects", id, id, &project).unwrap();
+        let before = crate::governance::project(&f.db, id).unwrap();
+        let mut verify = verify_request(id);
+        verify["input"]["previousRemote"] = json!("former/desktop");
+        let lookup =
+            json!({"action":"match-source","input":{"projectId":id,"remote":"team/renamed"}});
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                (
+                    ACTION,
+                    verify,
+                    409,
+                    json!({"error":"This repository is already linked to a source in this project"}),
+                ),
+                (
+                    ACTION,
+                    lookup,
+                    200,
+                    json!({"state":"matched","sourceId":other}),
+                ),
+            ],
+        ));
+        let review = repository_command(
+            "verify-source-folder".into(),
+            json!({"projectId":id,"sourceId":SOURCE,"path":f.root}),
+            context,
+        )
+        .await
+        .unwrap();
+        assert_eq!(review["matchingSource"]["id"], other);
+        assert_eq!(crate::governance::project(&f.db, id).unwrap(), before);
+        finish(server).await;
+    }
+
+    #[tokio::test]
     async fn owner_confirms_the_original_clone_remote_to_repair_a_pin_only_source() {
         let mut f = Fixture::new();
         let (listener, context) = moved_checkout(&mut f, false).await;
-        let log = f.root.join(".git/logs/HEAD");
-        let entry = fs::read_to_string(&log).unwrap();
-        let (prefix, _) = entry.split_once('\t').unwrap();
-        fs::write(log, format!("{prefix}\tclone: from {ORIGINAL}\n")).unwrap();
         let id = f.project["id"].as_str().unwrap();
         let queued = f.outbox();
         let mut check = verify_request(id);

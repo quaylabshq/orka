@@ -15,7 +15,12 @@ const MAX_REMOTE_CHECKS: usize = 8;
 const MATCH_UNAVAILABLE: &str =
     "Couldn’t check whether this repository is already in this project. Retry or choose an existing source.";
 
-// Give a transient failure one more attempt within the original folder deadline.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const AMBIGUOUS: &str =
+    "Several sources match this repository. Choose the intended source in Source folders.";
+
+// Keep the full timeout for a slow lookup. Share the two attempts' time budget
+// across all remotes in a folder.
 // Only identity checks go through here. Never replay a repair or a connection.
 async fn check_repository(
     context: &Context,
@@ -23,8 +28,8 @@ async fn check_repository(
     input: Value,
     deadline: Instant,
 ) -> Result<Value> {
-    let first = deadline.min(Instant::now() + Duration::from_secs(5));
-    for limit in [first, deadline] {
+    for _ in 0..2 {
+        let limit = deadline.min(Instant::now() + CHECK_TIMEOUT);
         if Instant::now() >= limit {
             break;
         }
@@ -51,12 +56,13 @@ pub(crate) async fn matching_source(
     (user, service): (&str, &str),
     project: &str,
     root: &Path,
+    allow_unavailable: bool,
 ) -> Result<Option<String>> {
     let context = Context {
         user: user.into(),
         service: service.into(),
     };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + 2 * CHECK_TIMEOUT;
     let names = github_source_remotes(root)?;
     if names.len() > MAX_REMOTE_CHECKS {
         return Err(MATCH_UNAVAILABLE.into());
@@ -72,7 +78,7 @@ pub(crate) async fn matching_source(
             Some("matched") => {
                 let id = reply["sourceId"].as_str().ok_or(MATCH_UNAVAILABLE)?;
                 if matched.as_deref().is_some_and(|previous| previous != id) {
-                    return Err("Several sources match this repository. Use Choose folder beside the intended source.".into());
+                    return Err(AMBIGUOUS.into());
                 }
                 matched = Some(id.to_owned());
             }
@@ -89,7 +95,7 @@ pub(crate) async fn matching_source(
             _ => return Err(MATCH_UNAVAILABLE.into()),
         }
     }
-    if matched.is_some() {
+    if matched.is_some() || allow_unavailable {
         return Ok(matched);
     }
     match unavailable {
@@ -232,6 +238,8 @@ pub(crate) async fn verify(
     if names.is_empty() {
         return Ok(json!({"state":"different"}));
     }
+    let folder = crate::indexer::folder_identity(root)?;
+    let git = github_checkout_identity(root)?;
     let current = source["repository"]["cloneUrl"]
         .as_str()
         .and_then(github_remote_name);
@@ -240,7 +248,7 @@ pub(crate) async fn verify(
         names.swap(0, index);
     }
     let mut fallback = json!({"state":"different","checkoutRemote":names.first()});
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + 2 * CHECK_TIMEOUT;
     for name in names.into_iter().take(MAX_REMOTE_CHECKS) {
         let mut input = json!({"projectId":project,"sourceId":source["id"],"remote":name});
         if let Some(previous) = previous {
@@ -250,6 +258,12 @@ pub(crate) async fn verify(
         reply["checkoutRemote"] = json!(name);
         match reply["state"].as_str() {
             Some("verified" | "repairable") => {
+                if crate::indexer::folder_identity(root)? != folder
+                    || github_checkout_identity(root)? != git
+                    || !github_source_remotes(root)?.contains(&name)
+                {
+                    return Err("This checkout changed. Choose the folder again.".into());
+                }
                 return Ok(reply);
             }
             Some("unavailable") if reply["reason"] == "retry" => return Ok(reply),
@@ -409,16 +423,16 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     };
     let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
-    let repair_identity = if repairing {
-        Some((
-            crate::indexer::folder_identity(&root)?,
-            github_checkout_identity(&root)?,
-        ))
-    } else {
-        None
-    };
     let mut reply = match location {
-        Ok(()) => verify(scope, project_id, &selected, &root, previous.as_deref()).await?,
+        Ok(()) => match verify(scope, project_id, &selected, &root, previous.as_deref()).await {
+            // A legacy hint may identify a repository already linked to another source.
+            Err(message)
+                if lookup_alternate && previous.is_some() && message.starts_with("409:") =>
+            {
+                json!({"state":"different","message":message})
+            }
+            result => result?,
+        },
         Err(message) if repairing => return Err(message),
         Err(message) => json!({"state":"different","message":message}),
     };
@@ -442,12 +456,12 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                 Some("different" | "needs-owner" | "unavailable")
             )
         {
-            if let Some(alternate) = matching_source(scope, project_id, &root)
-                .await
-                .ok()
-                .flatten()
-                .filter(|id| id != source_id)
-            {
+            let alternate = match matching_source(scope, project_id, &root, false).await {
+                Ok(matched) => matched,
+                Err(message) if message == AMBIGUOUS => return Err(message),
+                Err(_) => None,
+            };
+            if let Some(alternate) = alternate.filter(|id| id != source_id) {
                 let db = context.database()?;
                 if let Err(message) =
                     sources::check_checkout_location(&db, project_id, Some(&alternate), &root)
@@ -485,16 +499,6 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
             return Err("Enter this source’s previous GitHub repository before repairing it".into())
         }
     };
-    if let Some((folder, git)) = repair_identity {
-        if crate::indexer::folder_identity(&root)? != folder
-            || github_checkout_identity(&root)? != git
-            || !github_source_remotes(&root)?
-                .iter()
-                .any(|name| name == remote)
-        {
-            return Err("This checkout changed. Choose the folder again.".into());
-        }
-    }
     let repaired = context
         .api(
             "repair-source",

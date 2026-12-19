@@ -34,6 +34,7 @@ export function RepositoryRecovery({
   controller,
   onClose,
   onConnected,
+  onRequestAccess,
   onAddRepository,
   selection,
 }: {
@@ -44,6 +45,7 @@ export function RepositoryRecovery({
   controller: RepositoryController;
   onClose: (selection?: RecoverySelection) => void;
   onConnected: () => void;
+  onRequestAccess?: (selection: RecoverySelection) => void;
   onAddRepository?: () => void;
   selection?: RecoverySelection;
 }) {
@@ -119,7 +121,7 @@ export function RepositoryRecovery({
   }
 
   const recheck = useEffectEvent(() => {
-    if (path && !pending && (checkAccess || signIn))
+    if (path && !pending && !authorization && (checkAccess || signIn))
       void run(() => verify(path));
   });
   useEffect(() => {
@@ -128,11 +130,8 @@ export function RepositoryRecovery({
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [awaitingAccess]);
-  const onAuthorized = useEffectEvent(() => {
-    if (signIn) recheck();
-  });
   useEffect(() => {
-    if (authorizationConnectedVersion) onAuthorized();
+    if (authorizationConnectedVersion) recheck();
   }, [authorizationConnectedVersion]);
 
   async function manageAccess() {
@@ -271,7 +270,7 @@ export function RepositoryRecovery({
       className="repository-dialog"
       closeDisabled={busy}
       onClose={dismiss}
-      error={error || (signIn ? controller.error : "")}
+      error={error || (signIn || checkAccess ? controller.error : "")}
       fullWidthError
       footer={
         <>
@@ -360,6 +359,27 @@ export function RepositoryRecovery({
         <p role="status" className={status ? undefined : "sr-only"}>
           {status}
         </p>
+      )}
+      {checkAccess && !authorization && (
+        <details className="repository-help">
+          <summary>Still need access?</summary>
+          {onRequestAccess && (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => onRequestAccess({ path, previousRemote })}
+            >
+              Request access
+            </Button>
+          )}
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => void controller.run(controller.connectGitHub)}
+          >
+            Connect another GitHub account
+          </Button>
+        </details>
       )}
       {state === "different" && !matching && owner && onAddRepository && (
         <Button size="sm" disabled={busy} onClick={onAddRepository}>

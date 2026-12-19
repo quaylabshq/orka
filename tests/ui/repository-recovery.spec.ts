@@ -593,3 +593,35 @@ test("an owner can confirm a transferred clone without entering its former name"
     expectedRepositoryId: "1234",
   });
 });
+
+test("a denied member can request access or switch accounts without losing their folder", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    role: "member",
+    sourceRows: [{ ...desktop, repository: duplicateSourceRows[1].repository }],
+    repositoryRecovery: "denied-member",
+  });
+  const open = settings.getByRole("button", {
+    name: "Repair connection",
+    exact: true,
+  });
+  await open.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await dialog.getByText("Still need access?").click();
+  await expect(
+    dialog.getByRole("button", { name: "Connect another GitHub account" }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Request access" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Reason for repository access" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await open.click();
+  await expect(
+    dialog.getByText("/Projects/website", { exact: true }),
+  ).toBeVisible();
+});

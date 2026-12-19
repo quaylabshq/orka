@@ -207,6 +207,19 @@ export function RepositoryConnections({
         owner={project.role === "owner"}
         controller={controller}
         selection={dialog.selection}
+        onRequestAccess={
+          access[dialog.source.id]?.state === "access_unavailable" &&
+          !requested.includes(dialog.source.id)
+            ? (selection) => {
+                setPendingRecovery({
+                  ...pendingRecovery,
+                  [recoveryKey(dialog.source.id)]: selection,
+                });
+                setReason("");
+                setDialog({ kind: "request", source: dialog.source });
+              }
+            : undefined
+        }
         onClose={(selection) => {
           const nextPending = { ...pendingRecovery };
           const key = recoveryKey(dialog.source.id);
