@@ -26,7 +26,8 @@
 }
 .live-toolbar,
 .live-heading,
-.live-option > span {
+.live-option,
+.live-list h3 {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -55,10 +56,8 @@
 .live-option {
   flex: none;
   width: 100%;
-  display: grid;
   text-align: left;
-  gap: 4px;
-  padding: 10px;
+  padding: 9px 10px;
   border-radius: var(--radius-control);
   color: var(--text-primary);
   min-width: 0;
@@ -69,7 +68,7 @@
 .live-option[aria-current] {
   background: var(--state-pressed);
 }
-.live-option > span,
+.live-option-owner,
 .live-list h3,
 .live-heading span,
 .live-notice,
@@ -82,20 +81,28 @@
 }
 .live-heading > div > span,
 .live-heading > div > strong,
-.live-option > strong,
-.live-option > span,
-.live-option > span > span:last-child {
+.live-option > strong {
   display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.live-option > span {
-  display: flex;
-}
-.live-option .source-label {
+.live-option .source-label,
+.live-option-owner {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+}
+.live-option .source-label > span {
+  display: none;
+}
+.live-option-owner {
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--live-inset);
 }
 .live-list h3 {
   margin: 10px 10px 2px;
@@ -460,12 +467,8 @@
   color: var(--text-secondary);
   margin-top: 16px;
 }
-.live-list .live-option {
-  padding: 9px 10px;
-  gap: 3px;
-  border-radius: var(--radius-control);
-}
 .live-option strong {
+  flex: 1;
   font-size: var(--body-sm-font-size);
   font-weight: 450;
   color: var(--text-primary);

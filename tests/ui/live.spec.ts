@@ -1,6 +1,46 @@
 import { expect, test } from "./support/test.js";
 import { openLive, photo } from "./fixtures/live.js";
 
+test("shared sessions appear once above private sessions and keep host controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1160, height: 800 });
+  await openLive(page, "shared");
+  const list = page.locator(".live-list");
+  const mine = list.getByRole("button", { name: /Review the migration/ });
+  await expect(mine).toHaveCount(1);
+  await expect(mine).toHaveAccessibleName(/Shared by you/);
+  await expect(list.getByRole("heading")).toHaveText(["Team live"]);
+  await mine.click();
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await page.getByRole("menuitem", { name: "End Live" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "End Live" })
+    .click();
+  await expect(list.getByRole("heading")).toHaveText(["On this Mac"]);
+  await expect(mine).toHaveAttribute("aria-current", "true");
+  await expect(mine).not.toHaveAccessibleName(/Shared by/);
+});
+
+test("a teammate's session is searchable by owner and sorted ahead of this Mac", async ({
+  page,
+}) => {
+  await openLive(page);
+  const list = page.locator(".live-list");
+  await expect(list.getByRole("heading")).toHaveText([
+    "Team live",
+    "On this Mac",
+  ]);
+  await expect(list.locator("h3 svg")).toHaveCount(2);
+  await expect(list.getByRole("button")).toHaveCount(2);
+  await page.getByPlaceholder("Search sessions").fill("Morgan");
+  await expect(list.getByRole("button")).toHaveAccessibleName(
+    /Fix the release checklist.*Shared by Morgan/,
+  );
+  await expect(list.getByRole("heading")).toHaveText(["Team live"]);
+});
+
 test("a project writer can inspect sources, edit, steer and withdraw a queued prompt", async ({
   page,
 }) => {
@@ -278,6 +318,12 @@ test("an owner reviews history, moves the session, and can veto outside Live", a
   await dialog.getByText("Watch-only exceptions").click();
   await dialog.getByText("Mira", { exact: true }).click();
   await dialog.getByRole("button", { name: "Share live" }).click();
+  await expect(page.locator(".live-list").getByRole("heading")).toHaveText([
+    "Team live",
+  ]);
+  await expect(page.locator(".live-option")).toHaveAccessibleName(
+    /Shared by you/,
+  );
   await page.getByRole("button", { name: "Session menu" }).click();
   await expect(page.getByRole("menuitem", { name: "End Live" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -692,6 +738,72 @@ test("reopening access respects an owner's watch-only choice", async ({
   await expect(writers).toHaveCount(0);
   await inspect();
   await expect(writers).not.toBeChecked();
+});
+
+test("the insert menu and slash suggestions preserve the same draft and cursor", async ({
+  page,
+}) => {
+  await openLive(page, "formatted");
+  await page.getByRole("button", { name: /Fix the release checklist/ }).click();
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  const options = page.getByRole("listbox", { name: "Project suggestions" });
+  const plus = page.getByRole("button", {
+    name: /Attach files.*skills or MCP tools/,
+  });
+  const search = page.getByRole("searchbox", { name: "Find MCP tools" });
+  await field.fill("Review tomorrow");
+  await field.evaluate((input) =>
+    (input as HTMLTextAreaElement).setSelectionRange(7, 7),
+  );
+  await plus.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  await expect(
+    page.getByRole("button", { name: "MCP tools", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await search.press("ArrowDown");
+  await expect(options.getByRole("option", { selected: true })).toContainText(
+    "git/log",
+  );
+  await search.press("ArrowUp");
+  await search.fill("missing");
+  await expect(page.getByText("No matches.", { exact: true })).toBeVisible();
+  await search.press("Enter");
+  await expect(field).toHaveValue("Review tomorrow");
+  await search.fill("pending");
+  await expect(options.getByRole("option", { selected: true })).toContainText(
+    "git/status",
+  );
+  await search.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Review Use MCP tool git/status tomorrow");
+  await plus.click();
+  await page.getByRole("button", { name: "Skills /", exact: true }).click();
+  const skills = page.getByRole("searchbox", { name: "Find skills" });
+  await expect(skills).toBeFocused();
+  await skills.press("Escape");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Review Use MCP tool git/status tomorrow");
+  await plus.click();
+  await page.getByRole("button", { name: "Skills /", exact: true }).click();
+  await skills.fill("changelog");
+  await skills.press("Tab");
+  await expect(field).toHaveValue(
+    "Review Use MCP tool git/status $release-notes tomorrow",
+  );
+  await field.fill("Inspect /pending");
+  await expect(options.getByRole("option")).toContainText("git/status");
+  await field.press("Enter");
+  await expect(field).toHaveValue("Inspect Use MCP tool git/status ");
+  await plus.click();
+  await page.getByRole("button", { name: "Skills /", exact: true }).click();
+  await page.getByRole("button", { name: "Back to attachments" }).click();
+  await page.getByRole("button", { name: "MCP tools", exact: true }).click();
+  await options.getByRole("option", { name: /git\/log/ }).click();
+  await expect(field).toHaveValue(
+    "Inspect Use MCP tool git/status Use MCP tool git/log ",
+  );
 });
 
 test("project suggestions attach in place and survive queue edits", async ({

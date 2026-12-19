@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
+  UsersIcon,
+  UserIcon,
+  MonitorIcon,
+  GitBranchIcon,
   SquarePenIcon,
   SearchIcon,
   RadioIcon,
@@ -16,6 +20,7 @@ import { TextField } from "../../ui/text-field.js";
 import { SourceLabel, sourceName } from "../../projects/source-label.js";
 import { ModePicker, modeDescription } from "./session-settings.js";
 import { SharedDesktop } from "./shared-desktop.js";
+import { memberInitials } from "./sender.js";
 import { Conversation } from "./conversation.js";
 import {
   live,
@@ -382,18 +387,26 @@ export function LivePage({
       setBusy(false);
     }
   }
-  const groups = new Map<string, React.ReactNode[]>();
+  const headings = { "Team live": UsersIcon, "On this Mac": MonitorIcon };
+  type Group = keyof typeof headings;
+  const groups = new Map<Group, React.ReactNode[]>();
   function item(
-    group: string,
+    group: Group,
     key: string,
     title: string,
     source: Provider,
-    detail: string,
     active: boolean,
     onClick: () => void,
+    owner?: string,
+    fork?: boolean,
   ) {
+    const sharedBy =
+      group === "Team live" ? "Shared by " + (owner || "you") : "";
+    const detail = [title, sourceName(source), sharedBy, fork && "Fork"]
+      .filter(Boolean)
+      .join(" · ");
     if (
-      ![title, detail, sourceName(source)]
+      ![detail, group]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase())
@@ -404,6 +417,8 @@ export function LivePage({
       <button
         type="button"
         className="live-option"
+        title={detail}
+        aria-label={detail}
         key={key}
         aria-current={active ? "true" : undefined}
         onClick={() => {
@@ -412,43 +427,59 @@ export function LivePage({
         }}
         disabled={busy}
       >
-        <strong title={title}>{title}</strong>
-        <span>
-          <SourceLabel source={source} />
-          <span>{detail}</span>
-        </span>
+        <SourceLabel source={source} />
+        <strong>{title}</strong>
+        {fork && <Icon icon={GitBranchIcon} size="sm" variant="secondary" />}
+        {sharedBy && (
+          <span
+            className="live-option-owner"
+            title={sharedBy}
+            aria-hidden="true"
+          >
+            {owner ? (
+              <bdi>{memberInitials(owner)}</bdi>
+            ) : (
+              <Icon icon={UserIcon} size="sm" />
+            )}
+          </span>
+        )}
       </button>,
     );
     groups.set(group, rows);
   }
   const opened = local.value?.open.filter((e) => e.running !== false) ?? [];
-  for (const entry of opened)
+  const rooms = new Map(
+    (shared.value?.rooms ?? []).map((room) => [room.roomId, room]),
+  );
+  for (const entry of opened) {
+    const room = entry.roomId ? rooms.get(entry.roomId) : undefined;
+    const sharedHere =
+      entry.roomId && room?.state !== "ended" && room?.state !== "offline";
+    if (entry.roomId) rooms.delete(entry.roomId);
     item(
-      "On this Mac",
+      sharedHere ? "Team live" : "On this Mac",
       entry.localId,
       entry.title,
       entry.source,
-      entry.continued
-        ? entry.roomId
-          ? "Sharing fork"
-          : "Fork"
-        : entry.roomId
-          ? "Sharing"
-          : "Open",
-      selected?.localId === entry.localId,
+      selected?.localId === entry.localId ||
+        (!!entry.roomId && selected?.roomId === entry.roomId),
       () => select({ localId: entry.localId }),
+      undefined,
+      entry.continued,
     );
-  for (const room of shared.value?.rooms ?? []) {
+  }
+  for (const room of rooms.values()) {
     if (["ended", "offline"].includes(room.state)) continue;
-    if (opened.some((e) => e.roomId === room.roomId)) continue;
     item(
       "Team live",
       room.roomId,
       room.title,
       room.source,
-      room.ownerName,
       selected?.roomId === room.roomId,
       () => select({ roomId: room.roomId }),
+      room.ownerId === scope.accountId
+        ? undefined
+        : room.ownerName || "Teammate",
     );
   }
   for (const e of [...(local.value?.sessions ?? [])].sort(
@@ -462,7 +493,6 @@ export function LivePage({
       e.resourceId,
       e.title,
       e.source,
-      "Active",
       false,
       () => void open("open", { resourceId: e.resourceId }),
     );
@@ -526,11 +556,14 @@ export function LivePage({
           {!shared.value && !shared.error && (
             <p role="status">Checking team sessions…</p>
           )}
-          {["On this Mac", "Team live"]
+          {(Object.keys(headings) as Group[])
             .filter((group) => groups.has(group))
             .map((group) => (
               <React.Fragment key={group}>
-                <h3>{group}</h3>
+                <h3>
+                  <Icon icon={headings[group]} size="sm" />
+                  {group}
+                </h3>
                 {groups.get(group)}
               </React.Fragment>
             ))}

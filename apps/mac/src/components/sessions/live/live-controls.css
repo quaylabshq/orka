@@ -315,18 +315,46 @@
   left: auto;
   right: 8px;
 }
-.session-pop[data-menu="mentions"] {
-  width: 100%;
-  left: 0;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
 .session-pop:is(
+  [data-menu="mentions"],
   [data-menu="files"],
   [data-menu="skills"],
   [data-menu="connectors"]
 ) {
-  width: min(470px, 96%);
+  width: 100%;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.session-reference-search {
+  display: flex;
+  align-items: center;
+  gap: var(--button-sm-gap);
+  flex: none;
+  color: var(--session-quiet);
+}
+.session-pop .session-reference-search input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  background: transparent;
+}
+.session-pop .session-reference-search input:focus {
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+}
+.session-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: inherit;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.session-options svg {
+  flex: none;
 }
 .session-dock .session-editor .session-pop [aria-selected="true"] {
   background: var(--session-highlight);

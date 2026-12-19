@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.3.55
+
+- Live lists team sessions first. A person icon marks sessions you share,
+  and initials identify teammates. Stop sharing to move a running session
+  back to **On this Mac**.
+- Use **+** to find skills and MCP tools in the same menu you see when you
+  type `/`. Search by name or description, then press Enter or Tab to insert
+  at the cursor. Escape returns to your draft.
+
 ## 0.3.54
 
 - To continue the same conversation right after **Stop**, launch the desktop

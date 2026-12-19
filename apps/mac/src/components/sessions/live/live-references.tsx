@@ -5,9 +5,11 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type KeyboardEvent,
   type RefObject,
 } from "react";
-import { Box, FileText, Plug } from "lucide-react";
+import { Button } from "../../ui/button.js";
+import { ArrowLeft, Box, FileText, Paperclip, Plug } from "lucide-react";
 
 type Integration = { name: string; description?: string };
 export type LiveCatalog = {
@@ -82,17 +84,18 @@ export function promptText(text: string, entries: Reference[]) {
   return "Use skill " + text.trimStart();
 }
 
-export function matches(
+function matches(
   entries: Reference[],
   query: string,
-  kind?: string,
+  kind?: keyof LiveCatalog | "actions",
   limit = 50,
 ) {
   const term = query.trim().toLowerCase();
   const direct = [];
   const other = [];
   for (const item of entries) {
-    if (kind && item.kind !== kind) continue;
+    if (kind && kind !== "files" && item.kind === "files") break;
+    if (kind && kind !== "actions" && item.kind !== kind) continue;
     if (item.search.startsWith(term)) direct.push(item);
     else if (other.length < limit && item.search.includes(term))
       other.push(item);
@@ -101,7 +104,7 @@ export function matches(
   return [...direct, ...other].slice(0, limit);
 }
 
-export function ReferenceLabel({ item }: { item: Reference }) {
+function ReferenceLabel({ item }: { item: Reference }) {
   const Icon = icons[item.kind];
   return (
     <>
@@ -210,6 +213,206 @@ function fitSkills(preview: HTMLElement) {
   });
 }
 
+function useSuggestions(items: Reference[], pick: (item: Reference) => void) {
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const [choice, select] = useState(0);
+  const selected = Math.min(choice, items.length - 1);
+
+  function reset() {
+    select(0);
+    if (list.current) list.current.scrollTop = 0;
+  }
+
+  function navigate(e: KeyboardEvent) {
+    if (
+      selected < 0 ||
+      e.shiftKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.nativeEvent.isComposing
+    )
+      return false;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const next =
+        (selected + (e.key === "ArrowDown" ? 1 : -1) + items.length) %
+        items.length;
+      select(next);
+      list.current?.children[next]?.scrollIntoView({ block: "nearest" });
+      return true;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      if (!e.repeat) pick(items[selected]);
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    reset,
+    navigate,
+    attributes: {
+      "aria-autocomplete": "list" as const,
+      "aria-controls": selected >= 0 ? id : undefined,
+      "aria-activedescendant": selected >= 0 ? id + "-" + selected : undefined,
+    },
+    listbox: selected >= 0 && (
+      <div
+        ref={list}
+        className="session-options"
+        id={id}
+        role="listbox"
+        aria-label="Project suggestions"
+      >
+        {items.map((item, i) => (
+          <Button
+            size="sm"
+            variant="tertiary"
+            key={item.token}
+            role="option"
+            type="button"
+            tabIndex={-1}
+            id={id + "-" + i}
+            aria-selected={i === selected}
+            onMouseDown={(event) => event.preventDefault()}
+            onMouseMove={() => select(i)}
+            onClick={() => pick(item)}
+            title={
+              item.description
+                ? item.name + " · " + item.description
+                : item.name
+            }
+          >
+            <ReferenceLabel item={item} />
+          </Button>
+        ))}
+      </div>
+    ),
+  };
+}
+
+export function ReferencePicker({
+  entries,
+  kind,
+  pick,
+  back,
+  browse,
+  allowImages,
+}: {
+  entries: Reference[];
+  kind: keyof LiveCatalog;
+  pick: (item: Reference) => void;
+  back: () => void;
+  browse: () => void;
+  allowImages?: boolean;
+}) {
+  const [query, search] = useState("");
+  const [limit, setLimit] = useState(100);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => input.current?.focus(), []);
+  const files = kind === "files";
+  const name = files
+    ? "project files"
+    : kind === "skills"
+      ? "skills"
+      : "MCP tools";
+  const attach = files
+    ? allowImages
+      ? "Choose a text file or image"
+      : "Choose a text file"
+    : kind === "skills"
+      ? "Attach SKILL.md"
+      : "Attach MCP result";
+  const filtered = matches(entries, query, kind, limit + 1);
+  const items = filtered.slice(0, limit);
+  const suggestions = useSuggestions(files ? [] : items, pick);
+  return (
+    <>
+      <div className="session-reference-search">
+        <Button
+          size="sm"
+          variant="tertiary"
+          type="button"
+          title="Back to attachments"
+          aria-label="Back to attachments"
+          onClick={back}
+        >
+          <ArrowLeft size={16} />
+        </Button>
+        <input
+          type="search"
+          ref={input}
+          placeholder={"Find " + name}
+          aria-label={"Find " + name}
+          {...(!files && suggestions.attributes)}
+          value={query}
+          onChange={(e) => {
+            search(e.target.value);
+            setLimit(100);
+            suggestions.reset();
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (!suggestions.navigate(e) && e.key === "Enter") {
+              e.preventDefault();
+            }
+          }}
+        />
+        <Button
+          size="sm"
+          variant="tertiary"
+          type="button"
+          title={attach}
+          aria-label={attach}
+          onClick={browse}
+        >
+          <Paperclip size={16} />
+        </Button>
+      </div>
+      {files ? (
+        <div className="session-options">
+          {items.map((item) => (
+            <Button
+              size="sm"
+              variant="tertiary"
+              key={item.token}
+              type="button"
+              title={item.name}
+              onClick={() => pick(item)}
+            >
+              <ReferenceLabel item={item} />
+            </Button>
+          ))}
+        </div>
+      ) : (
+        suggestions.listbox
+      )}
+      {filtered.length > limit && (
+        <Button
+          size="sm"
+          variant="tertiary"
+          type="button"
+          onClick={() => setLimit(limit + 100)}
+        >
+          Show more
+        </Button>
+      )}
+      {!filtered.length && (
+        <small role="status">
+          {query
+            ? "No matches."
+            : files
+              ? "No project files available."
+              : "No available " + name + " in this session."}
+        </small>
+      )}
+    </>
+  );
+}
+
 type FieldProps = Destination &
   Omit<ComponentProps<"textarea">, "value" | "ref"> & {
     entries: Reference[];
@@ -223,26 +426,27 @@ export function PromptField({
   onKeyDown,
   ...props
 }: FieldProps) {
-  const id = useId();
   const preview = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const [trigger, setTrigger] = useState<{
     text: string;
     start: number;
     term: string;
     marker: string;
   }>();
-  const [choice, select] = useState(0);
   const active =
     !props.readOnly && trigger?.text === value ? trigger : undefined;
   const suggestions = active
     ? matches(
         entries,
         active.term,
-        active.marker === "@" ? undefined : "skills",
+        active.marker === "@"
+          ? undefined
+          : active.marker === "/"
+            ? "actions"
+            : "skills",
       )
     : [];
-  const selected = Math.min(choice, suggestions.length - 1);
+  const results = useSuggestions(suggestions, pick);
   const index = useMemo(() => indexTokens(entries), [entries]);
   const tokens = useMemo(() => lookup(value, index), [value, index]);
   const decorated = tokens.length > 0;
@@ -284,11 +488,7 @@ export function PromptField({
           {...props}
           ref={field}
           value={value}
-          aria-autocomplete="list"
-          aria-controls={selected >= 0 ? id : undefined}
-          aria-activedescendant={
-            selected >= 0 ? id + "-" + selected : undefined
-          }
+          {...results.attributes}
           onScroll={(e) => {
             if (preview.current)
               preview.current.scrollTop = e.currentTarget.scrollTop;
@@ -311,8 +511,7 @@ export function PromptField({
                   }
                 : undefined,
             );
-            select(0);
-            if (list.current) list.current.scrollTop = 0;
+            results.reset();
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -322,26 +521,7 @@ export function PromptField({
               setTrigger(undefined);
               return;
             }
-            if (plain && selected >= 0) {
-              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                e.preventDefault();
-                const next =
-                  (selected +
-                    (e.key === "ArrowDown" ? 1 : -1) +
-                    suggestions.length) %
-                  suggestions.length;
-                select(next);
-                list.current?.children[next]?.scrollIntoView({
-                  block: "nearest",
-                });
-                return;
-              }
-              if (e.key === "Enter" || e.key === "Tab") {
-                e.preventDefault();
-                if (!e.repeat) pick(suggestions[selected]);
-                return;
-              }
-            }
+            if (results.navigate(e)) return;
             const input = e.currentTarget;
             if (
               plain &&
@@ -379,31 +559,9 @@ export function PromptField({
           }}
         />
       </div>
-      {selected >= 0 && (
-        <div
-          ref={list}
-          className="session-pop"
-          id={id}
-          role="listbox"
-          aria-label="Project suggestions"
-          data-menu="mentions"
-        >
-          {suggestions.map((item, i) => (
-            <button
-              key={item.token}
-              role="option"
-              type="button"
-              tabIndex={-1}
-              id={id + "-" + i}
-              aria-selected={i === selected}
-              onMouseDown={(event) => event.preventDefault()}
-              onMouseMove={() => select(i)}
-              onClick={() => pick(item)}
-              title={item.description || item.name}
-            >
-              <ReferenceLabel item={item} />
-            </button>
-          ))}
+      {results.listbox && (
+        <div className="session-pop" data-menu="mentions">
+          {results.listbox}
         </div>
       )}
     </>
