@@ -762,7 +762,7 @@ const states: Record<string, State> = {
     kind: "dialog",
     trapFocus: true,
     opener: (page) =>
-      page.getByRole("button", { name: "Repair connection for desktop" }),
+      page.getByRole("button", { name: "Connect folder for desktop" }),
     open: async (page) => {
       await settingsFixture(page, {
         repositoryRecovery: "repair",
@@ -777,7 +777,7 @@ const states: Record<string, State> = {
         ],
       });
       await page
-        .getByRole("button", { name: "Repair connection for desktop" })
+        .getByRole("button", { name: "Connect folder for desktop" })
         .click();
       return page.getByRole("dialog", { name: "Connect repository folder" });
     },
@@ -786,14 +786,14 @@ const states: Record<string, State> = {
     kind: "dialog",
     trapFocus: true,
     opener: (page) =>
-      page.getByRole("button", { name: "Repair connection for desktop" }),
+      page.getByRole("button", { name: "Connect folder for desktop" }),
     open: async (page) => {
       await settingsFixture(page, {
         sourceRows: [...duplicateSourceRows],
         repositoryRecovery: "already-connected",
       });
       await page
-        .getByRole("button", { name: "Repair connection for desktop" })
+        .getByRole("button", { name: "Connect folder for desktop" })
         .click();
       const dialog = page.getByRole("dialog", {
         name: "Connect repository folder",
@@ -809,7 +809,7 @@ const states: Record<string, State> = {
     kind: "dialog",
     trapFocus: true,
     opener: (page) =>
-      page.getByRole("button", { name: "Repair connection for desktop" }),
+      page.getByRole("button", { name: "Connect folder for desktop" }),
     open: async (page) => {
       const settings = await settingsFixture(page, {
         repositoryRecovery: "owner-verification",
@@ -817,16 +817,16 @@ const states: Record<string, State> = {
         sourceRows: [duplicateSourceRows[0]],
       });
       await settings
-        .getByRole("button", { name: "Repair connection for desktop" })
+        .getByRole("button", { name: "Connect folder for desktop" })
         .click();
       const dialog = page.getByRole("dialog", {
         name: "Connect repository folder",
       });
       await dialog
-        .getByRole("button", { name: "Check folder", exact: true })
+        .getByRole("button", { name: "Connect folder", exact: true })
         .click();
       await expect(
-        dialog.getByRole("button", { name: "Copy request for owner" }),
+        dialog.getByRole("button", { name: "Ask owner" }),
       ).toBeEnabled();
       return dialog;
     },

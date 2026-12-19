@@ -8,11 +8,14 @@ use crate::{
     projects, sources, sync,
 };
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::{timeout_at, Instant};
 
 const MAX_REMOTE_CHECKS: usize = 8;
-const MATCH_UNAVAILABLE: &str =
+pub(crate) const MATCH_UNAVAILABLE: &str =
     "Couldn’t check whether this repository is already in this project. Retry or choose an existing source.";
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -44,11 +47,15 @@ async fn check_repository(
     Ok(json!({"state":"unavailable","reason":"retry"}))
 }
 
+const SIGN_IN: &str = "Connect GitHub in Source folders, then retry.";
+const ACCESS: &str = "Check GitHub access to this repository, then retry.";
+const RETRY: &str = "Couldn’t verify this checkout yet. Retry, or choose another folder.";
+
 pub(crate) fn verification_error(reply: &Value) -> &'static str {
     match reply["reason"].as_str() {
-        Some("github-access") => "Check GitHub access to this repository, then retry.",
-        Some("github-sign-in") => "Connect GitHub in Source folders, then retry.",
-        _ => "Couldn’t verify this checkout yet. Retry, or choose another folder.",
+        Some("github-access") => ACCESS,
+        Some("github-sign-in") => SIGN_IN,
+        _ => RETRY,
     }
 }
 
@@ -57,6 +64,7 @@ pub(crate) async fn matching_source(
     project: &str,
     root: &Path,
     allow_unavailable: bool,
+    identity: bool,
 ) -> Result<Option<String>> {
     let context = Context {
         user: user.into(),
@@ -71,7 +79,12 @@ pub(crate) async fn matching_source(
     let mut unavailable = None;
     for remote in names {
         let input = json!({"projectId":project,"remote":remote});
-        let reply = check_repository(&context, "match-source", input, deadline)
+        let action = if identity {
+            "identify-source"
+        } else {
+            "match-source"
+        };
+        let reply = check_repository(&context, action, input, deadline)
             .await
             .map_err(|_| MATCH_UNAVAILABLE)?;
         match reply["state"].as_str() {
@@ -84,6 +97,10 @@ pub(crate) async fn matching_source(
             }
             Some("no-match") => {}
             Some("unavailable") => {
+                if identity {
+                    unavailable.get_or_insert(verification_error(&reply));
+                    continue;
+                }
                 let hint = match reply["reason"].as_str() {
                     Some("github-access") => "Check your GitHub repository access.",
                     Some("github-sign-in") => "Check your GitHub connection.",
@@ -99,9 +116,10 @@ pub(crate) async fn matching_source(
         return Ok(matched);
     }
     match unavailable {
+        Some(error) if identity => Err(error.into()),
         Some("") => Err(MATCH_UNAVAILABLE.into()),
         Some(hint) => Err(format!("{MATCH_UNAVAILABLE} {hint}")),
-        None => Ok(None),
+        None => Ok(matched),
     }
 }
 
@@ -116,9 +134,13 @@ pub(super) fn review_folders(db: &rusqlite::Connection, input: Value) -> Result<
         .as_array()
         .ok_or("Project sources are unavailable")?;
     let projects = db::rows(db, "SELECT value FROM projects", &[])?;
-    let linked = sources
-        .iter()
-        .any(|source| sources::is_active_source(source) && source["repository"]["id"].is_string());
+    let legacy = sources.iter().any(|s| {
+        sources::is_active_source(s) && s["remoteKey"].is_string() && s["repository"].is_null()
+    });
+    let linked = sources.iter().any(|source| {
+        sources::is_active_source(source)
+            && (source["repository"]["id"].is_string() || source["repositoryIdentity"] == true)
+    });
     paths.iter().map(|path| {
         let path = path.as_str().ok_or("Choose a folder")?;
         let root = match sources::selectable_root(path) {
@@ -130,7 +152,7 @@ pub(super) fn review_folders(db: &rusqlite::Connection, input: Value) -> Result<
         }
         let remotes = remote_keys(&root);
         match sources::checkout_source_index(sources, &root, &remotes) {
-            Ok(candidate) if linked && remotes.as_ref().is_ok_and(|keys| !keys.is_empty())
+            Ok(candidate) if (linked || legacy) && remotes.as_ref().is_ok_and(|keys| !keys.is_empty())
                 && !candidate.is_some_and(|index| sources::definite_local_match(&sources[index], &root, &remotes)) =>
                 Ok(json!({"path":path,"state":"verify","message":"Checks for a matching repository when you connect."})),
             Ok(Some(index)) => {
@@ -208,6 +230,22 @@ pub(crate) fn remote_key(name: &str) -> Option<String> {
 }
 
 fn reply_source(source: &mut Value, reply: &Value) -> Result<()> {
+    if reply["private"] == true {
+        if !source["repository"].is_null()
+            || !reply["remoteKey"].is_string()
+            || !reply["bindingRevision"]
+                .as_u64()
+                .is_some_and(|revision| revision > 0)
+            || !reply["repository"]["id"].is_string()
+        {
+            return Err("Repository identity changed. Refresh this project.".into());
+        }
+        // A private match grants no permission to publish repository metadata.
+        source["repositoryIdentity"] = json!(true);
+        source["repositoryRevision"] = reply["bindingRevision"].clone();
+        source["remoteKey"] = reply["remoteKey"].clone();
+        return Ok(());
+    }
     let mut repository = reply["repository"].clone();
     let clone = repository["cloneUrl"]
         .as_str()
@@ -236,6 +274,17 @@ pub(crate) async fn verify(
     root: &Path,
     previous: Option<&str>,
 ) -> Result<Value> {
+    verify_checkout(context, project, source, root, previous, false).await
+}
+
+pub(super) async fn verify_checkout(
+    context: (&str, &str),
+    project: &str,
+    source: &Value,
+    root: &Path,
+    previous: Option<&str>,
+    private: bool,
+) -> Result<Value> {
     let context = Context {
         user: context.0.to_owned(),
         service: context.1.to_owned(),
@@ -253,6 +302,15 @@ pub(crate) async fn verify(
     if let Some(index) = names.iter().position(|name| Some(name) == current.as_ref()) {
         names.swap(0, index);
     }
+    if private {
+        // Prefer a proven pin over a fork or a previously cloned upstream.
+        if let Some(index) = names
+            .iter()
+            .position(|name| remote_key(name).as_deref() == source["remoteKey"].as_str())
+        {
+            names.swap(0, index);
+        }
+    }
     let mut fallback = json!({"state":"different","checkoutRemote":names.first()});
     let deadline = Instant::now() + 2 * CHECK_TIMEOUT;
     for name in names.into_iter().take(MAX_REMOTE_CHECKS) {
@@ -260,20 +318,31 @@ pub(crate) async fn verify(
         if let Some(previous) = previous {
             input["previousRemote"] = json!(previous);
         }
-        let mut reply = check_repository(&context, "verify-source", input, deadline).await?;
+        let action = if private {
+            "identify-folder"
+        } else {
+            "verify-source"
+        };
+        let mut reply = check_repository(&context, action, input, deadline).await?;
         reply["checkoutRemote"] = json!(name);
-        match reply["state"].as_str() {
-            Some("verified" | "repairable") => {
-                if crate::indexer::folder_identity(root)? != folder
-                    || github_checkout_identity(root)? != git
-                    || !github_source_remotes(root)?.contains(&name)
-                {
-                    return Err("This checkout changed. Choose the folder again.".into());
-                }
+        if matches!(
+            reply["state"].as_str(),
+            Some("verified" | "repairable" | "confirm")
+        ) {
+            if crate::indexer::folder_identity(root)? != folder
+                || github_checkout_identity(root)? != git
+                || !github_source_remotes(root)?.contains(&name)
+            {
+                return Err("This checkout changed. Choose the folder again.".into());
+            }
+            if reply["state"] != "confirm" {
                 return Ok(reply);
             }
+        }
+        match reply["state"].as_str() {
             Some("unavailable") if reply["reason"] == "retry" => return Ok(reply),
             Some("unavailable") => fallback = reply,
+            Some("confirm") if fallback["state"] == "different" => fallback = reply,
             Some("needs-owner") if fallback["state"] != "unavailable" => fallback = reply,
             _ => {}
         }
@@ -288,7 +357,9 @@ pub(crate) fn apply_verified(
     root: &Path,
     git_identity: &str,
 ) -> Result<()> {
-    if source["repository"]["id"] != reply["repository"]["id"]
+    if (reply["private"] == true
+        && (source["repositoryIdentity"] != true || source["remoteKey"] != reply["remoteKey"]))
+        || (reply["private"] != true && source["repository"]["id"] != reply["repository"]["id"])
         || source["repositoryRevision"]
             .as_u64()
             .or_else(|| source["repository"]["revision"].as_u64())
@@ -371,8 +442,11 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     let source_id = input["sourceId"].as_str().ok_or("Missing source")?;
     let root = sources::selectable_root(input["path"].as_str().ok_or("Choose a folder")?)?;
     let repairing = action == "repair-source-folder";
+    let private = input["identity"] == true || input["confirm"] == true;
     context.check()?;
     let selected = source(context, project_id, source_id)?;
+    let private = selected["repositoryIdentity"] == true
+        || (private && selected["repository"]["id"].is_null() && selected["remoteKey"].is_string());
     let scope = (context.user.as_str(), context.service.as_str());
     let db = context.database()?;
     let mut lookup_alternate = false;
@@ -404,7 +478,8 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                 sources.iter().any(|source| {
                     source["id"] != source_id
                         && sources::is_active_source(source)
-                        && source["repository"]["id"].is_string()
+                        && (source["repository"]["id"].is_string()
+                            || source["repositoryIdentity"] == true)
                 })
             });
             if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root)
@@ -418,7 +493,8 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                     Ok(()) => json!({"state":"different","matchingSource":alternate}),
                     Err(message) => json!({"state":"different","message":message}),
                 };
-                if selected["repository"]["id"].is_null()
+                if (selected["repository"]["id"].is_null()
+                    && selected["repositoryIdentity"] != true)
                     || !remote_keys(&root).is_ok_and(|keys| keys.len() > 1)
                 {
                     return Ok(suggestion);
@@ -427,7 +503,7 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                 local_alternate = Some(suggestion);
             }
         }
-        if previous.is_none() && project["role"] == "owner" {
+        if previous.is_none() && (private || project["role"] == "owner") {
             original_remote(&selected, &root)
         } else {
             previous
@@ -438,7 +514,16 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
     let mut reply = match location {
-        Ok(()) => match verify(scope, project_id, &selected, &root, previous.as_deref()).await {
+        Ok(()) => match verify_checkout(
+            scope,
+            project_id,
+            &selected,
+            &root,
+            previous.as_deref(),
+            private,
+        )
+        .await
+        {
             // A legacy hint may identify a repository already linked to another source.
             Err(message)
                 if lookup_alternate && previous.is_some() && message.starts_with("409:") =>
@@ -451,13 +536,14 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
         Err(message) => json!({"state":"different","message":message}),
     };
     if !repairing {
-        if reply["state"] == "repairable" {
+        if reply["state"] == "repairable" || reply["state"] == "confirm" {
             reply["expectedRemoteKey"] = reply["remoteKey"].clone();
             reply["expectedRevision"] = reply["bindingRevision"].clone();
             reply["previousRemote"] = previous
                 .as_deref()
                 .map_or_else(|| reply["checkoutRemote"].clone(), |remote| json!(remote));
-        } else if !matches!(reply["state"].as_str(), Some("verified" | "different"))
+        } else if selected["repositoryIdentity"] != true
+            && !matches!(reply["state"].as_str(), Some("verified" | "different"))
             && previous.is_none()
             && selected["repository"]["id"].is_null()
             && sources::matches_current_remote(&selected, &root)
@@ -467,14 +553,17 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
         if lookup_alternate
             && matches!(
                 reply["state"].as_str(),
-                Some("different" | "needs-owner" | "unavailable")
+                Some("different" | "needs-owner" | "confirm" | "unavailable")
             )
         {
-            let alternate = match matching_source(scope, project_id, &root, false).await {
-                Ok(matched) => matched,
-                Err(message) if message == AMBIGUOUS => return Err(message),
-                Err(_) => return Ok(reply),
-            };
+            let alternate =
+                match matching_source(scope, project_id, &root, false, input["identity"] == true)
+                    .await
+                {
+                    Ok(matched) => matched,
+                    Err(message) if message == AMBIGUOUS => return Err(message),
+                    Err(_) => return Ok(reply),
+                };
             if let Some(alternate) = alternate.filter(|id| id != source_id) {
                 if local_alternate.is_some() {
                     return Err(AMBIGUOUS.into());
@@ -512,21 +601,42 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     if reply["repository"]["id"] != expected_repository {
         return Err("The GitHub repository changed. Review the connection and retry.".into());
     }
-    let previous = match previous.as_deref() {
-        Some(previous) => previous,
-        None if remote_key(remote).as_deref() == Some(expected_key) => remote,
-        _ => {
-            return Err("Enter this source’s previous GitHub repository before repairing it".into())
+    let repaired = if private {
+        if input["confirm"] != true
+            || input["remote"] != remote
+            || reply["state"] != "confirm"
+            || selected["remoteKey"] != expected_key
+            || reply["bindingRevision"] != expected_revision
+        {
+            return Err("The folder or repository changed. Review the connection again.".into());
         }
-    };
-    let repaired = context
-        .api(
-            "repair-source",
-            json!({"projectId":project_id,"sourceId":source_id,"remote":remote,
+        context
+            .api(
+                "remember-folder",
+                json!({"projectId":project_id,"sourceId":source_id,"remote":remote,
+            "expectedRemoteKey":expected_key,"expectedRevision":expected_revision,
+            "expectedRepositoryId":expected_repository,"confirm":true}),
+            )
+            .await?
+    } else {
+        let previous = match previous.as_deref() {
+            Some(previous) => previous,
+            None if remote_key(remote).as_deref() == Some(expected_key) => remote,
+            _ => {
+                return Err(
+                    "Enter this source’s previous GitHub repository before repairing it".into(),
+                )
+            }
+        };
+        context
+            .api(
+                "repair-source",
+                json!({"projectId":project_id,"sourceId":source_id,"remote":remote,
                 "previousRemote":previous,"expectedRemoteKey":expected_key,
                 "expectedRevision":expected_revision,"expectedRepositoryId":expected_repository}),
-        )
-        .await?;
+            )
+            .await?
+    };
     if repaired["state"] != "verified" || repaired["repository"]["id"] != expected_repository {
         return Err(
             "Could not finish the repository repair. Review the connection and retry.".into(),
@@ -561,4 +671,159 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     )
     .await?;
     Ok(json!({"state":"connected"}))
+}
+
+// A remembered GitHub ID is private to the service. Record only the verified
+// checkout and the binding revision on this Mac, never a public repository link.
+pub(crate) async fn connect_private(
+    scope: (&str, &str),
+    project: &str,
+    source: &mut Value,
+    root: &Path,
+    owner: bool,
+) -> Result<()> {
+    let previous = original_remote(source, root);
+    let git = github_checkout_identity(root)?;
+    let mut reply =
+        verify_checkout(scope, project, source, root, previous.as_deref(), true).await?;
+    let remote = reply["checkoutRemote"].clone();
+    match reply["state"].as_str() {
+        Some("repairable") if owner => {
+            let context = Context {
+                user: scope.0.into(),
+                service: scope.1.into(),
+            };
+            let mut input = json!({"projectId":project,"sourceId":source["id"],"remote":remote,
+                "expectedRemoteKey":source["remoteKey"],"expectedRevision":reply["bindingRevision"],
+                "expectedRepositoryId":reply["repository"]["id"]});
+            if let Some(previous) = previous {
+                input["previousRemote"] = json!(previous);
+            }
+            let registered = context.api("remember-folder", input).await?;
+            if registered["state"] != "verified"
+                || registered["repository"]["id"] != reply["repository"]["id"]
+                || registered["remoteKey"] != source["remoteKey"]
+                || registered["private"] != true
+            {
+                return Err(verification_error(&registered).into());
+            }
+            reply = registered;
+            reply["checkoutRemote"] = remote;
+            reply_source(source, &reply)?;
+        }
+        Some("verified") => {}
+        Some("confirm" | "repairable") => return Err(CHOOSE_SOURCE.into()),
+        Some("different") => return Err(sources::PIN_MISMATCH.into()),
+        _ => return Err(verification_error(&reply).into()),
+    }
+    apply_verified(source, &reply, &remote_keys(root)?, root, &git)
+}
+
+pub(crate) const ALREADY_CONNECTED: &str =
+    "This repository already syncs from another folder on this Mac.";
+pub(crate) const SAME_NAME: &str = "Several sources have this name. Choose the intended source.";
+pub(crate) const DIFFERENT_SOURCE: &str =
+    "The existing folder with this name belongs to another repository.";
+pub(crate) const CHOOSE_SOURCE: &str =
+    "Choose the project folder that should keep this repository’s history.";
+
+pub(crate) async fn github_connected(scope: (&str, &str)) -> Result<bool> {
+    let context = Context {
+        user: scope.0.into(),
+        service: scope.1.into(),
+    };
+    Ok(context.api("status", json!({})).await?["connected"] == true)
+}
+
+pub(crate) async fn remember_private(
+    scope: (&str, &str),
+    project: &str,
+    source: &mut Value,
+) -> Result<()> {
+    let root = PathBuf::from(source["path"].as_str().ok_or("Missing checkout")?);
+    if !github_source_remotes(&root)?
+        .iter()
+        .any(|name| remote_key(name).as_deref() == source["remoteKey"].as_str())
+    {
+        return Ok(());
+    }
+    connect_private(scope, project, source, &root, true).await
+}
+
+pub(super) fn attachment_result(
+    db: &rusqlite::Connection,
+    id: &str,
+    path: &str,
+    result: Result<bool>,
+) -> Result<Value> {
+    let project = crate::governance::project(db, id)?;
+    let sources = project["sources"]
+        .as_array()
+        .ok_or("Missing project folders")?;
+    let error = match result {
+        Ok(_) => {
+            let root = sources::selectable_root(path)?;
+            let source = sources
+                .iter()
+                .find(|source| {
+                    source["path"].as_str().map(Path::new) == Some(&root)
+                        && sources::is_active_source(source)
+                })
+                .ok_or("The folder changed. Select it again.")?;
+            let sync_after =
+                sources::sync_after(db, id, source["id"].as_str().ok_or("Missing source")?)?;
+            return Ok(json!({"state":"connected","syncAfter":sync_after}));
+        }
+        Err(error) => error,
+    };
+    if error == ALREADY_CONNECTED {
+        return Ok(json!({"state":"already-connected","message":error}));
+    }
+    let reason = match error.as_str() {
+        ACCESS => Some("github-access"),
+        SIGN_IN => Some("github-sign-in"),
+        RETRY | MATCH_UNAVAILABLE => Some("retry"),
+        _ if sync::temporary_service_failure(&error) => Some("retry"),
+        _ => None,
+    };
+    if let Some(reason) = reason {
+        return Ok(json!({"state":"unavailable","reason":reason,"message":error}));
+    }
+    if matches!(
+        error.as_str(),
+        CHOOSE_SOURCE | AMBIGUOUS | SAME_NAME | DIFFERENT_SOURCE
+    ) {
+        let root = sources::selectable_root(path)?;
+        let remotes = remote_keys(&root);
+        let name = root.file_name().and_then(|n| n.to_str());
+        let can_create = matches!(error.as_str(), CHOOSE_SOURCE | DIFFERENT_SOURCE)
+            && project["role"] == "owner";
+        let choices: Vec<_> = sources
+            .iter()
+            .filter(|s| {
+                sources::is_active_source(s)
+                    && match error.as_str() {
+                        SAME_NAME => s["name"].as_str() == name && s["path"].is_null(),
+                        AMBIGUOUS => {
+                            sources::same_repository(s, &remotes)
+                                || s["repositoryIdentity"] == true
+                                || s["repository"]["id"].is_string()
+                        }
+                        CHOOSE_SOURCE => {
+                            s["repository"].is_null()
+                                && s["repositoryIdentity"] != true
+                                && s["remoteKey"].is_string()
+                        }
+                        _ => false,
+                    }
+            })
+            .map(|s| json!({"id":s["id"],"name":s["name"]}))
+            .collect();
+        if can_create || !choices.is_empty() {
+            return Ok(
+                json!({"state":"choose","message":error,"sources":choices,"canCreate":can_create}),
+            );
+        }
+    }
+    Ok(json!({"state":"error","message":error}))
 }

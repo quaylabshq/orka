@@ -119,6 +119,9 @@
   max-height: 240px;
   overflow: auto;
 }
+.repository-folders-dialog .source-folder-list {
+  max-height: none;
+}
 .source-folder-selection .source-folder-row {
   flex-direction: row;
   margin-bottom: 0;

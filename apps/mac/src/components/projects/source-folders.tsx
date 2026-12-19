@@ -1,5 +1,5 @@
 import { FolderIcon, SearchIcon } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "../ui/button.js";
@@ -10,9 +10,11 @@ export interface FolderCandidate {
   path: string;
 }
 
-export function useSourceFolders() {
-  const [candidates, setCandidates] = useState<FolderCandidate[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
+export function useSourceFolders(initialPaths: string[] = []) {
+  const [candidates, setCandidates] = useState<FolderCandidate[]>(() =>
+    initialPaths.map((path) => ({ path, name: folderDisplayName(path) })),
+  );
+  const [folders, setFolders] = useState<string[]>(initialPaths);
   const [scanCount, setScanCount] = useState<number>();
   const merge = (items: FolderCandidate[]) =>
     setCandidates((previous) => [
@@ -102,13 +104,17 @@ export function SourceFolders({
   run,
   folderNotes,
   folderResults,
+  connectedFolders,
+  folderActions,
   blockedFolders,
 }: {
   selection: ReturnType<typeof useSourceFolders>;
   busy: boolean;
   run: (action: () => Promise<unknown>) => void;
   folderNotes?: Record<string, string>;
-  folderResults?: Record<string, { error?: string }>;
+  folderResults?: Record<string, string>;
+  connectedFolders?: ReadonlySet<string>;
+  folderActions?: (path: string) => ReactNode;
   blockedFolders?: ReadonlySet<string>;
 }) {
   const { scanCount } = selection;
@@ -142,38 +148,46 @@ export function SourceFolders({
             const result = folderResults?.[candidate.path];
             const note = folderNotes?.[candidate.path];
             const blocked = blockedFolders?.has(candidate.path);
+            const connected = connectedFolders?.has(candidate.path);
             return (
-              <label
-                className="source-folder-row"
-                key={candidate.path}
-                title={candidate.path}
-              >
-                <input
-                  type="checkbox"
-                  checked={
-                    !blocked && selection.folders.includes(candidate.path)
-                  }
-                  disabled={busy}
-                  aria-disabled={blocked || undefined}
-                  onClick={
-                    blocked ? (event) => event.preventDefault() : undefined
-                  }
-                  onChange={() => {
-                    if (!blocked) selection.toggle(candidate.path);
-                  }}
-                />
-                <span className="source-folder-name">
-                  {candidate.name}
-                  <span className="source-folder-path">{candidate.path}</span>
-                  {folderResults ? (
+              <Fragment key={candidate.path}>
+                <label className="source-folder-row" title={candidate.path}>
+                  <input
+                    type="checkbox"
+                    checked={
+                      !blocked && selection.folders.includes(candidate.path)
+                    }
+                    disabled={busy || connected}
+                    aria-disabled={blocked || undefined}
+                    onClick={(event) => {
+                      if (blocked) event.preventDefault();
+                      event.currentTarget.focus();
+                    }}
+                    onChange={() => {
+                      if (!blocked) selection.toggle(candidate.path);
+                    }}
+                  />
+                  <span className="source-folder-name">
+                    {candidate.name}
+                    <span className="source-folder-path">{candidate.path}</span>
+                    {connected ? null : folderResults ? (
+                      <span className="source-folder-result" role="status">
+                        {result ?? note}
+                      </span>
+                    ) : (
+                      note && <span className="source-folder-path">{note}</span>
+                    )}
+                  </span>
+                  {connected && (
                     <span className="source-folder-result" role="status">
-                      {result ? (result.error ?? "Connected") : note}
+                      {result}
                     </span>
-                  ) : (
-                    note && <span className="source-folder-path">{note}</span>
                   )}
-                </span>
-              </label>
+                </label>
+                {!blocked &&
+                  selection.folders.includes(candidate.path) &&
+                  folderActions?.(candidate.path)}
+              </Fragment>
             );
           })}
         </div>

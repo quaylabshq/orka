@@ -94,6 +94,7 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 				return nil
 			}
 			q.Exec("delete from orka.members where project_id=$1 and user_id=$2", project, user)
+			clearFolderRequests(q, project, user)
 		} else {
 			if !q.Require(flag(p["owner"]), 403, "Only the Owner can appoint Admins or transfer ownership") || !q.Require(p["rolePolicies"] != nil, 409, "Review role migration first") || !q.Require(v["userId"] != nil && text(v["userId"]) != user, 400, "Choose another current member") {
 				return nil
@@ -107,6 +108,7 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 				return nil
 			}
 			if action == "transfer-ownership" {
+				clearFolderRequests(q, project, nil)
 				q.Exec("update orka.members set role='member' where project_id=$1 and user_id=$2", project, user)
 				// The Owner is always a contributor.
 				q.Exec("update orka.members set role='owner',knowledge_role='contributor' where project_id=$1 and user_id=$2", project, v["userId"])

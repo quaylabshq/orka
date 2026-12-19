@@ -49,7 +49,7 @@ export function useProjectSetup(
   onProject: (id: string) => void,
   onError: (message: string) => void,
   apiUrl?: string,
-  onRepositorySetup?: (id: string) => void,
+  onRepositorySetup?: (id: string, paths?: string[]) => void,
   existingProjects: readonly Project[] = [],
   accountScope = apiUrl,
 ) {
@@ -173,7 +173,11 @@ export function useProjectSetup(
       }
     }
     const record = productAction();
-    let result: { id: string; repositorySetup?: boolean };
+    let result: {
+      id: string;
+      repositorySetup?: boolean;
+      folderSetup?: boolean;
+    };
     const name = input.trim();
     if (creating && createRequest.current?.name !== name) {
       createRequest.current = { name, id: createRequestId() };
@@ -205,6 +209,11 @@ export function useProjectSetup(
       ? undefined
       : existingProjects.find((item) => item.id === result.id);
     if (creating && sourceMode === "folder" && selection.folders.length) {
+      if (result.folderSetup && onRepositorySetup) {
+        complete(result.id);
+        onRepositorySetup(result.id, selection.folders);
+        return;
+      }
       await attachFolders(result.id);
       return;
     }
@@ -220,7 +229,9 @@ export function useProjectSetup(
         onRepositorySetup
       )
         onRepositorySetup(result.id);
-    } else if (result.repositorySetup && onRepositorySetup)
+    } else if (result.folderSetup && onRepositorySetup)
+      onRepositorySetup(result.id, []);
+    else if (result.repositorySetup && onRepositorySetup)
       onRepositorySetup(result.id);
     else await connectProject(result.id);
   };

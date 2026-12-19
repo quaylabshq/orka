@@ -7,6 +7,7 @@ async function setupDiscoveryApp(
   page: Page,
   options: {
     hasExistingProject?: boolean;
+    privateCheckout?: boolean;
     incomplete?: boolean;
     discoveryFails?: boolean;
     browseFails?: boolean;
@@ -17,6 +18,7 @@ async function setupDiscoveryApp(
   await page.addInitScript(
     ({
       hasExistingProject,
+      privateCheckout,
       incomplete,
       discoveryFails,
       browseFails,
@@ -130,11 +132,20 @@ async function setupDiscoveryApp(
                   id: "existing",
                   name: "Orka",
                   role: "owner",
-                  sources: connectedPaths.map((path, index) => ({
-                    id: `src-${index}`,
-                    name: path.split("/").pop(),
-                    path,
-                  })),
+                  sources: privateCheckout
+                    ? [
+                        {
+                          id: "private",
+                          name: "desktop",
+                          repositoryIdentity: true,
+                          remoteKey: "a".repeat(64),
+                        },
+                      ]
+                    : connectedPaths.map((path, index) => ({
+                        id: `src-${index}`,
+                        name: path.split("/").pop(),
+                        path,
+                      })),
                 });
               }
               if (created) {
@@ -441,3 +452,18 @@ for (const mode of ["create", "connect"]) {
     });
   });
 }
+
+test("a private project can reopen its local folder picker when capabilities are unavailable", async ({
+  page,
+}) => {
+  await setupDiscoveryApp(page, {
+    hasExistingProject: true,
+    privateCheckout: true,
+  });
+  await page
+    .getByRole("button", { name: "Connect folder", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Connect local folders" }),
+  ).toBeVisible();
+});

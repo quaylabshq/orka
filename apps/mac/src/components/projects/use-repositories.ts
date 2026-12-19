@@ -118,7 +118,9 @@ export function useRepositories(
   const capabilities = useQuery({
     queryKey: ["repository-capabilities", scope],
     queryFn: () =>
-      call<{ enabled: boolean; recovery?: boolean }>("capabilities"),
+      call<{ enabled: boolean; recovery?: boolean; identity?: boolean }>(
+        "capabilities",
+      ),
   });
   const enabled = capabilities.data?.enabled === true;
   const recovery = capabilities.data?.recovery === true;
@@ -423,6 +425,7 @@ export function useRepositories(
     call,
     enabled,
     recovery,
+    identity: capabilities.data?.identity === true,
     status,
     statusPending,
     authorization,

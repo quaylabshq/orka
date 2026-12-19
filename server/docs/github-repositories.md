@@ -69,6 +69,40 @@ the original Orka user ID, retrieved GitHub email, completed native PKCE, stripp
 provider tokens from Keychain storage, refreshed the Orka session and signed out.
 This does not switch production credentials or establish production migration.
 
+## Automatic folder matching
+
+On services with GitHub enabled, `GET /v2/projects/capabilities` advertises
+`sourceRepositoryIdentity: 1`. The desktop can use these operations on
+`POST /v2/github/action` to keep a source connected after a rename or transfer.
+
+- `identify-source` looks for an active source matching the GitHub ID of the
+  selected repository. A lookup failure returns `unavailable`. Only a successful
+  check or a project without known identities can return `no-match`.
+- `identify-folder` checks a checkout against a selected source. The caller
+  supplies a GitHub name such as `team/website`. The caller's GitHub access
+  determines which private repositories can be checked. A verified ID wins over
+  a reused address. For an older source, a previous address must match the saved
+  fingerprint and resolve to the same ID as the current one to prove a move.
+- `remember-folder` lets a project owner store that ID privately. It checks the
+  source revision, fingerprint and GitHub ID again. When the previous address
+  is unavailable, the owner can confirm the current repository and replace the
+  old fingerprint in the same transaction. A known conflicting ID cannot be
+  overridden. The source keeps its ID and shared history.
+- A member can use `request-folder` to show the current repository name to
+  owners for approval. Owners review `folder-requests` and pass the request ID
+  to `remember-folder` or `dismiss-folder-request`. Requests expire after 30
+  days and no longer apply after changes to membership or the source binding.
+
+The project catalog marks a private match with `repositoryIdentity: true` and
+a revision. Its `repository` field stays null. No local paths or credentials
+belong in these operations. Only explicit GitHub linking shares repository
+metadata with the project and enables cloning and GitHub access requests.
+
+The API uses the existing repository and event tables. Older clients can keep
+using saved fingerprints and explicitly linked repositories. If an older
+server lacks this capability, clients must avoid these actions and cannot rely
+on private IDs for recovery.
+
 ## Sources and access requests
 
 Migration `002_github_repositories.sql` adds optional source bindings, encrypted

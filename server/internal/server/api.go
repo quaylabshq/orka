@@ -543,6 +543,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			}
 			if a.Repositories.Settings.Enabled {
 				capabilities["sourceRepositoryRecovery"] = 1
+				capabilities["sourceRepositoryIdentity"] = 1
 			}
 			if a.Settings.teamCompactSessions {
 				capabilities["teamCompactSessions"] = 1

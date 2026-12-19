@@ -83,6 +83,14 @@
   .repository-folders-dialog .source-folder-selection .actions {
     @apply m-0 justify-start;
   }
+  .repository-folders-dialog .source-folder-list > .actions {
+    padding: 0 var(--space-3) var(--space-2);
+  }
+  .repository-folders-dialog .source-folder-row > .source-folder-result {
+    max-width: 45%;
+    text-align: right;
+  }
+  .repository-folders-dialog .actions + .source-folder-row,
   .repository-folders-dialog .source-folder-row + .source-folder-row {
     @apply border-t border-line;
   }

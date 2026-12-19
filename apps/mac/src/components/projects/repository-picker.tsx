@@ -272,6 +272,15 @@ export function RepositoryPicker({
         onUseExistingFolder(existing);
         return;
       }
+      const checkout =
+        controller.identity && !existing?.path
+          ? await call<{ path?: string }>("existing-checkout", {
+              projectId: project.id,
+              directory,
+              name,
+              repositoryId: selected.id,
+            })
+          : undefined;
       let sourceId = existing?.id;
       if (existing && !existing.repository) {
         await call("bind", {
@@ -297,6 +306,13 @@ export function RepositoryPicker({
       ) {
         if (!(await connectProject(project.id, sourceId, existing.path)))
           return;
+        await controller.refresh();
+      } else if (checkout?.path) {
+        await call("connect-source-folder", {
+          projectId: project.id,
+          sourceId,
+          path: checkout.path,
+        });
         await controller.refresh();
       } else if (!existing?.path)
         await controller.startClone(sourceId, directory, name);
@@ -395,7 +411,7 @@ export function RepositoryPicker({
                     : !canConnectSource
                       ? "Checking access…"
                       : checkoutConflict
-                        ? "Repair connection"
+                        ? "Connect folder"
                         : "Connect repository"}
                 </Button>
               ))}

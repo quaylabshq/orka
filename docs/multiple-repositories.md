@@ -32,7 +32,7 @@ the repository again creates a new source identity. If another Mac still has
 queued changes for a source when it is removed, Orka keeps those snapshots in
 **Changes on this Mac** instead of leaving a permanently blocked upload queue.
 Queued changes for other sources continue normally. Owners register shared sources;
-members connect their checkout using Locate folder. Paths can differ between Macs.
+members choose **Connect folder** for their checkout. Paths can differ between Macs.
 Two source folders cannot cover the same or overlapping local directories.
 A folder newly connected on this Mac waits three minutes before its first sync,
 including after cloning from GitHub. A folder chosen by mistake can be
@@ -52,8 +52,10 @@ that were already connected. A connected checkout with a conflicting pin stays
 attached. Orka pauses local writes and keeps that folder's queued changes until
 the conflict is resolved. A previously verified checkout can temporarily lose
 its remote settings, but an unverified checkout must match the pin before it
-can sync. Owners can reset a pin after a repository moves. Older services keep
-the previous behaviour, and older desktops ignore saved pins.
+can sync. With GitHub connected, services supporting `sourceRepositoryIdentity`
+can also verify moved and transferred repositories by their stable ID. The
+project can keep repository names private. Older services use the checks
+they support.
 
 Services with GitHub enabled can also [link and clone repositories](github-repositories.md)
 without an existing local checkout. GitHub repository access and app installation

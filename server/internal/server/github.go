@@ -456,16 +456,20 @@ func githubSourceShape(extra map[string]Field) map[string]Field {
 }
 
 func activeRepositorySource(q *Queries, project, repositoryID string, exceptSourceID any) Object {
-	return q.One(`select s.id from orka.source_repositories r
+	return q.One(`select s.id,r.revision,r.repository ? 'privateId' as private from orka.source_repositories r
 		join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id
-		where r.project_id=$1 and r.repository->>'id'=$2 and s.id is distinct from $3::uuid
+		where r.project_id=$1 and coalesce(r.repository->>'id',r.repository->>'privateId')=$2 and s.id is distinct from $3::uuid
 		  and s.removed_at is null and s.merged_into_source_id is null`, project, repositoryID, exceptSourceID)
 }
 
 func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 	switch action {
-	case "match-source":
-		return g.matchSource(q, user, raw)
+	case "match-source", "identify-source":
+		return g.matchSource(q, user, action == "identify-source", raw)
+	case "identify-folder", "remember-folder", "request-folder":
+		return g.identifyFolder(q, user, action, raw)
+	case "folder-requests", "dismiss-folder-request":
+		return g.folderRequests(q, user, action == "dismiss-folder-request", raw)
 	case "verify-source", "repair-source":
 		return g.recoverSource(q, user, action == "repair-source", raw)
 	case "add-source":
@@ -510,6 +514,10 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 			if !db.Require(number(current["revision"]) == number(v["expectedRevision"]), 409, "Repository link changed; refresh before trying again") {
 				return nil
 			}
+			privateID := text(field(current["repository"], "privateId"))
+			if privateID != "" && !db.Require(privateID == text(repo["id"]), 409, "This source already has a verified repository. Choose that repository to share its name.") {
+				return nil
+			}
 			revision := number(v["expectedRevision"]) + 1
 			payload := repo
 			if payload == nil {
@@ -518,7 +526,10 @@ func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 				pin := db.One("select remote_key from orka.project_sources where project_id=$1 and id=$2", project, source)
 				remoteKey := text(pin["remote_key"])
 				payload = githubRepositoryWithAliases(repo, object(current["repository"]), remoteKey)
-				if remoteKey != "" && !db.Require(githubRepositoryMatchesRemoteKey(payload, remoteKey), 409, "This GitHub repository does not match the source's saved Git repository. Reset the saved repository before linking a different checkout.") {
+				if privateID != "" && !githubRepositoryMatchesRemoteKey(payload, remoteKey) {
+					// An explicitly shared repository may have moved since the private match.
+					db.Exec("update orka.project_sources set remote_key=$3 where project_id=$1 and id=$2", project, source, githubCloneRemoteKey(text(repo["cloneUrl"])))
+				} else if remoteKey != "" && !db.Require(githubRepositoryMatchesRemoteKey(payload, remoteKey), 409, "This GitHub repository does not match the source's saved Git repository. Reset the saved repository before linking a different checkout.") {
 					return nil
 				}
 			}

@@ -44,39 +44,31 @@ be attached, **Finish connecting** retries attachment without another clone.
 **⋯** contains existing-folder, unlink and local-disconnect actions. Unlinking
 GitHub does not remove local files.
 
-On services with repository recovery, **Use existing folder** is available
-even while GitHub access needs attention. Owners can also choose **Add local
-folders** and select several folders or scan a parent folder. Each folder has
-its own result, so you can retry a failed connection while using the others.
-Choose **Link GitHub repositories** if you want to share the repository
-names with the project and keep the connection working after a move. If Orka
-cannot link a repository, you can still attach an eligible local folder and
-link it later from its source menu.
-If Orka cannot verify a match, retry or choose **Allow separate sources** for
-repositories you intend to add as new sources. This also
-works when different repositories have the same folder name. Orka still reuses
-a verified match.
+Choose **Add local folders** to select several checkouts or scan a parent
+folder. You can also use **Connect folder** beside an existing source. Each
+folder has its own result. If a folder needs GitHub access, allow access
+and return to the app. Orka checks that folder again. The others can sync
+on their own. If you select two copies of the same repository, Orka keeps
+the working connection and skips the extra checkout.
 
-If a source shows a repository mismatch, choose **Repair connection** and check
-the checkout you want to use. If a matching repository is already connected to
-the project on this Mac, Orka shows that connection. After a rename or transfer,
-Orka checks the linked repository’s GitHub ID, so the folder name and remote
-address can change. A temporary failure gets one automatic retry. If GitHub
-needs authorization, sign in or check access in the same dialog. Orka checks
-the selected folder again when you return.
+On services with automatic repository identification, Orka can remember a
+repository’s GitHub ID privately when the owner has connected GitHub and has
+access. That lets teammates use different folder names, SSH or HTTPS, and
+reconnect after a rename or transfer. **Link GitHub repositories** also
+shares repository names with the project and enables cloning. You can leave
+it off for private matching.
 
-For an older source, Orka looks for the original address in the checkout’s
-first Git clone record or the previously connected folder. It uses that address
-only if it matches the saved remote fingerprint. If the address is missing,
-the project owner can enter the original GitHub URL or `owner/repository`.
-GitHub must confirm that both addresses refer to the same repository. Review
-the move and choose **Repair and connect** to keep the source and its shared
-history. This leaves your Git remotes and local changes in place.
+For older connections Orka checks the previous checkout and its Git clone
+record. When GitHub can verify the move, Orka reconnects the existing source
+and keeps its history and queued work. It leaves Git remotes and files alone.
+If more than one source fits, choose the intended one.
 
-If Orka asks for an owner to verify the repository, choose **Copy request for
-owner** and send the request to a project owner. The owner can open **Repair
-connection** from the source’s options even if their own checkout is already
-connected. After they verify the repository, choose **Check again**.
+If Orka cannot establish the old connection, the owner can confirm the
+current repository in the app. A member can choose **Ask owner** to send
+the repository name without their local path. The owner can review **Folder
+requests** in **Settings → General** and choose **Confirm repository** or
+**Dismiss**. Keep the connection window open to resume automatically after
+approval. A conflicting GitHub ID blocks the connection.
 
 If two source entries represent the same repository, a project owner can use
 **⋯ → Merge source** in **Settings → Source folders** on a service that supports

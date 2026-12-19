@@ -73,6 +73,7 @@ export interface Project {
     syncStartsAt?: string | null;
     repository?: RepositoryBinding | null;
     repositoryRevision?: number;
+    repositoryIdentity?: boolean;
   }[];
   folderState?: "connected" | "reconnect" | "locate";
   role: "owner" | "admin" | "member";

@@ -52,6 +52,9 @@ func sameMergeRepository(source, target Object) bool {
 	if sourceID := text(field(source["repository"], "id")); sourceID != "" {
 		return sourceID == targetID
 	}
+	if privateID := text(field(source["repository"], "privateId")); privateID != "" {
+		return privateID == targetID
+	}
 	pin := text(source["remote_key"])
 	return pin != "" && githubRepositoryMatchesRemoteKey(targetRepo, pin)
 }

@@ -362,6 +362,7 @@ func (s *Store) governance(q *Queries, user, action string, input Object) any {
 		if !q.Require(removed != nil, 400, "Choose a current non-owner member") {
 			return nil
 		}
+		clearFolderRequests(q, project, v["userId"])
 		q.Exec(`update orka.review_requests r set payload=jsonb_set(payload,'{status}','"stale"') where project_id=$1 and author=$2 and payload->>'status'='pending'`, project, v["userId"])
 		q.Exec("delete from orka.member_policy where project_id=$1 and user_id=$2", project, v["userId"])
 		q.Exec("delete from orka.resource_access where project_id=$1 and user_id=$2", project, v["userId"])

@@ -315,6 +315,103 @@ mod transfer {
         }
     }
 
+    fn identity_capabilities() -> Exchange {
+        let mut caps = capabilities();
+        caps.3["sourceRepositoryIdentity"] = json!(1);
+        caps
+    }
+
+    #[tokio::test]
+    async fn moved_legacy_folder_recovers_by_path_without_publishing_or_replacing_work() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, false).await;
+        let id = f.project["id"].as_str().unwrap();
+        let queued = f.outbox();
+        let mut check = verify_request(id);
+        check["action"] = json!("identify-folder");
+        check["input"]["previousRemote"] = json!("former/desktop");
+        let mut remember = check.clone();
+        remember["action"] = json!("remember-folder");
+        remember["input"]["expectedRemoteKey"] = json!(key_for_remote(ORIGINAL));
+        remember["input"]["expectedRevision"] = json!(0);
+        remember["input"]["expectedRepositoryId"] = json!("42");
+        let mut reply = json!({"state":"repairable","private":true,"bindingRevision":0,"remoteKey":key_for_remote(ORIGINAL),"repository":{"id":"42","fullName":"team/renamed"}});
+        let proof = reply.clone();
+        reply["state"] = json!("verified");
+        reply["bindingRevision"] = json!(1);
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                identity_capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([f.project])),
+                (
+                    ACTION,
+                    json!({"action":"identify-source","input":{"projectId":id,"remote":"team/renamed"}}),
+                    200,
+                    json!({"state":"no-match"}),
+                ),
+                (ACTION, check, 200, proof),
+                (ACTION, remember, 200, reply),
+            ],
+        ));
+        let result = repository_command(
+            "attach-folder".into(),
+            json!({"projectId":id,"path":f.root}),
+            context,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["state"], "connected", "{result}");
+        finish(server).await;
+        let project = crate::governance::project(&f.db, id).unwrap();
+        assert_eq!(project["sources"].as_array().unwrap().len(), 1);
+        let source = &project["sources"][0];
+        assert_eq!(source["id"], SOURCE);
+        assert!(source["repository"].is_null());
+        assert_eq!(source["repositoryIdentity"], true);
+        assert_eq!(source["path"], json!(f.root));
+        assert_eq!(crate::sources::source_folder_state(source), "connected");
+        assert_eq!(f.outbox(), queued);
+    }
+
+    #[tokio::test]
+    async fn duplicate_checkout_does_not_replace_a_healthy_connection() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, true).await;
+        let id = f.project["id"].as_str().unwrap();
+        let current = f.root.with_file_name("original");
+        fs::create_dir_all(&current).unwrap();
+        init(&current);
+        git(&current, &["remote", "add", "origin", ORIGINAL]);
+        git(&f.root, &["remote", "set-url", "origin", ORIGINAL]);
+        let mut saved = f.project.clone();
+        saved["sources"][0]["path"] = json!(current);
+        saved["sources"][0]["folderIdentity"] = json!(indexer::folder_identity(&current).unwrap());
+        db::upsert(&f.db, "projects", id, id, &saved).unwrap();
+        let queued = f.outbox();
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                identity_capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([f.project])),
+            ],
+        ));
+        let result = repository_command(
+            "attach-folder".into(),
+            json!({"projectId":id,"path":f.root}),
+            context,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["state"], "already-connected", "{result}");
+        finish(server).await;
+        assert_eq!(
+            crate::governance::project(&f.db, id).unwrap()["sources"][0]["path"],
+            json!(current)
+        );
+        assert_eq!(f.outbox(), queued);
+    }
+
     #[tokio::test]
     async fn member_reconnects_a_transferred_checkout_after_one_transient_retry() {
         let mut f = Fixture::new();

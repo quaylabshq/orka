@@ -226,9 +226,10 @@ export function SettingsFolder({
                   project.role === "owner" &&
                   Boolean(onRecover && source.id && source.remoteKey);
                 const repairFromMenu = !canLocate && canRepair;
-                const connectLabel =
-                  conflict || repairFromMenu
-                    ? "Repair connection"
+                const connectLabel = repairFromMenu
+                  ? "Change folder"
+                  : onRecover && source.remoteKey
+                    ? "Connect folder"
                     : folderState === "locate"
                       ? "Locate Folder"
                       : "Reconnect";
@@ -311,7 +312,7 @@ export function SettingsFolder({
                   onSelect: () =>
                     source.id ? onDisconnectSource(source.id) : onDisconnect(),
                 });
-                if (canReset && source.remoteKey)
+                if (canReset && source.remoteKey && !source.repositoryIdentity)
                   actions.push({
                     id: "reset-repository",
                     label: "Reset Git repository",
@@ -378,7 +379,7 @@ export function SettingsFolder({
                               className="settings-folder-hint"
                               title="This folder needs to be verified against the project's saved repository."
                             >
-                              Sync paused · Git repository mismatch
+                              Sync paused · Check this folder
                             </span>
                           )}
                         </div>
@@ -423,8 +424,8 @@ export function SettingsFolder({
                             }
                             disabled={busy}
                             aria-label={
-                              conflict
-                                ? `Repair connection for ${source.name}`
+                              onRecover && source.remoteKey
+                                ? `Connect folder for ${source.name}`
                                 : `${folderState === "locate" ? "Locate Folder for" : "Reconnect"} ${source.name}${folderState === "locate" ? "" : " folder"}`
                             }
                             onClick={connect}

@@ -48,6 +48,7 @@ fn source_view(project: &Value, source: &Value) -> Value {
         "folderIdentity",
         "repository",
         "repositoryRevision",
+        "repositoryIdentity",
         "mergedIntoSourceId",
     ] {
         view[key] = source[key].clone();
@@ -176,7 +177,7 @@ pub fn start_source_sync(id: String, source_id: String) -> Result<()> {
     SyncQueue::request(&db, &id, Priority::User, "folder")
 }
 
-const PIN_MISMATCH: &str = "This folder does not match the source's saved Git repository. Choose the matching checkout or repair the connection in Source folders.";
+pub(crate) const PIN_MISMATCH: &str = "This folder does not match the source's saved Git repository. Choose the matching checkout or repair the connection in Source folders.";
 
 pub(crate) use orka_core::sources::is_active_source;
 use orka_core::sources::{has_repository, linked_keys, matches_pin};
@@ -238,7 +239,7 @@ fn verified_repository_checkout(
 ) -> Option<bool> {
     let proof = source["verifiedRepositoryCheckout"].as_object()?;
     Some(
-        source["repository"]["id"].is_string()
+        (source["repository"]["id"].is_string() || source["repositoryIdentity"] == true)
             && proof
                 .get("remoteKey")
                 .and_then(Value::as_str)
@@ -284,7 +285,7 @@ pub(crate) fn matches_current_remote(source: &Value, root: &Path) -> bool {
     current_repository_remote(source, &remote_keys(root))
 }
 
-fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {
+pub(crate) fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {
     has_repository(source)
         && check_pin(source, remotes).is_ok()
         && check_link(&source["repository"], remotes).is_ok()
@@ -321,7 +322,7 @@ fn checkout_source_match(
     let mut repository = active().filter(|(_, source)| same_repository(source, remotes));
     if let Some((index, _)) = repository.next() {
         return if repository.next().is_some() {
-            Err("Several sources match this repository. Use Choose folder beside the intended source.".into())
+            Err(recovery::AMBIGUOUS.into())
         } else {
             Ok(CheckoutSourceMatch::Existing(index))
         };
@@ -329,9 +330,7 @@ fn checkout_source_match(
     let mut named =
         active().filter(|(_, source)| source["name"] == name.as_ref() && source["path"].is_null());
     match named.next() {
-        Some(_) if named.next().is_some() => Err(
-            "Several sources have this name. Use Choose folder beside the intended source.".into(),
-        ),
+        Some(_) if named.next().is_some() => Err(recovery::SAME_NAME.into()),
         Some((_, source)) if has_repository(source) => {
             let message = format!("“{name}” points to a different Git repository. Choose the intended source in Source folders.");
             if remotes.as_ref().is_ok_and(|keys| !keys.is_empty()) {
@@ -366,6 +365,7 @@ async fn resolve_checkout_source(
     root: &Path,
     remotes: &Result<Vec<String>>,
     allow_separate: bool,
+    identity: bool,
 ) -> Result<Option<usize>> {
     // Never discard an ambiguous local match. The provider cannot see pin-only sources.
     let local = checkout_source_match(sources, root, remotes)?;
@@ -374,10 +374,15 @@ async fn resolve_checkout_source(
             return Ok(Some(index));
         }
     }
-    let linked =
-        |source: &Value| is_active_source(source) && source["repository"]["id"].is_string();
-    if let Some(scope) = scope.filter(|_| sources.iter().any(linked)) {
-        if let Some(id) = recovery::matching_source(scope, project, root, allow_separate).await? {
+    let linked = |source: &Value| {
+        is_active_source(source)
+            && (source["repository"]["id"].is_string() || source["repositoryIdentity"] == true)
+    };
+    if let Some(scope) = scope.filter(|_| identity || sources.iter().any(linked)) {
+        if let Some(id) =
+            recovery::matching_source(scope, project, root, allow_separate && !identity, identity)
+                .await?
+        {
             let index = sources
                 .iter()
                 .position(|source| linked(source) && source["id"] == id)
@@ -390,10 +395,39 @@ async fn resolve_checkout_source(
             return Ok(Some(index));
         }
     }
+    // A transfer can change both the owner and checkout name. A clone record
+    // identifies which old pin to verify, never the authority to replace it.
+    if identity && !crate::onboarding::discovery::github_source_remotes(root)?.is_empty() {
+        let legacy = sources
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| is_active_source(s) && !linked(s) && s["remoteKey"].is_string());
+        let unresolved = legacy
+            .clone()
+            .any(|(_, s)| source_folder_state(s) != "connected");
+        let original = crate::onboarding::discovery::github_clone_name(root)
+            .and_then(|name| recovery::remote_key(&name));
+        let mut hinted = legacy.filter(|(_, s)| original.as_deref() == s["remoteKey"].as_str());
+        if let Some((index, _)) = hinted.next() {
+            if hinted.next().is_some() {
+                return Err(recovery::AMBIGUOUS.into());
+            }
+            return Ok(Some(index));
+        }
+        if unresolved
+            && !allow_separate
+            && !matches!(local,CheckoutSourceMatch::Existing(i) if has_repository(&sources[i]))
+        {
+            return Err(recovery::CHOOSE_SOURCE.into());
+        }
+    }
     match local {
         CheckoutSourceMatch::Existing(index) => Ok(Some(index)),
         CheckoutSourceMatch::New => Ok(None),
         CheckoutSourceMatch::DifferentNamedRepository(_) if allow_separate => Ok(None),
+        CheckoutSourceMatch::DifferentNamedRepository(_) if identity => {
+            Err(recovery::DIFFERENT_SOURCE.into())
+        }
         CheckoutSourceMatch::DifferentNamedRepository(message) => Err(message),
     }
 }
@@ -899,6 +933,16 @@ pub(crate) async fn backfill_remote_pins<F: std::future::Future<Output = Result<
         &[],
     )?;
     let mut yield_to_foreground = false;
+    let user = db::get(db, "user")?;
+    let config = db::get(db, "config")?;
+    let scope = user
+        .as_str()
+        .zip(config["apiUrl"].as_str())
+        .filter(|_| capabilities["sourceRepositoryIdentity"] == 1);
+    let mut authorized = None;
+    // Share a short budget across the refresh. Leave slow or offline sources
+    // for a later refresh without delaying other workspace work.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     for mut project in projects {
         let Some(mut sources) = project["sources"].as_array().cloned() else {
             continue;
@@ -907,6 +951,40 @@ pub(crate) async fn backfill_remote_pins<F: std::future::Future<Output = Result<
             if projects::foreground_waiting()? {
                 yield_to_foreground = true;
                 break;
+            }
+            if let Some(scope) = scope.filter(|_| {
+                project["role"] == "owner"
+                    && is_active_source(source)
+                    && source["repository"].is_null()
+                    && source["repositoryIdentity"] != true
+                    && source["remoteKey"].is_string()
+                    && source["path"].is_string()
+                    && tokio::time::Instant::now() < deadline
+                    && source_folder_state(source) == "connected"
+            }) {
+                if authorized.is_none() {
+                    authorized = Some(matches!(
+                        tokio::time::timeout_at(deadline, recovery::github_connected(scope)).await,
+                        Ok(Ok(true))
+                    ));
+                }
+                if authorized == Some(true) {
+                    let mut candidate = source.clone();
+                    if matches!(
+                        tokio::time::timeout_at(
+                            deadline,
+                            recovery::remember_private(
+                                scope,
+                                project["id"].as_str().ok_or("Missing project")?,
+                                &mut candidate
+                            )
+                        )
+                        .await,
+                        Ok(Ok(()))
+                    ) {
+                        *source = candidate;
+                    }
+                }
             }
             let Some(id) = source["id"].as_str() else {
                 continue;
@@ -966,6 +1044,7 @@ fn pin_receipt(receipt: Result<Value>, source_id: &str) -> Result<String> {
 struct SourceCatalog {
     scope: Option<(String, String)>,
     recovery: bool,
+    identity: bool,
     pinning: bool,
 }
 
@@ -983,12 +1062,14 @@ async fn refresh_pin_catalog(db: &mut rusqlite::Connection) -> Result<SourceCata
         return Ok(SourceCatalog {
             scope,
             recovery: true,
+            identity: false,
             pinning: false,
         });
     };
     let catalog = SourceCatalog {
         scope,
         recovery: capabilities["sourceRepositoryRecovery"] == 1,
+        identity: capabilities["sourceRepositoryIdentity"] == 1,
         pinning: capabilities["sourceRemoteKey"] == 1,
     };
     if !catalog.pinning {
@@ -1038,6 +1119,7 @@ pub(crate) async fn connect_sources(
 #[derive(Default)]
 pub(crate) struct FolderOptions {
     pub require_existing_source: bool,
+    pub keep_connected: bool,
     pub remember_github: bool,
     pub separate_on_unavailable: bool,
 }
@@ -1150,6 +1232,10 @@ pub(crate) async fn connect_sources_locked(
             return Err("Choose independent folders; selected folders overlap".into());
         }
     }
+    let private_matches = sources
+        .iter()
+        .any(|source| source["repositoryIdentity"] == true);
+    let identity = catalog.identity || private_matches;
     let mut additions = Vec::new();
     let mut newly_connected = Vec::new();
     let mut relocated = Vec::new();
@@ -1172,13 +1258,14 @@ pub(crate) async fn connect_sources_locked(
         } else {
             resolve_checkout_source(
                 identity_scope
-                    .filter(|_| recovery)
+                    .filter(|_| recovery || private_matches)
                     .map(|(owner, origin)| (owner.as_str(), origin.as_str())),
                 &id,
                 &sources,
                 &root,
                 &remote,
                 options.separate_on_unavailable && project["role"] == "owner",
+                identity,
             )
             .await?
         };
@@ -1200,6 +1287,14 @@ pub(crate) async fn connect_sources_locked(
             return Err("Choose one checkout per source on this Mac".into());
         }
         let source = &mut sources[index];
+        if options.keep_connected
+            && source["path"]
+                .as_str()
+                .is_some_and(|path| Path::new(path) != root)
+            && source_folder_state(source) == "connected"
+        {
+            return Err(recovery::ALREADY_CONNECTED.into());
+        }
         let identity = indexer::folder_identity(&root)?;
         let unchanged = source["path"]
             .as_str()
@@ -1229,7 +1324,28 @@ pub(crate) async fn connect_sources_locked(
                     .is_ok_and(|keys| keys.iter().any(|remote| remote == *key))
                     && github_checkout_identity(&root).is_ok_and(|current| current == *identity)
             });
-        if recovery && source["repository"]["id"].is_string() && !unchanged {
+        if !unchanged
+            && (source["repositoryIdentity"] == true
+                || (catalog.identity
+                    && source["repository"].is_null()
+                    && source["remoteKey"].is_string()
+                    && !matches_current_remote(source, &root)
+                    && !crate::onboarding::discovery::github_source_remotes(&root)?.is_empty()))
+        {
+            let (owner, origin) = identity_scope.ok_or("Sign in to verify this checkout.")?;
+            recovery::connect_private(
+                (owner, origin),
+                &id,
+                source,
+                &root,
+                project["role"] == "owner",
+            )
+            .await?;
+            if indexer::folder_identity(&root)? != identity {
+                return Err(SOURCE_UNAVAILABLE.into());
+            }
+            remote = remote_keys(&root);
+        } else if recovery && source["repository"]["id"].is_string() && !unchanged {
             if let Some((key, identity)) = clone_checkout {
                 remember_verified_checkout(source, &root, key, identity)?;
             } else {
@@ -1344,10 +1460,18 @@ pub(crate) async fn connect_sources_locked(
                     index,
                     owner,
                     origin,
-                    options.remember_github
+                    if project["role"] != "owner" {
+                        Registration::None
+                    } else if options.remember_github
                         && recovery
-                        && project["role"] == "owner"
-                        && additions.iter().any(|source| source["id"] == *source_id),
+                        && additions.iter().any(|s| s["id"] == *source_id)
+                    {
+                        Registration::Public
+                    } else if catalog.identity {
+                        Registration::Private
+                    } else {
+                        Registration::None
+                    },
                 )
             }),
         _ => None,
@@ -1411,12 +1535,19 @@ pub(crate) async fn connect_sources_locked(
     Ok(!newly_connected.is_empty())
 }
 
+#[derive(Clone, Copy)]
+enum Registration {
+    None,
+    Private,
+    Public,
+}
+
 async fn verify_connection_pin(
     project: &mut Value,
     index: usize,
     owner: &str,
     origin: &str,
-    remember: bool,
+    remember: Registration,
 ) -> Result<bool> {
     let Some((key, keys)) = pin_candidate(project, &project["sources"][index]) else {
         return Ok(false);
@@ -1432,12 +1563,20 @@ async fn verify_connection_pin(
             let matches = matches_pin(&pin, &source["repository"], &keys);
             source["remoteKey"] = json!(pin);
             if matches {
-                if remember && source["repository"].is_null() {
-                    let registered = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        recovery::remember_new_source((owner, origin), &project_id, source),
-                    )
-                    .await;
+                if !matches!(remember, Registration::None) && source["repository"].is_null() {
+                    let registered =
+                        tokio::time::timeout(std::time::Duration::from_secs(12), async {
+                            if matches!(remember, Registration::Public) {
+                                recovery::remember_new_source((owner, origin), &project_id, source)
+                                    .await
+                            } else if recovery::github_connected((owner, origin)).await? {
+                                recovery::remember_private((owner, origin), &project_id, source)
+                                    .await
+                            } else {
+                                Ok(())
+                            }
+                        })
+                        .await;
                     if !registered.is_ok_and(|result| result.is_ok()) {
                         eprintln!("GitHub repository identity not yet recorded");
                     }
@@ -1463,7 +1602,7 @@ async fn finish_connection_pin(
     previous_sharing: Value,
     owner: &str,
     origin: &str,
-    remember: bool,
+    remember: Registration,
 ) -> Result<()> {
     let result = verify_connection_pin(project, index, owner, origin, remember).await;
     if matches!(result, Ok(false)) {

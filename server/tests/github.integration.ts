@@ -34,6 +34,7 @@ for (const mode of ["cloud", "self-hosted"] as const)
     const moved = { ...repo, id: 5151, full_name: "transferred/local-repo" };
     const oldRemote = "fixtures/local-repo";
     let oldRemoteReused = false;
+    let oldRemoteStatus = 301;
     let movedStatus = 200;
     let movedTokenStatus = 200;
     let refreshStatus = 200;
@@ -114,6 +115,7 @@ for (const mode of ["cloud", "self-hosted"] as const)
         return allowed.has(identity) ? json(repo) : json({}, 404);
       }
       if (url.pathname === `/repos/${oldRemote}`) {
+        if (oldRemoteStatus !== 301) return json({}, oldRemoteStatus);
         if (oldRemoteReused)
           return json({ ...moved, id: 9191, full_name: oldRemote });
         return new Response(null, {
@@ -487,6 +489,381 @@ for (const mode of ["cloud", "self-hosted"] as const)
         headers: { Authorization: `Bearer ${owner}` },
       }).then((r) => r.json());
       assert.equal(capabilities.sourceRepositoryRecovery, 1);
+      assert.equal(capabilities.sourceRepositoryIdentity, 1);
+
+      // Exercise the same established member and owner with private identities
+      // before explicitly sharing repository names with the project.
+      const privateProject = await store.createProject(
+        owner,
+        "Folder recovery",
+        true,
+        undefined,
+        undefined,
+        true,
+      );
+      await pool.query("insert into orka.members values($1,$2,'member')", [
+        privateProject,
+        member,
+      ]);
+      const localFolder = async (name: string, remote: string) => {
+        const source = { projectId: privateProject, sourceId: randomUUID() };
+        await pool.query(
+          "insert into orka.project_sources(project_id,id,name,remote_key) values($1,$2,$3,$4)",
+          [privateProject, source.sourceId, name, remoteKey(remote)],
+        );
+        return source;
+      };
+      const project = { projectId: privateProject };
+      const local = await localFolder("App", oldRemote);
+      const folder = {
+        ...local,
+        remote: moved.full_name,
+        previousRemote: oldRemote,
+      };
+      const remember = {
+        ...folder,
+        expectedRevision: 0,
+        expectedRemoteKey: remoteKey(oldRemote),
+        expectedRepositoryId: String(moved.id),
+      };
+      assert.deepEqual(
+        (
+          await api("identify-source", {
+            ...project,
+            remote: "fixtures/absent",
+          })
+        ).value,
+        { state: "no-match" },
+      );
+      assert.equal(
+        (await api("identify-folder", folder, outsider)).status,
+        403,
+      );
+      assert.equal(
+        (await api("identify-folder", { ...local, remote: "file:///example" }))
+          .status,
+        400,
+      );
+      assert.equal(
+        (await api("identify-folder", folder)).value.state,
+        "repairable",
+      );
+      assert.equal(
+        (await api("identify-folder", folder, member)).value.state,
+        "confirm",
+      );
+      oldRemoteStatus = 404;
+      assert.equal(
+        (await api("identify-folder", folder)).value.state,
+        "confirm",
+      );
+      assert.equal((await api("remember-folder", remember)).status, 409);
+      oldRemoteStatus = 503;
+      assert.deepEqual((await api("identify-folder", folder)).value, {
+        state: "unavailable",
+        reason: "retry",
+      });
+      oldRemoteStatus = 301;
+      oldRemoteReused = true;
+      assert.deepEqual(
+        (await api("remember-folder", { ...remember, confirm: true })).value,
+        { state: "different" },
+      );
+      oldRemoteReused = false;
+      assert.equal(
+        (await api("remember-folder", remember, member)).status,
+        403,
+      );
+      assert.equal(
+        (await api("remember-folder", { ...remember, expectedRevision: 3 }))
+          .status,
+        409,
+      );
+      movedStatus = 503;
+      assert.deepEqual((await api("remember-folder", remember)).value, {
+        state: "unavailable",
+        reason: "retry",
+      });
+      movedStatus = 200;
+      const registrations = await Promise.all([
+        api("remember-folder", remember),
+        api("remember-folder", remember),
+      ]);
+      for (const result of registrations) {
+        assert.deepEqual(result.value, {
+          state: "verified",
+          private: true,
+          repository: { id: String(moved.id), fullName: moved.full_name },
+          bindingRevision: 1,
+          remoteKey: remoteKey(oldRemote),
+        });
+      }
+      const projects = await fetch(`${base}/v2/projects`, {
+        headers: {
+          Authorization: `Bearer ${member}`,
+          "X-Orka-Governance": "1",
+        },
+      }).then((r) => r.json());
+      const catalog = projects.find(
+        (p: { id: string }) => p.id === privateProject,
+      );
+      assert.deepEqual(catalog.sources, [
+        {
+          id: local.sourceId,
+          name: "App",
+          remoteKey: remoteKey(oldRemote),
+          repositoryIdentity: true,
+          repositoryRevision: 1,
+          repository: null,
+        },
+      ]);
+      const transferred = { ...local, remote: "fixtures/moved-twice" };
+      const oldName = moved.full_name;
+      moved.full_name = transferred.remote;
+      const match = { ...project, remote: transferred.remote };
+      assert.deepEqual((await api("match-source", match, member)).value, {
+        state: "no-match",
+      });
+      assert.deepEqual((await api("identify-source", match, member)).value, {
+        state: "matched",
+        sourceId: local.sourceId,
+        bindingRevision: 1,
+        private: true,
+      });
+      assert.equal(
+        (await api("identify-folder", transferred, member)).value.state,
+        "verified",
+      );
+      assert.equal((await api("clone-credentials", local, member)).status, 409);
+      oldRemoteReused = true;
+      assert.deepEqual(
+        (await api("identify-folder", { ...local, remote: oldRemote }, member))
+          .value,
+        { state: "different" },
+      );
+      assert.deepEqual(
+        (
+          await api("repair-source", {
+            ...remember,
+            remote: oldRemote,
+            expectedRepositoryId: "9191",
+            expectedRevision: 1,
+          })
+        ).value,
+        { state: "different" },
+      );
+      oldRemoteReused = false;
+      assert.equal(
+        (
+          await api("bind", {
+            ...local,
+            repositoryId: "4242",
+            expectedRevision: 1,
+          })
+        ).status,
+        409,
+      );
+      assert.equal(
+        (
+          await api("add-source", {
+            ...project,
+            repositoryId: String(moved.id),
+          })
+        ).status,
+        409,
+      );
+      const reset = await fetch(`${base}/v2/projects/action`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${owner}`,
+          "Content-Type": "application/json",
+          "X-Orka-Governance": "1",
+        },
+        body: JSON.stringify({ action: "reset-source-remote", ...local }),
+      });
+      assert.equal(reset.status, 409);
+      const conflict = await localFolder("Second app", moved.full_name);
+      assert.equal(
+        (
+          await api("remember-folder", {
+            ...remember,
+            ...conflict,
+            remote: moved.full_name,
+            expectedRemoteKey: remoteKey(moved.full_name),
+          })
+        ).status,
+        409,
+      );
+      assert.equal(
+        (
+          await api("bind", {
+            ...local,
+            repositoryId: String(moved.id),
+            expectedRevision: 1,
+          })
+        ).status,
+        200,
+      );
+      assert.deepEqual((await api("identify-source", match, member)).value, {
+        state: "matched",
+        sourceId: local.sourceId,
+        bindingRevision: 2,
+        private: false,
+      });
+      moved.full_name = oldName;
+      const missing = await localFolder("Web", "previous/unknown");
+      const candidate = { ...missing, remote: repo.full_name };
+      const confirmation = {
+        ...candidate,
+        expectedRemoteKey: remoteKey("previous/unknown"),
+        expectedRevision: 0,
+        expectedRepositoryId: String(repo.id),
+      };
+      assert.equal(
+        (await api("identify-folder", candidate)).value.state,
+        "confirm",
+      );
+      assert.equal((await api("remember-folder", confirmation)).status, 409);
+      const approval = { ...confirmation, confirm: true };
+      assert.equal(
+        (await api("remember-folder", approval, member)).status,
+        403,
+      );
+      assert.equal(
+        (
+          await api("remember-folder", {
+            ...approval,
+            expectedRemoteKey: remoteKey(oldRemote),
+          })
+        ).status,
+        409,
+      );
+      assert.equal(
+        (
+          await api("remember-folder", {
+            ...approval,
+            expectedRepositoryId: "9191",
+          })
+        ).status,
+        409,
+      );
+      const requests = async () =>
+        (await api("folder-requests", project)).value.requests;
+      const request = async () =>
+        assert.deepEqual(
+          (await api("request-folder", candidate, member)).value,
+          { state: "requested" },
+        );
+      let policyRevision = 1;
+      const changeMembership = async (
+        user: string,
+        action: string,
+        userId?: string,
+      ) => {
+        const response = await fetch(`${base}/v2/governance/action`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${user}`,
+            "Content-Type": "application/json",
+            "X-Orka-Governance": "1",
+          },
+          body: JSON.stringify({
+            action,
+            input: {
+              ...project,
+              userId,
+              expectedPolicyRevision: policyRevision,
+            },
+          }),
+        });
+        assert.equal(response.status, 200, await response.text());
+        policyRevision++;
+      };
+      for (const action of ["leave-project", "remove-member"]) {
+        await request();
+        const stale = (await requests())[0].requestId;
+        if (action === "leave-project") await changeMembership(member, action);
+        else await changeMembership(owner, action, member);
+        await pool.query("insert into orka.members values($1,$2,'member')", [
+          privateProject,
+          member,
+        ]);
+        assert.deepEqual(await requests(), []);
+        assert.equal(
+          (await api("remember-folder", { ...approval, requestId: stale }))
+            .status,
+          409,
+        );
+      }
+      await request();
+      await changeMembership(owner, "transfer-ownership", member);
+      assert.deepEqual(
+        (await api("folder-requests", project, member)).value.requests,
+        [],
+      );
+      await changeMembership(member, "transfer-ownership", owner);
+      await request();
+      await request();
+      assert.equal((await api("folder-requests", project, member)).status, 403);
+      const pendingFolders = await requests();
+      assert.equal(pendingFolders.length, 1);
+      const { requestId, requester, requesterName, ...suggestion } =
+        pendingFolders[0];
+      assert.equal(requester, member);
+      assert.equal(requesterName, null);
+      assert.deepEqual({ ...project, ...suggestion }, confirmation);
+      const dismissal = { ...project, requestId };
+      assert.equal(
+        (await api("dismiss-folder-request", dismissal, member)).status,
+        403,
+      );
+      assert.equal(
+        (await api("dismiss-folder-request", dismissal)).status,
+        200,
+      );
+      assert.deepEqual(await requests(), []);
+      assert.equal(
+        (await api("remember-folder", { ...approval, requestId })).status,
+        409,
+      );
+      await request();
+      await pool.query(
+        "update orka.repository_events set created_at=now()-interval '31 days' where project_id=$1 and action='request-folder'",
+        [privateProject],
+      );
+      assert.deepEqual(await requests(), []);
+      await request();
+      const accepted = {
+        ...approval,
+        requestId: (await requests())[0].requestId,
+      };
+      const approved = await Promise.all([
+        api("remember-folder", accepted),
+        api("remember-folder", accepted),
+      ]);
+      for (const result of approved) {
+        assert.equal(result.value.state, "verified");
+        assert.equal(result.value.remoteKey, remoteKey(repo.full_name));
+        assert.equal(result.value.bindingRevision, 1);
+      }
+      assert.deepEqual(await requests(), []);
+      assert.equal(
+        (await api("identify-folder", candidate, member)).value.state,
+        "verified",
+      );
+      assert.equal(
+        (
+          await api("remember-folder", {
+            ...approval,
+            expectedRepositoryId: String(moved.id),
+            remote: moved.full_name,
+          })
+        ).value.state,
+        "different",
+      );
+      await pool.query("delete from orka.projects where id=$1", [
+        privateProject,
+      ]);
 
       const legacySource = { projectId, sourceId: localSourceId };
       const legacyPin = remoteKey(oldRemote);

@@ -419,7 +419,19 @@ function WorkspaceApp({
   const updates = useDesktopUpdates(workspaceScope, state.user);
   const account = useAccount(state.config, !state.user);
   useBackgroundRepositoryAccess(state);
-  const [repositorySetup, setRepositorySetup] = useState("");
+  const [setupTarget, setSetupTarget] = useState<{
+    id: string;
+    scope: string;
+    paths?: string[];
+  }>();
+  const repositorySetup =
+    setupTarget?.scope === workspaceScope ? setupTarget.id : "";
+  const setRepositorySetup = useCallback(
+    (id: string, paths?: string[]) => {
+      setSetupTarget(id ? { id, scope: workspaceScope, paths } : undefined);
+    },
+    [workspaceScope],
+  );
   const [connectDialog, setConnectDialog] = useState<{
     projectId: string;
     projectName: string;
@@ -432,7 +444,7 @@ function WorkspaceApp({
     setProject,
     setError,
     state.config?.apiUrl,
-    (id) => setRepositorySetup(id),
+    setRepositorySetup,
     state.projects,
     workspaceScope,
   );
@@ -742,13 +754,15 @@ function WorkspaceApp({
         (!source.path || source.folderState === "reconnect"),
     ) ?? [];
   const alreadyConnectedRepositories = Boolean(
+    !setupTarget?.paths &&
     activeSources(repositorySetupProject?.sources).some(
       (source) => source.repository,
-    ) && unconnectedRepositories.length === 0,
+    ) &&
+    unconnectedRepositories.length === 0,
   );
   useEffect(() => {
     if (alreadyConnectedRepositories) setRepositorySetup("");
-  }, [alreadyConnectedRepositories]);
+  }, [alreadyConnectedRepositories, setRepositorySetup]);
   const repositories = useMemo(() => {
     const sources = selectedProject?.sources ?? [];
     return activeSources(sources).map((source) => ({
@@ -1233,15 +1247,19 @@ function WorkspaceApp({
     repositories: repositoryProject,
     busy,
     onConnect: () =>
-      repositoryProject
-        ? openSettings("general")
-        : selectedProject
-          ? setConnectDialog({
-              projectId: project,
-              projectName: projectLabel(selectedProject),
-              scope: workspaceScope,
-            })
-          : undefined,
+      activeSources(selectedProject?.sources).some(
+        (source) => source.repositoryIdentity,
+      )
+        ? setRepositorySetup(project, [])
+        : repositoryProject
+          ? openSettings("general")
+          : selectedProject
+            ? setConnectDialog({
+                projectId: project,
+                projectName: projectLabel(selectedProject),
+                scope: workspaceScope,
+              })
+            : undefined,
   };
   const accessRequest =
     selectedProject &&
@@ -1937,6 +1955,7 @@ function WorkspaceApp({
             refresh={refresh}
             initiallyOpen
             dialogOnly
+            initialPaths={setupTarget?.paths}
             initialSource={
               unconnectedRepositories.length === 1
                 ? unconnectedRepositories[0]

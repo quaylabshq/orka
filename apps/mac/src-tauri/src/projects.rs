@@ -594,7 +594,8 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                     {
                         source["mergedIntoSourceId"] = local["mergedIntoSourceId"].clone();
                     }
-                    if source["repository"]["id"] == local["repository"]["id"]
+                    if source["repositoryIdentity"] == local["repositoryIdentity"]
+                        && source["repository"]["id"] == local["repository"]["id"]
                         && source["repositoryRevision"] == local["repositoryRevision"]
                         && source["remoteKey"] == local["remoteKey"]
                     {
@@ -1143,8 +1144,10 @@ pub(crate) async fn cloud_action_scoped(
             validate_invite_service(&service, &config["apiUrl"])?;
         }
     }
+    let mut folder_setup = false;
     if action == "create" {
         if let Ok(caps) = sync::api("GET", "/v2/projects/capabilities", None).await {
+            folder_setup = caps["sourceRepositoryIdentity"] == 1;
             if caps["governance"] == 1 {
                 request["governance"] = json!(1);
             }
@@ -1179,17 +1182,32 @@ pub(crate) async fn cloud_action_scoped(
             .into_iter()
             .next()
             .unwrap_or(Value::Null);
+        if action == "join"
+            && current["sources"].as_array().is_some_and(|items| {
+                items.iter().any(|source| {
+                    crate::sources::is_active_source(source) && source["repository"].is_null()
+                })
+            })
+        {
+            folder_setup = sync::api("GET", "/v2/projects/capabilities", None)
+                .await
+                .is_ok_and(|caps| caps["sourceRepositoryIdentity"] == 1);
+        }
         if (action == "create"
+            || folder_setup
             || current["sources"].as_array().is_some_and(|sources| {
-                sources
-                    .iter()
-                    .any(|source| source["repository"]["id"].is_string())
+                sources.iter().any(|source| {
+                    source["repository"]["id"].is_string() || source["repositoryIdentity"] == true
+                })
             }))
             && sync::api("GET", "/v2/instance", None)
                 .await
                 .is_ok_and(|caps| caps["repositories"]["github"] == 1)
         {
             r["repositorySetup"] = json!(true);
+            if folder_setup {
+                r["folderSetup"] = json!(true);
+            }
         }
     }
     Ok(r)

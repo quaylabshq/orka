@@ -98,14 +98,14 @@ func (g *GitHub) recoveryLookup(q *Queries, user string) func(string) (Object, O
 	}
 }
 
-func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
+func (g *GitHub) matchSource(q *Queries, user string, identify bool, raw any) any {
 	input := q.Parse(raw, scopeShape(map[string]Field{"remote": strField(3, 140)}))
 	project, remote := text(input["projectId"]), text(input["remote"])
 	if !q.Require(githubRecoveryRemote(remote), 400, "Enter a GitHub repository as owner/repo") {
 		return nil
 	}
 	g.Store.member(q, user, project)
-	linked := q.One("select 1 from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and s.merged_into_source_id is null and r.repository ? 'id' limit 1", project)
+	linked := q.One("select 1 from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and s.merged_into_source_id is null and (r.repository ? 'id' or ($2 and r.repository ? 'privateId')) limit 1", project, identify)
 	if q.err != nil || linked == nil {
 		return Object{"state": "no-match"}
 	}
@@ -119,10 +119,14 @@ func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
 	}
 	g.Store.member(q, user, project)
 	match := activeRepositorySource(q, project, text(repo["id"]), nil)
-	if match == nil {
+	if match == nil || (!identify && match["private"] == true) {
 		return Object{"state": "no-match"}
 	}
-	return Object{"state": "matched", "sourceId": match["id"]}
+	result := Object{"state": "matched", "sourceId": match["id"]}
+	if identify {
+		result["bindingRevision"], result["private"] = match["revision"], match["private"]
+	}
+	return result
 }
 
 func githubRecoveryResult(state string, repository Object, revision int64, pin string) Object {
@@ -188,7 +192,7 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 	if repair && !q.Require(repo["id"] == input["expectedRepositoryId"], 409, "The GitHub repository changed. Review the connection and try again.") {
 		return nil
 	}
-	if id != "" && repo["id"] != id {
+	if id != "" && repo["id"] != id || binding["privateId"] != nil && binding["privateId"] != repo["id"] {
 		return Object{"state": "different"}
 	}
 	if id == "" && previous != remote {
@@ -213,7 +217,7 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 		if repair && samePin && matchingRepairRevision(currentRevision, expected) && currentBinding["id"] == repo["id"] && githubRepositoryMatchesRemoteKey(currentBinding, pin) {
 			return githubRecoveryResult("verified", currentBinding, currentRevision, pin)
 		}
-		sameRevision := currentRevision == revision && currentBinding["id"] == binding["id"]
+		sameRevision := currentRevision == revision && currentBinding["id"] == binding["id"] && currentBinding["privateId"] == binding["privateId"]
 		sameURL := currentBinding["cloneUrl"] == binding["cloneUrl"] || currentBinding["cloneUrl"] == repo["cloneUrl"]
 		if !db.Require(samePin && sameRevision && sameURL, 409, "This source changed. Review its repository and try again.") {
 			return nil

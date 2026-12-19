@@ -37,6 +37,8 @@ export async function repositoryConnectionsFixture(
     interrupted?: boolean;
     pending?: boolean;
     cloneFailsOnce?: boolean;
+    checkoutExists?: boolean;
+    folderSetup?: boolean;
     failed?: boolean;
     statusFailsOnce?: boolean;
     multiple?: boolean;
@@ -315,8 +317,23 @@ export async function repositoryConnectionsFixture(
             if (action === "capabilities")
               return {
                 enabled: options.enabled ?? true,
-                recovery: options.repositoryConflict === true,
+                recovery:
+                  options.repositoryConflict === true ||
+                  options.checkoutExists ||
+                  options.folderSetup,
+                identity: options.checkoutExists || options.folderSetup,
               };
+            if (action === "review-source-folders")
+              return (input.paths as string[]).map((path) => ({
+                path,
+                state: "new",
+              }));
+            if (action === "attach-folder")
+              return { state: "connected", syncAfter: Date.now() + 170000 };
+            if (action === "existing-checkout")
+              return { path: "/local/Orka/private-repo" };
+            if (action === "folder-requests") return { requests: [] };
+            if (action === "connect-source-folder") return true;
             if (action === "status") {
               if (options.statusFailsOnce && statusAttempts++ === 0)
                 throw new Error("GitHub status unavailable");
@@ -486,7 +503,11 @@ export async function repositoryConnectionsFixture(
           if (command === "cloud_action") {
             if (args.action === "join") {
               projects[0].role = "member";
-              return { id: "project", repositorySetup: true };
+              return {
+                id: "project",
+                repositorySetup: true,
+                folderSetup: options.folderSetup,
+              };
             }
             projects.push({
               id: "created",
@@ -495,7 +516,11 @@ export async function repositoryConnectionsFixture(
               sources: [],
               sharing: off,
             });
-            return { id: "created", repositorySetup: true };
+            return {
+              id: "created",
+              repositorySetup: true,
+              folderSetup: options.folderSetup,
+            };
           }
           if (command === "plugin:dialog|open") {
             window.repositoryCalls.push({
@@ -503,7 +528,9 @@ export async function repositoryConnectionsFixture(
               input: args,
               context: null,
             });
-            return folderSelections.shift() ?? null;
+            return options.folderSetup
+              ? folderSelections
+              : (folderSelections.shift() ?? null);
           }
           if (command === "connect_project_sources") {
             source.path = "/chosen/workspace";

@@ -27,6 +27,7 @@
     "licenses:check": "bun scripts/dependency-licenses.ts --check",
     "package:source": "node scripts/package-source.mjs",
     "backend:update": "node scripts/update-backend.mjs",
+    "test:folder-identity": "bun scripts/folder-identity-e2e.ts",
     "test:repository-access": "bun scripts/repository-access-e2e.ts",
     "test:source-pin": "bun scripts/source-pin-e2e.ts",
     "test:plugin-native": "python3 -B scripts/plugin-native-acceptance.py",
