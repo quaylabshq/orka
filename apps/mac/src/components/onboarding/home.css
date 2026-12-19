@@ -156,7 +156,7 @@ img.ob-home__status {
   margin: auto;
   padding: 12px 20px 12px 12px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--onboarding-radius-panel);
   background: var(--bg-panel);
   box-shadow: none;
@@ -211,7 +211,7 @@ img.ob-home__status {
   gap: 6px;
   width: 168.422px;
   padding: 4.356px 4px;
-  border: 0.726px solid var(--border-subtle);
+  border: 0.726px solid var(--border-edge);
   border-radius: var(--onboarding-radius-visual-popover);
   background: var(--bg-panel);
 }

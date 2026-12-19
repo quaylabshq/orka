@@ -209,7 +209,7 @@ button.ob-invite__project {
   margin: 0;
   padding: 6px;
   overflow-y: auto;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--onboarding-radius-toast);
   background: var(--bg-panel);
   list-style: none;

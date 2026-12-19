@@ -24,7 +24,7 @@
   width: 236px;
   gap: 4px;
   padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-surface);
   background: var(--surface-tertiary);
   text-align: left;

@@ -298,7 +298,7 @@
   z-index: 100;
   transform: translate(-50%, -100%);
   padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-sm);
   background: var(--surface-tertiary);
   color: var(--text-primary);

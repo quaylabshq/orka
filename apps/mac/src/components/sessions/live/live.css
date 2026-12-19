@@ -221,7 +221,7 @@
   box-shadow: var(--shadow-workspace);
   border-radius: var(--radius-overlay);
   background: var(--surface-tertiary);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   color: var(--text-primary);
   padding: 18px;
   overflow-wrap: anywhere;

@@ -36,6 +36,7 @@ module.exports = {
       raised: "var(--bg-control)",
       hover: "var(--bg-hover)",
       line: "var(--border-subtle)",
+      edge: "var(--border-edge)",
       strong: "var(--border-strong)",
       foreground: "var(--fg-default)",
       secondary: "var(--fg-muted)",

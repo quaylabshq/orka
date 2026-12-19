@@ -461,7 +461,7 @@
     @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
-    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-line bg-raised shadow-2xl;
+    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-edge bg-raised shadow-2xl;
     display: flex;
     flex-direction: column;
     max-width: calc(100vw - 24px);
@@ -1121,7 +1121,7 @@
     overflow-wrap: anywhere;
   }
   .auth {
-    @apply my-auto flex w-full max-w-[440px] shrink-0 flex-col gap-4 border border-line bg-panel p-6;
+    @apply my-auto flex w-full max-w-[440px] shrink-0 flex-col gap-4 border border-edge bg-panel p-6;
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-workspace);
   }
@@ -1133,7 +1133,7 @@
     background: var(--state-scrim);
   }
   .modal {
-    @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-line bg-panel p-7;
+    @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-edge bg-panel p-7;
     box-shadow: var(--shadow-modal);
   }
   .modal h2 {
@@ -1275,7 +1275,7 @@
     @apply font-medium;
   }
   .drawer {
-    @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l border-line bg-panel p-7;
+    @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l border-edge bg-panel p-7;
     box-shadow: var(--shadow-drawer);
   }
   .drawer > .actions {

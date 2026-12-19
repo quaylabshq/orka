@@ -364,7 +364,7 @@
   max-width: 100%;
   padding: 10px 14px 10px 12px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--onboarding-radius-toast);
   background: var(--surface-tertiary);
   box-shadow: var(--onboarding-shadow-toast);
@@ -700,7 +700,7 @@
   width: 360px;
   padding: 24px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--onboarding-radius-panel);
   background: var(--bg-panel);
   box-shadow: var(--onboarding-shadow-modal);
@@ -723,7 +723,7 @@
   width: 40px;
   height: 40px;
   overflow: hidden;
-  border: 0.769px solid var(--border-subtle);
+  border: 0.769px solid var(--border-edge);
   border-radius: var(--onboarding-radius-tile);
   background: var(--onboarding-panel-wash), var(--surface-tertiary);
   color: var(--text-primary);

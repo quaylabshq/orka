@@ -199,7 +199,7 @@
   width: var(--radix-popover-trigger-width);
   max-height: var(--radix-popover-content-available-height);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-surface);
   background: var(--surface-tertiary);
   color: var(--text-primary);

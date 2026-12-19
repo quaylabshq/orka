@@ -147,7 +147,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 16px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-surface);
   background: var(--surface-tertiary);
   box-shadow: var(--shadow-workspace);
