@@ -73,3 +73,23 @@
   font: var(--text-caption);
   letter-spacing: var(--text-caption-tracking);
 }
+
+/* Menus portal to the body, so each carries its own layer and stays inside the window.
+   Radix reports the room left on the menu's side; a long menu scrolls within it. */
+.th-menu {
+  z-index: var(--z-dropdown);
+  max-width: min(calc(var(--space-16) * 5), calc(100vw - var(--space-5)));
+  max-height: var(
+    --radix-dropdown-menu-content-available-height,
+    var(
+      --radix-context-menu-content-available-height,
+      calc(100vh - var(--space-5))
+    )
+  );
+  overflow-y: auto;
+}
+
+/* A submenu trigger stays highlighted while its submenu is open. */
+.th-menu__item[data-state="open"] {
+  background: var(--bg-hover);
+}
