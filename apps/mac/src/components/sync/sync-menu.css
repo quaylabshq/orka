@@ -193,7 +193,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--border-subtle);
+  background: var(--bg-control);
 }
 
 .sync-now-track > span {
@@ -264,7 +264,7 @@
 .sync-tab-count {
   padding: 1px 6px;
   border-radius: var(--radius-full);
-  background: var(--border-subtle);
+  background: var(--bg-control);
   font-variant-numeric: tabular-nums;
 }
 
@@ -442,7 +442,7 @@
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  background: var(--border-subtle);
+  background: var(--bg-control);
   color: var(--text-secondary);
   font-size: var(--label-caption-font-size);
   font-weight: var(--label-caption-font-weight);

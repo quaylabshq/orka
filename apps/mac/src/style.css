@@ -54,7 +54,7 @@
   display: block;
   height: 10px;
   border-radius: var(--radius-md);
-  background: var(--border-subtle);
+  background: var(--bg-control);
   filter: blur(0.75px);
 }
 
@@ -669,7 +669,7 @@
     content: "";
     height: 10px;
     border-radius: var(--radius-md);
-    background: var(--border-subtle);
+    background: var(--bg-control);
   }
   .session-launcher-skeleton span[aria-hidden]::before {
     width: 14px;

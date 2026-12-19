@@ -250,7 +250,7 @@
   width: 100%;
   height: 12px;
   border-radius: var(--radius-detail);
-  background: var(--border-subtle);
+  background: var(--bg-control);
 }
 
 .home-update-chevron {

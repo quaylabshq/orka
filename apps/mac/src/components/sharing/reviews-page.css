@@ -299,7 +299,7 @@
 .review-skeleton > span {
   height: 10px;
   border-radius: var(--radius-detail);
-  background: var(--border-subtle);
+  background: var(--bg-control);
 }
 .review-document > .reader-state {
   padding-top: clamp(32px, 10vh, 96px);

@@ -390,7 +390,7 @@
 .ob-chat__composer > div > span > i {
   width: 40px;
   height: 6px;
-  background: var(--border-subtle);
+  background: var(--bg-control);
 }
 .ob-chat__composer > div > span > svg {
   width: 12px;

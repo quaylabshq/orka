@@ -204,7 +204,7 @@ html[data-system-tray] {
 
   .menu-bar-status progress,
   .menu-bar-status progress::-webkit-progress-bar {
-    background: var(--border-subtle);
+    background: var(--bg-control);
   }
 
   .menu-bar-error {

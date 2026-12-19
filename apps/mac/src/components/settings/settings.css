@@ -762,7 +762,7 @@
     width: 42%;
     height: 14px;
     border-radius: var(--radius-detail);
-    background: var(--border-subtle);
+    background: var(--bg-control);
   }
   .settings-handoff-skeleton-meta {
     display: block;
@@ -770,7 +770,7 @@
     height: 12px;
     margin-top: 6px;
     border-radius: var(--radius-detail);
-    background: var(--border-subtle);
+    background: var(--bg-control);
   }
   .settings-handoff-skeleton-action {
     display: block;
@@ -778,7 +778,7 @@
     width: 64px;
     height: 28px;
     border-radius: var(--radius-md);
-    background: var(--border-subtle);
+    background: var(--bg-control);
   }
   .settings-member-row {
     @apply relative flex min-h-[72px] items-center gap-3 px-4 py-3.5;

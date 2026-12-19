@@ -715,7 +715,7 @@
   font-size: 12px;
   line-height: 20px;
   color: var(--text-tertiary);
-  background: var(--border-subtle);
+  background: var(--bg-control);
   user-select: none;
 }
 .source-line {

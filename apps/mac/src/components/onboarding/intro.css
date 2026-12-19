@@ -388,7 +388,7 @@
 }
 .ob-card .ob-card__chip > i {
   position: absolute;
-  background: var(--border-subtle);
+  background: var(--bg-control);
 }
 .ob-card__chip > i:first-child {
   top: 8px;
