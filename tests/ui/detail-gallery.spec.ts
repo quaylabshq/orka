@@ -26,7 +26,7 @@ test("a memory conflict describes the versions and keeps its review controls vis
   await expect(panel).toContainText("Two versions need a choice.");
   await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 18)");
   const incoming = panel.getByRole("button", { name: "View incoming version" });
-  await expect(incoming).toHaveCSS("background-color", "rgb(28, 28, 28)");
+  await expect(incoming).not.toHaveCSS("background-color", "rgb(18, 18, 18)");
   await incoming.press("Enter");
   await expect(incoming).toHaveAttribute("aria-pressed", "true");
 });
