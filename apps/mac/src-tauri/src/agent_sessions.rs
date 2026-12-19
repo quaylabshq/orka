@@ -359,6 +359,12 @@ impl Walk<'_> {
         // A handoff continues a session at `<agent>/forks/<parent>/...`.
         let parts = logical.unwrap_or("").split('/').collect::<Vec<_>>();
         if parts.len() == 5 && parts[1] == "forks" && uuid::Uuid::parse_str(parts[2]).is_ok() {
+            crate::session_forks::include_handoff_parent(
+                self.db,
+                project,
+                &json!(parts[2]),
+                &mut self.lineage.sources,
+            )?;
             self.resource(parts[2], None)?;
         }
         match source {

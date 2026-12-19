@@ -3648,7 +3648,7 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
                 let mut ancestor = session(&f, source, false);
                 ancestor["revision"] = json!(0);
                 ancestor["sourceId"] = json!(source_id);
-                ancestor["contextSources"] = json!([inherited]);
+                ancestor["contextSources"] = json!(["restricted-source"]);
                 let prior = ancestor["resourceId"].as_str().unwrap();
                 db::upsert(&f.db, "resources", prior, project_id, &ancestor).unwrap();
                 db::upsert(
@@ -3702,6 +3702,28 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             &FakeHost::default(),
         )
         .unwrap();
+        if revision.is_none() {
+            // A private handoff receipt can omit the original even while a
+            // pending copy now carries additional sources in its native history.
+            let mut pending = crate::local_resources::resource(&f.db, &original_id).unwrap();
+            pending["revision"] = json!(0);
+            let native = uuid::Uuid::new_v4();
+            db::upsert(&f.db, "resources", &original_id, project_id, &pending).unwrap();
+            db::upsert(
+                &f.db,
+                "bindings",
+                &original_id,
+                project_id,
+                &json!({"base":pending,"nativeId":native}),
+            )
+            .unwrap();
+            db::set(
+                &f.db,
+                &format!("sessionSources:{project_id}:{native}"),
+                &json!(["restricted-source"]),
+            )
+            .unwrap();
+        }
         let artifact = launch["handoff"].as_str().unwrap();
         let initial_prompt = format!("Continue from {artifact}");
         let id = uuid::Uuid::new_v4();
@@ -3749,7 +3771,8 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             .find(|change| change["id"] == receipt["requestId"])
             .unwrap();
         let sources = queued["resource"]["contextSources"].as_array().unwrap();
-        assert_eq!(sources.len(), if shared { 2 } else { 1 });
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources.contains(&json!("restricted-source")), !shared);
         assert!(sources.contains(&json!(inherited)));
         assert_eq!(sources.contains(&json!(original_id)), shared);
         if revision.is_none() {

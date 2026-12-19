@@ -880,9 +880,9 @@ pub fn handoff_origin(
     }))
 }
 
-/// A handoff made from a private session recorded its parent separately.
-/// A later share must include that parent once the service has accepted it.
-pub(crate) fn include_published_parent(
+/// A private handoff can record the parent separately. Include its local ID
+/// for the ancestry walk even when the original is still waiting for upload.
+pub(crate) fn include_handoff_parent(
     db: &Connection,
     project: &str,
     parent: &Value,
@@ -891,12 +891,15 @@ pub(crate) fn include_published_parent(
     let Some(id) = parent.as_str().filter(|_| !sources.contains(parent)) else {
         return Ok(());
     };
-    let published: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM resources WHERE project=? AND id=? AND json_extract(value,'$.revision')>0)",
-        [project, id],
-        |row| row.get(0),
-    ).map_err(|e| e.to_string())?;
-    if published {
+    let known: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM resources WHERE project=?1 AND id=?2
+                           UNION ALL SELECT 1 FROM local_resources WHERE project=?1 AND id=?2)",
+            [project, id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if known {
         sources.push(parent.clone());
     }
     Ok(())
@@ -948,7 +951,7 @@ pub(crate) fn inherit_handoff_sources(
                 sources
             }
         };
-        include_published_parent(db, project_id, &handoff["parentId"], &mut inherited)?;
+        include_handoff_parent(db, project_id, &handoff["parentId"], &mut inherited)?;
         for source in inherited {
             if source != resource["resourceId"] && !sources.contains(&source) {
                 sources.push(source);

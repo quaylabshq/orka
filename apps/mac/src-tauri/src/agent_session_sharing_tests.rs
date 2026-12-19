@@ -1809,6 +1809,43 @@ fn handoff_continuation(f: &Fixture, parent: &Value) -> String {
 }
 
 #[tokio::test]
+async fn automatic_handoff_keeps_the_pending_forks_inherited_sources() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+    let project = f.project["id"].as_str().unwrap();
+    let pending = |sources: Value| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let native = uuid::Uuid::new_v4().to_string();
+        let parent = json!({"resourceId":id,"projectId":project,"kind":"session","source":"claude",
+            "owner":owner,"revision":0,"deleted":false,"contextSources":[]});
+        db::upsert(&f.db, "resources", &id, project, &parent).unwrap();
+        db::upsert(
+            &f.db,
+            "bindings",
+            &id,
+            project,
+            &json!({"base":parent,"nativeId":native,"paths":[]}),
+        )
+        .unwrap();
+        db::set(
+            &f.db,
+            &format!("sessionSources:{project}:{native}"),
+            &sources,
+        )
+        .unwrap();
+        parent
+    };
+    let original = pending(json!(["restricted-memory"]));
+    let fork = pending(json!([original["resourceId"]]));
+    handoff_continuation(&f, &fork);
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0]["contextSources"], json!(["restricted-memory"]));
+}
+
+#[tokio::test]
 async fn a_fork_of_a_handoff_continuation_is_checked_at_the_id_the_library_lists() {
     let (f, service, owner) = connected(service_for("pi", true)).await;
     fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();

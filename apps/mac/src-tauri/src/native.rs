@@ -411,7 +411,7 @@ pub fn bind_handoff(
             continue;
         }
         let mut sources = handoff["sources"].as_array().cloned().unwrap_or_default();
-        crate::session_forks::include_published_parent(
+        crate::session_forks::include_handoff_parent(
             db,
             project,
             &handoff["resource"]["resourceId"],
