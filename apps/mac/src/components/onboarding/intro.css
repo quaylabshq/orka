@@ -35,7 +35,7 @@
 .ob-profile__pick {
   height: 36px;
   padding: 7px 13px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-pill);
   background: transparent;
   font-family: inherit;
@@ -106,7 +106,7 @@
   height: 38px;
   padding: 8px 14px 8px 12px;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
   background: var(--surface-secondary);
   font-family: inherit;
@@ -302,7 +302,7 @@
   height: 341px;
   padding: 28px;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-panel);
   background: var(--surface-secondary);
 }
@@ -359,7 +359,7 @@
   height: 1px;
   margin: 0;
   border: 0;
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 .ob-card .ob-card__label {
   width: 40px;
@@ -388,7 +388,7 @@
 }
 .ob-card .ob-card__chip > i {
   position: absolute;
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 .ob-card__chip > i:first-child {
   top: 8px;
@@ -414,7 +414,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
 }
 .ob-library__row {
@@ -424,7 +424,7 @@
   gap: 16px;
   height: 49px;
   padding: 14px 0 14px 15px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
   line-height: var(--onboarding-body-line-height);
   color: var(--text-disabled);
   white-space: nowrap;

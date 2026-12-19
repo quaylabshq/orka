@@ -42,7 +42,7 @@
   }
   .orka-toast,
   .toast-queued {
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-overlay);
     background: var(--surface-tertiary);
     box-shadow: var(--shadow-workspace);

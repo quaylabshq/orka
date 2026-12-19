@@ -68,7 +68,7 @@
     @apply flex shrink-0 items-center gap-1;
   }
   .repository-source-options {
-    outline: 1px solid var(--border-default);
+    outline: 1px solid var(--border-subtle);
     outline-offset: -1px;
   }
   .repository-job-feedback {
@@ -182,7 +182,7 @@
   }
   .repository-local-option {
     margin-right: auto;
-    outline: 1px solid var(--border-default);
+    outline: 1px solid var(--border-subtle);
     outline-offset: -1px;
   }
   .repository-account-row {
@@ -190,7 +190,7 @@
   }
   .repository-account-trigger {
     @apply min-w-0;
-    outline: 1px solid var(--border-default);
+    outline: 1px solid var(--border-subtle);
     outline-offset: -1px;
   }
   .repository-account-trigger > span {
@@ -357,16 +357,16 @@
   }
   .settings-update-check {
     background: var(--surface-tertiary);
-    box-shadow: inset 0 0 0 1px var(--border-default);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
   }
   .settings-update-check:hover:not(:disabled) {
     box-shadow:
-      inset 0 0 0 1px var(--border-default),
+      inset 0 0 0 1px var(--border-subtle),
       inset 0 0 0 100vmax var(--bg-control-hover);
   }
   .settings-update-check:active:not(:disabled) {
     box-shadow:
-      inset 0 0 0 1px var(--border-default),
+      inset 0 0 0 1px var(--border-subtle),
       inset 0 0 0 100vmax var(--bg-control-pressed);
   }
   .settings-update-actions > [role="alert"],
@@ -762,7 +762,7 @@
     width: 42%;
     height: 14px;
     border-radius: var(--radius-detail);
-    background: var(--border-default);
+    background: var(--border-subtle);
   }
   .settings-handoff-skeleton-meta {
     display: block;
@@ -770,7 +770,7 @@
     height: 12px;
     margin-top: 6px;
     border-radius: var(--radius-detail);
-    background: var(--border-default);
+    background: var(--border-subtle);
   }
   .settings-handoff-skeleton-action {
     display: block;
@@ -778,7 +778,7 @@
     width: 64px;
     height: 28px;
     border-radius: var(--radius-md);
-    background: var(--border-default);
+    background: var(--border-subtle);
   }
   .settings-member-row {
     @apply relative flex min-h-[72px] items-center gap-3 px-4 py-3.5;
@@ -823,7 +823,7 @@
   }
   .settings-panel .settings-member-controls .permission-select-trigger {
     background: var(--surface-secondary);
-    border: 1px solid var(--border-default);
+    border: 1px solid var(--border-subtle);
   }
   .settings-add-member {
     background: var(--state-hover);
@@ -1044,7 +1044,7 @@
 @layer components {
   .settings-source-list > .settings-add-folder-row {
     @apply flex h-[60px] items-center px-2;
-    border-top: 1px solid var(--border-default);
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-source-list .settings-add-folder {
     @apply m-0 justify-start gap-3 px-3 py-0 text-label-item text-muted;

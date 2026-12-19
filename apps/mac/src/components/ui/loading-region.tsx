@@ -7,11 +7,11 @@ import { clearPermissionDrafts } from "../settings/settings-permission-model.js"
 const LoadingScope = createContext("");
 const theme = {
   light: {
-    base: "var(--border-default)",
+    base: "var(--border-subtle)",
     highlight: "var(--state-pressed)",
   },
   dark: {
-    base: "var(--border-default)",
+    base: "var(--border-subtle)",
     highlight: "var(--state-pressed)",
   },
   radius: "var(--radius-detail)",

@@ -60,7 +60,7 @@
   width: 100%;
   margin: 0;
   padding: 0 15px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-block);
   list-style: none;
 }
@@ -74,7 +74,7 @@
   padding: 11px 0;
 }
 .ob-share__row + .ob-share__row {
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 .ob-share__icon {
   display: flex;
@@ -220,7 +220,7 @@
   gap: 14px;
   width: 100%;
   padding: 16px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-block);
 }
 .ob-match__text {
@@ -296,7 +296,7 @@
   gap: 2px;
   width: 232px;
   padding: 6px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-toast);
   background: var(--bg-panel);
 }
@@ -347,7 +347,7 @@
 .ob-flow__line--private {
   left: 146px;
   height: 36px;
-  background: var(--border-default);
+  background: var(--border-subtle);
   opacity: 1;
 }
 .ob-flow__line--skills {
@@ -363,9 +363,9 @@
   height: 1px;
   background: repeating-linear-gradient(
     90deg,
-    var(--border-default) 0 2px,
+    var(--border-subtle) 0 2px,
     transparent 2px 8px,
-    var(--border-default) 8px 10px
+    var(--border-subtle) 8px 10px
   );
 }
 .ob-flow__row {
@@ -388,11 +388,11 @@
   flex-direction: column;
   gap: 16px;
   padding: 20px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   background: var(--surface-secondary);
 }
 .ob-flow__slot {
-  border: 1px dashed var(--border-default);
+  border: 1px dashed var(--border-subtle);
   opacity: 0.7;
 }
 .ob-flow__tile > span,
@@ -433,7 +433,7 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
   background: var(--surface-secondary);
   color: var(--text-tertiary);
@@ -461,7 +461,7 @@
   width: 618px;
   height: 204px;
   padding: 20px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-panel);
   background: var(--onboarding-card-wash), var(--surface-secondary);
 }
@@ -486,7 +486,7 @@
 .ob-flow__team-head b {
   width: 24px;
   height: 24px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
   background: var(--surface-tertiary);
 }

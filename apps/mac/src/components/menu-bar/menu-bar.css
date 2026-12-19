@@ -192,19 +192,19 @@ html[data-system-tray] {
 
   .menu-bar-panel {
     --text-secondary: var(--consent-light-secondary);
-    border-color: var(--border-default);
+    border-color: var(--border-subtle);
     background: var(--surface-secondary);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
   .menu-bar-counts {
-    border-top-color: var(--border-default);
+    border-top-color: var(--border-subtle);
   }
 
   .menu-bar-status progress,
   .menu-bar-status progress::-webkit-progress-bar {
-    background: var(--border-default);
+    background: var(--border-subtle);
   }
 
   .menu-bar-error {

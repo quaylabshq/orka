@@ -12,7 +12,7 @@
   flex-direction: column;
   flex-shrink: 0;
   width: 100%;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-block);
 }
 .ob-invite__emails {
@@ -152,7 +152,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 .ob-invite__picker {
   position: relative;
@@ -209,7 +209,7 @@ button.ob-invite__project {
   margin: 0;
   padding: 6px;
   overflow-y: auto;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-toast);
   background: var(--bg-panel);
   list-style: none;
@@ -336,7 +336,7 @@ button.ob-invite__project {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-block);
 }
 .ob-invited__frame > ul {
@@ -363,7 +363,7 @@ button.ob-invite__project {
   padding: 12px 16px;
 }
 .ob-invited li:not(:last-child) {
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .ob-invited__who {
   display: grid;
@@ -430,7 +430,7 @@ button.ob-invite__project {
   width: 460px;
   height: 299px;
   padding: 28px 28px 64px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--onboarding-radius-card);
   background: linear-gradient(
     180deg,
@@ -470,7 +470,7 @@ button.ob-invite__project {
   height: 1px;
   margin: 0;
   border: 0;
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 .ob-team__card > ul {
   display: flex;
@@ -517,13 +517,13 @@ button.ob-invite__project {
   place-items: center;
   width: 64px;
   height: 64px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
   background: var(--surface-secondary);
 }
 .ob-team__people > span[data-pending] {
   border-color: transparent;
-  color: var(--border-default);
+  color: var(--border-subtle);
 }
 .ob-team__people > span > svg {
   position: absolute;

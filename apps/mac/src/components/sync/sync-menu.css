@@ -81,7 +81,7 @@
   align-items: center;
   gap: 4px;
   padding: 8px 12px 8px 16px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sync-menu-heading h2 {
@@ -193,7 +193,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 
 .sync-now-track > span {
@@ -215,7 +215,7 @@
   height: 14px;
   border-radius: var(--radius-full);
   background: conic-gradient(
-    var(--border-default) 0 25%,
+    var(--border-subtle) 0 25%,
     var(--brand-copper-deep) 25%,
     var(--brand-copper) 81.25%,
     var(--brand-copper-light) 100%
@@ -233,7 +233,7 @@
   flex-shrink: 0;
   gap: 20px;
   margin: 8px 16px 0;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sync-tab {
@@ -264,7 +264,7 @@
 .sync-tab-count {
   padding: 1px 6px;
   border-radius: var(--radius-full);
-  background: var(--border-default);
+  background: var(--border-subtle);
   font-variant-numeric: tabular-nums;
 }
 
@@ -387,7 +387,7 @@
   margin: 12px 8px 0;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
   list-style: none;
 }
@@ -401,7 +401,7 @@
 }
 
 .sync-next-row + .sync-next-row {
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sync-next-row:hover,
@@ -442,7 +442,7 @@
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: var(--radius-full);
-  background: var(--border-default);
+  background: var(--border-subtle);
   color: var(--text-secondary);
   font-size: var(--label-caption-font-size);
   font-weight: var(--label-caption-font-weight);
@@ -569,7 +569,7 @@
   max-height: 30vh;
   margin: 8px 16px 0;
   overflow-y: auto;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .session-recovery-result .ui-button {

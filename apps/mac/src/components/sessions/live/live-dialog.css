@@ -105,7 +105,7 @@
   flex: none;
   color: var(--text-secondary);
   padding-right: 10px;
-  border-right: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-subtle);
 }
 .live-form > .live-sharing-option {
   margin-top: 4px;

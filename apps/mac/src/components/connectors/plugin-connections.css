@@ -71,7 +71,7 @@
     padding: 20px;
   }
   .connector-card-section + .connector-card-section {
-    border-top: 1px solid var(--border-default);
+    border-top: 1px solid var(--border-subtle);
   }
   .connector-card-section > p {
     overflow-wrap: anywhere;
@@ -94,16 +94,16 @@
   }
   .connector-action-button {
     background: var(--surface-tertiary);
-    box-shadow: inset 0 0 0 1px var(--border-default);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
   }
   .connector-action-button:hover:not(:disabled) {
     box-shadow:
-      inset 0 0 0 1px var(--border-default),
+      inset 0 0 0 1px var(--border-subtle),
       inset 0 0 0 100vmax var(--bg-control-hover);
   }
   .connector-action-button:active:not(:disabled) {
     box-shadow:
-      inset 0 0 0 1px var(--border-default),
+      inset 0 0 0 1px var(--border-subtle),
       inset 0 0 0 100vmax var(--bg-control-pressed);
   }
   .connector-plugin-update-header,

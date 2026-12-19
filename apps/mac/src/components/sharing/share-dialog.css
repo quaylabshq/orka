@@ -24,7 +24,7 @@
   width: 236px;
   gap: 4px;
   padding: 12px 14px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
   background: var(--surface-tertiary);
   text-align: left;
@@ -122,7 +122,7 @@
 }
 
 .share-dialog-facts > div + div {
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .share-dialog-facts dt {

@@ -56,7 +56,7 @@
 
 .plugin-authorization--consent .ui-modal-footer {
   @apply justify-between gap-2 px-4 py-3;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .plugin-authorization--consent .ui-modal-footer > :last-child {
@@ -199,7 +199,7 @@
   width: var(--radix-popover-trigger-width);
   max-height: var(--radix-popover-content-available-height);
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
   background: var(--surface-tertiary);
   color: var(--text-primary);
@@ -208,7 +208,7 @@
 
 .connector-consent-popover-header {
   @apply flex items-center justify-between gap-2 px-3 py-2;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .connector-consent-popover-header h3 {

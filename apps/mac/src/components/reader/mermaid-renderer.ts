@@ -27,7 +27,7 @@ function loadMermaid() {
           background: token("--surface-secondary"),
           primaryColor: token("--surface-tertiary"),
           primaryTextColor: token("--text-primary"),
-          primaryBorderColor: token("--border-default"),
+          primaryBorderColor: token("--border-subtle"),
           secondaryColor: token("--surface-secondary"),
           tertiaryColor: token("--surface-tertiary"),
           lineColor: token("--text-secondary"),

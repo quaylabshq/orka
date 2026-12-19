@@ -3,7 +3,7 @@
   --session-quiet: var(--fg-muted);
   --session-ink: var(--fg-default);
   --session-green: var(--bg-accent);
-  --session-edge: var(--border-default);
+  --session-edge: var(--border-subtle);
   color: var(--session-ink);
   font-size: var(--body-sm-font-size);
   line-height: 1.5;

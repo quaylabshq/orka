@@ -277,7 +277,7 @@
 .detail-comparison-timeline::after {
   content: "";
   flex: 1 1 auto;
-  border-left: 1px dashed var(--border-default);
+  border-left: 1px dashed var(--border-subtle);
 }
 .skill-content-skeleton {
   display: flex;
@@ -298,7 +298,7 @@
   z-index: 100;
   transform: translate(-50%, -100%);
   padding: 4px 8px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-tertiary);
   color: var(--text-primary);
@@ -312,7 +312,7 @@
 }
 
 .detail-card {
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-tertiary);
   overflow: hidden;
@@ -417,7 +417,7 @@
   display: flex;
   gap: 12px;
   padding: 16px;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 .detail-actions > .ui-button {
   flex: 1 1 0;
@@ -583,7 +583,7 @@
 .source-card,
 .diff-card {
   min-width: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-tertiary);
   overflow: hidden;
@@ -598,7 +598,7 @@
   gap: 12px;
   height: 40px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-tertiary);
 }
 .source-card--file {
@@ -715,7 +715,7 @@
   font-size: 12px;
   line-height: 20px;
   color: var(--text-tertiary);
-  background: var(--border-default);
+  background: var(--border-subtle);
   user-select: none;
 }
 .source-line {
@@ -806,7 +806,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 12px 24px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .review-drawer--empty .review-header {
   padding-block: 16px;
@@ -912,7 +912,7 @@
   line-height: 20px;
 }
 .review-copies li + li {
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 .review-copies li > span:last-child {
   @apply truncate;
@@ -963,7 +963,7 @@
   justify-content: flex-end;
   gap: 10px;
   padding: 16px 24px;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 .review-drawer .review-footer-note {
   margin: 0 auto 0 0;
@@ -989,7 +989,7 @@
   align-items: center;
   gap: 8px;
   padding: 5px 12px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   font-size: 13px;
   line-height: 20px;
@@ -1051,7 +1051,7 @@
   gap: 4px;
   padding-bottom: 12px;
   margin-bottom: 16px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .transcript-actions .transcript-download {
   margin-inline-start: auto;
@@ -1131,7 +1131,7 @@
   display: inline-flex;
   align-items: center;
   padding: 4px 8px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-secondary);
   color: var(--text-secondary);

@@ -77,7 +77,7 @@
   padding: 28px;
 }
 .ob-welcome__section + .ob-welcome__section {
-  border-left: 1px solid var(--border-default);
+  border-left: 1px solid var(--border-subtle);
 }
 .ob-welcome__copy {
   display: flex;
@@ -114,7 +114,7 @@
   display: flex;
   gap: 4px;
   padding: 4px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-full);
 }
 .ob-welcome__agents > span {
@@ -145,7 +145,7 @@
   width: 237.33px;
   height: 54px;
   padding: 14px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
 }
 .ob-welcome__context i,
@@ -177,7 +177,7 @@
   width: 237.33px;
   height: 86px;
   padding: 14px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
 }
 .ob-welcome__knowledge > div {
@@ -229,7 +229,7 @@
   width: 180px;
   height: 73px;
   padding: 12px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
   background: var(--surface-secondary);
 }

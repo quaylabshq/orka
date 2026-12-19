@@ -67,7 +67,7 @@
   align-items: center;
   height: 18px;
   padding: 0 6px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-detail);
   background: var(--bg-panel);
   color: var(--text-secondary);
@@ -175,7 +175,7 @@
 
 .browser-handoff-empty {
   padding: 12px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
   color: var(--text-tertiary);
@@ -184,7 +184,7 @@
 :is(.browser-handoff-memory-list, .browser-handoff-skill-list) {
   max-height: 112px;
   overflow-y: auto;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
 }
@@ -217,7 +217,7 @@
 
 :is(.browser-handoff-memory-row, .browser-handoff-skill-row)
   + :is(.browser-handoff-memory-row, .browser-handoff-skill-row) {
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 
 :is(.browser-handoff-memory-row, .browser-handoff-skill-row):hover:not(
@@ -303,7 +303,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
 }
@@ -472,7 +472,7 @@
 }
 
 .browser-handoff-address .ui-field__control {
-  box-shadow: inset 0 0 0 1px var(--border-default);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
 .browser-handoff-address > button {
@@ -485,7 +485,7 @@
   gap: 10px 16px;
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-panel);
 }

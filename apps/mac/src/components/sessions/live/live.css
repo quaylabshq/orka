@@ -22,7 +22,7 @@
   width: clamp(216px, 26%, 320px);
   padding: 16px 12px 0;
   gap: 12px;
-  border-right: 1px solid var(--border-default);
+  border-right: 1px solid var(--border-subtle);
 }
 .live-toolbar,
 .live-heading,
@@ -135,7 +135,7 @@
 .live-heading {
   flex-flow: row nowrap;
   justify-content: flex-end;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
   padding: 14px 18px;
 }
 .live-heading > div {
@@ -199,7 +199,7 @@
 .live-review {
   padding: 12px;
   background: var(--surface-primary);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   max-height: 34vh;
   min-height: 72px;
@@ -221,7 +221,7 @@
   box-shadow: var(--shadow-workspace);
   border-radius: var(--radius-overlay);
   background: var(--surface-tertiary);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   padding: 18px;
   overflow-wrap: anywhere;
@@ -342,7 +342,7 @@
 }
 .live-notes > div {
   padding: 8px;
-  border-left: 2px solid var(--border-default);
+  border-left: 2px solid var(--border-subtle);
 }
 .live-form .live-toolbar {
   flex-wrap: wrap;
@@ -725,7 +725,7 @@
   gap: 10px;
   padding: 9px 12px;
   margin: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: var(--body-sm-font-size);

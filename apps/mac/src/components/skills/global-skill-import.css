@@ -8,7 +8,7 @@
   z-index: 110;
   width: 380px;
   max-width: calc(100vw - 24px);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
   background: var(--surface-tertiary);
   box-shadow: var(--shadow-workspace);
@@ -43,7 +43,7 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
 }
 
@@ -94,7 +94,7 @@
   gap: 12px;
   margin-inline: 16px;
   padding: 10px 0;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .add-skills-repository > svg {
@@ -282,7 +282,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .add-skills-submit {
@@ -351,7 +351,7 @@
   width: 62%;
   height: 8px;
   border-radius: var(--radius-detail);
-  background: var(--border-default);
+  background: var(--border-subtle);
 }
 
 .add-skills-loading > span:nth-child(even) {

@@ -71,8 +71,8 @@ const options: FileDiffOptions<undefined, undefined> = {
       --diffs-gap-block: 0px;
       --diffs-gap-inline: 12px;
       --diffs-bg-context-override: var(--surface-tertiary);
-      --diffs-bg-context-gutter-override: var(--border-default);
-      --diffs-bg-separator-override: var(--border-default);
+      --diffs-bg-context-gutter-override: var(--border-subtle);
+      --diffs-bg-separator-override: var(--border-subtle);
       --diffs-fg-number-override: var(--text-tertiary);
       --diffs-addition-color-override: var(--green-text);
       --diffs-deletion-color-override: var(--red-text);
