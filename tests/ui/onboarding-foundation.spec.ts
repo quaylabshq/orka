@@ -49,14 +49,14 @@ for (const [name, viewport, left, panel] of [
       page,
     }) => {
       await open(page, "split");
-      const before = await box(page, ".ob-shell__footer .ui-button--primary");
+      const before = await box(page, ".ob-shell__footer .th-button--primary");
       await open(page, "toast");
       const toast = page.getByRole("alert");
       await expect(toast).toContainText("Couldn’t save your profile.");
       await expect(
         toast.getByRole("button", { name: "Try again" }),
       ).toBeVisible();
-      const after = await box(page, ".ob-shell__footer .ui-button--primary");
+      const after = await box(page, ".ob-shell__footer .th-button--primary");
       expect({ ...after, y: before.y }).toEqual(before);
       expect(before.y - after.y).toBe(1);
       const placed = await box(page, ".ob-toast");

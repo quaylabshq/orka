@@ -296,7 +296,7 @@ for (const size of [
     for (const screen of screens) {
       await open(page, screen);
       const main = await box(
-        page.locator(".ob-shell__footer .ui-button--primary"),
+        page.locator(".ob-shell__footer .th-button--primary"),
       );
       expect([main.x + main.width, main.y, main.height], screen.name).toEqual([
         size.right,
@@ -495,7 +495,7 @@ for (const size of [
       cards.filter(([, y, , height]) => y + height > footer.y),
       `footer at ${footer.y}`,
     ).toEqual([]);
-    for (const control of [".ob-back", ".ui-button--primary"])
+    for (const control of [".ob-back", ".th-button--primary"])
       expect(
         await page.locator(`.ob-shell__footer ${control}`).evaluate((node) => {
           const rect = node.getBoundingClientRect();

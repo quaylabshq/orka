@@ -759,7 +759,7 @@ test("GitHub authorization is shown only when needed and can be canceled", async
       name: "I’ve authorized GitHub",
       exact: true,
     }),
-  ).toHaveClass(/ui-button--primary/);
+  ).toHaveClass(/th-button--primary/);
   const surface = await picker(page).evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   );

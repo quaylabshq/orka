@@ -41,7 +41,7 @@ async function openServer(page: Page) {
 const isSolid = (page: Page, name: string) =>
   page
     .getByRole("button", { name })
-    .evaluate((button) => button.classList.contains("ui-button--primary"));
+    .evaluate((button) => button.classList.contains("th-button--primary"));
 
 test("one screen offers GitHub and an email code, and nothing else", async ({
   page,

@@ -201,7 +201,7 @@ test("Inbox highlights the existing claim action only for an eligible project me
   const claim = page
     .getByRole("region", { name: "Reading pane" })
     .getByRole("button", { name: "Assign to me" });
-  await expect(claim).toHaveClass(/ui-button--primary/);
+  await expect(claim).toHaveClass(/th-button--primary/);
   await expect
     .poll(() => exposures(page))
     .toEqual(

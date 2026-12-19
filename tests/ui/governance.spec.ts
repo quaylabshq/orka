@@ -838,7 +838,7 @@ for (const publisher of [true, false]) {
     });
     const reviewNote =
       "A publisher must approve this update before it’s shared.";
-    await expect(action).toHaveClass(/ui-button--primary/);
+    await expect(action).toHaveClass(/th-button--primary/);
     if (publisher) {
       await expect(dialog.getByText(reviewNote, { exact: true })).toHaveCount(
         0,
@@ -849,7 +849,7 @@ for (const publisher of [true, false]) {
     }
     await expect(
       dialog.getByRole("button", { name: "Cancel", exact: true }),
-    ).toHaveClass(/ui-button--tertiary/);
+    ).toHaveClass(/th-button--ghost/);
     await action.click();
     await expect(dialog).toHaveCount(0);
     expect(await calls(page, "submit-draft")).toEqual([
@@ -1614,7 +1614,7 @@ test("legacy activation keeps the consequence visible and migration details avai
     exact: true,
   });
   await expect(button).toBeInViewport();
-  await expect(button).toHaveClass(/ui-button--primary/);
+  await expect(button).toHaveClass(/th-button--primary/);
   await expect(
     activation.getByText(/queued changes on this Mac keep their content/),
   ).not.toBeVisible();

@@ -51,7 +51,7 @@ test("an older service keeps today’s permissions and invite", async ({
   await button(settings, "Permissions").click();
   await expect(settings.getByRole("combobox")).toHaveCount(8);
   await expect(button(settings, "Save changes")).toHaveClass(
-    /ui-button--primary/,
+    /th-button--primary/,
   );
   await expect(button(settings, "Review roles")).toHaveCount(0);
   await expect(
@@ -105,10 +105,10 @@ for (const [size, viewport] of [
     ).toBeVisible();
     // Review roles is the one primary action while it's offered.
     await expect(button(settings, "Review roles")).toHaveClass(
-      /ui-button--primary/,
+      /th-button--primary/,
     );
-    await expect(button(settings, "Save changes")).toHaveClass(
-      /ui-button--secondary/,
+    await expect(button(settings, "Save changes")).not.toHaveClass(
+      /th-button--(primary|ghost)/,
     );
     await button(settings, "Review roles").click();
     const dialog = reviewDialog(page);
@@ -643,7 +643,7 @@ test("an unconverted legacy project offers only the roles review", async ({
   });
   await button(settings, "Permissions").click();
   await expect(button(settings, "Review roles")).toHaveClass(
-    /ui-button--primary/,
+    /th-button--primary/,
   );
   await expect(button(settings, "Review access changes")).toHaveCount(0);
   await expect(

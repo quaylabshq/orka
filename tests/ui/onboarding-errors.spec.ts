@@ -102,7 +102,7 @@ const covered = (page: Page, scope: string) =>
 const footerPlacement = async (page: Page) => {
   const placed = await box(toast(page));
   const back = page.locator(".ob-shell__footer .ob-back");
-  const main = await box(page.locator(".ob-shell__footer .ui-button--primary"));
+  const main = await box(page.locator(".ob-shell__footer .th-button--primary"));
   const next = await page
     .locator(".ob-shell__footer > button")
     .evaluateAll(
@@ -562,7 +562,7 @@ for (const [name, open] of [
         accept: "other",
       });
       await page.getByRole("radio", { name: new RegExp(longName) }).click();
-      await page.locator(".ob-shell__footer .ui-button--primary").click();
+      await page.locator(".ob-shell__footer .th-button--primary").click();
     },
   ],
   [
@@ -576,7 +576,7 @@ for (const [name, open] of [
       });
       await expect(page.getByText("1 of 7 selected")).toBeVisible();
       await openLink(page, joinLink);
-      await page.getByRole("dialog").locator(".ui-button--primary").click();
+      await page.getByRole("dialog").locator(".th-button--primary").click();
     },
   ],
 ] as const)

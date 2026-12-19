@@ -1,7 +1,6 @@
 import { type IconGlyph } from "./icons.js";
 import React, { forwardRef } from "react";
 import { Button, type ButtonProps } from "./button.js";
-import { Icon } from "./icon.js";
 
 export interface IconButtonProps extends Omit<ButtonProps, "children"> {
   icon: IconGlyph;
@@ -9,15 +8,18 @@ export interface IconButtonProps extends Omit<ButtonProps, "children"> {
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
-  function IconButton({ icon, size = "md", className = "", ...props }, ref) {
+  function IconButton(
+    { icon: Glyph, size = "md", className = "", ...props },
+    ref,
+  ) {
     return (
       <Button
         {...props}
         ref={ref}
         size={size}
-        className={`ui-icon-button ${className}`.trim()}
+        className={`th-button--icon ${className}`.trim()}
       >
-        <Icon icon={icon} size={size} />
+        <Glyph aria-hidden="true" focusable="false" />
       </Button>
     );
   },
