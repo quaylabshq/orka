@@ -9,7 +9,6 @@ import {
 } from "./fixtures/inbox.js";
 import { settled } from "./fixtures/preview-card.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
-import { openLibrary } from "./support/library.js";
 
 const sampleImageUpload = {
   name: inboxChart.name,
@@ -295,7 +294,7 @@ test("sends images in new messages and replies from the Inbox", async ({
 test("keeps a long subject and four reply attachments from crowding out the thread", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1160, height: 800 });
+  await page.setViewportSize({ width: 900, height: 640 });
   await inboxFixture(page, { imagesSupported: true });
   await page.evaluate(() => {
     (window as unknown as InboxFixture).inboxState.items[0].title = "W".repeat(
@@ -323,7 +322,7 @@ test("keeps a long subject and four reply attachments from crowding out the thre
   await expect(
     reader.getByRole("button", { name: "Send reply" }),
   ).toBeInViewport();
-  await page.setViewportSize({ width: 1056, height: 800 });
+  await page.setViewportSize({ width: 1056, height: 640 });
   await expect(page.locator(".inbox-content")).toHaveAttribute(
     "data-layout",
     "reading",
@@ -438,7 +437,7 @@ for (const viewport of [
     const memories = await context.newPage();
     await memories.setViewportSize(viewport);
     await resourceLibraryFixture(memories);
-    await openLibrary(memories, "Memories");
+    await memories.getByRole("button", { name: /^Memories/ }).click();
     const memoryToolbar = memories.getByRole("group", {
       name: "memories tools",
     });
@@ -510,9 +509,7 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   ).toBeVisible();
   await expect(reader.getByText("Team · Studio")).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "1px");
-  await expect(
-    page.locator(".page-heading").getByRole("button", { name: "New message" }),
-  ).toBeVisible();
+  await expect(page.locator(".workspace-header")).toContainText("New message");
   await expect(
     page
       .locator(".inbox-list-pane")
@@ -605,7 +602,9 @@ test("focuses the thread at compact widths and keeps the subject pinned while sc
   await expect(back).toBeFocused();
   await expect(list).toBeHidden();
   await expect(
-    page.locator(".page-heading").getByRole("button", { name: "New message" }),
+    page
+      .locator(".workspace-header")
+      .getByRole("button", { name: "New message" }),
   ).toBeVisible();
   await expect(
     reader.getByRole("complementary", { name: "Thread details" }),

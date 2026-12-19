@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useElementWidth } from "../../hooks/use-element-width.js";
 import {
   useFluidHover,
@@ -6,7 +7,6 @@ import {
 } from "../../hooks/use-fluid-hover.js";
 import { CollectionSkeleton } from "../library/collection-skeleton.js";
 import { Button } from "../ui/button.js";
-import { PageHeading } from "../ui/page-heading.js";
 import { EmptyState } from "../ui/empty-state.js";
 import { FluidHoverHighlight } from "../ui/fluid-hover-highlight.js";
 import { Icon } from "../ui/icon.js";
@@ -522,7 +522,13 @@ function MessageReader({
   );
 }
 
-export function Inbox({ account }: { account: InboxAccount }) {
+export function Inbox({
+  account,
+  headerActions,
+}: {
+  account: InboxAccount;
+  headerActions: HTMLDivElement | null;
+}) {
   const [workspace, width] = useElementWidth<HTMLDivElement>();
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -562,8 +568,8 @@ export function Inbox({ account }: { account: InboxAccount }) {
       className="inbox-content"
       data-layout={compact ? "focused" : "reading"}
     >
-      <PageHeading
-        actions={
+      {headerActions &&
+        createPortal(
           <Button
             variant="primary"
             size="sm"
@@ -579,11 +585,9 @@ export function Inbox({ account }: { account: InboxAccount }) {
             }}
           >
             <Icon icon={InboxComposeIcon} /> New message
-          </Button>
-        }
-      >
-        Inbox
-      </PageHeading>
+          </Button>,
+          headerActions,
+        )}
       <div ref={workspace} className="inbox-workspace">
         <div className="inbox-list-pane" hidden={focused}>
           <div className="inbox-toolbar">
