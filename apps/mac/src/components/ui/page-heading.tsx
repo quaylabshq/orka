@@ -17,11 +17,10 @@ export interface HeadingWarning {
   };
 }
 
-const noWarnings: readonly HeadingWarning[] = [];
-
+/** Screens that can raise warnings pass `warnings`, even empty, so the live region exists before one appears. */
 export function PageHeading({
   children,
-  warnings = noWarnings,
+  warnings,
   status,
   actions,
 }: {
@@ -42,7 +41,7 @@ export function PageHeading({
         {children}
       </h1>
       <div className="page-heading-trailing">
-        {warnings.length > 0 && (
+        {warnings && warnings.length > 0 && (
           <HeadingWarnings
             warnings={warnings}
             onRemoved={() => heading.current?.focus()}
@@ -51,9 +50,11 @@ export function PageHeading({
         {status}
         {actions}
       </div>
-      <span className="sr-only" role="status">
-        {warnings.map((warning) => warning.title).join(". ")}
-      </span>
+      {warnings && (
+        <span className="sr-only" role="status">
+          {warnings.map((warning) => warning.title).join(". ")}
+        </span>
+      )}
     </div>
   );
 }

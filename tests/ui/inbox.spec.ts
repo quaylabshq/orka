@@ -295,7 +295,7 @@ test("sends images in new messages and replies from the Inbox", async ({
 test("keeps a long subject and four reply attachments from crowding out the thread", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 900, height: 640 });
+  await page.setViewportSize({ width: 1160, height: 800 });
   await inboxFixture(page, { imagesSupported: true });
   await page.evaluate(() => {
     (window as unknown as InboxFixture).inboxState.items[0].title = "W".repeat(

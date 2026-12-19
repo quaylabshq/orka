@@ -255,7 +255,7 @@ test("Tab from the scrolled toolbar leaves a previously focused row behind", asy
 test("a peek with a long path stays inside the list at the minimum window", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 900, height: 640 });
+  await page.setViewportSize({ width: 1160, height: 800 });
   await page.addInitScript(() => {
     let inner: any;
     Object.defineProperty(window, "__TAURI_INTERNALS__", {

@@ -443,8 +443,13 @@ export function ResourceIndex({
     >
       <PageHeading
         warnings={
-          list && discoveryErrors.length > 0 && resources.length > 0
-            ? [...(warnings ?? []), discoveryWarning]
+          list
+            ? [
+                ...(warnings ?? []),
+                ...(discoveryErrors.length > 0 && resources.length > 0
+                  ? [discoveryWarning]
+                  : []),
+              ]
             : warnings
         }
         status={headingStatus}

@@ -52,6 +52,8 @@ export async function resourceLibraryFixture(
     boundaryFork?: boolean;
     nativeForkAfterRefresh?: boolean;
     deferredTitleId?: string;
+    failTitles?: boolean;
+    projectName?: string;
     publicLinks?: boolean;
     browserHandoffs?: boolean;
     privateCloud?: boolean;
@@ -359,7 +361,7 @@ export async function resourceLibraryFixture(
               projects: [
                 {
                   id: "project",
-                  name: "Library",
+                  name: options.projectName ?? "Library",
                   role:
                     options.restricted || options.knowledgeRole
                       ? "member"
@@ -591,6 +593,7 @@ export async function resourceLibraryFixture(
               return new Promise<string>((resolve) => {
                 library.finishTitle = resolve;
               });
+            if (options.failTitles) throw new Error("Title unavailable");
             return null;
           }
           if (command === "session_messages" && args.id === "session-pi")

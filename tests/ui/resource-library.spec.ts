@@ -485,15 +485,18 @@ test("refresh failures retain private entries and retry discovery without syncin
   await page
     .getByRole("button", { name: "Refresh local items", exact: true })
     .click();
-  await expect(page.getByRole("alert")).toContainText(
-    "Local folder temporarily unavailable",
-  );
+  const pill = page.getByRole("button", {
+    name: "Refresh failed",
+    exact: true,
+  });
+  await expect(pill).toBeVisible();
   await expect(privateItem).toBeVisible();
   await page.evaluate(() => {
     (window as unknown as LibraryWindow).library.failCatalog = false;
   });
+  await pill.click();
   await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(pill).toHaveCount(0);
   await expect(
     page.getByText("Local sessions refreshed", { exact: true }),
   ).toBeVisible();
@@ -744,7 +747,7 @@ test("empty discovery failures explain the error and offer a retry", async ({
   await expect(
     plans.getByRole("heading", { name: "Couldn’t load plans" }),
   ).toBeVisible();
-  await expect(plans.getByRole("status")).toContainText(
+  await expect(plans.locator(".empty-state").getByRole("status")).toContainText(
     "Thencee couldn’t check this Mac for plans.",
   );
   await plans.getByText("Details", { exact: true }).click();
