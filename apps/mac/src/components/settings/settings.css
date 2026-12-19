@@ -208,90 +208,171 @@
   }
 
   .sidebar .navigation-action[aria-current="page"] {
-    background: var(--surface-tertiary);
+    background: var(--bg-current);
     color: var(--text-primary);
   }
+  .sidebar .navigation-action[aria-current="page"]:hover {
+    background: linear-gradient(var(--bg-tint), var(--bg-tint))
+      var(--bg-current);
+  }
   .settings-workspace {
-    @apply grid min-h-0 flex-1;
+    display: grid;
+    flex: 1;
+    min-height: 0;
     grid-template-columns: 239px minmax(0, 1fr);
   }
+  /* The sections column takes the sidebar's tone, so its current item reads lighter in both themes. */
   .settings-navigation {
-    @apply min-h-0 overflow-y-auto p-5;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--index-top-inset) var(--space-3);
+    background: var(--bg-subtle);
+  }
+  .settings-navigation > nav {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
   }
   .settings-nav-group {
-    @apply mb-5 flex flex-col gap-2.5;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   .settings-nav-label {
-    @apply m-0 truncate text-label-caption uppercase text-muted;
+    margin: 0;
+    padding: 0 10px var(--space-1);
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: var(--label-caption-font-size);
+    font-weight: var(--label-caption-font-weight);
+    line-height: var(--label-caption-line-height);
+    letter-spacing: var(--label-caption-letter-spacing);
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
   }
   .settings-nav-group button {
-    @apply flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-label-sm text-muted;
+    display: flex;
+    align-items: center;
+    gap: var(--sidebar-item-gap);
+    width: 100%;
+    height: var(--sidebar-item-height);
+    margin: 0;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--label-sm-font-size);
+    font-weight: var(--label-sm-font-weight);
+    line-height: var(--label-sm-line-height);
+    letter-spacing: var(--label-sm-letter-spacing);
+    text-align: left;
   }
-  .settings-nav-group button + button {
-    @apply mt-0;
+  .settings-nav-group button > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .settings-nav-group button:hover:not(:disabled),
+  .settings-nav-group button:hover:not(:disabled) {
+    background: var(--bg-tint);
+    color: var(--text-primary);
+  }
   .settings-nav-group button[aria-current="page"] {
-    @apply bg-tint text-foreground;
+    background: var(--bg-current);
+    color: var(--text-primary);
+  }
+  .settings-nav-group button[aria-current="page"]:hover {
+    background: linear-gradient(var(--bg-tint), var(--bg-tint))
+      var(--bg-current);
   }
   .settings-nav-group button svg {
-    @apply shrink-0;
+    flex-shrink: 0;
   }
   .settings-nav-group button:disabled {
     color: var(--text-disabled);
   }
   .settings-nav-group button:focus-visible {
-    outline: 1px solid var(--border-focus);
-    outline-offset: 2px;
+    outline: none;
+    background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
   }
   .settings-panel {
-    @apply flex min-h-0 min-w-0 flex-col gap-7 overflow-y-scroll pb-7 pl-9 pt-7;
-    --settings-content-right: 24px;
-    --settings-heading-gap: 32px;
+    --settings-content-right: var(--index-inline-inset);
     --settings-scrollbar-width: 8px;
-    padding-right: calc(
-      var(--settings-content-right) - var(--settings-scrollbar-width, 0px)
-    );
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    min-width: 0;
+    min-height: 0;
+    padding: var(--index-top-inset)
+      calc(var(--settings-content-right) - var(--settings-scrollbar-width, 0px))
+      var(--space-8) var(--index-inline-inset);
+    overflow-y: scroll;
     scrollbar-gutter: stable;
   }
   .settings-panel > *,
   .settings-content > * {
     flex-shrink: 0;
   }
-  .settings-panel[data-section="account"],
-  .settings-panel[data-section="devices"],
-  .settings-panel[data-section="handoffs"] {
-    --settings-heading-gap: 36px;
-  }
   .settings-panel[data-section="permissions"] {
+    padding-right: var(--settings-content-right);
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-gutter: auto;
-    padding-right: var(--settings-content-right);
   }
+  /* The page heading line, as on Library and Home: title, then warnings and actions at the end. */
   .settings-heading {
-    @apply flex items-center justify-between gap-5;
-    min-height: var(--button-md-height);
-    margin-bottom: calc(var(--settings-heading-gap) - 28px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sidebar-item-gap);
+    min-width: 0;
+    min-height: var(--button-sm-height);
+    margin-bottom: var(--space-2);
   }
-  .settings-heading > div {
-    @apply min-w-0 flex-1;
+  .settings-heading > div:first-child {
+    flex: 1;
+    min-width: 0;
   }
   .settings-panel .settings-heading h2 {
-    @apply m-0 text-heading-settings;
+    margin: 0;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-family: var(--onboarding-font-family);
+    font-size: var(--heading-settings-font-size);
+    font-weight: var(--heading-settings-font-weight);
+    font-variation-settings: "opsz" 32;
+    letter-spacing: -0.006em;
+    line-height: 26px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .settings-heading h2:focus {
     outline: none;
   }
+  .settings-heading-trailing {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--sidebar-item-gap);
+  }
   .settings-panel p {
-    @apply m-0 text-body-sm text-muted;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--body-sm-font-size);
+    line-height: var(--body-sm-line-height);
+    letter-spacing: var(--body-sm-letter-spacing);
     overflow-wrap: anywhere;
   }
   .settings-heading p {
-    @apply mt-1;
+    margin-top: var(--space-1);
   }
   .settings-panel h3 {
-    @apply mb-3 mt-0 text-label-sm;
+    margin: 0 0 var(--space-3);
+    font-size: var(--label-sm-font-size);
+    font-weight: var(--label-sm-font-weight);
+    line-height: var(--label-sm-line-height);
+    letter-spacing: var(--label-sm-letter-spacing);
   }
   .settings-panel .ui-field__label {
     @apply mb-3 text-label-sm text-muted;
@@ -971,11 +1052,8 @@
     .settings-workspace {
       grid-template-columns: 192px minmax(0, 1fr);
     }
-    .settings-panel {
-      @apply pl-6;
-    }
     .settings-sync-group > .settings-row {
-      @apply flex-wrap;
+      flex-wrap: wrap;
       height: auto;
     }
   }
@@ -983,28 +1061,23 @@
     .settings-workspace {
       grid-template-columns: 156px minmax(0, 1fr);
     }
-    .settings-navigation {
-      @apply px-3;
-    }
-    .settings-panel {
-      @apply pl-5;
-      --settings-content-right: 20px;
-    }
     .settings-field-pair {
-      @apply grid-cols-1;
+      grid-template-columns: minmax(0, 1fr);
     }
     .settings-heading {
-      @apply flex-wrap;
+      flex-wrap: wrap;
     }
     .settings-account-rows > .settings-row {
-      @apply flex-wrap gap-3 py-4;
+      flex-wrap: wrap;
+      gap: var(--space-3);
+      padding-block: var(--space-4);
     }
     .settings-account-rows > .settings-row > div:first-child {
       flex-basis: 100%;
     }
     .settings-policy-table th,
     .settings-policy-table td {
-      @apply px-3;
+      padding-inline: var(--space-3);
     }
   }
 }

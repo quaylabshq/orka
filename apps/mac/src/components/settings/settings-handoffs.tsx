@@ -9,7 +9,9 @@ import { Button } from "../ui/button.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { Modal } from "../ui/modal.js";
 import { invoke } from "../platform/product-command.js";
-import { SettingsHeading } from "./settings-shared.js";
+import { EmptyState } from "../ui/empty-state.js";
+import type { HeadingWarning } from "../ui/page-heading.js";
+import { SettingsHeading, SettingsLoadError } from "./settings-shared.js";
 import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 export interface ActiveHandoff {
@@ -230,20 +232,52 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
     }
   };
 
+  const queryErrorDetail = query.error ? formatSettingsError(query.error) : "";
+  const warnings: HeadingWarning[] = [
+    ...(signedIn && query.error && scoped
+      ? [
+          {
+            id: "handoffs-refresh",
+            label: "Refresh failed",
+            title: "Couldn’t refresh handoff links",
+            description:
+              queryErrorDetail || "The list shows what Thencee found last time.",
+            action: {
+              label: "Try again",
+              onAction: () => void query.refresh(),
+              retry: { fixed: "Handoff links refreshed." },
+            },
+          },
+        ]
+      : []),
+    ...(signedIn && query.extended
+      ? [
+          {
+            id: "handoffs-slow",
+            label: "Still loading",
+            title: "Still checking your handoff links",
+            description: "You can use the other settings meanwhile.",
+          },
+        ]
+      : []),
+  ];
   const heading = (
     <SettingsHeading
       title="Handoff links"
-      description="Active browser links you created. Links are shown only once when created and expire after 7 days."
+      description="Each link is shown once, when you create it."
+      warnings={warnings}
     />
   );
-
-  const queryErrorDetail = query.error ? formatSettingsError(query.error) : "";
 
   if (!signedIn) {
     return (
       <div className="settings-handoffs" ref={containerRef}>
         {heading}
-        <p>Sign in to view and manage your active handoff links.</p>
+        <EmptyState
+          size="compact"
+          heading="h3"
+          title="Sign in to see your links"
+        />
       </div>
     );
   }
@@ -261,27 +295,28 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
         )}
         emptyMessage={
           scoped && !scoped.supported ? (
-            <p>
-              This Thencee service doesn’t support browser handoffs yet. Update
-              the service to create and manage handoff links.
-            </p>
+            <EmptyState
+              size="compact"
+              heading="h3"
+              title="Handoff links unavailable"
+              description="Update this Thencee service to create and manage handoff links."
+            />
           ) : (
-            <p>
-              No active handoff links. Share a session from its actions menu to
-              create a 7-day link.
-            </p>
+            <EmptyState
+              size="compact"
+              heading="h3"
+              title="No active handoff links"
+              description="Share a session from its actions menu to create a 7-day link."
+            />
           )
         }
         error={
           !scoped && query.error ? (
-            <p role="alert">
-              {queryErrorDetail
-                ? `Couldn’t load handoff links: ${queryErrorDetail}`
-                : "Couldn’t load handoff links."}{" "}
-              <Button size="sm" onClick={() => void query.refresh()}>
-                Retry
-              </Button>
-            </p>
+            <SettingsLoadError
+              title="Couldn’t load handoff links"
+              detail={queryErrorDetail}
+              onRetry={() => void query.refresh()}
+            />
           ) : undefined
         }
       >
@@ -298,21 +333,6 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
           />
         ) : null}
       </LoadingRegion>
-      {query.error && scoped && (
-        <p role="alert">
-          {queryErrorDetail
-            ? `Couldn’t refresh handoff links: ${queryErrorDetail}`
-            : "Couldn’t refresh handoff links."}{" "}
-          <Button size="sm" onClick={() => void query.refresh()}>
-            Retry
-          </Button>
-        </p>
-      )}
-      {query.extended && (
-        <p>
-          Still checking your handoff links. You can use the other settings.
-        </p>
-      )}
       <p className="settings-handoff-status" role="status">
         {notice}
       </p>
@@ -320,6 +340,7 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
         <Modal
           title="Revoke handoff link?"
           size="compact"
+          error={revokeError || undefined}
           className="settings-confirm"
           closeDisabled={revoking}
           onClose={closeConfirm}
@@ -368,7 +389,6 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
             immediately ends access for anyone with the link and removes the
             stored snapshot.
           </p>
-          {revokeError && <p role="alert">{revokeError}</p>}
         </Modal>
       )}
     </div>

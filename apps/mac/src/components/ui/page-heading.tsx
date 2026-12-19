@@ -92,7 +92,7 @@ export function HeadingRefresh({
   );
 }
 
-function HeadingWarnings({
+export function HeadingWarnings({
   warnings,
   onRemoved,
 }: {

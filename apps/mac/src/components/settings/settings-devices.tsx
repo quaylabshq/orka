@@ -1,8 +1,8 @@
 import { invoke } from "../platform/product-command.js";
 import type { Snapshot } from "../../types.js";
-import { Button } from "../ui/button.js";
 import { LoadingRegion } from "../ui/loading-region.js";
-import { SettingsHeading } from "./settings-shared.js";
+import { EmptyState } from "../ui/empty-state.js";
+import { SettingsHeading, SettingsLoadError } from "./settings-shared.js";
 import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Devices = NonNullable<Snapshot["devices"]>;
@@ -94,7 +94,33 @@ export function SettingsDeviceScreen({ state }: { state: Snapshot }) {
     <>
       <SettingsHeading
         title="Devices"
-        description="Macs that have synced with your account."
+        warnings={[
+          ...(query.error && query.data
+            ? [
+                {
+                  id: "devices-refresh",
+                  label: "Refresh failed",
+                  title: "Couldn’t refresh your Macs",
+                  description: "The list shows what Thencee found last time.",
+                  action: {
+                    label: "Try again",
+                    onAction: () => void query.refresh(),
+                    retry: { fixed: "Macs refreshed." },
+                  },
+                },
+              ]
+            : []),
+          ...(query.extended
+            ? [
+                {
+                  id: "devices-slow",
+                  label: "Still loading",
+                  title: "Still checking your Macs",
+                  description: "You can use the other settings meanwhile.",
+                },
+              ]
+            : []),
+        ]}
       />
       <LoadingRegion
         id="settings-devices"
@@ -103,15 +129,15 @@ export function SettingsDeviceScreen({ state }: { state: Snapshot }) {
         sample={samples}
         loading={!query.data && query.loading}
         empty={query.data?.length === 0}
-        emptyMessage={<p>No Macs to show.</p>}
+        emptyMessage={
+          <EmptyState size="compact" heading="h3" title="No Macs to show" />
+        }
         error={
           !query.data && query.error ? (
-            <p role="alert">
-              Couldn’t load your Macs.{" "}
-              <Button size="sm" onClick={() => void query.refresh()}>
-                Retry
-              </Button>
-            </p>
+            <SettingsLoadError
+              title="Couldn’t load your Macs"
+              onRetry={() => void query.refresh()}
+            />
           ) : undefined
         }
       >
@@ -123,17 +149,6 @@ export function SettingsDeviceScreen({ state }: { state: Snapshot }) {
           />
         )}
       </LoadingRegion>
-      {query.error && query.data && (
-        <p role="alert">
-          Couldn’t refresh your Macs.{" "}
-          <Button size="sm" onClick={() => void query.refresh()}>
-            Retry
-          </Button>
-        </p>
-      )}
-      {query.extended && (
-        <p>Still checking your Macs. You can use the other settings.</p>
-      )}
     </>
   );
 }
