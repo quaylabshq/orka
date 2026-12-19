@@ -456,7 +456,6 @@ function WorkspaceApp({
   useEffect(() => {
     if (requestedTab === "live" && !liveEnabled) setTab("home");
   }, [requestedTab, liveEnabled]);
-  // The Library opens on the tab used last.
   const [libraryKind, setLibraryKind] = useState<LibraryKind>("memory");
   useEffect(() => {
     if (isLibraryKind(tab)) setLibraryKind(tab);

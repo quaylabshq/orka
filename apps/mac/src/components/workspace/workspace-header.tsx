@@ -10,7 +10,6 @@ export interface WorkspaceHeaderProps {
   status?: React.ReactNode;
   navigation?: React.ReactNode;
   leading?: React.ReactNode;
-  /** The page shows the title as its own heading. */
   untitled?: boolean;
 }
 

@@ -70,7 +70,6 @@ export interface ResourceIndexProps {
   status?: React.ReactNode;
   accessRequest?: React.ReactElement<RequestAccessProps>;
   floatingAction?: React.ReactNode;
-  /** Leads the toolbar row, and keeps that row in every state. */
   tabs?: React.ReactNode;
   focusResource?: string;
   onFocusHandled?: () => void;

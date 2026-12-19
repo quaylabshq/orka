@@ -1,6 +1,3 @@
-/* The package's page header title (--text-heading: Inter Display 20/26
-   semibold), inset to line up with the content below it. The app's Display
-   Inter family and 20px heading size are the onboarding and Settings tokens. */
 .page-heading {
   flex-shrink: 0;
   margin: 0;

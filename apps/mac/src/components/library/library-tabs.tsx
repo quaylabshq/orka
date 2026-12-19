@@ -20,7 +20,6 @@ export function isLibraryKind(page: string): page is LibraryKind {
   return libraryTabs.some((tab) => tab.kind === page);
 }
 
-/** Items per tab. Skill copies count once; a kind still loading has no count. */
 export function libraryCounts(
   resources: readonly ProjectResource[],
   projectId: string,
@@ -41,7 +40,6 @@ export function libraryCounts(
   return counts;
 }
 
-/** The Library's tab switch. Arrow keys move between tabs and select them. */
 export function LibraryTabs({
   kind,
   counts,
@@ -72,8 +70,6 @@ export function LibraryTabs({
     const target = libraryTabs[next].kind;
     if (target === kind) return;
     onSelect(target);
-    // The tab's list remounts with its own toolbar, and this switch with it,
-    // so focus the chosen tab once it has rendered.
     requestAnimationFrame(() =>
       document.getElementById(libraryTabId(target))?.focus(),
     );
