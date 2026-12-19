@@ -10,6 +10,8 @@ export interface WorkspaceHeaderProps {
   status?: React.ReactNode;
   navigation?: React.ReactNode;
   leading?: React.ReactNode;
+  /** Shown in place of the title, which stays for assistive technology. */
+  heading?: React.ReactNode;
 }
 
 export function WorkspaceHeader({
@@ -19,6 +21,7 @@ export function WorkspaceHeader({
   status,
   navigation,
   leading,
+  heading,
 }: WorkspaceHeaderProps) {
   return (
     <header
@@ -39,9 +42,13 @@ export function WorkspaceHeader({
           <PanelLeftIcon size={16} aria-hidden="true" />
         </Button>
         {leading}
-        <h1 data-tauri-drag-region className={leading ? "sr-only" : undefined}>
+        <h1
+          data-tauri-drag-region
+          className={leading || heading ? "sr-only" : undefined}
+        >
           {title}
         </h1>
+        {heading}
       </div>
       <div className="workspace-header-actions" data-tauri-drag-region>
         {navigation}

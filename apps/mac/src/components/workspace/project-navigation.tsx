@@ -1,25 +1,21 @@
+import type { Resource } from "@portable/protocol";
 import type { Scope } from "../sessions/live/session.js";
 import { productAction } from "../platform/desktop-usage.js";
 import {
   CheckIcon,
   ChevronsUpDownIcon,
-  FileIcon,
   FolderIcon,
   HouseIcon,
   InboxIcon,
-  LayersIcon,
+  LibraryIcon,
   ListChecksIcon,
-  MessagesSquareIcon,
   RadioIcon,
-  ScrollTextIcon,
 } from "lucide-react";
 import React from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "motion/react";
-import type { ProjectResource as Resource } from "../../types.js";
 import type { Project, ProjectPage } from "../../types.js";
 import { displayText } from "../library/resource-presentation.js";
-import { groupSkillCopies } from "../library/resource-catalog.js";
 import { spring } from "../../lib/springs.js";
 import {
   useFluidHover,
@@ -27,7 +23,6 @@ import {
 } from "../../hooks/use-fluid-hover.js";
 import { FluidHoverHighlight } from "../ui/fluid-hover-highlight.js";
 import { ItemContextMenu, type ItemMenuAction } from "../ui/item-menu.js";
-import type { LocalKind } from "../library/use-local-resources.js";
 import {
   useFlagExposure,
   type FlagScope,
@@ -43,15 +38,13 @@ const LiveIndicator = React.lazy(() =>
 const sections = [
   { kind: "home", label: "Home", icon: HouseIcon },
   { kind: "inbox", label: "Inbox", icon: InboxIcon },
-  { kind: "memory", label: "Memories", icon: LayersIcon },
-  { kind: "skill", label: "Skills", icon: FileIcon },
+  { kind: "library", label: "Library", icon: LibraryIcon },
   { kind: "live", label: "Live", icon: RadioIcon },
-  { kind: "session", label: "Sessions", icon: MessagesSquareIcon },
-  { kind: "plan", label: "Plans", icon: ScrollTextIcon },
   { kind: "reviews", label: "Reviews", icon: ListChecksIcon },
 ] as const;
 type NavigationSection = (typeof sections)[number];
-type SidebarPage = ProjectPage | "inbox";
+export type SidebarPage =
+  Exclude<ProjectPage, Resource["kind"]> | "inbox" | "library";
 type QueueCount = {
   count: number;
   status: "open" | "pending";
@@ -356,7 +349,6 @@ function Section({
   item,
   index,
   liveScope,
-  count,
   queueCount,
   selected,
   collapsed,
@@ -367,7 +359,6 @@ function Section({
   item: NavigationSection;
   liveScope?: Scope;
   index: number;
-  count?: number;
   queueCount?: QueueCount;
   selected: boolean;
   collapsed: boolean;
@@ -411,9 +402,6 @@ function Section({
           <LiveIndicator key={JSON.stringify(liveScope)} scope={liveScope} />
         </React.Suspense>
       )}
-      {count !== undefined && (
-        <small className="project-section-total">{count}</small>
-      )}
       {queueCount && (
         <>
           <small
@@ -437,8 +425,6 @@ export function ProjectNavigation({
   projects,
   projectId,
   activeKind,
-  resources,
-  pendingCounts,
   inbox,
   reviewCount,
   liveScope,
@@ -448,8 +434,6 @@ export function ProjectNavigation({
   projects: Project[];
   projectId: string;
   activeKind: SidebarPage | null;
-  resources: Resource[];
-  pendingCounts: readonly LocalKind[];
   inbox?: { openCount?: number };
   reviewCount?: number;
   liveScope?: Scope;
@@ -490,17 +474,6 @@ export function ProjectNavigation({
       },
     }),
   };
-  const counts = React.useMemo(() => {
-    const result: Partial<Record<Resource["kind"], number>> = {};
-    const skills: Resource[] = [];
-    for (const r of resources) {
-      if (r.projectId !== projectId || r.deleted) continue;
-      if (r.kind === "skill") skills.push(r);
-      else result[r.kind] = (result[r.kind] ?? 0) + 1;
-    }
-    result.skill = groupSkillCopies(skills).length;
-    return result;
-  }, [resources, projectId]);
   return (
     <nav
       ref={listRef}
@@ -526,15 +499,6 @@ export function ProjectNavigation({
           liveScope={liveScope}
           item={item}
           index={index}
-          count={
-            item.kind === "inbox" ||
-            item.kind === "reviews" ||
-            item.kind === "home" ||
-            item.kind === "live" ||
-            pendingCounts.some((kind) => kind === item.kind)
-              ? undefined
-              : (counts[item.kind] ?? 0)
-          }
           queueCount={
             item.kind === "inbox" || item.kind === "reviews"
               ? queueCounts[item.kind]

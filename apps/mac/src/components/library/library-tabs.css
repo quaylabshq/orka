@@ -1,0 +1,26 @@
+/* The Library tab switch takes the window title's place, styled as the
+   segmented control. Tabs use aria-selected, not aria-pressed, so the chosen
+   state is repeated here with the segmented control's own tokens. */
+.library-tabs {
+  flex-shrink: 0;
+}
+
+.library-tabs .ui-button[aria-selected="true"] {
+  background: var(--state-pressed);
+  color: var(--text-primary);
+}
+
+.library-tab-count {
+  margin-inline-start: 6px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The selected tab's list fills the content region, as the list did alone. */
+.library-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}

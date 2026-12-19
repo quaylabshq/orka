@@ -84,6 +84,14 @@ import {
 import { ConnectFolderDialog } from "./components/projects/connect-folder-dialog.js";
 import { ResourceIndex } from "./components/library/resource-index.js";
 import {
+  LibraryTabs,
+  isLibraryKind,
+  libraryCounts,
+  libraryPanelId,
+  libraryTabId,
+  type LibraryKind,
+} from "./components/library/library-tabs.js";
+import {
   ReviewsPage,
   type ReviewSelection,
   type ReviewsView,
@@ -447,6 +455,11 @@ function WorkspaceApp({
   useEffect(() => {
     if (requestedTab === "live" && !liveEnabled) setTab("home");
   }, [requestedTab, liveEnabled]);
+  // The Library opens on the tab used last.
+  const [libraryKind, setLibraryKind] = useState<LibraryKind>("memory");
+  useEffect(() => {
+    if (isLibraryKind(tab)) setLibraryKind(tab);
+  }, [tab]);
   const [resource, setResource] = useState("");
   const [comparison, setComparison] = useState<{
     resourceId: string;
@@ -802,6 +815,10 @@ function WorkspaceApp({
         (r) => r.projectId === project && r.kind === tab && !r.deleted,
       ),
     [catalogResources, project, tab],
+  );
+  const libraryTotals = useMemo(
+    () => libraryCounts(catalogResources, project, localCatalog.pendingCounts),
+    [catalogResources, project, localCatalog.pendingCounts],
   );
   const titleCache = useSessionTitleCache(workspaceScope);
   const sessionTitles = useSessionTitles(
@@ -1226,6 +1243,12 @@ function WorkspaceApp({
   const collectionLabel =
     resourceLabel.charAt(0).toUpperCase() + resourceLabel.slice(1);
   const listPage = tab === "memory" || tab === "plan" || tab === "session";
+  const libraryList =
+    !settings && !inboxOpen && !inactiveProject && !selected
+      ? isLibraryKind(tab)
+        ? tab
+        : undefined
+      : undefined;
   const repositoryProject = activeSources(selectedProject?.sources).some(
     (source) => source.repository,
   );
@@ -1333,9 +1356,15 @@ function WorkspaceApp({
             collapsed={sidebarCollapsed}
             projects={state.projects}
             projectId={project}
-            activeKind={settings ? null : inboxOpen ? "inbox" : tab}
-            resources={catalogResources}
-            pendingCounts={localCatalog.pendingCounts}
+            activeKind={
+              settings
+                ? null
+                : inboxOpen
+                  ? "inbox"
+                  : isLibraryKind(tab)
+                    ? "library"
+                    : tab
+            }
             inbox={inboxAccount ? { openCount: openInboxCount } : undefined}
             reviewCount={
               !inactiveProject &&
@@ -1358,7 +1387,7 @@ function WorkspaceApp({
                   return;
                 }
                 setInboxScope(null);
-                setTab(kind);
+                setTab(kind === "library" ? libraryKind : kind);
                 setReview(null);
                 setResource("");
                 if (kind === "members") openManagement();
@@ -1552,9 +1581,20 @@ function WorkspaceApp({
                   ? "Inbox"
                   : inactiveProject
                     ? projectLabel(inactiveProject)
-                    : selectedProject
-                      ? collectionLabel
-                      : "Your projects"
+                    : libraryList
+                      ? "Library"
+                      : selectedProject
+                        ? collectionLabel
+                        : "Your projects"
+            }
+            heading={
+              libraryList && (
+                <LibraryTabs
+                  kind={libraryList}
+                  counts={libraryTotals}
+                  onSelect={setTab}
+                />
+              )
             }
             collapsed={sidebarCollapsed}
             onToggle={(instant) => {
@@ -1823,65 +1863,72 @@ function WorkspaceApp({
                     onError={setError}
                   />
                 ) : (
-                  <ResourceIndex
-                    key={`${workspaceScope}:${project}:${tab}`}
-                    floatingAction={
-                      tab === "skill" ? (
-                        <GlobalSkillImport
-                          key={`${workspaceScope}:${project}`}
-                          project={selectedProject}
-                          busy={busy}
-                          run={run}
-                          onReview={() => openManagement("requests")}
-                        />
-                      ) : undefined
-                    }
-                    accessRequest={accessRequest}
-                    skillSummaries={skillSummaries}
-                    kind={tab}
-                    resources={resources}
-                    filters={filters}
-                    onFilters={(next) => index.set(tab, next)}
-                    user={state.user}
-                    displayTitle={displayTitle}
-                    statusOf={statusOf}
-                    repositories={repositories}
-                    multiMember={
-                      (state.governance?.find(
-                        (item) => item.projectId === project,
-                      )?.catalog.members?.length ?? 0) > 1
-                    }
-                    connected={hasConnectedSource(selectedProject)}
-                    connect={connect}
-                    noAccess={Boolean(
-                      selectedProject.governed &&
-                      selectedProject.role !== "owner" &&
-                      state.governance?.find(
-                        (item) => item.projectId === project,
-                      )?.catalog.access[tab]?.mode === "hidden",
-                    )}
-                    loading={sessionTitles.loading}
-                    discovering={localCatalog.loading}
-                    discoveryResult={localCatalog.result}
-                    onRefreshLocal={localCatalog.refresh}
-                    status={
-                      sessionTitles.unavailable && !sessionTitles.loading ? (
-                        <div className="session-preview-status" role="status">
-                          <span>Some session titles are unavailable.</span>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            onClick={sessionTitles.retry}
-                          >
-                            Retry
-                          </Button>
-                        </div>
-                      ) : null
-                    }
-                    focusResource={returnFocus}
-                    onFocusHandled={clearReturnFocus}
-                    onOpen={openResource}
-                  />
+                  <div
+                    className="library-panel"
+                    id={libraryPanelId}
+                    role="tabpanel"
+                    aria-labelledby={libraryTabId(tab)}
+                  >
+                    <ResourceIndex
+                      key={`${workspaceScope}:${project}:${tab}`}
+                      floatingAction={
+                        tab === "skill" ? (
+                          <GlobalSkillImport
+                            key={`${workspaceScope}:${project}`}
+                            project={selectedProject}
+                            busy={busy}
+                            run={run}
+                            onReview={() => openManagement("requests")}
+                          />
+                        ) : undefined
+                      }
+                      accessRequest={accessRequest}
+                      skillSummaries={skillSummaries}
+                      kind={tab}
+                      resources={resources}
+                      filters={filters}
+                      onFilters={(next) => index.set(tab, next)}
+                      user={state.user}
+                      displayTitle={displayTitle}
+                      statusOf={statusOf}
+                      repositories={repositories}
+                      multiMember={
+                        (state.governance?.find(
+                          (item) => item.projectId === project,
+                        )?.catalog.members?.length ?? 0) > 1
+                      }
+                      connected={hasConnectedSource(selectedProject)}
+                      connect={connect}
+                      noAccess={Boolean(
+                        selectedProject.governed &&
+                        selectedProject.role !== "owner" &&
+                        state.governance?.find(
+                          (item) => item.projectId === project,
+                        )?.catalog.access[tab]?.mode === "hidden",
+                      )}
+                      loading={sessionTitles.loading}
+                      discovering={localCatalog.loading}
+                      discoveryResult={localCatalog.result}
+                      onRefreshLocal={localCatalog.refresh}
+                      status={
+                        sessionTitles.unavailable && !sessionTitles.loading ? (
+                          <div className="session-preview-status" role="status">
+                            <span>Some session titles are unavailable.</span>
+                            <Button
+                              size="sm"
+                              variant="tertiary"
+                              onClick={sessionTitles.retry}
+                            >
+                              Retry
+                            </Button>
+                          </div>
+                        ) : null
+                      }
+                      focusResource={returnFocus}
+                      onFocusHandled={clearReturnFocus}
+                      onOpen={openResource}
+                    />
+                  </div>
                 )}
               </Suspense>
             </>
