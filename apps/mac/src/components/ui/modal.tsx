@@ -167,17 +167,21 @@ function focusModalContent(event: Event) {
       (element) => element.tabIndex >= 0 && !element.matches(":disabled"),
     );
   const actions = enabled(".ui-modal-footer button");
-  const main = actions.pop();
+  const waiting = !!frame.querySelector(
+    ".ui-modal-footer > button:last-child:disabled",
+  );
+  const main = waiting ? undefined : actions.pop();
   const footer = !main
-    ? []
+    ? actions
     : main.matches("[class*=danger]")
       ? [...actions, main]
       : [main, ...actions];
+  const body = enabled(`.ui-modal-body :is(${focusable})`);
   const candidates = [
     ...enabled("[data-autofocus]"),
-    ...enabled(`.ui-modal-body :is(${textEntry})`),
-    ...footer,
-    ...enabled(`.ui-modal-body :is(${focusable})`),
+    ...(waiting
+      ? [...body, ...footer]
+      : [...enabled(`.ui-modal-body :is(${textEntry})`), ...footer, ...body]),
   ];
   for (const candidate of candidates) {
     candidate.focus();

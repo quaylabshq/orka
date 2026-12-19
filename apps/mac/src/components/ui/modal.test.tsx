@@ -152,6 +152,37 @@ test("opens a form with focus on its first text field", async () => {
   );
 });
 
+test("opens on the first answer while the main action waits for one", async () => {
+  render(
+    <Modal
+      title="Plan questions"
+      onClose={() => {}}
+      footer={
+        <>
+          <Button size="sm">Cancel</Button>
+          <Button size="sm">Skip questions</Button>
+          <Button size="sm" variant="primary" disabled>
+            Send answers
+          </Button>
+        </>
+      }
+    >
+      <fieldset>
+        <legend>Where should it run?</legend>
+        <label>
+          <input type="radio" name="q" /> Preview
+        </label>
+        <input aria-label="Other answer" />
+      </fieldset>
+    </Modal>,
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("radio", { name: "Preview" }),
+    ),
+  );
+});
+
 test("focuses the dialog while its only action is disabled", async () => {
   const content = (disabled: boolean) => (
     <Modal
