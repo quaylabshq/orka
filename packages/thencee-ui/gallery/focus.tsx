@@ -41,7 +41,12 @@ function FocusSet() {
         />
       </label>
       <div className="th-list g-focus__list" role="listbox" aria-label="Focus">
-        <div className="th-list__item" role="option" data-force="focus">
+        <div
+          className="th-list__item"
+          role="option"
+          aria-selected={false}
+          data-force="focus"
+        >
           <span className="th-list__title">One-line row</span>
         </div>
         {["Two-line row", "Selected row"].map((title, index) => (

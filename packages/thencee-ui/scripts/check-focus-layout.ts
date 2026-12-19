@@ -32,15 +32,17 @@ try {
     const query = new URLSearchParams({ theme });
     if (contrast === "more") query.set("contrast", "more");
     await page.goto(`${url}?${query}`);
-    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => globalThis.document.fonts.ready);
     // A viewport as tall as the page, so focusing never scrolls and every box stays put.
     const height = await page.evaluate(
-      () => document.documentElement.scrollHeight,
+      () => globalThis.document.documentElement.scrollHeight,
     );
     await page.setViewportSize({ width: 1440, height });
     // A key press first, so focus from script matches :focus-visible as keyboard focus does.
     await page.keyboard.press("Shift");
     const report: Report = await page.evaluate(() => {
+      // The page's globals, named through globalThis as the gallery does.
+      const { document, getComputedStyle, Element, HTMLElement } = globalThis;
       const settle = () => {
         for (const animation of document.getAnimations()) {
           if (animation.effect?.getComputedTiming().endTime !== Infinity)

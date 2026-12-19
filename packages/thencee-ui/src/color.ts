@@ -99,7 +99,7 @@ const toHex = (values: number[]) =>
         .toString(16)
         .padStart(2, "0"),
     )
-    .join("")}` as Hex;
+    .join("")}` as const;
 
 /** Paints a translucent color over an opaque one, as the browser blends them. */
 export function composite(fill: Hex, base: Hex): Hex {
