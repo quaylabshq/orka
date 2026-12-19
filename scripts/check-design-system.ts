@@ -102,6 +102,39 @@ function designLiterals(text: string, file: string) {
   return found;
 }
 
+const spacingProperty =
+  /^(?:(?:padding|margin|inset)(?:-[a-z]+)*|(?:row-|column-)?gap|top|right|bottom|left)$/;
+const tokenReference = /var\((?:[^()]|\([^()]*\))*\)/g;
+const rawLength = /(?:\d*\.)?\d+(?:px|r?em)\b/gi;
+const tailwindSpacing =
+  /^-?(?:[pm][xytrblse]?|(?:gap|space)(?:-[xy])?|inset(?:-[xy])?|top|right|bottom|left|start|end)-(.+)$/;
+const scaleFree = /^(?:0|auto|full|\d+\/\d+|\[(?:var\(.*\)|[\d.]+%)\])$/;
+
+function spacingLiterals(text: string, file: string) {
+  let found = 0;
+  const root = parse(text, { from: file });
+  root.walkDecls(({ prop, value }) => {
+    const lengths = value.replace(tokenReference, "").match(rawLength) ?? [];
+    if (
+      spacingProperty.test(prop) &&
+      lengths.some((length) => parseFloat(length) !== 0)
+    )
+      found++;
+  });
+  root.walkAtRules("apply", ({ params }) => {
+    for (const utility of params.split(/\s+/)) {
+      const value = utility
+        .replace(/^.*:/, "")
+        .replace(/^!/, "")
+        .match(tailwindSpacing)?.[1];
+      if (value !== undefined && !scaleFree.test(value)) found++;
+    }
+  });
+  return found;
+}
+
+const css = (file: string) => file.endsWith(".css");
+
 const checks: Check[] = [
   {
     id: "design-literal",
@@ -111,6 +144,12 @@ const checks: Check[] = [
       (file) => /\.(?:css|tsx)$/.test(file) && file !== tokenFile,
       designLiterals,
     ),
+  },
+  {
+    id: "spacing-literal",
+    description:
+      "Take padding, margin, gap and offsets from the spacing scale with var(...), not raw px, rem or em or a Tailwind spacing utility. 0, auto and percentages are fine.",
+    count: perFile((file) => css(file) && file !== tokenFile, spacingLiterals),
   },
 ];
 

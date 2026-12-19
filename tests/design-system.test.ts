@@ -72,13 +72,30 @@ const samples: {
     violation: 'export const a = "#123456";\n',
     allowed: 'export const b = "var(--text-primary)";\n',
   },
+  {
+    check: "spacing-literal",
+    file: "apps/mac/src/components/sample/sample.css",
+    violation: ".sample { padding: 13px; }\n",
+    allowed:
+      ".sample { margin: 0 auto; padding: 0px; gap: var(--space-2); top: 50%; inset: calc(var(--space-1) * -1); }\n",
+  },
+  {
+    check: "spacing-literal",
+    file: "apps/mac/src/components/sample/sample.css",
+    violation: ".sample { inset-inline-start: 0.5rem; }\n",
+  },
+  {
+    check: "spacing-literal",
+    file: "apps/mac/src/components/sample/sample.css",
+    violation: ".sample { @apply m-0 hover:px-3 top-1/2; }\n",
+  },
 ];
 
 const report = (check: string, file: string, allowed: number, found: number) =>
   `${check} ${file}: ${allowed} allowed, ${found} found`;
 
 for (const { check, file, violation, allowed = "", also = {} } of samples)
-  await test(`${check} in ${file} passes at its baseline and fails on a new or a removed violation`, () => {
+  await test(`${check} counts \`${violation.trim()}\`, passes at its baseline and fails when one is added or removed`, () => {
     const files = (count: number) => ({
       [file]: allowed + violation.repeat(count),
     });
@@ -141,7 +158,8 @@ await test("pruning records a check that has no baseline yet", () => {
 });
 
 await test("token sources may hold raw values", () => {
-  const tokens = ":root { --text-primary: #123456; }\n";
+  const tokens =
+    ":root { --text-primary: #123456; } .token { padding: 13px; }\n";
   const checked = run(
     {
       "apps/mac/src/design-system.css": tokens,
