@@ -813,8 +813,20 @@ function WorkspaceApp({
     [catalogResources, project, tab],
   );
   const libraryTotals = useMemo(
-    () => libraryCounts(catalogResources, project, localCatalog.pendingCounts),
-    [catalogResources, project, localCatalog.pendingCounts],
+    () =>
+      libraryCounts(
+        catalogResources,
+        project,
+        localCatalog.pendingCounts,
+        localCatalog.loading && isLibraryKind(tab) ? tab : undefined,
+      ),
+    [
+      catalogResources,
+      project,
+      localCatalog.pendingCounts,
+      localCatalog.loading,
+      tab,
+    ],
   );
   const titleCache = useSessionTitleCache(workspaceScope);
   const sessionTitles = useSessionTitles(
