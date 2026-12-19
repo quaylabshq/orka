@@ -1,4 +1,5 @@
-/* Dialog. The frame, title and footer stay put; long content scrolls inside the body. */
+/* Dialog. The frame, title and footer stay put; long content scrolls inside the body.
+   It centers with margins, not a transform, so fixed children such as a toast still place against the window. */
 
 .th-dialog-overlay {
   position: fixed;
@@ -9,20 +10,20 @@
 
 .th-dialog {
   position: fixed;
-  top: 50%;
-  left: 50%;
+  inset: 0;
   z-index: var(--z-dialog);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   box-sizing: border-box;
   width: min(var(--layout-dialog-width), calc(100vw - var(--space-8)));
+  height: fit-content;
   max-height: calc(100vh - var(--space-16));
+  margin: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
   background: var(--bg-panel);
   box-shadow: var(--shadow-lg);
   color: var(--fg-default);
-  transform: translate(-50%, -50%);
 }
 
 .th-dialog[data-state="open"] {
@@ -32,7 +33,7 @@
 @keyframes th-dialog-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -48%) scale(0.98);
+    transform: translateY(2%) scale(0.98);
   }
 }
 
@@ -65,4 +66,67 @@
   justify-content: flex-end;
   gap: var(--space-2);
   padding: 0 var(--space-5) var(--space-5);
+}
+
+.th-dialog--compact {
+  width: min(var(--layout-dialog-width-compact), calc(100vw - var(--space-8)));
+}
+
+.th-dialog--wide {
+  width: min(var(--layout-dialog-width-wide), calc(100vw - var(--space-8)));
+}
+
+/* A close button sits at the end of the title's row. */
+.th-dialog__header:has(> .th-dialog__close) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-inline-end: var(--space-3);
+}
+
+/* A title keeps to one line, so a long one never moves the close button or the body. */
+.th-dialog__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A body that holds several blocks spaces them evenly. */
+.th-dialog__body--stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.th-dialog__body:empty {
+  display: none;
+}
+
+/* An error beside the footer actions takes the free space and clamps to two lines.
+   The wrap modifier gives it the full row and lets a long one scroll. */
+.th-dialog__footer:has(> .th-dialog__error) {
+  align-items: center;
+}
+
+.th-dialog__error {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0;
+  color: var(--fg-danger);
+  font: var(--text-small);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.th-dialog__footer--wrap {
+  flex-wrap: wrap;
+}
+
+.th-dialog__footer--wrap > .th-dialog__error {
+  display: block;
+  flex-basis: 100%;
+  max-height: 20vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }

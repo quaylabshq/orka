@@ -107,6 +107,8 @@ export const foundations = {
     "banner-slot": 40,
     "field-message": 16,
     "dialog-width": 440,
+    "dialog-width-compact": 360,
+    "dialog-width-wide": 640,
     "toast-width": 360,
   },
   /** Menus, selects and popovers portal to the body, so they stack above the dialog that opened them. */
