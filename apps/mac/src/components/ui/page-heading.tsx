@@ -133,12 +133,19 @@ function HeadingWarnings({
             <WarningText warning={only} />
           ) : (
             warnings.map((warning) => (
-              <section key={warning.id} className="page-heading-warning">
-                <h3>{warning.title}</h3>
+              <section
+                key={warning.id}
+                className="page-heading-warning"
+                aria-labelledby={`page-heading-warning-${warning.id}`}
+              >
+                <h3 id={`page-heading-warning-${warning.id}`}>
+                  {warning.title}
+                </h3>
                 <WarningText warning={warning} />
                 {warning.action && (
                   <Button
                     size="sm"
+                    aria-describedby={`page-heading-warning-${warning.id}`}
                     disabled={warning.action.busy}
                     onClick={() => act(warning)}
                   >

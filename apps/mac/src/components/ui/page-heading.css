@@ -40,11 +40,15 @@
   display: none;
 }
 
+.page-heading-dialog .ui-modal-body:has(> .page-heading-warning) {
+  gap: var(--index-top-inset);
+}
+
 .page-heading-warning {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: inherit;
+  gap: var(--sidebar-item-gap);
 }
 
 .modal.ui-modal .page-heading-warning > h3 {
