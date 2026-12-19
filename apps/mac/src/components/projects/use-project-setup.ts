@@ -56,18 +56,26 @@ export function useProjectSetup(
   const connectProject = useConnectProject();
   const startProductAction = useProductAction();
   const setNotice = useToastNotice();
-  const [repositoryEnabled, setRepositoryEnabled] = useState(false);
+  const [repositoryService, setRepositoryService] = useState<string>();
+  const repositoryEnabled = Boolean(apiUrl) && repositoryService === apiUrl;
   const [sourceChoice, setSourceChoice] = useState<"github" | "folder" | null>(
     null,
   );
-  const sourceMode = sourceChoice ?? (repositoryEnabled ? "github" : "folder");
   useEffect(() => {
+    if (!apiUrl) return;
     let canceled = false;
-    void invoke<{ repositories?: { github?: number } }>("auth_capabilities")
+    void invoke<{ repositories?: { github?: number } }>("auth_capabilities", {
+      apiUrl,
+    })
       .then((value) => {
-        if (!canceled) setRepositoryEnabled(value.repositories?.github === 1);
+        if (!canceled)
+          setRepositoryService(
+            value.repositories?.github === 1 ? apiUrl : undefined,
+          );
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!canceled) setRepositoryService(undefined);
+      });
     return () => {
       canceled = true;
     };
@@ -75,6 +83,9 @@ export function useProjectSetup(
   const [dialog, setDialog] = useState<ProjectSetupMode | null>(null);
   const [input, setInput] = useState("");
   const selection = useSourceFolders();
+  const sourceMode = !repositoryEnabled
+    ? "folder"
+    : (sourceChoice ?? (selection.candidates.length ? "folder" : "github"));
   const [sharing, setSharing] = useState<ProjectSharing>(defaultSharing);
   const [pending, setPending] = useState<"waiting" | "cancelling" | null>(null);
   const createRequest = useRef<{ name: string; id: string } | null>(null);
