@@ -13,6 +13,7 @@ import { Specimens } from "./specimens.js";
 import { Surfaces } from "./surfaces.js";
 import "./layout.js";
 import "./patterns.js";
+import "./memories-proof.js";
 
 type ThemeChoice = Theme | "system";
 type ContrastChoice = "standard" | "more";
