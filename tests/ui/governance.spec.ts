@@ -1202,7 +1202,7 @@ test("access requests start from resource pages and do not appear in management"
       exact: true,
     }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Plans 0", exact: true }).click();
+  await openLibrary(page, "Plans");
   await page.getByRole("button", { name: "Ask to edit", exact: true }).click();
   const dialog = page.getByRole("dialog", {
     name: "Request access",
@@ -1316,7 +1316,7 @@ test("a member with no shared access can request a collection from its empty pag
   page,
 }) => {
   await fixture(page, true, false, "restricted");
-  await page.getByRole("button", { name: "Memories 0", exact: true }).click();
+  await openLibrary(page, "Memories");
   await expect(
     page.getByRole("heading", {
       name: "Shared memories are restricted",

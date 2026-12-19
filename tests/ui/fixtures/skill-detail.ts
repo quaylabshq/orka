@@ -1,5 +1,6 @@
 import { expect, type Page } from "../support/test.js";
 import type { InstallPreview } from "../../../apps/mac/src/components/access/project-permissions.js";
+import { openLibrary } from "../support/library.js";
 
 export type SkillFixtureOptions = {
   localFirstApproval?: boolean;
@@ -431,7 +432,7 @@ export async function skillFixture(
     },
   );
   await page.goto("/");
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   if (options.open === false) return;
   await page.locator(".index-table tbody tr").first().click();
   await expect(

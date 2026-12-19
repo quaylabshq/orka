@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
+import { openLibrary } from "./support/library.js";
 
 const available = {
   installedVersion: "0.3.0",
@@ -75,7 +76,7 @@ test("the expanded sidebar shows the compact update card in Settings and across 
 
   await sidebar.getByRole("button", { name: "Home", exact: true }).click();
   await expect(review).toBeVisible();
-  await sidebar.getByRole("button", { name: /^Memories(?: |$)/ }).click();
+  await openLibrary(page, "Memories");
   await expect(
     page.getByRole("heading", { name: "Memories", exact: true }),
   ).toBeVisible();

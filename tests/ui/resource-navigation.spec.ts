@@ -677,7 +677,7 @@ for (const width of [1160, 900])
     await page
       .getByRole("button", { name: "Collapse sidebar", exact: true })
       .click();
-    await page.getByRole("button", { name: "Memories", exact: true }).click();
+    await openLibrary(page, "Memories");
     await expect(
       page.getByRole("button", { name: "Design decisions", exact: true }),
     ).toBeVisible();

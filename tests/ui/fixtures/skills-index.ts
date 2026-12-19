@@ -1,4 +1,5 @@
 import type { Page } from "../support/test.js";
+import { openLibrary } from "../support/library.js";
 
 export type SkillsScene = {
   count?: number;
@@ -799,7 +800,7 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
     });
   }, scene);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
 }
 
 /** The Add skills button; at narrow widths only its title, "Add global skills", names it. */
