@@ -88,6 +88,13 @@ const samples: {
     check: "spacing-literal",
     file: "apps/mac/src/components/sample/sample.css",
     violation: ".sample { @apply m-0 hover:px-3 top-1/2; }\n",
+    also: { "apply-usage": 1 },
+  },
+  {
+    check: "apply-usage",
+    file: "apps/mac/src/components/sample/sample.css",
+    violation: ".sample { @apply flex items-center; }\n",
+    allowed: ".sample { display: flex; }\n",
   },
 ];
 

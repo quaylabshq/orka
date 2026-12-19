@@ -53,5 +53,24 @@
     "apps/mac/src/components/ui/toasts.css": 6,
     "apps/mac/src/components/workspace/project-home.css": 17,
     "apps/mac/src/style.css": 252
+  },
+  "apply-usage": {
+    "apps/mac/src/components/connectors/plugin-authorization.css": 29,
+    "apps/mac/src/components/inbox/inbox.css": 126,
+    "apps/mac/src/components/library/index-menus.css": 1,
+    "apps/mac/src/components/library/index-table.css": 6,
+    "apps/mac/src/components/menu-bar/menu-bar.css": 1,
+    "apps/mac/src/components/reader/detail-layout.css": 3,
+    "apps/mac/src/components/settings/settings.css": 275,
+    "apps/mac/src/components/sharing/browser-handoff-dialog.css": 4,
+    "apps/mac/src/components/sharing/reviews-page.css": 3,
+    "apps/mac/src/components/sharing/share-dialog.css": 2,
+    "apps/mac/src/components/skills/global-skill-import.css": 3,
+    "apps/mac/src/components/sync/sync-menu.css": 4,
+    "apps/mac/src/components/ui/item-menu.css": 5,
+    "apps/mac/src/components/ui/modal.css": 1,
+    "apps/mac/src/components/ui/toasts.css": 1,
+    "apps/mac/src/components/workspace/project-home.css": 2,
+    "apps/mac/src/style.css": 231
   }
 }

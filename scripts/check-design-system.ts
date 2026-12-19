@@ -151,6 +151,18 @@ const checks: Check[] = [
       "Take padding, margin, gap and offsets from the spacing scale with var(...), not raw px, rem or em or a Tailwind spacing utility. 0, auto and percentages are fine.",
     count: perFile((file) => css(file) && file !== tokenFile, spacingLiterals),
   },
+  {
+    id: "apply-usage",
+    description:
+      "Tailwind is being removed. Write the declarations with tokens instead of @apply.",
+    count: perFile(css, (text, file) => {
+      let found = 0;
+      parse(text, { from: file }).walkAtRules("apply", () => {
+        found++;
+      });
+      return found;
+    }),
+  },
 ];
 
 function total(counts: Counts) {
