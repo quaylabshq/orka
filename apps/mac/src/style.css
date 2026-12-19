@@ -981,7 +981,7 @@
     @apply my-4 overflow-x-auto rounded-lg bg-tint px-4 py-3;
   }
   .markdown-code-block > pre {
-    @apply m-0 rounded-none;
+    @apply m-0 rounded-none bg-transparent;
   }
   .markdown-content .markdown-code-block > pre:focus-visible {
     outline-offset: -2px;
