@@ -326,6 +326,17 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   await expand.focus();
   await expand.press("Enter");
   await expect(page.locator(".sidebar")).toHaveCSS("width", "240px");
+  await nav.getByRole("button", { name: "Inbox" }).click();
+  for (const width of ["240px", "88px"]) {
+    if (width === "88px")
+      await page
+        .getByRole("button", { name: "Collapse sidebar", exact: true })
+        .click();
+    await expect(page.locator(".sidebar")).toHaveCSS("width", width);
+    const bar = (await page.locator(".sidebar-toggle").boundingBox())!;
+    const title = (await page.locator(".workspace-heading h1").boundingBox())!;
+    expect(title.x - bar.x - bar.width).toBe(8);
+  }
 });
 
 test("project menu keeps project selection, keyboard navigation and focus intact", async ({

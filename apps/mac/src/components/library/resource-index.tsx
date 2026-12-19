@@ -361,6 +361,7 @@ export function ResourceIndex({
         label: refreshing ? "Checking…" : "Refresh failed",
         title: `Couldn’t refresh local ${noun}`,
         description: `New or changed ${noun} on this Mac may be missing. The list shows what Thencee found last time.`,
+        details: discoveryErrors,
         action: onRefreshLocal && {
           label: refreshing ? "Checking…" : "Try again",
           busy: refreshing,

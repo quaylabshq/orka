@@ -610,7 +610,9 @@ for (const { kind, label } of kinds) {
         exact: true,
       });
       await expect(action).toBeFocused();
-      await expect(dialog).not.toContainText("A sync or project operation");
+      await expect(dialog).toContainText(
+        "A sync or project operation is in progress",
+      );
       await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
       await expect(pill).toBeFocused();
