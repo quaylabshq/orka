@@ -313,11 +313,13 @@ test("an owner reviews history, moves the session, and can veto outside Live", a
   await dialog.getByText("Preview conversation").click();
   await expect(dialog.getByText(/release notes are missing/)).toBeVisible();
   await expect(
-    dialog.getByRole("switch", { name: "Allow project writers to prompt" }),
+    dialog.getByRole("switch", {
+      name: "Let teammates with Edit access prompt",
+    }),
   ).toBeChecked();
-  await dialog.getByText("Watch-only exceptions").click();
-  await dialog.getByText("Mira", { exact: true }).click();
-  await dialog.getByRole("button", { name: "Share live" }).click();
+  await dialog.getByText("Options", { exact: true }).click();
+  await dialog.getByRole("checkbox", { name: "Mira" }).check();
+  await dialog.getByRole("button", { name: "Share session" }).click();
   await expect(page.locator(".live-list").getByRole("heading")).toHaveText([
     "Team live",
   ]);
@@ -406,11 +408,13 @@ test("the owner reviews a specific revision before offering it in a draft", asyn
   await page.getByRole("button", { name: "Share live" }).click();
   await expect(dialog.getByText(/without approval/)).toBeVisible();
   await expect(
-    dialog.getByRole("switch", { name: "Allow project writers to prompt" }),
+    dialog.getByRole("switch", {
+      name: "Let teammates with Edit access prompt",
+    }),
   ).toBeChecked();
-  await dialog.getByText("Watch-only exceptions").click();
-  await dialog.getByText("Mira", { exact: true }).click();
-  await dialog.getByRole("button", { name: "Share live" }).click();
+  await dialog.getByText("Options", { exact: true }).click();
+  await dialog.getByRole("checkbox", { name: "Mira" }).check();
+  await dialog.getByRole("button", { name: "Share session" }).click();
   await page.getByRole("button", { name: "Dismiss", exact: true }).click();
   await expect(page.getByLabel("Pending directions")).toHaveCount(0);
   await page.getByRole("button", { name: "2 files", exact: true }).click();
@@ -730,7 +734,7 @@ test("reopening access respects an owner's watch-only choice", async ({
   };
   await inspect();
   const writers = page.getByRole("switch", {
-    name: "Allow project writers to prompt",
+    name: "Let teammates with Edit access prompt",
   });
   await expect(writers).toBeChecked();
   await writers.click();

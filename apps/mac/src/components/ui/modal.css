@@ -192,6 +192,18 @@
   background: var(--bg-tint);
 }
 
+.ui-modal-aside {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.modal.ui-modal .ui-modal-footer .ui-modal-aside .ui-button--tertiary {
+  background: none;
+}
+
 .modal.ui-modal .ui-modal-footer .ui-button--tertiary:hover:not(:disabled),
 .modal.ui-modal .ui-modal-footer .ui-button--tertiary:active:not(:disabled) {
   background: var(--bg-tint-strong);

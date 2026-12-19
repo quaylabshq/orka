@@ -269,7 +269,7 @@ export function SessionDetail({
               }}
             >
               <Icon icon={Share2Icon} size="sm" />
-              Share handoff link…
+              Share link…
             </Button>
           ) : (
             !oversized &&

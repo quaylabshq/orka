@@ -497,11 +497,11 @@ const states: Record<string, State> = {
         })
         .click({ button: "right", position: { x: 8, y: 8 } });
       await page
-        .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+        .getByRole("menuitem", { name: "Share link…", exact: true })
         .click();
-      const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+      const dialog = page.getByRole("dialog", { name: "Share link" });
       await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
-      await dialog.getByRole("button", { name: "Create handoff link" }).click();
+      await dialog.getByRole("button", { name: "Create link" }).click();
       await expect(dialog.getByRole("alert")).toContainText(
         "Update the service and try again.",
       );
@@ -1690,20 +1690,20 @@ async function openBrowserHandoff(
     .filter({ has: handoffSession(page) })
     .click({ button: "right", position: { x: 8, y: 8 } });
   await page
-    .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+    .getByRole("menuitem", { name: "Share link…", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const dialog = page.getByRole("dialog", { name: "Share link" });
   await expect(
     dialog.getByRole("radio", { name: "Anyone with the link" }),
   ).not.toBeChecked();
   await expect(
-    dialog.getByRole("button", { name: "Create handoff link" }),
+    dialog.getByRole("button", { name: "Create link" }),
   ).toBeDisabled();
   return dialog;
 }
 
 const restrictHandoff = (dialog: Locator) =>
-  dialog.getByRole("radio", { name: "Project members" });
+  dialog.getByRole("radio", { name: "Team" });
 const projectHandoffState: State = {
   kind: "dialog",
   trapFocus: true,
@@ -1715,9 +1715,11 @@ const projectHandoffState: State = {
     await page.keyboard.press("Space");
     await expect(restriction).toBeChecked();
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toBeEnabled();
-    await expect(dialog.getByText("Sign in to Library")).toBeInViewport();
+    await expect(
+      dialog.getByText("Sign-in required", { exact: true }),
+    ).toBeInViewport();
     return dialog;
   },
 };
@@ -1737,7 +1739,7 @@ const consumerHandoffState: State = {
     await expect(restrictHandoff(dialog)).toBeDisabled();
     await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toBeEnabled();
     return dialog;
   },
@@ -1765,12 +1767,12 @@ const refusedHandoffState: State = {
         return invoke(command, args);
       };
     }, consumerHandoffRefusal);
-    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await dialog.getByRole("button", { name: "Create link" }).click();
     await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
     await expect(restrictHandoff(dialog)).toBeDisabled();
     await expect(restrictHandoff(dialog)).toBeChecked();
     await expect(
-      dialog.getByRole("button", { name: "Create handoff link" }),
+      dialog.getByRole("button", { name: "Create link" }),
     ).toBeDisabled();
     return dialog;
   },

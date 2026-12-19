@@ -27,7 +27,7 @@ async function openSessionMenu(page: Page, title: string) {
 async function expectReadable(alert: Locator) {
   await expect(alert).toBeInViewport();
   const layout = await alert.evaluate((element) => {
-    const footer = element.parentElement!;
+    const footer = element.parentElement!.querySelector(".ui-modal-footer")!;
     const style = getComputedStyle(footer);
     return {
       clipped:

@@ -206,7 +206,6 @@ export function canDeleteSharedResource(
 export function ResourceMenuProvider({
   resources,
   projectId,
-  onOpenHandoffs,
   children,
   ...props
 }: Omit<
@@ -223,7 +222,6 @@ export function ResourceMenuProvider({
 > & {
   resources: ProjectResource[];
   projectId?: string;
-  onOpenHandoffs?: () => void;
   children: React.ReactNode;
 }) {
   const queryClient = useContext(QueryClientContext);
@@ -512,7 +510,6 @@ export function ResourceMenuProvider({
             project={handoffProject}
             stale={!hasSession(request.resource)}
             onConversationStale={markConversationStale}
-            onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
               restoreResourceFocus(
@@ -1005,7 +1002,7 @@ function ResourceMenuTarget({
     secondary.unshift({
       id: "browser-handoff",
       icon: Share2Icon,
-      label: "Share handoff link…",
+      label: "Share link…",
       disabled: context.busy,
       onSelect: () =>
         context.request("browser-handoff", resource, {

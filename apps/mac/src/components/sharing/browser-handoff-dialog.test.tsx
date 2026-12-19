@@ -168,7 +168,7 @@ test("loads candidates with no attachments, toggles bulk actions, and submits a 
     />,
   );
 
-  expect(screen.getByText("Loading handoff options…")).toBeTruthy();
+  expect(screen.getByText("Loading link options…")).toBeTruthy();
 
   const claudeBox = (await screen.findByLabelText(
     /CLAUDE\.md/,
@@ -178,13 +178,13 @@ test("loads candidates with no attachments, toggles bulk actions, and submits a 
   ) as HTMLInputElement;
   expect(
     screen.getByRole<HTMLButtonElement>("button", {
-      name: "Create handoff link",
+      name: "Create link",
     }).disabled,
   ).toBe(true);
   expect(claudeBox.checked).toBe(false);
   expect(webhookBox.checked).toBe(false);
   expect(screen.getByText("0 of 2 selected")).toBeTruthy();
-  expect(screen.getByText("2 redacted")).toBeTruthy();
+  expect(screen.getByText(/2 secrets redacted/)).toBeTruthy();
 
   const toolSwitch = screen.getByRole("switch", {
     name: "Include tool calls",
@@ -204,30 +204,27 @@ test("loads candidates with no attachments, toggles bulk actions, and submits a 
 
   fireEvent.click(webhookBox);
   fireEvent.click(toolSwitch);
-  fireEvent.change(screen.getByLabelText("Handoff note (optional)"), {
+  fireEvent.change(screen.getByLabelText("Note (optional)"), {
     target: { value: "  Check the backoff loop first.  " },
   });
 
-  expect(
-    screen.getByText("Includes 14 messages · 6 tool calls · 1 memory · Note"),
-  ).toBeTruthy();
+  expect(screen.getByText(/· 14 messages$/)).toBeTruthy();
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
 
-  const urlField = (await screen.findByLabelText(
-    "Handoff link",
-  )) as HTMLInputElement;
-  expect(urlField.value).toBe(validUrl);
+  await screen.findByText("Link ready");
+  expect(document.querySelector(".th-path")?.getAttribute("title")).toBe(
+    validUrl,
+  );
+  expect(screen.getByText("14 messages, 6 tool calls, 1 memory")).toBeTruthy();
 
   const copyBtn = screen.getByRole("button", { name: "Copy link" });
   await waitFor(() => expect(document.activeElement).toBe(copyBtn));
   expect(screen.getByRole("status").textContent).toBe(
-    "Copy this link before closing. Thencee cannot show it again.",
+    "Copy this link before closing. Thencee can’t show it again.",
   );
 
-  expect(
-    screen.getByText(/Anyone with the link can view and download/),
-  ).toBeTruthy();
+  expect(screen.getByText("Anyone with the link")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Preview in browser" }));
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith("open_web_link", { url: validUrl }),
@@ -292,7 +289,7 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
 
   // First attempt fails with UNCONFIRMED
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByRole("alert");
   expect(screen.getByRole("alert").textContent).toContain("didn’t confirm");
 
@@ -303,8 +300,8 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
 
   // Change selection -> MUST mint a fresh requestId
   fireEvent.click(screen.getByLabelText(/Webhook retry architecture notes/));
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
-  await screen.findByLabelText("Handoff link");
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+  await screen.findByText("Link ready");
   expect(seenRequestIds).toHaveLength(3);
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[0]);
 });
@@ -338,9 +335,7 @@ test("shares selected skill versions and creates a new request after clearing sk
     />,
   );
 
-  const skills = within(
-    await screen.findByRole("region", { name: "Project skills" }),
-  );
+  const skills = within(await screen.findByRole("group", { name: "Skills" }));
   const choices = skills.getAllByRole<HTMLInputElement>("checkbox");
   expect(choices.every((choice) => !choice.checked)).toBe(true);
   fireEvent.click(skills.getByRole("button", { name: "Select all" }));
@@ -350,7 +345,7 @@ test("shares selected skill versions and creates a new request after clearing sk
     expect.objectContaining({ includeSkills: true }),
   );
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByText("Your Thencee service didn’t confirm this handoff.");
   expect(createInputs[0].skillVersions).toEqual({
     "skill-a": "webhooks-version",
@@ -359,9 +354,11 @@ test("shares selected skill versions and creates a new request after clearing sk
 
   fireEvent.click(skills.getByRole("button", { name: "Clear" }));
   expect(choices.every((choice) => !choice.checked)).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
-  await screen.findByRole("dialog", { name: "Handoff link ready" });
-  expect(screen.getByText("0 skills")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+  await screen.findByRole("dialog", { name: "Link ready" });
+  expect(
+    screen.getByText("Includes").nextElementSibling?.textContent,
+  ).not.toContain("skill");
   expect(createInputs[1]).not.toHaveProperty("skillVersions");
   expect(createInputs[1].requestId).not.toBe(createInputs[0].requestId);
 });
@@ -419,10 +416,10 @@ test("asks for a new review when a selected skill changes", async () => {
       onClose={vi.fn()}
     />,
   );
-  await screen.findByRole("group", { name: "Project skills to attach" });
+  await screen.findByRole("group", { name: "Skills to attach" });
   fireEvent.click(screen.getByLabelText(/Webhook debugging/));
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByText(changed);
   expect(
     screen.queryByRole("button", { name: /Try again|Create handoff link/ }),
@@ -451,10 +448,10 @@ test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async ()
 
   await screen.findByLabelText(/CLAUDE\.md/);
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
 
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("Secret blocked this handoff");
+  expect(alert.textContent).toContain("A secret blocked this link");
   expect(alert.textContent).toContain("nothing was sent");
   expect(alert.textContent).toContain("Review the conversation");
   expect(alert.textContent).not.toContain("HANDOFF_SECRET:");
@@ -499,18 +496,12 @@ test("handles an empty handoff after retrying the load", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
+  // With nothing to attach, the memory and skill lists stay out of the way.
   expect(
-    await screen.findByText("No project memories available to attach."),
+    await screen.findByText("This session has no tool calls."),
   ).toBeTruthy();
-  expect(
-    screen.getByText("No project skills available to attach."),
-  ).toBeTruthy();
-  expect(
-    within(screen.getByRole("region", { name: "Project skills" })).queryByRole(
-      "button",
-    ),
-  ).toBeNull();
-  expect(screen.getByText("This session has no tool calls.")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Memories" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Skills" })).toBeNull();
   expect(
     (
       screen.getByRole("switch", {
@@ -521,7 +512,7 @@ test("handles an empty handoff after retrying the load", async () => {
   expect(
     (
       screen.getByRole("button", {
-        name: "Create handoff link",
+        name: "Create link",
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
@@ -570,15 +561,11 @@ test("hands off an OpenCode session without claiming it has no tool calls", asyn
     />,
   );
 
-  const summary = await screen.findByRole("region", {
-    name: "Session summary",
-  });
-  expect(within(summary).getByText("OpenCode")).toBeTruthy();
-  expect(within(summary).getByText("Includes 2 messages")).toBeTruthy();
+  const summary = await screen.findByText("OpenCode · 2 messages");
   expect(summary.textContent).not.toContain("tool call");
   expect(
     await screen.findByText(
-      "Handoffs don’t include tool calls from OpenCode sessions.",
+      "Links don’t include tool calls from OpenCode sessions.",
     ),
   ).toBeTruthy();
   expect(
@@ -590,16 +577,16 @@ test("hands off an OpenCode session without claiming it has no tool calls", asyn
   ).toBe(true);
 
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(outdated);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  const secret = await screen.findByText("Secret blocked this handoff");
+  const secret = await screen.findByText("A secret blocked this link");
   expect(secret.parentElement?.textContent).toContain(
     "Review the conversation",
   );
   expect(secret.parentElement?.textContent).not.toContain("tool calls");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByLabelText("Handoff link");
+  await screen.findByText("Link ready");
   expect(seenRequestIds).toHaveLength(3);
   expect(new Set(seenRequestIds).size).toBe(3);
 });
@@ -640,14 +627,14 @@ test("rejects malformed receipt URLs and handles clipboard copy failure graceful
 
   await screen.findByLabelText(/CLAUDE\.md/);
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
     "unexpected handoff link",
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByLabelText("Handoff link");
+  await screen.findByText("Link ready");
 
   fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(
@@ -678,13 +665,13 @@ test.each([
       />,
     );
     const members = await screen.findByRole<HTMLInputElement>("radio", {
-      name: "Project members",
+      name: "Team",
     });
     const anyone = screen.getByRole<HTMLInputElement>("radio", {
       name: "Anyone with the link",
     });
     const create = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Create handoff link",
+      name: "Create link",
     });
     expect(create.disabled).toBe(true);
     fireEvent.click(members);
@@ -738,9 +725,7 @@ test("shows stale alert when account changes mid-dialog", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Account or service changed",
   );
-  expect(
-    screen.queryByRole("button", { name: "Create handoff link" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
 });
 
 test("ResourceMenuProvider gates Share handoff link on browserHandoffs capability across cloud and self-hosted", async () => {
@@ -815,13 +800,13 @@ test("ResourceMenuProvider gates Share handoff link on browserHandoffs capabilit
     }),
   );
 
-  // Open session menu -> should place Share handoff link… inside More actions even when self-hosted and local/unconnected
+  // Open session menu -> should place Share link… inside More actions even when self-hosted and local/unconnected
   fireEvent.contextMenu(screen.getByRole("button", { name: "Session row" }));
   await act(() => new Promise((done) => setTimeout(done)));
   const sessionMenu = screen.getByRole("menu");
   expect(
     within(sessionMenu).queryByRole("menuitem", {
-      name: "Share handoff link…",
+      name: "Share link…",
     }),
   ).toBeNull();
   const more = within(sessionMenu).getByRole("menuitem", {
@@ -830,17 +815,17 @@ test("ResourceMenuProvider gates Share handoff link on browserHandoffs capabilit
   fireEvent.keyDown(more, { key: "ArrowRight" });
   const submenu = await screen.findByRole("menu", { name: "More actions" });
   expect(
-    within(submenu).getByRole("menuitem", { name: "Share handoff link…" }),
+    within(submenu).getByRole("menuitem", { name: "Share link…" }),
   ).toBeTruthy();
   fireEvent.keyDown(submenu, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
-  // Open memory menu -> must NOT include Share handoff link…
+  // Open memory menu -> must NOT include Share link…
   fireEvent.contextMenu(screen.getByRole("button", { name: "Memory row" }));
   await act(() => new Promise((done) => setTimeout(done)));
   const memoryMenu = screen.getByRole("menu");
   expect(
-    within(memoryMenu).queryByRole("menuitem", { name: "Share handoff link…" }),
+    within(memoryMenu).queryByRole("menuitem", { name: "Share link…" }),
   ).toBeNull();
   expect(
     within(memoryMenu).queryByRole("menuitem", { name: "More actions" }),
@@ -864,7 +849,7 @@ test("ResourceMenuProvider gates Share handoff link on browserHandoffs capabilit
   await act(() => new Promise((done) => setTimeout(done)));
   const bobMenu = screen.getByRole("menu");
   expect(
-    within(bobMenu).queryByRole("menuitem", { name: "Share handoff link…" }),
+    within(bobMenu).queryByRole("menuitem", { name: "Share link…" }),
   ).toBeNull();
   const bobMore = within(bobMenu).queryByRole("menuitem", {
     name: "More actions",
@@ -876,7 +861,7 @@ test("ResourceMenuProvider gates Share handoff link on browserHandoffs capabilit
     });
     expect(
       within(bobSubmenu).queryByRole("menuitem", {
-        name: "Share handoff link…",
+        name: "Share link…",
       }),
     ).toBeNull();
   }
@@ -905,7 +890,7 @@ test("enforces 500-character scalar note limit (including emojis) and disables s
 
   await screen.findByLabelText(/CLAUDE\.md/);
   chooseUnlisted();
-  const noteInput = screen.getByLabelText("Handoff note (optional)");
+  const noteInput = screen.getByLabelText("Note (optional)");
 
   // 501 emojis (> 500 scalar chars) shows inline error and disables submit
   fireEvent.change(noteInput, { target: { value: "😀".repeat(501) } });
@@ -915,7 +900,7 @@ test("enforces 500-character scalar note limit (including emojis) and disables s
   expect(
     (
       screen.getByRole("button", {
-        name: "Create handoff link",
+        name: "Create link",
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
@@ -924,11 +909,11 @@ test("enforces 500-character scalar note limit (including emojis) and disables s
   fireEvent.change(noteInput, { target: { value: "😀".repeat(500) } });
   expect(screen.getByText("500 / 500 characters")).toBeTruthy();
   const submitButton = screen.getByRole("button", {
-    name: "Create handoff link",
+    name: "Create link",
   }) as HTMLButtonElement;
   expect(submitButton.disabled).toBe(false);
   fireEvent.click(submitButton);
-  await screen.findByLabelText("Handoff link");
+  await screen.findByText("Link ready");
 });
 
 test("reuses requestId if memory is toggled off and back on, but mints fresh requestId after terminal 409 or secret error", async () => {
@@ -972,26 +957,26 @@ test("reuses requestId if memory is toggled off and back on, but mints fresh req
   // Attempt 1 -> UNCONFIRMED
   fireEvent.click(claudeBox);
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByRole("alert");
 
   // Toggle CLAUDE.md off and back on -> selection signature matches again, so requestId[1] === requestId[0]
   fireEvent.click(claudeBox);
   fireEvent.click(claudeBox);
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByRole("alert");
   expect(seenRequestIds).toHaveLength(2);
   expect(seenRequestIds[1]).toBe(seenRequestIds[0]);
 
   // Attempt 2 hit terminal 409 -> retrying without editing MUST mint fresh requestId
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByText("Secret blocked this handoff");
+  await screen.findByText("A secret blocked this link");
   expect(seenRequestIds).toHaveLength(3);
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[1]);
 
   // Attempt 3 hit HANDOFF_SECRET -> retrying without editing MUST mint fresh requestId
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByLabelText("Handoff link");
+  await screen.findByText("Link ready");
   expect(seenRequestIds).toHaveLength(4);
   expect(seenRequestIds[3]).not.toBe(seenRequestIds[2]);
 });
@@ -1083,18 +1068,17 @@ test("live session hash or revision updates keep an open handoff dialog active, 
   });
   const submenu = await screen.findByRole("menu", { name: "More actions" });
   fireEvent.click(
-    within(submenu).getByRole("menuitem", { name: "Share handoff link…" }),
+    within(submenu).getByRole("menuitem", { name: "Share link…" }),
   );
 
   await screen.findByLabelText(/CLAUDE\.md/);
-  const noteInput = screen.getByLabelText("Handoff note (optional)");
+  const noteInput = screen.getByLabelText("Note (optional)");
   fireEvent.change(noteInput, { target: { value: "Keep working draft" } });
 
   // Live session update bumps hash & files -> dialog stays open with user's draft intact
   rerender(ui(makeResource("h2")));
   expect(
-    (screen.getByLabelText("Handoff note (optional)") as HTMLInputElement)
-      .value,
+    (screen.getByLabelText("Note (optional)") as HTMLInputElement).value,
   ).toBe("Keep working draft");
   expect(
     screen.queryByText(/no longer available|Account or service changed/),
@@ -1102,16 +1086,17 @@ test("live session hash or revision updates keep an open handoff dialog active, 
 
   // Start create, then mark session deleted while create_handoff is still in flight
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await waitFor(() =>
     expect(
       (
         screen.getByRole("button", {
-          name: "Creating link…",
+          name: "Create link",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true),
   );
+  expect(screen.getByRole("status").textContent).toBe("Creating link…");
   rerender(ui(makeResource("h2", true)));
 
   // In-flight create must not be hidden behind an enabled way out or stale screen
@@ -1120,15 +1105,16 @@ test("live session hash or revision updates keep an open handoff dialog active, 
     true,
   );
   expect(screen.queryByText(/no longer available/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Creating link…" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Creating link…");
 
   // Resolving create_handoff delivers the one-time receipt cleanly
   await act(async () => {
     finishCreate(defaultReceipt("ignored"));
   });
-  expect(
-    ((await screen.findByLabelText("Handoff link")) as HTMLInputElement).value,
-  ).toBe(validUrl);
+  await screen.findByText("Link ready");
+  expect(document.querySelector(".th-path")?.getAttribute("title")).toBe(
+    validUrl,
+  );
 });
 
 test("uses explicit bridge retry disposition and preserves requestId for retryable/unconfirmed failures", async () => {
@@ -1204,7 +1190,7 @@ test("uses explicit bridge retry disposition and preserves requestId for retryab
   await screen.findByLabelText(/CLAUDE\.md/);
 
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(
     "hourly limit",
   );
@@ -1224,13 +1210,13 @@ test("uses explicit bridge retry disposition and preserves requestId for retryab
   // Attempt 7 after terminal 409 conflict mints fresh requestId, hits secret alert
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   const secretAlert = await screen.findByRole("alert");
-  expect(secretAlert.textContent).toContain("Secret blocked this handoff");
+  expect(secretAlert.textContent).toContain("A secret blocked this link");
   expect(secretAlert.textContent).toContain("recognized secret");
   expect(secretAlert.textContent).not.toContain("HANDOFF_SECRET:");
 
   // Attempt 8 after secret alert also mints fresh requestId & succeeds
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByLabelText("Handoff link");
+  await screen.findByText("Link ready");
 
   expect(seenRequestIds).toHaveLength(8);
   expect(new Set(seenRequestIds.slice(0, 6)).size).toBe(1);
@@ -1276,7 +1262,7 @@ test("classifies legacy stripped 400 strings and plain message objects without r
   await screen.findByLabelText(/CLAUDE\.md/);
 
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Invalid request",
   );
@@ -1297,7 +1283,7 @@ test("classifies legacy stripped 400 strings and plain message objects without r
   expect(unexpectedAlert.textContent).not.toContain("[object Object]");
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByLabelText("Handoff link");
+  await screen.findByText("Link ready");
 
   expect(seenRequestIds).toHaveLength(5);
   // Each terminal 400 minted a fresh requestId on the following retry, while attempt 4 preserved for attempt 5.
@@ -1348,7 +1334,7 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
   );
   fireEvent.click(screen.getByLabelText(/Webhook retry architecture notes/));
   chooseUnlisted();
-  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   await screen.findByText(
     "The content changed. Reopen the session to review it before sharing.",
   );
@@ -1364,8 +1350,8 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
 });
 
 test.each([
-  { kind: "memory", region: "Project memories", field: "memories" },
-  { kind: "skill", region: "Project skills", field: "skills" },
+  { kind: "memory", region: "Memories", field: "memories" },
+  { kind: "skill", region: "Skills", field: "skills" },
 ])(
   "individual choices and bulk selection respect the 50-$kind limit",
   async ({ kind, region, field }) => {
@@ -1391,7 +1377,7 @@ test.each([
       />,
     );
     const attachments = within(
-      await screen.findByRole("region", { name: region }),
+      await screen.findByRole("group", { name: region }),
     );
     const boxes = attachments.getAllByRole<HTMLInputElement>("checkbox");
     expect(boxes.every((box) => !box.checked && !box.disabled)).toBe(true);

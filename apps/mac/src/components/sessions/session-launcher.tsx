@@ -512,7 +512,7 @@ export function SessionLauncher({
                 disabled={busy}
                 onClick={() => onShareHandoff(() => triggerRef.current)}
               >
-                <Icon icon={Share2Icon} /> Share handoff link…
+                <Icon icon={Share2Icon} /> Share link…
               </Button>
             )}
           </div>

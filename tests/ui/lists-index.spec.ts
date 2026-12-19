@@ -763,10 +763,8 @@ test("a project not on this Mac keeps its rows and explains itself in a pill bes
   const connect = panel.getByRole("button", { name: "Connect folder" });
   await connect.click();
   const picker = page.getByRole("dialog", { name: /^Connect folder to / });
-  await expect(
-    picker.getByRole("searchbox", { name: "Search projects" }),
-  ).toBeVisible();
-  await picker.getByRole("button", { name: "Browse folders" }).click();
+  await expect(picker.getByText("Folders", { exact: true })).toBeVisible();
+  await picker.getByRole("button", { name: "Browse…" }).click();
   await expect
     .poll(() =>
       page.evaluate(() =>

@@ -1,9 +1,7 @@
 import {
-  FolderOpenIcon,
   GitBranchIcon,
   RefreshCwIcon,
   SearchIcon,
-  ScanSearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import React, { useMemo, useState } from "react";
@@ -38,7 +36,7 @@ export function ProjectPicker({
   disableConnected = false,
   allowConnectedPath,
   searchPlaceholder = "Search by project name or folder",
-  emptyMessage = "No recent projects found. Browse folders to choose any folder on this Mac.",
+  emptyMessage = "No recent projects",
 }: {
   projects: readonly DiscoveredProject[];
   selected: readonly string[];
@@ -91,23 +89,24 @@ export function ProjectPicker({
     ? `Matches (${visible.length})`
     : showAll
       ? `All discovered (${totalCount})`
-      : "Recent projects";
-
+      : "Folders";
+  const showSearch = projects.length > 10 || search !== "";
   return (
     <div className="project-picker">
-      <TextField
-        type="search"
-        icon={SearchIcon}
-        aria-label="Search projects"
-        placeholder={searchPlaceholder}
-        value={search}
-        disabled={busy}
-        onChange={(event) => setSearch(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.preventDefault();
-        }}
-      />
-
+      {showSearch && (
+        <TextField
+          type="search"
+          icon={SearchIcon}
+          aria-label="Search projects"
+          placeholder={searchPlaceholder}
+          value={search}
+          disabled={busy}
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
+        />
+      )}
       {(incomplete || error) && (
         <div
           className="project-picker__notice"
@@ -130,7 +129,6 @@ export function ProjectPicker({
           )}
         </div>
       )}
-
       <div className="project-picker__header">
         <span className="project-picker__section-label" aria-live="polite">
           {sectionLabel}
@@ -156,9 +154,31 @@ export function ProjectPicker({
               Recent projects
             </Button>
           )}
+          {onBrowseFolders && (
+            <Button
+              size="sm"
+              variant="tertiary"
+              disabled={busy}
+              onClick={onBrowseFolders}
+            >
+              Browse…
+            </Button>
+          )}
+          {onScanParent && (
+            <Button
+              size="sm"
+              variant="tertiary"
+              disabled={busy}
+              onClick={() => {
+                setSearch("");
+                onScanParent();
+              }}
+            >
+              Scan parent folder
+            </Button>
+          )}
         </div>
       </div>
-
       {loading && projects.length === 0 && selected.length === 0 ? (
         <div className="project-picker__loading" role="status">
           <ActivityIndicator />
@@ -262,45 +282,17 @@ export function ProjectPicker({
           )}
         </div>
       )}
-
-      {(onBrowseFolders || onScanParent || onConnectGitHub) && (
+      {onConnectGitHub && (
         <div className="project-picker__footer-actions">
-          {onBrowseFolders && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={onBrowseFolders}
-            >
-              <Icon icon={FolderOpenIcon} />
-              Browse folders
-            </Button>
-          )}
-          {onScanParent && (
-            <Button
-              size="sm"
-              variant="tertiary"
-              disabled={busy}
-              onClick={() => {
-                setSearch("");
-                onScanParent();
-              }}
-            >
-              <Icon icon={ScanSearchIcon} />
-              Scan parent folder
-            </Button>
-          )}
-          {onConnectGitHub && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={onConnectGitHub}
-            >
-              <Icon icon={GitBranchIcon} />
-              Connect GitHub
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={onConnectGitHub}
+          >
+            <Icon icon={GitBranchIcon} />
+            Connect GitHub
+          </Button>
         </div>
       )}
       {onScanParent && <SourceScanStatus count={scanCount} />}

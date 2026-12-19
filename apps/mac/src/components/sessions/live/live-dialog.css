@@ -248,3 +248,18 @@
     border: 5px solid var(--action-solid);
   }
 }
+
+.live-share-dialog .live-form {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.modal.ui-modal.live-share-dialog .live-form p {
+  margin: 0;
+  color: var(--fg-muted);
+  font: var(--text-body);
+}
+.live-share-dialog .live-review > div + div {
+  margin-top: var(--space-4);
+}

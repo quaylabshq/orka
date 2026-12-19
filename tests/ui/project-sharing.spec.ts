@@ -286,7 +286,7 @@ for (const size of [
         await expect(folder).toHaveAttribute("aria-pressed", "true");
         await expect(github).toHaveAttribute("aria-pressed", "false");
         await expect(
-          dialog.getByRole("button", { name: "Browse folders", exact: true }),
+          dialog.getByRole("button", { name: "Browse…", exact: true }),
         ).toBeInViewport();
       }
       await openSharing(dialog);
@@ -356,9 +356,7 @@ test("connecting a folder keeps the default sharing choices", async ({
   await dialog
     .getByRole("textbox", { name: "Name", exact: true })
     .fill("Private project");
-  await dialog
-    .getByRole("button", { name: "Browse folders", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Browse…", exact: true }).click();
   await expect(
     dialog.getByRole("checkbox", { name: /new-project/ }),
   ).toBeVisible();
