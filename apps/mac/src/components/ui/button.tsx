@@ -55,17 +55,19 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref,
   ) {
+    const busy =
+      loading || props["aria-busy"] === true || props["aria-busy"] === "true";
     return (
       <button
         {...props}
         ref={ref}
         type={type}
-        aria-busy={loading || props["aria-busy"]}
+        aria-busy={busy || undefined}
         onClick={loading ? (event) => event.preventDefault() : onClick}
         className={`th-button${variants[variant]}${sizes[size]} ${className}`.trim()}
       >
         <span className="th-button__content">{labelled(children)}</span>
-        {loading && (
+        {busy && (
           <span className="th-button__spinner">
             <LoaderCircleIcon className="th-spinner" aria-hidden="true" />
           </span>
