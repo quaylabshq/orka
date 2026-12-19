@@ -759,7 +759,34 @@ try {
   recovery.unavailable = false;
   const nameOnly = { id: randomUUID(), name: "web" };
   recovery.registered = [nameOnly];
+  await mac.request({
+    action: "setup",
+    user,
+    url: service,
+    projectId,
+    path: home,
+    sources: [
+      {
+        id: sourceId,
+        name: "private-repo",
+        repository: movedRepository,
+        repositoryRevision: 1,
+        path: discovered,
+      },
+      nameOnly,
+    ],
+  });
   const collision = createCheckout(nameOnly.name, movedAgain.cloneUrl);
+  const [previewRow] = await command<{ state: string }[]>(
+    "review-source-folders",
+    { projectId, paths: [collision] },
+  );
+  assert.equal(
+    previewRow.state,
+    "verify",
+    "A matching folder name is provisional until the repository check",
+  );
+
   assert.equal(
     await command("connect-source-folder", { projectId, path: collision }),
     false,

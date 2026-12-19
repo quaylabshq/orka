@@ -116,6 +116,9 @@ pub(super) fn review_folders(db: &rusqlite::Connection, input: Value) -> Result<
         .as_array()
         .ok_or("Project sources are unavailable")?;
     let projects = db::rows(db, "SELECT value FROM projects", &[])?;
+    let linked = sources
+        .iter()
+        .any(|source| sources::is_active_source(source) && source["repository"]["id"].is_string());
     paths.iter().map(|path| {
         let path = path.as_str().ok_or("Choose a folder")?;
         let root = match sources::selectable_root(path) {
@@ -127,6 +130,9 @@ pub(super) fn review_folders(db: &rusqlite::Connection, input: Value) -> Result<
         }
         let remotes = remote_keys(&root);
         match sources::checkout_source_index(sources, &root, &remotes) {
+            Ok(candidate) if linked && remotes.as_ref().is_ok_and(|keys| !keys.is_empty())
+                && !candidate.is_some_and(|index| sources::definite_local_match(&sources[index], &root, &remotes)) =>
+                Ok(json!({"path":path,"state":"verify","message":"Checks for a matching repository when you connect."})),
             Ok(Some(index)) => {
                 let source = &sources[index];
                 Ok(json!({"path":path,"state":"matches","source":{"id":source["id"],"name":source["name"]}}))

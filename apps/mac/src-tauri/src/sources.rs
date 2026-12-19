@@ -347,6 +347,16 @@ fn checkout_source_match(
     }
 }
 
+// A folder name alone cannot rule out a transferred repository.
+pub(crate) fn definite_local_match(
+    source: &Value,
+    root: &Path,
+    remotes: &Result<Vec<String>>,
+) -> bool {
+    source["path"].as_str().map(Path::new) == Some(root)
+        || (has_repository(source) && remotes.as_ref().is_ok_and(|keys| keys.len() == 1))
+}
+
 // Use the same identity rules for automatic choices during setup and later connections.
 // An explicit source choice still goes through checkout verification before any writes.
 async fn resolve_checkout_source(
@@ -360,10 +370,7 @@ async fn resolve_checkout_source(
     // Never discard an ambiguous local match. The provider cannot see pin-only sources.
     let local = checkout_source_match(sources, root, remotes)?;
     if let CheckoutSourceMatch::Existing(index) = local {
-        let attached = sources[index]["path"].as_str().map(Path::new) == Some(root);
-        // A folder name alone cannot rule out a transferred repository.
-        let single_remote = remotes.as_ref().is_ok_and(|keys| keys.len() == 1);
-        if attached || (single_remote && has_repository(&sources[index])) {
+        if definite_local_match(&sources[index], root, remotes) {
             return Ok(Some(index));
         }
     }
