@@ -241,7 +241,8 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
             label: "Refresh failed",
             title: "Couldn’t refresh handoff links",
             description:
-              queryErrorDetail || "The list shows what Thencee found last time.",
+              queryErrorDetail ||
+              "The list shows what Thencee found last time.",
             action: {
               label: "Try again",
               onAction: () => void query.refresh(),

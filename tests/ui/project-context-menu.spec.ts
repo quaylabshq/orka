@@ -83,7 +83,9 @@ test("the Source folders shortcut preserves drafts through Stay and focuses the 
   const menu = await projectMenu(page, "Website");
   await menu.getByRole("menuitem", { name: "Source folders…" }).press("Enter");
   const guard = page.getByRole("dialog", { name: "Save your changes?" });
-  await guard.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await guard
+    .getByRole("button", { name: "Cancel", exact: true })
+    .press("Enter");
   await expect(name).toHaveValue("Unsaved Orka name");
   await expect(
     page.getByRole("combobox", { name: "Select project", exact: true }),

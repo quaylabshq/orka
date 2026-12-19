@@ -86,9 +86,7 @@ for (const scheme of ["dark", "light"] as const)
         .getByRole("button", { name: "Profile", exact: true })
         .click();
       expect(await squareControls(page)).toEqual([]);
-      await settings
-        .getByRole("button", { name: "Team", exact: true })
-        .click();
+      await settings.getByRole("button", { name: "Team", exact: true }).click();
       await settings
         .getByRole("button", { name: "Invite teammate", exact: true })
         .click();

@@ -26,9 +26,7 @@ for (const [role, width, height] of [
       },
       { role, otherEmail },
     );
-    await settings
-      .getByRole("button", { name: "Team", exact: true })
-      .click();
+    await settings.getByRole("button", { name: "Team", exact: true }).click();
     const rows = settings.getByRole("listitem");
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0).getByText("You", { exact: true })).toBeVisible();
