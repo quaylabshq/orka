@@ -83,6 +83,7 @@ export async function openLive(
       waitingForRelease: false,
       pendingDelivery: false,
       deliveryPaused: mode === "paused",
+      sharedDesktop: true,
       connection: "",
       pendingShare: false,
       timeline: {
@@ -185,8 +186,9 @@ export async function openLive(
             { id: "last", description: "Run the release checks once" },
           ]
         : [];
-    let openedOriginal = false;
+
     let failedOnce = false;
+    let desktopRunning = true;
     const notes: Record<string, string>[] = [];
     const evidence: Record<string, string | number>[] = [];
     if (mode === "formatted") {
@@ -231,8 +233,17 @@ export async function openLive(
                 : [],
             eligible: ["mira"],
           };
+        case "launch-desktop":
+          if (input.roomId || input.localId || input.url)
+            throw new Error("Unexpected target");
+          if (desktopRunning) {
+            desktopRunning = false;
+            throw new Error("The desktop app is already running.");
+          }
+          return { ok: true };
         case "discover":
           return {
+            sharedDesktop: true,
             open: [],
             sessions: [
               {
@@ -489,11 +500,6 @@ export async function openLive(
           local.control = local.connection === "shared" ? "steer" : "redirect";
           local.shareable = true;
           return local;
-        case "open-original":
-          if (!nativeQueue || input.localId !== local.localId)
-            throw new Error("No local session");
-          openedOriginal = true;
-          return {};
         case "cancel-delivery":
           if (
             !local.pendingDelivery ||
@@ -501,8 +507,6 @@ export async function openLive(
             input.localId !== local.localId
           )
             throw new Error("Expected a pending private message");
-          if (mode === "paused" && !openedOriginal)
-            throw new Error("Expected to visit the original session first");
           local.pendingDelivery = false;
           return {};
         case "send":

@@ -397,7 +397,7 @@ type Props = {
   deliveryBlocked?: boolean;
   nativeQueue?: {
     paused: boolean;
-    open: () => void;
+    help: React.ReactNode;
     cancel?: () => void;
   };
   reading: boolean;
@@ -992,16 +992,12 @@ export function Composer({
         <div className="session-foot" role="status">
           {nativeQueue.paused
             ? pendingDelivery
-              ? "Queue paused. Start the message in the original session."
-              : "After Stop, start queued messages in the original session."
+              ? "Queued. Live will continue when the desktop releases control."
+              : "After Stop, Live waits for the original app to release control."
             : pendingDelivery
               ? "Queued in the original session. Delivery can take a few seconds."
               : "Review requests and change settings in the original session."}
-          {nativeQueue.paused && (
-            <Button size="sm" disabled={busy} onClick={nativeQueue.open}>
-              Open original
-            </Button>
-          )}
+          {nativeQueue.paused && nativeQueue.help}
           {pendingDelivery && nativeQueue.cancel && (
             <Button size="sm" disabled={busy} onClick={nativeQueue.cancel}>
               Cancel message

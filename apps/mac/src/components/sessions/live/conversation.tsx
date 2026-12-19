@@ -23,6 +23,7 @@ import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
 import { ActionPopover } from "../../library/resource-actions.js";
 import { ItemMenuButton, type ItemMenuAction } from "../../ui/item-menu.js";
+import { SharedDesktop } from "./shared-desktop.js";
 import { Modal } from "../../ui/modal.js";
 import {
   Composer,
@@ -442,7 +443,7 @@ export function Conversation({
     if (waiting || moving) return "Moving session";
     if (state === "idle") {
       if (host?.control === "watch") return "Watching";
-      if (nativeQueue && host.deliveryPaused) return "Queue paused";
+      if (nativeQueue && host.deliveryPaused) return "Waiting for control";
       if (host?.pendingDelivery) return "Queued";
     }
     return status[state];
@@ -972,7 +973,13 @@ export function Conversation({
                 nativeQueue
                   ? {
                       paused: !!host.deliveryPaused,
-                      open: () => void run("open-original"),
+                      help: host.sharedDesktop ? (
+                        <SharedDesktop
+                          key={scope.projectId}
+                          scope={scope}
+                          help
+                        />
+                      ) : null,
                       cancel: !roomId
                         ? () => void run("cancel-delivery")
                         : undefined,

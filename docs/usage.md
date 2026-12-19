@@ -202,11 +202,17 @@ a reply is in progress. Closing Live leaves the original window running.
 With a local inbox, review requests, interrupt replies and change settings
 in the original window. Some inboxes accept only text.
 
-If Live shows a queued message, the original session normally picks it up
-after about ten seconds or when the current reply ends. You can write your
-next draft while you wait. After **Stop**, choose **Open original** to start
-a paused message there. For a private message still waiting in the queue,
-choose **Cancel message** to withdraw it.
+**Stop** interrupts a reply. It leaves the conversation open. With a shared
+server, send your next message in Live to continue the same thread immediately.
+To use shared control on Mac, choose **Launch with Live** when the desktop app
+is closed. This starts the local server if needed and applies to that launch.
+Some desktop-only tools may be unavailable. This does not share a chat with your team.
+
+If the original app still holds exclusive control after **Stop**, you can send
+your next message in Live. It waits until that app releases the session, then
+starts automatically if the message is unchanged and access still matches.
+Live never quits the original app. You can write your next draft while you wait
+or choose **Cancel message** to withdraw a private message that is still queued.
 
 To start a separate conversation, open the session menu before moving and
 confirm **Fork session**. Both conversations can edit files in the same folder.

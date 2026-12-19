@@ -177,3 +177,42 @@ for (const mode of ["restricted", "default"]) {
     });
   });
 }
+
+void test("an interrupted private thread starts its exact pending input on release", async () => {
+  await run("exercise_private_release", "default", async (local) => {
+    const first = await local.request(0);
+    await first.untilClosed();
+    const followup = await local.request(1);
+    assert.match(JSON.stringify(followup.input), /before-stop.*after-stop/);
+    assert.match(JSON.stringify(followup.input), /data:image\/jpeg;base64,/);
+    followup.release();
+  });
+});
+
+void test("move after Stop resumes in place with both clients still open", async () => {
+  await run("exercise_moved_stop", "default", async (local) => {
+    const stopped = await local.request(0);
+    await stopped.untilClosed();
+    const resumed = await local.request(1);
+    assert.match(
+      JSON.stringify(resumed.input),
+      /probe-before-move.*probe-after-move/,
+    );
+    resumed.release();
+    const original = await local.request(2);
+    assert.match(
+      JSON.stringify(original.input),
+      /probe-after-move.*Reply-2.*probe-back-in-place/,
+    );
+    original.release();
+    await (await local.request(3)).untilClosed();
+    const next = await local.request(4);
+    const history = JSON.stringify(next.input);
+    assert.match(
+      history,
+      /probe-back-in-place.*Reply-3.*probe-stop-here.*probe-immediate/,
+    );
+    assert.equal(history.match(/probe-immediate/g)?.length, 1);
+    next.release();
+  });
+});

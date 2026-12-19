@@ -1,5 +1,16 @@
 # Release notes
 
+## 0.3.54
+
+- To continue the same conversation right after **Stop**, launch the desktop
+  app from the Live sidebar each time you open it. Both windows share control
+  through a local server.
+- If the original app has exclusive control, send your next message in Live
+  once. Live starts it when the app releases the session, which may require
+  quitting that app. You can cancel a waiting private message.
+- Fixed a timing issue that could end a shared session while a teammate’s
+  message was waiting for control.
+
 ## 0.3.53
 
 - Choose **Move session** in Live to continue the same conversation in one

@@ -295,8 +295,26 @@ pub(super) fn on_change(host: &Arc<Host>) {
     tauri::async_runtime::spawn(async move {
         let _ = blocking(move || {
             let waiting = {
-                let state = host.lock()?;
+                let mut state = host.lock()?;
                 if state.transferring || state.ending {
+                    return Ok(());
+                }
+                if let Some(id) = state.stopped_id().map(str::to_owned) {
+                    if state.room.is_none() {
+                        drop(state);
+                        if let Err(error) = host.resume_stopped(None, &id) {
+                            let mut state = host.lock()?;
+                            if state.stopped_id() == Some(&id) {
+                                state.warning = Some(error);
+                            }
+                        }
+                    } else {
+                        // A shared input must be checked against a fresh room
+                        // snapshot by the serialized publisher before starting.
+                        state.released = true;
+                        drop(state);
+                    }
+                    host.signal();
                     return Ok(());
                 }
                 let Some(waiting) = state.waiting.clone() else {
