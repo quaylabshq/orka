@@ -883,7 +883,7 @@ test("project creation moves directly into repository selection", async ({
       .getByRole("button", { name: "GitHub repository", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await create
-    .getByRole("textbox", { name: "Project name", exact: true })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill("New product");
   await create
     .getByRole("button", { name: "Create project", exact: true })

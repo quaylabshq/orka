@@ -132,7 +132,9 @@ async function fixture(
       .getByRole("textbox", { name: "Invite link or token" })
       .fill(invite);
   } else {
-    await dialog.getByRole("textbox", { name: "Project name" }).fill("Atlas");
+    await dialog
+      .getByRole("textbox", { name: "Name", exact: true })
+      .fill("Atlas");
     await dialog.getByRole("button", { name: "Browse folders" }).click();
   }
   const footer = dialog.locator(".ui-modal-footer");
@@ -164,7 +166,7 @@ test("one Create click waits for sync, keeps the choices and opens the project",
     dialog.getByRole("button", { name: "Waiting for sync…" }),
   ).toBeDisabled();
   await expect(
-    dialog.getByRole("textbox", { name: "Project name" }),
+    dialog.getByRole("textbox", { name: "Name", exact: true }),
   ).toHaveValue("Atlas");
   await expect(dialog.getByText("/new/backend")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();

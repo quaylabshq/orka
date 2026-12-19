@@ -1,5 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { test, expect, type Page } from "./support/test.js";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Project, ProjectSharing } from "../../apps/mac/src/types.js";
 
@@ -11,6 +11,14 @@ const off: ProjectSharing = {
 };
 const automaticDefault = { ...off, memory: true, skill: true };
 const inviteToken = "ab".repeat(24);
+// Create project keeps its sharing selects in a Sharing disclosure that starts closed.
+const openSharing = async (dialog: Locator) => {
+  const summary = dialog.locator(".th-disclosure__summary", {
+    hasText: "Sharing",
+  });
+  if (!(await summary.locator("..").getAttribute("open")))
+    await summary.click();
+};
 
 async function fixture(
   page: Page,
@@ -175,11 +183,14 @@ for (const size of [
       .click();
     const dialog = page.getByRole("dialog", { name: "Create project" });
     await expect(
-      dialog.getByText(
-        "Share individual snapshots from an item’s menu or with the Thencee plugin.",
-        { exact: true },
-      ),
+      dialog.getByText("Memories and skills share automatically", {
+        exact: true,
+      }),
     ).toBeVisible();
+    await expect(
+      dialog.getByRole("combobox", { name: /sharing$/ }),
+    ).toHaveCount(0);
+    await openSharing(dialog);
     await expect(
       dialog.getByRole("combobox", { name: /sharing$/ }),
     ).toHaveCount(4);
@@ -193,7 +204,7 @@ for (const size of [
       );
     }
     await dialog
-      .getByRole("textbox", { name: "Project name" })
+      .getByRole("textbox", { name: "Name", exact: true })
       .fill("My workspace");
     const memory = dialog.getByRole("combobox", {
       name: "Memories sharing",
@@ -278,6 +289,7 @@ for (const size of [
           dialog.getByRole("button", { name: "Browse folders", exact: true }),
         ).toBeInViewport();
       }
+      await openSharing(dialog);
       for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
         const choice = dialog.getByRole("combobox", {
           name: `${label} sharing`,
@@ -319,6 +331,7 @@ test("cancel creates nothing and reopening resets choices", async ({
   await fixture(page);
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  await openSharing(dialog);
   await setSharingMode(
     dialog.getByRole("combobox", { name: "Skills sharing", exact: true }),
     false,
@@ -328,6 +341,7 @@ test("cancel creates nothing and reopening resets choices", async ({
     false,
   );
   await page.getByRole("button", { name: "Add project", exact: true }).click();
+  await openSharing(dialog);
   await expect(
     dialog.getByRole("combobox", { name: "Skills sharing", exact: true }),
   ).toContainText("Share automatically");
@@ -340,7 +354,7 @@ test("connecting a folder keeps the default sharing choices", async ({
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog
-    .getByRole("textbox", { name: "Project name" })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill("Private project");
   await dialog
     .getByRole("button", { name: "Browse folders", exact: true })
@@ -381,6 +395,7 @@ test("manual-only sharing explains both explicit sharing routes without enabling
   await fixture(page);
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create project" });
+  await openSharing(dialog);
   for (const label of ["Memories", "Sessions", "Plans", "Skills"])
     await setSharingMode(
       dialog.getByRole("combobox", { name: `${label} sharing`, exact: true }),
@@ -400,8 +415,9 @@ test("failed creation retains selections for retry", async ({ page }) => {
   await page.getByRole("button", { name: "Add project", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog
-    .getByRole("textbox", { name: "Project name" })
+    .getByRole("textbox", { name: "Name", exact: true })
     .fill("Retry project");
+  await openSharing(dialog);
   await setSharingMode(
     dialog.getByRole("combobox", { name: "Skills sharing", exact: true }),
     true,

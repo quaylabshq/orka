@@ -255,7 +255,7 @@ test("skipped onboarding user connects yesterday's non-Git workspace from Add Pr
   // Selecting yesterday's non-Git workspace auto-fills Project name.
   await dialog.getByRole("checkbox", { name: /client-notes/ }).check();
   await expect(
-    dialog.getByRole("textbox", { name: "Project name" }),
+    dialog.getByRole("textbox", { name: "Name", exact: true }),
   ).toHaveValue("client-notes");
   await search.press("Enter");
   await expect(dialog).toBeVisible();

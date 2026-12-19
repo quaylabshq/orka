@@ -239,6 +239,11 @@
   min-width: 0;
 }
 
+/* A segmented control hugs its segments rather than stretching across the form. */
+.ui-modal-body > form > .segmented-control {
+  align-self: flex-start;
+}
+
 .modal.ui-modal .ui-modal-body > form > p {
   margin: 0;
   color: var(--fg-muted);

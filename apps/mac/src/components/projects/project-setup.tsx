@@ -11,7 +11,8 @@ import { EmptyState } from "../ui/empty-state.js";
 import { Icon } from "../ui/icon.js";
 import React, { useId, useLayoutEffect, useRef } from "react";
 import { Modal } from "../ui/modal.js";
-import { ProjectSharingChoices } from "./project-sharing.js";
+import { ProjectSharingChoices, sharingSummary } from "./project-sharing.js";
+import { Disclosure } from "../ui/choice.js";
 import { SegmentedControl } from "../ui/segmented-control.js";
 import type { ProjectSharing } from "../../types.js";
 import type { useSourceFolders } from "./source-folders.js";
@@ -125,14 +126,10 @@ export function ProjectSetupDialog({
           ? "create-project-modal create-project-modal--discovery"
           : "create-project-modal"
       }
-      closeLabel={
-        connectingFolders
-          ? "Close project folder setup"
-          : creating
-            ? "Close create project"
-            : "Close join project"
+      error={
+        (problem && (creating ? problem : joinErrorMessage(problem))) ||
+        undefined
       }
-      closeDisabled={!dismiss || cancelling}
       footer={
         <>
           <p
@@ -198,8 +195,7 @@ export function ProjectSetupDialog({
           {creating ? (
             <>
               <TextField
-                label="Project name"
-                icon={FolderIcon}
+                label="Name"
                 autoFocus
                 required
                 maxLength={128}
@@ -309,17 +305,14 @@ export function ProjectSetupDialog({
             </div>
           )}
           {!connectingFolders && (
-            <ProjectSharingChoices
-              value={sharing}
-              disabled={busy}
-              onChange={onSharingChange}
-            />
-          )}
-          {problem && (
-            <div className="setup-error" role="alert">
-              <TriangleAlertIcon size={16} aria-hidden="true" />
-              <span>{creating ? problem : joinErrorMessage(problem)}</span>
-            </div>
+            <Disclosure label="Sharing" value={sharingSummary(sharing)}>
+              <ProjectSharingChoices
+                value={sharing}
+                disabled={busy}
+                onChange={onSharingChange}
+                context="dialog"
+              />
+            </Disclosure>
           )}
         </div>
         {folderError && (

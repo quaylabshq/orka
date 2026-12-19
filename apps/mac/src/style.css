@@ -1232,6 +1232,15 @@
   .project-sharing-choice strong {
     @apply text-label-sm;
   }
+  /* In the Sharing disclosure the choices are an open block: the card line, no fill of their own. */
+  .create-project-modal .project-sharing {
+    margin: 0;
+  }
+  .create-project-modal .project-sharing-choices {
+    border: 1px solid var(--border-card);
+    border-radius: var(--radius-block);
+    background: none;
+  }
   .create-project-modal .project-sharing-choice {
     padding-block: 4px;
   }
