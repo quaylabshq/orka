@@ -4,6 +4,7 @@ import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 for (const width of [1160, 900]) {
   for (const { label, kind, headings } of [
@@ -121,7 +122,7 @@ test("loading breathes softly, stops with reduced motion, and refresh retains re
 }) => {
   await resourceLibraryFixture(page, { emptyShared: true, defer: true });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const skeleton = page.locator(".collection-skeleton-bar").first();
   await expect(skeleton).toHaveCSS("animation-name", "loading-breathe");
   await expect(skeleton).toHaveCSS("animation-duration", "2.4s");

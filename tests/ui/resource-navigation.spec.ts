@@ -1,4 +1,5 @@
 import { test, expect } from "./support/test.js";
+import { openLibrary } from "./support/library.js";
 
 async function resourceFixture(
   page: import("@playwright/test").Page,
@@ -239,7 +240,7 @@ test("session deep links reset memory diff mode and keep the segmented modes", a
 }) => {
   await page.addInitScript(() => Reflect.deleteProperty(Array.prototype, "at"));
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
@@ -303,7 +304,7 @@ test("memories list in a table and open the full-width reading view", async ({
   page,
 }) => {
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const table = page.getByRole("table");
   await expect(table.getByRole("row")).toHaveCount(3);
   await expect(
@@ -335,7 +336,7 @@ test("sessions list in a table, open a reading view, and page turns on demand", 
   page,
 }) => {
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const table = page.getByRole("table");
   await expect(table.getByRole("row")).toHaveCount(2);
   await expect(
@@ -389,7 +390,7 @@ test("skills switch files from the rail or the compact selector", async ({
   page,
 }) => {
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   const grid = page.locator(".index-table");
   await expect(grid.locator("tbody tr")).toHaveCount(2);
   await expect(grid).not.toContainText("How we write.");
@@ -429,7 +430,7 @@ test("a failed file read clears old content and retries only on request", async 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install();
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page
     .locator(".index-table tbody tr")
     .filter({ hasText: "Review checklist" })
@@ -488,7 +489,7 @@ for (const outcome of ["success", "failure"] as const)
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await resourceFixture(page);
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     await page
       .locator(".index-table tbody tr")
       .filter({ hasText: "Review checklist" })
@@ -555,7 +556,7 @@ test("index toolbar searches title, path, and agent, filters by agent, sorts, an
   page,
 }) => {
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const titles = () => page.locator(".index-table-open").allTextContents();
   await expect.poll(titles).toEqual(["Design decisions", "Architecture notes"]);
   await expect(page.getByText(/^\d+ memor(y|ies)$/)).toHaveCount(0);
@@ -590,7 +591,7 @@ test("index toolbar searches title, path, and agent, filters by agent, sorts, an
   await search.fill("design");
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(search).toBeFocused();
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await expect(
     page.getByRole("searchbox", { name: "Search skills" }),
   ).toBeVisible();
@@ -600,7 +601,7 @@ test("skill title sorting follows frontmatter names instead of folder titles", a
   page,
 }) => {
   await resourceFixture(page, true);
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   const titles = page.locator(".index-table-open");
   await expect(titles).toHaveText(["Alpha writing", "Zebra review"]);
   await page.getByRole("button", { name: "Sort Name", exact: true }).click();
@@ -615,7 +616,7 @@ test("empty collections omit tools, and an agent filter stops filtering once its
 }) => {
   await page.clock.install();
   await resourceFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const selector = page.getByRole("combobox", { name: "Select project" });
   await selector.click();
   await page.getByRole("option", { name: "Studio", exact: true }).click();

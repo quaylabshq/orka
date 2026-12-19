@@ -6,6 +6,7 @@ import {
   type MetadataWindow,
 } from "./fixtures/metadata-loading.js";
 import { expectPreviewOf } from "./fixtures/preview-card.js";
+import { openLibrary } from "./support/library.js";
 
 async function expectFadingPlaceholder(placeholder: Locator) {
   await expect(placeholder).toHaveCSS("mask-image", /linear-gradient.*35%/);
@@ -72,7 +73,7 @@ for (const width of [1160, 900]) {
   }, info) => {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     await metadataLoadingFixture(page);
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     const table = page.locator(".index-table");
     const row = (id: string) =>
       table.locator("tbody tr", {
@@ -194,7 +195,7 @@ test("Home reuses skill names read more than five minutes earlier", async ({
   const skill = list.getByRole("button", { name: /^Interface review 1/ });
   await expect(skill).toBeVisible();
   await expect.poll(skillReads).toBe(3);
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await expect(list).toHaveCount(0);
   await page.clock.fastForward("06:00");
   await page.getByRole("button", { name: "Home", exact: true }).click();
@@ -316,7 +317,7 @@ test("Home and Skills placeholders stop breathing when reduced motion changes", 
   await metadataLoadingFixture(page);
   for (const pageName of ["Home", "Skills"]) {
     if (pageName === "Skills") {
-      await page.getByRole("button", { name: /^Skills/ }).click();
+      await openLibrary(page, "Skills");
       await page.locator(".index-table tbody tr").first().hover();
     }
     const placeholder = page.locator(".loading-fade").first();

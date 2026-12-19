@@ -70,6 +70,8 @@ export interface ResourceIndexProps {
   status?: React.ReactNode;
   accessRequest?: React.ReactElement<RequestAccessProps>;
   floatingAction?: React.ReactNode;
+  /** Leads the toolbar row, and keeps that row in every state. */
+  tabs?: React.ReactNode;
   focusResource?: string;
   onFocusHandled?: () => void;
   onOpen: (id: string) => void;
@@ -98,6 +100,7 @@ export function ResourceIndex({
   status,
   accessRequest,
   floatingAction,
+  tabs,
   focusResource,
   onFocusHandled,
   onOpen: openResource,
@@ -250,7 +253,7 @@ export function ResourceIndex({
     !toolbarShown &&
     !discoveryFailed &&
     !restrictedEmpty;
-  const toolbarAction = kind === "skill" && toolbarShown;
+  const toolbarAction = kind === "skill" && (toolbarShown || Boolean(tabs));
   const inlineAction = Boolean(
     floatingAction &&
     !resources.length &&
@@ -353,11 +356,12 @@ export function ResourceIndex({
     ) : emptyRefresh ? (
       refreshButton
     ) : undefined;
-  const headShown = toolbarShown || emptyRefresh;
+  const headShown = toolbarShown || emptyRefresh || Boolean(tabs);
   const toolbar = (
     <IndexToolbar
       key="index-toolbar"
       page={page}
+      leading={tabs}
       showTools={toolbarShown}
       categories={categories}
       filters={filters}

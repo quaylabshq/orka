@@ -1,0 +1,17 @@
+/* The package's page header title (--text-heading: Inter Display 20/26 semibold),
+   inset to line up with the content below it. */
+.page-heading {
+  flex-shrink: 0;
+  margin: 0;
+  padding: var(--index-top-inset) var(--index-inline-inset) 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: "Orka Display Inter", "Inter Variable", sans-serif;
+  font-size: 20px;
+  font-weight: 600;
+  font-variation-settings: "opsz" 32;
+  letter-spacing: -0.006em;
+  line-height: 26px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

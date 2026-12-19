@@ -5,6 +5,7 @@ import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 async function reveal(page: Page, target: Locator) {
   const body = page.locator(".resource-index-body");
@@ -39,7 +40,7 @@ for (const width of [1160, 900]) {
   }) => {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     await resourceLibraryFixture(page, { piSession: true });
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     await pick(page, "Agent", "Pi");
     const table = page.getByRole("table");
     await expect(table.locator("tbody tr")).toHaveCount(1);
@@ -119,7 +120,7 @@ for (const width of [1160, 900]) {
   }) => {
     await page.setViewportSize({ width, height: 800 });
     await resourceLibraryFixture(page);
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     const table = page.getByRole("table");
     await expect(table.locator("tbody tr")).toHaveCount(4);
     const row = (title: string) =>
@@ -193,7 +194,7 @@ test("GitHub teammate photos obey the packaged image policy and failures keep a 
     });
   });
   await resourceLibraryFixture(page, { teammateAvatar: avatar });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const person = page.locator('.index-table-person[title="Mira"]');
   const photo = person.locator("img");
   await expect
@@ -202,7 +203,7 @@ test("GitHub teammate photos obey the packaged image policy and failures keep a 
   await expect(photo).toBeVisible();
   failAvatar = true;
   await page.reload();
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect(photo).toBeHidden();
   await expect(person.locator(".index-table-avatar")).toHaveText("M");
 });
@@ -257,7 +258,7 @@ test("cached revalidation during a manual refresh waits for discovery feedback",
 }) => {
   await page.clock.install();
   await resourceLibraryFixture(page, { cachedLocal: true });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const refresh = page.getByRole("button", {
     name: "Refresh local items",
     exact: true,
@@ -376,7 +377,7 @@ test("person, repository, agent, and search filters compose", async ({
   page,
 }) => {
   await resourceLibraryFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await pick(page, "Owner", "You");
   await pick(page, "Repository", "backend");
   await page.getByRole("searchbox", { name: "Search sessions" }).fill("notes");
@@ -396,7 +397,7 @@ test("an empty collection shows its empty state without tools", async ({
   page,
 }) => {
   await resourceLibraryFixture(page, { emptyShared: true, emptyLocal: true });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect(
     page.getByRole("heading", { name: "No sessions yet", exact: true }),
   ).toBeVisible();
@@ -411,7 +412,7 @@ test("a pending local scan does not report an empty collection", async ({
   page,
 }) => {
   await resourceLibraryFixture(page, { emptyShared: true, defer: true });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect
     .poll(() =>
       page.evaluate(
@@ -472,7 +473,7 @@ test("refresh failures retain private entries and retry discovery without syncin
   page,
 }) => {
   await resourceLibraryFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const privateItem = page.getByRole("button", {
     name: "Private session notes",
     exact: true,
@@ -617,7 +618,7 @@ for (const width of [1160, 900]) {
   }) => {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     await resourceLibraryFixture(page);
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     const item = page.getByRole("button", {
       name: "Private session notes",
       exact: true,
@@ -684,7 +685,7 @@ test("the discovery warning follows the latest refresh, manual or automatic", as
 }) => {
   await page.clock.install();
   await resourceLibraryFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect(
     page.getByRole("button", { name: "Private session notes", exact: true }),
   ).toBeVisible();
@@ -736,7 +737,7 @@ test("empty discovery failures explain the error and offer a retry", async ({
       "Could not read the project folder.",
     ];
   });
-  await page.getByRole("button", { name: /^Plans/ }).click();
+  await openLibrary(page, "Plans");
   const plans = page.getByRole("region", { name: "plans", exact: true });
   const empty = plans.getByRole("heading", { name: "No plans yet" });
   await expect(
@@ -774,7 +775,7 @@ test("partial discovery errors wrap inside the banner with the sidebar collapsed
       "One repository is temporarily unavailable.",
     ];
   });
-  await page.getByRole("button", { name: /^Plans/ }).click();
+  await openLibrary(page, "Plans");
   const banner = page.locator(".resource-discovery-status");
   await expect(banner.getByRole("alert")).toHaveText(
     "Some local plans couldn’t be read",
@@ -804,7 +805,7 @@ test("restricted shared access does not suppress independent local content", asy
   page,
 }) => {
   await resourceLibraryFixture(page, { emptyShared: true, restricted: true });
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await expect(
     page.getByRole("button", { name: "Private memory notes", exact: true }),
   ).toBeVisible();
@@ -818,7 +819,7 @@ test("an account change discards a late private catalog response", async ({
 }) => {
   await page.clock.install();
   await resourceLibraryFixture(page, { emptyShared: true, defer: true });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect
     .poll(() =>
       page.evaluate(
@@ -852,7 +853,7 @@ test("new private session turns refresh without a published revision", async ({
 }) => {
   await page.clock.install();
   await resourceLibraryFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Private session notes", exact: true })
     .click();
@@ -1009,7 +1010,7 @@ test("a session fork lists flat with a marker after its title", async ({
     emptyLocal: true,
     boundaryFork: true,
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const fork = page.getByRole("button", {
     name: "Archived session fork",
     exact: true,
@@ -1036,7 +1037,7 @@ test("a focused session stays focused when its display title moves it", async ({
     emptyLocal: true,
     deferredTitleId: "session-extra-0",
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page.getByRole("button", { name: /^Sort/ }).click();
   await page.getByRole("menuitemradio", { name: "Name", exact: true }).click();
   const item = page.locator('[data-resource-id="session-extra-0"]');
@@ -1064,7 +1065,7 @@ for (const mode of ["keyboard focus", "an open menu"] as const) {
       extraRows: 1,
       nativeForkAfterRefresh: true,
     });
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     const fork = page.getByRole("button", {
       name: "My shared session",
       exact: true,
@@ -1110,7 +1111,7 @@ for (const mode of ["button", "context menu"] as const) {
       emptyLocal: true,
       deferredTitleId: "session-extra-0",
     });
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     await page.getByRole("button", { name: /^Sort/ }).click();
     await page
       .getByRole("menuitemradio", { name: "Name", exact: true })

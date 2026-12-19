@@ -4,6 +4,7 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 import { pauseClockAhead } from "./fixtures/clock.js";
+import { openLibrary } from "./support/library.js";
 
 const sessionRow = (page: Page, title: string) =>
   page
@@ -14,7 +15,7 @@ const sessionRow = (page: Page, title: string) =>
     });
 
 async function openSessionMenu(page: Page, title: string) {
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await sessionRow(page, title).click({
     button: "right",
     position: { x: 8, y: 8 },

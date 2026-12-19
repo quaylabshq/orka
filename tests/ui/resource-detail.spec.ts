@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { openLibrary } from "./support/library.js";
 
 type Options = {
   browserHandoffs?: "conflict" | "live";
@@ -807,7 +808,7 @@ test("skeleton shapes never persist resource URLs or paths", async ({
     skillContent:
       "# Private resource\n\n[Internal document](https://private.example/design?access_token=test-secret)\n\n[Source](internal/private-project.md)",
   });
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page
     .locator(".index-table tbody tr")
     .filter({ hasText: "Review checklist" })
@@ -848,7 +849,7 @@ test("conversation skeletons give way to virtualized turns and paging preserves 
       };
     };
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -999,7 +1000,7 @@ for (const [width, height, memberCatalog] of [
 
 test("author sorting follows displayed member names", async ({ page }) => {
   await detailFixture(page, { memberCatalog: "cached" });
-  await page.getByRole("button", { name: /^Memories \d/ }).click();
+  await openLibrary(page, "Memories");
   await page.getByRole("button", { name: /^Sort/ }).click();
   await page
     .getByRole("menuitemradio", { name: "Updated by", exact: true })
@@ -1017,7 +1018,7 @@ test("author sorting follows displayed member names", async ({ page }) => {
 
 test("unavailable member names use readable fallbacks", async ({ page }) => {
   await detailFixture(page, { memberCatalog: "unavailable" });
-  await page.getByRole("button", { name: /^Memories \d/ }).click();
+  await openLibrary(page, "Memories");
   await expect
     .poll(() =>
       page
@@ -1062,7 +1063,7 @@ test("a conflict panel sits above the session content with its actions", async (
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -1122,7 +1123,7 @@ test("a consumer reads a session conflict but can’t resolve or copy it", async
   page,
 }) => {
   await detailFixture(page, { knowledgeRole: "consumer" });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -1209,7 +1210,7 @@ test("Plans supports both providers, Markdown, editor actions, and search", asyn
 }) => {
   await detailFixture(page);
   await expect(page.getByRole("button", { name: /^Plans/ })).toBeVisible();
-  await page.getByRole("button", { name: /^Plans/ }).click();
+  await openLibrary(page, "Plans");
   await expect(heading(page)).toHaveText("Plans");
   const index = page.getByRole("region", { name: "plans", exact: true });
   await expect(
@@ -1321,7 +1322,7 @@ test("another owner's session shows the copy note and hides Remove from history"
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Shared planning", exact: true })
     .click();
@@ -1367,7 +1368,7 @@ test("ZIP export sits in Skill info for skills and moves into the session launch
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
@@ -1376,7 +1377,7 @@ test("ZIP export sits in Skill info for skills and moves into the session launch
   await expect(menu(page)).toContainText("Show Markdown");
   await expect(menu(page)).not.toContainText("Export ZIP");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page
     .locator(".index-table tbody tr")
     .filter({ hasText: "Review checklist" })
@@ -1395,7 +1396,7 @@ test("ZIP export sits in Skill info for skills and moves into the session launch
       name: "More resource actions",
     }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -1414,7 +1415,7 @@ test("Copy link in the resource menu confirms with a toast and restores focus", 
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
@@ -1443,7 +1444,7 @@ for (const size of [
   }) => {
     await page.setViewportSize(size);
     await detailFixture(page);
-    await page.getByRole("button", { name: /^Memories/ }).click();
+    await openLibrary(page, "Memories");
     await page.evaluate(() => {
       const fadeOuts: string[] = ((window as any).fadeOuts = []);
       const record = (element: Element) => {
@@ -1475,7 +1476,7 @@ for (const size of [
     await expect(sort).toContainText("Name");
     await expect(sort).toBeFocused();
 
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     await page
       .locator(".index-table tbody tr")
       .filter({ hasText: "Review checklist" })
@@ -1508,7 +1509,7 @@ for (const size of [
     await page
       .getByRole("button", { name: "Back to Skills", exact: true })
       .click();
-    await page.getByRole("button", { name: /^Memories/ }).click();
+    await openLibrary(page, "Memories");
     await page
       .getByRole("button", { name: "Design decisions", exact: true })
       .click();
@@ -1544,7 +1545,7 @@ for (const size of [
 
 test("switching project clears the index filters", async ({ page }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const search = page.getByRole("searchbox", { name: "Search memories" });
   const rows = page.locator(".index-table tbody tr");
   await search.fill("archi");
@@ -1573,7 +1574,7 @@ test("a project-only deep link shows that project's index instead of the open de
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
@@ -1611,7 +1612,7 @@ test("Home recent rows and collection rows open the reading view", async ({
   await page
     .getByRole("button", { name: "Back to Memories", exact: true })
     .click();
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page.getByRole("button", { name: /^Review checklist/ }).click();
   await expect(page.locator(".resource-detail--skill h2").first()).toHaveText(
     "Review checklist",
@@ -1626,7 +1627,7 @@ test("resource details explain the signed-in user's held changes", async ({
   page,
 }, info) => {
   await detailFixture(page, { changeEvidence: true });
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
@@ -1642,7 +1643,7 @@ test("resource details explain the signed-in user's held changes", async ({
       path: info.outputPath(`memory-evidence-${width}.png`),
     });
   }
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page.getByRole("button", { name: /^Review checklist/ }).click();
   await expect(
     page.getByText(
@@ -1661,7 +1662,7 @@ test("Back returns focus to the opened row, or to the search field when filtered
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const row = page.getByRole("button", {
     name: "Design decisions",
     exact: true,
@@ -1698,7 +1699,7 @@ test("the skill reader keeps the document heading order beside its rail", async 
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page
     .locator(".index-table tbody tr")
     .filter({ hasText: "Review checklist" })
@@ -1719,7 +1720,7 @@ test("the sidebar collapses and expands while a detail is open", async ({
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const toggle = page.locator(".sidebar-toggle");
   const indexToggle = (await toggle.boundingBox())!;
   await page
@@ -1765,13 +1766,13 @@ for (const failure of ["error", "null content"] as const) {
     page,
   }) => {
     await detailFixture(page, { skillFailure: failure });
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     await expect
       .poll(() => page.evaluate(() => (window as any).failedSkillReads))
       .toBe(1);
     await page.getByRole("searchbox", { name: "Search skills" }).fill("review");
     await page.getByRole("button", { name: "Home", exact: true }).click();
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     await page.waitForTimeout(200);
     expect(await page.evaluate(() => (window as any).failedSkillReads)).toBe(1);
     await expect(page.locator(".index-table tbody tr")).toContainText(
@@ -1788,7 +1789,7 @@ for (const dimension of ["profile", "user", "service"] as const) {
     await detailFixture(page, {
       skillContent: "---\nname: Original scope\n---\nOriginal instructions\n",
     });
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     await expect(page.locator(".index-table tbody tr")).toContainText(
       "Original scope",
     );
@@ -1857,7 +1858,7 @@ for (const dimension of ["profile", "user", "service"] as const) {
       .poll(() => page.evaluate(() => (window as any).pendingSummaryReads))
       .toBe(1);
     await page.getByRole("button", { name: "Home", exact: true }).click();
-    await page.getByRole("button", { name: /^Skills/ }).click();
+    await openLibrary(page, "Skills");
     expect(await page.evaluate(() => (window as any).pendingSummaryReads)).toBe(
       1,
     );
@@ -1909,7 +1910,7 @@ test("failed session pages wait for an explicit retry", async ({ page }) => {
       return original(name, args);
     };
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -1942,7 +1943,7 @@ test("skill search and sorting use the displayed frontmatter name", async ({
     skillContent:
       "---\nname: Code audit\ndescription: How we review.\n---\n# Code audit",
   });
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await expect(page.locator(".index-table tbody tr")).toContainText(
     "Code audit",
   );
@@ -1957,7 +1958,7 @@ test("resuming a shared session uses the floating toast and keeps the reader lay
   page,
 }) => {
   await detailFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Shared planning", exact: true })
     .click();
@@ -1980,7 +1981,7 @@ test("resuming a shared session uses the floating toast and keeps the reader lay
 });
 
 async function openSession(page: Page, title = "Polish navigation") {
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page.getByRole("button", { name: title, exact: true }).click();
 }
 
@@ -1996,7 +1997,7 @@ for (const [width, height] of [
       browserHandoffs: "live",
       oversizedSessions: true,
     });
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     const cases = [
       { id: "session-c", title: "Long maintenance session", shared: true },
       {
@@ -2108,7 +2109,7 @@ for (const [width, height] of [
       });
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect(handoffLink).toBeFocused();
-      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await openLibrary(page, "Sessions");
       await expect(row).toBeVisible();
     }
   });
@@ -2237,7 +2238,7 @@ test("forks list flat with a marker, filter, and restore focus on nested session
   page,
 }) => {
   await detailFixture(page, { forks: 7 });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const rows = page.locator(".index-table tbody tr");
   for (const title of ["Fork 1", "Fork 7", "Fork 8"])
     await expect(
@@ -2423,7 +2424,7 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await detailFixture(page, { forks: 3 });
-    await page.getByRole("button", { name: /^Sessions/ }).click();
+    await openLibrary(page, "Sessions");
     await expect(page.getByRole("img", { name: "Forked session" })).toHaveCount(
       4,
     );
@@ -3221,7 +3222,7 @@ async function readerContent(page: Page, content: string) {
 }
 
 async function openMemory(page: Page) {
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
@@ -3303,7 +3304,7 @@ test("session conversations render Mermaid while transcripts stay literal and la
     page,
     "```mermaid\nsequenceDiagram\n  User->>Orka: Read shared context\n```",
   );
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -3330,7 +3331,7 @@ test("an oversized transcript offers the selected snapshot download", async ({
       return invoke(command, args);
     };
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
@@ -3397,7 +3398,7 @@ test("a large transcript streams ranges and downloads the selected snapshot", as
       return value;
     };
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();

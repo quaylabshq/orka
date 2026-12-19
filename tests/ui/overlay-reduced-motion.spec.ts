@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 async function expectStill(overlay: Locator) {
   await expect(overlay).toBeVisible();
@@ -27,7 +28,7 @@ test("reduced motion stills context menus, action popovers and dialogs", async (
       started.push(`transition ${event.propertyName}`),
     );
   });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("table")
     .locator("tbody tr")

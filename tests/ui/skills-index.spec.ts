@@ -8,6 +8,7 @@ import {
   hoverInView,
   previewCard as peek,
 } from "./fixtures/preview-card.js";
+import { openLibrary } from "./support/library.js";
 
 const regular = { width: 1160, height: 800 };
 const compact = { width: 900, height: 640 };
@@ -690,7 +691,7 @@ test("navigation to Skills and its readers preserves the Plans repository", asyn
     .filter({ hasText: "Repository" });
   await plans.click();
   await pick(page, "Repository", "desktop");
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await page.getByRole("button", { name: "pr-polish", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Back to Skills" }),

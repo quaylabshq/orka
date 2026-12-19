@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import { expectPreviewOf } from "./fixtures/preview-card.js";
+import { openLibrary } from "./support/library.js";
 
 async function fixture(page: Page, names = ["desktop", "backend"]) {
   await page.addInitScript((names) => {
@@ -180,7 +181,7 @@ test("repository filters distinguish same-path resources and remain clearable", 
   page,
 }) => {
   await fixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const desktop = page.getByRole("row", { name: /desktop instructions/ });
   const backend = page.getByRole("row", { name: /backend instructions/ });
   await expect(desktop).toContainText("desktop");
@@ -268,7 +269,7 @@ test("each collection keeps its own repository pick until the project changes", 
 }) => {
   await fixture(page);
   const rows = page.locator("tbody tr");
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await pickRepository(page, "backend");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("backend");
@@ -276,7 +277,7 @@ test("each collection keeps its own repository pick until the project changes", 
     await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
     await expect(rows).toHaveCount(2);
   }
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await expect(rows).toHaveCount(1);
   await page
     .getByRole("combobox", { name: "Select project", exact: true })
@@ -288,7 +289,7 @@ test("each collection keeps its own repository pick until the project changes", 
     .getByRole("combobox", { name: "Select project", exact: true })
     .click();
   await page.getByRole("option", { name: "Product", exact: true }).click();
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await expect(rows).toHaveCount(2);
   await expect(page.getByRole("group", { name: "Active filters" })).toHaveCount(
     0,
@@ -299,7 +300,7 @@ test("duplicate repository names stay distinguishable in the custom picker", asy
   page,
 }) => {
   await fixture(page, ["orka", "orka"]);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await page.getByRole("button", { name: /^Filter/ }).click();
   await page.getByRole("menuitem", { name: "Repository" }).click();
   await expect(
@@ -316,7 +317,7 @@ test("an active repository keeps the same label in its rows and filter when a re
   page,
 }) => {
   await fixture(page, ["desktop", "backend", "desktop"]);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const row = page
     .locator("tbody tr")
     .filter({ hasText: "desktop instructions" });
@@ -330,7 +331,7 @@ test("Home can open a resource outside the previous repository selection", async
   page,
 }) => {
   await fixture(page);
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await pickRepository(page, "backend");
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.locator('[data-resource-id="memory-desktop"]').click();

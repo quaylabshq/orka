@@ -1,4 +1,4 @@
-import React from "react";
+import type React from "react";
 import type { ProjectResource } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { groupSkillCopies } from "./resource-catalog.js";
@@ -41,6 +41,10 @@ export function libraryCounts(
   return counts;
 }
 
+// Each tab's list remounts with its own toolbar, and this switch with it, so
+// the tab chosen from the keyboard takes focus when it mounts.
+let focusOnMount: LibraryKind | null = null;
+
 /** The Library's tab switch. Arrow keys move between tabs and select them. */
 export function LibraryTabs({
   kind,
@@ -51,9 +55,6 @@ export function LibraryTabs({
   counts: Partial<Record<LibraryKind, number>>;
   onSelect: (kind: LibraryKind) => void;
 }) {
-  const tabs = React.useRef<Partial<Record<LibraryKind, HTMLButtonElement>>>(
-    {},
-  );
   const move = (event: React.KeyboardEvent, index: number) => {
     const last = libraryTabs.length - 1;
     const next =
@@ -73,7 +74,8 @@ export function LibraryTabs({
     if (next === undefined) return;
     event.preventDefault();
     const target = libraryTabs[next].kind;
-    tabs.current[target]?.focus();
+    if (target === kind) return;
+    focusOnMount = target;
     onSelect(target);
   };
   return (
@@ -86,7 +88,10 @@ export function LibraryTabs({
         <Button
           key={tab.kind}
           ref={(element) => {
-            if (element) tabs.current[tab.kind] = element;
+            if (element && focusOnMount === tab.kind) {
+              focusOnMount = null;
+              element.focus();
+            }
           }}
           id={libraryTabId(tab.kind)}
           role="tab"

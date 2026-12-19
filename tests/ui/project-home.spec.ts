@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { openLibrary } from "./support/library.js";
 
 declare global {
   interface Window {
@@ -356,7 +357,7 @@ test("recent memory, skill, session, and plan rows open their existing reading v
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await expect(updates(page)).toBeVisible();
   }
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
   await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
 });
 

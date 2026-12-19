@@ -1,8 +1,9 @@
-/* The Library tab switch takes the window title's place, styled as the
-   segmented control. Tabs use aria-selected, not aria-pressed, so the chosen
-   state is repeated here with the segmented control's own tokens. */
+/* The Library tab switch leads the toolbar row, styled as the segmented
+   control. Tabs use aria-selected, not aria-pressed, so the chosen state is
+   repeated here with the segmented control's own tokens. */
 .library-tabs {
   flex-shrink: 0;
+  margin-inline-end: auto;
 }
 
 .library-tabs .ui-button[aria-selected="true"] {
@@ -16,7 +17,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The selected tab's list fills the content region, as the list did alone. */
+/* The tabs push search, filters and actions to the row's end as one group. */
+.index-toolbar:has(> .library-tabs) .index-toolbar-actions {
+  margin-inline-start: 0;
+}
+
+/* The Library fills the content region under its static heading. */
+.library-page,
 .library-panel {
   display: flex;
   flex: 1;

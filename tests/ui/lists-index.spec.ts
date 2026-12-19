@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "./support/test.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { expectPreviewOf, listBody } from "./fixtures/preview-card.js";
+import { openLibrary } from "./support/library.js";
 
 const rows = (page: Page) => page.locator(".index-table tbody tr");
 const pills = (page: Page) => page.locator(".index-status-pill");
@@ -709,7 +710,7 @@ test("at the minimum window Updated leaves the table and joins the peek", async 
     ],
     { useInnerText: true },
   );
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   const memory = await peekOf(page, "CLAUDE.md");
   await expect(memory.locator(":scope > span:visible").first()).toHaveText(
     "Instruction file · Version 11 · Updated 41m ago",

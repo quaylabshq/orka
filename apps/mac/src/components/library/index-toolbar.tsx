@@ -39,6 +39,7 @@ export function useFilterCategories(
 
 export function IndexToolbar({
   page,
+  leading,
   showTools,
   categories,
   filters,
@@ -47,6 +48,7 @@ export function IndexToolbar({
   actions,
 }: {
   page: IndexPage;
+  leading?: React.ReactNode;
   showTools: boolean;
   categories: FilterCategory[];
   filters: IndexFilters;
@@ -74,7 +76,7 @@ export function IndexToolbar({
   const sort = page.sorts.some((option) => option.value === filters.sort)
     ? filters.sort
     : page.defaultSort;
-  const head = showTools || Boolean(trailing);
+  const head = showTools || Boolean(trailing) || Boolean(leading);
   const end = trailing ? (
     <>
       {trailing}
@@ -90,6 +92,7 @@ export function IndexToolbar({
         role={head ? "group" : undefined}
         aria-label={head ? `${noun} tools` : undefined}
       >
+        {leading}
         {showTools && (
           <>
             <SearchField

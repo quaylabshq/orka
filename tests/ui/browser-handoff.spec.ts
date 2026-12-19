@@ -5,6 +5,7 @@ import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 interface HandoffControls {
   candidatesError?: string;
@@ -272,7 +273,7 @@ async function handoffFixture(
 }
 
 async function openSessions(page: Page) {
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect(page.getByRole("table")).toBeVisible();
 }
 
@@ -604,7 +605,7 @@ test("hides Share handoff link when capability is absent and for non-session res
 
   // With capability enabled, Memories still do not show Share link…
   await handoffFixture(page, { browserHandoffs: true });
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await expect(page.getByRole("table")).toBeVisible();
   await sessionRow(page, "My shared memory").click({
     button: "right",

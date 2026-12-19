@@ -10,6 +10,7 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 import { expect, test, type Page } from "./support/test.js";
+import { openLibrary } from "./support/library.js";
 
 type Exposure = { flag: Flag; variant: Variant; scope: FlagScope };
 type FlagWindow = Window & {
@@ -77,7 +78,7 @@ function exposures(page: Page) {
 }
 
 async function openShare(page: Page, menuLabel: string) {
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Private session notes", exact: true })
     .click({ button: "right" });

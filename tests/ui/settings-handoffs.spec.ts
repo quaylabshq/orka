@@ -5,6 +5,7 @@ import {
   resourceLibraryFixture,
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 test("Settings -> Handoff links lists active links, confirms revoke, and handles errors", async ({
   page,
@@ -203,7 +204,7 @@ test("a link created from the Sessions menu shows in Settings -> Handoff links",
     };
   });
 
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await expect(page.getByRole("table")).toBeVisible();
   await page
     .getByRole("table")

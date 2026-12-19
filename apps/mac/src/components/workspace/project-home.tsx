@@ -25,6 +25,7 @@ import { useMemberLabel } from "../access/member-names.js";
 import { Button } from "../ui/button.js";
 import { EmptyState } from "../ui/empty-state.js";
 import type { LocalKind } from "../library/use-local-resources.js";
+import { PageHeading } from "../ui/page-heading.js";
 import "./project-home.css";
 
 const collections = [
@@ -148,6 +149,7 @@ export function ProjectHome({
 
   return (
     <div className="project-home">
+      <PageHeading>Home</PageHeading>
       <div className="project-home-overview">
         <section className="home-overview-totals" aria-label="Project totals">
           {collections.map(({ kind, label, icon: CollectionIcon }) => {

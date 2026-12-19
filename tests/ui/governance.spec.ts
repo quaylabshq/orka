@@ -6,6 +6,7 @@ import {
   type ClassRule,
   type ProjectRules,
 } from "@portable/protocol";
+import { openLibrary } from "./support/library.js";
 
 const savedProjectRules: ProjectRules = {
   instructions: { mode: "suggest", create: "suggest", canShare: false },
@@ -1135,7 +1136,7 @@ test("Skills waits for confirmed role access without moving cards on workspace p
 }) => {
   await page.clock.install();
   await fixture(page, true, false, "role-policy-skills");
-  await page.getByRole("button", { name: /^Skills\b/ }).click();
+  await openLibrary(page, "Skills");
 
   const notice = page.getByText(
     "The project Owner manages access for your role.",

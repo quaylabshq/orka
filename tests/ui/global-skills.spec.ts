@@ -6,6 +6,7 @@ import {
   addSkillsCheckbox as pick,
   addSkillsPopover as popover,
 } from "./fixtures/skills-index.js";
+import { openLibrary } from "./support/library.js";
 
 async function fixture(page: Page, mode = "normal") {
   await page.addInitScript((mode) => {
@@ -445,7 +446,7 @@ async function fixture(page: Page, mode = "normal") {
     });
   }, mode);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Skills/ }).click();
+  await openLibrary(page, "Skills");
 }
 
 const rows = (page: Page) => page.locator(".index-table tbody tr");
@@ -1003,7 +1004,7 @@ test("Add skills stays in the toolbar while the Skills list scrolls", async ({
   await trigger(page).click();
   await expect(pick(page, "Code review")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await expect(trigger(page)).toHaveCount(0);
 });
 

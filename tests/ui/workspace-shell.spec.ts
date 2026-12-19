@@ -1,5 +1,6 @@
 import { test, expect } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import { openLibrary } from "./support/library.js";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -150,7 +151,7 @@ test("global search is absent from shortcuts and the project menu", async ({
     page.getByRole("button", { name: "Search Orka", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /^Memories/ }).click();
+  await openLibrary(page, "Memories");
   await expect(
     page.getByRole("searchbox", { name: "Search memories" }),
   ).toBeVisible();

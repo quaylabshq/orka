@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 const button = (scope: Locator, name: string) =>
   scope.getByRole("button", { name, exact: true });
@@ -1286,7 +1287,7 @@ test("the service's role decides the access notice before this Mac catches up", 
     knowledgeRole: "contributor",
     catalogKnowledgeRole: "consumer",
   });
-  await page.getByRole("button", { name: /^Plans/ }).click();
+  await openLibrary(page, "Plans");
   await expect(
     page.getByText(
       "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
@@ -1296,7 +1297,7 @@ test("the service's role decides the access notice before this Mac catches up", 
 
 test("a consumer reads why they can’t request access", async ({ page }) => {
   await resourceLibraryFixture(page, { knowledgeRole: "consumer" });
-  await page.getByRole("button", { name: /^Plans/ }).click();
+  await openLibrary(page, "Plans");
   await expect(
     page.getByText(
       "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",

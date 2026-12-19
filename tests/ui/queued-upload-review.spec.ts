@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
+import { openLibrary } from "./support/library.js";
 
 async function loadFixture(
   page: Page,
@@ -287,7 +288,7 @@ test("the Plan item menu exposes the same reviewed-upload action", async ({
   page,
 }) => {
   await loadFixture(page);
-  await page.getByRole("button", { name: /^Plans\b/ }).click();
+  await openLibrary(page, "Plans");
   await page
     .getByRole("button", { name: "Actions for Release checklist", exact: true })
     .click();

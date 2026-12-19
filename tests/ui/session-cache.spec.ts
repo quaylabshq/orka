@@ -1,11 +1,12 @@
 import { expect, test } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
+import { openLibrary } from "./support/library.js";
 
 test("reopening a growing local session refreshes behind its cached turns", async ({
   page,
 }) => {
   await resourceLibraryFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   const openSession = () =>
     page
       .getByRole("button", { name: "Private session notes", exact: true })
@@ -47,7 +48,7 @@ test("a failed content refresh keeps the conversation readable and retries", asy
 }) => {
   await page.clock.install();
   await resourceLibraryFixture(page);
-  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await openLibrary(page, "Sessions");
   await page
     .getByRole("button", { name: "Private session notes", exact: true })
     .click();
