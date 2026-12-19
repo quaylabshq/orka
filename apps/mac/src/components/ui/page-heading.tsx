@@ -15,8 +15,11 @@ export interface HeadingWarning {
     label: string;
     busy?: boolean;
     onAction: () => void;
+    retry?: { fixed: string };
   };
 }
+
+type Attempt = { id: string; fixed: string };
 
 export function PageHeading({
   children,
@@ -99,18 +102,44 @@ function HeadingWarnings({
   useLayoutEffect(() => {
     const button = pill.current;
     return () => {
-      if (button && button === document.activeElement)
-        requestAnimationFrame(() => removed.current());
+      const focus = document.activeElement;
+      if (button !== focus && !focus?.closest('[role="dialog"]')) return;
+      requestAnimationFrame(() => {
+        if (!document.activeElement || document.activeElement === document.body)
+          removed.current();
+      });
     };
   }, []);
+  const [attempt, setAttempt] = useState<Attempt[] | null>(null);
   const [only] = warnings;
   const single = warnings.length === 1;
-  const actions = warnings.flatMap((warning) =>
-    warning.action ? [warning.action] : [],
+  const retries = warnings.filter((warning) => warning.action?.retry);
+  const others = warnings.filter(
+    (warning) => warning.action && !warning.action.retry,
   );
-  const act = () => {
+  const busy = (id: string) =>
+    Boolean(warnings.find((warning) => warning.id === id)?.action?.busy);
+  const present = (id: string) => warnings.some((warning) => warning.id === id);
+  const trying = attempt?.some((entry) => busy(entry.id));
+  const outcome = attempt && !trying ? result(attempt, present) : undefined;
+  const close = () => {
     setOpen(false);
-    for (const action of actions) if (!action.busy) action.onAction();
+    setAttempt(null);
+  };
+  const run = (warning: HeadingWarning) => {
+    close();
+    warning.action?.onAction();
+  };
+  const waiting = trying || retries.every((warning) => warning.action!.busy);
+  const tryAll = () => {
+    if (waiting) return;
+    setAttempt(
+      retries.map((warning) => ({
+        id: warning.id,
+        fixed: warning.action!.retry!.fixed,
+      })),
+    );
+    for (const warning of retries) warning.action!.onAction();
   };
   return (
     <>
@@ -133,7 +162,9 @@ function HeadingWarnings({
           description={single ? only.description : undefined}
           size="compact"
           closeButton={false}
-          onClose={() => setOpen(false)}
+          progress={trying ? "Trying again…" : undefined}
+          error={outcome}
+          onClose={close}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (pill.current?.isConnected) pill.current.focus();
@@ -141,15 +172,37 @@ function HeadingWarnings({
           }}
           footer={
             <>
-              <Button onClick={() => setOpen(false)}>Close</Button>
-              {actions.length > 0 && (
+              <Button onClick={close}>Close</Button>
+              {single && only.action ? (
                 <Button
                   variant="primary"
-                  disabled={actions.every((action) => action.busy)}
-                  onClick={act}
+                  disabled={only.action.busy}
+                  onClick={() => run(only)}
                 >
-                  {single ? actions[0].label : "Try all"}
+                  {only.action.label}
                 </Button>
+              ) : (
+                <>
+                  {retries.length > 0 && (
+                    <Button
+                      variant={others.length ? "secondary" : "primary"}
+                      aria-disabled={waiting || undefined}
+                      onClick={tryAll}
+                    >
+                      {retries.length > 1 ? "Try all" : "Try again"}
+                    </Button>
+                  )}
+                  {others.map((warning) => (
+                    <Button
+                      key={warning.id}
+                      variant="primary"
+                      disabled={warning.action!.busy}
+                      onClick={() => run(warning)}
+                    >
+                      {warning.action!.label}
+                    </Button>
+                  ))}
+                </>
               )}
             </>
           }
@@ -176,6 +229,16 @@ function HeadingWarnings({
       )}
     </>
   );
+}
+
+function result(attempt: Attempt[], present: (id: string) => boolean) {
+  const failed = attempt.filter((entry) => present(entry.id));
+  if (!failed.length) return undefined;
+  const fixed = attempt.filter((entry) => !present(entry.id));
+  const still = failed.length === 1 ? "this" : "these";
+  return fixed.length
+    ? `${fixed.map((entry) => entry.fixed).join(" ")} Trying again didn’t fix ${still}.`
+    : `Trying again didn’t fix ${still}.`;
 }
 
 function WarningList({

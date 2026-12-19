@@ -159,5 +159,6 @@ export const sessionTitleWarning = (
     label: checking ? "Checking…" : "Try again",
     busy: checking,
     onAction: retry,
+    retry: { fixed: "Session titles loaded." },
   },
 });

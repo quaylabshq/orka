@@ -366,6 +366,7 @@ export function ResourceIndex({
           label: refreshing ? "Checking…" : "Try again",
           busy: refreshing,
           onAction: refreshLocal,
+          retry: { fixed: `Local ${noun} refreshed.` },
         },
       }
     : {
