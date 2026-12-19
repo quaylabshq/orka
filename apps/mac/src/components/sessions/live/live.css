@@ -102,7 +102,7 @@
   min-width: 20px;
   height: 20px;
   border-radius: var(--radius-full);
-  background: var(--live-inset);
+  background: var(--bg-tint);
 }
 .live-list h3 {
   margin: 10px 10px 2px;
