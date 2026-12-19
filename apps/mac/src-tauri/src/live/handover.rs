@@ -215,7 +215,7 @@ impl Host {
         let (db, project) = self.checked()?;
         let restored = local_resources::live_session(&db, &project, entry)?;
         let actual = mailbox::conversation(&restored.redacted_records, &self.native);
-        let context = native::session_sources(&db, &self.scope.project, &self.native)?;
+        let context = self.session_context(&db, &self.native)?;
         let mut state = self.lock()?;
         if state.room != transfer.room
             || state.ending
@@ -224,11 +224,7 @@ impl Host {
             return Err("Sharing changed during the move. Try again.".into());
         }
         if self.inherited_mode(&restored.redacted_records) != transfer.mode
-            || context
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|id| !state.history.context.contains(id))
+            || context.iter().any(|id| !state.history.context.contains(id))
         {
             return Err("Session access changed. Review the session and try again.".into());
         }
@@ -244,10 +240,12 @@ impl Host {
             let runtime = runtime.as_ref().ok_or("Missing fork.")?;
             let mut refs = state.history.context.clone();
             let parent = json!(self.resource);
+            // A queued first upload already has a cache row but no shared ID.
             if !refs.contains(&parent)
                 && !db::rows(
                     &db,
-                    "SELECT value FROM resources WHERE id=? AND project=?",
+                    "SELECT value FROM resources WHERE id=? AND project=?
+                     AND json_extract(value,'$.revision')>0",
                     &[&self.resource, &self.scope.project],
                 )?
                 .is_empty()

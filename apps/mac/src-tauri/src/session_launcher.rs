@@ -1819,7 +1819,11 @@ fn launch_checked(
             .as_array()
             .cloned()
             .unwrap_or_default();
-        if !sources.contains(&session.resource["resourceId"]) {
+        if session.resource["revision"]
+            .as_u64()
+            .is_some_and(|revision| revision > 0)
+            && !sources.contains(&session.resource["resourceId"])
+        {
             sources.push(session.resource["resourceId"].clone());
         }
         db::set(

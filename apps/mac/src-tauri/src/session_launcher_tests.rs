@@ -3987,3 +3987,32 @@ fn antigravity_conversations_continue_in_a_new_cli_conversation_from_a_markdown_
             .unwrap();
     assert_eq!(again["handoff"], opened["handoff"]);
 }
+
+#[test]
+fn a_private_session_fork_inherits_context_without_linking_a_local_id() {
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
+    super::local_resource_tests::prepare(&mut f);
+    let project = f.project["id"].as_str().unwrap();
+    let mut local = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    let id = local["resource"]["resourceId"].as_str().unwrap().to_owned();
+    local["resource"]["contextSources"] = json!(["inherited"]);
+    db::upsert(&f.db, "local_resources", &id, project, &local).unwrap();
+    let result = session_launcher::launch_with(
+        &id,
+        Tool::Codex,
+        Destination::Terminal,
+        true,
+        &FakeHost::default(),
+    )
+    .unwrap();
+    assert_eq!(result["forked"], true);
+    assert_eq!(
+        native::session_sources(&f.db, project, result["nativeId"].as_str().unwrap()).unwrap(),
+        json!(["inherited"])
+    );
+    assert!(f.outbox().is_empty());
+}

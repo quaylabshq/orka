@@ -57,6 +57,66 @@ fn local_host() -> Host {
     )
 }
 
+#[cfg(unix)]
+#[test]
+fn reopened_fork_keeps_shared_and_unverified_context() -> Result<()> {
+    let f = crate::tests::Fixture::new();
+    let mut host = local_host();
+    host.source = json!({"id":host.scope.project,"sourceId":"folder"});
+    host.entry = Some(json!({"resource":{"contextSources":["parent","cached"]}}));
+    let db = &f.db;
+    let project = &host.scope.project;
+    db::set(db, "user", &json!(host.scope.account))?;
+    db::set(
+        db,
+        "sessionSources:project:native",
+        &json!(["parent", "missing"]),
+    )?;
+    db.execute(
+        "INSERT INTO active VALUES(?,?)",
+        [
+            &host.native,
+            &json!({"project":project,"contextSources":["parent","active"]}).to_string(),
+        ],
+    )
+    .unwrap();
+    let parent = json!({"resourceId":"parent","owner":host.scope.account,"source":host.tool,"sourceId":"folder",
+        "kind":"session","revision":0,"deleted":false,"contextSources":["cached","inherited"]});
+    db::upsert(
+        db,
+        "bindings",
+        "parent",
+        project,
+        &json!({"nativeId":"original","base":parent}),
+    )?;
+    db::upsert(db, "resources", "parent", project, &parent)?;
+    let read = || host.session_context(db, &host.native);
+    assert_eq!(
+        json!(read()?),
+        json!(["missing", "active", "cached", "inherited"])
+    );
+
+    for (field, value) in [
+        ("revision", json!(1)),
+        ("deleted", json!(true)),
+        ("access", json!({"mode":"hidden"})),
+        ("kind", json!("memory")),
+        ("owner", json!("another")),
+        ("sourceId", json!("other-folder")),
+        ("source", json!("other-provider")),
+    ] {
+        let mut changed = parent.clone();
+        changed[field] = value;
+        db::upsert(db, "resources", "parent", project, &changed)?;
+        assert_eq!(
+            json!(read()?),
+            json!(["parent", "missing", "active", "cached"]),
+            "{field}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn live_share_and_handover_allow_progress_during_review() -> Result<()> {
     let host = local_host();
@@ -309,9 +369,29 @@ fn stopped_host(session: &str, cwd: &std::path::Path) -> Host {
 
 pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: impl FnOnce()) {
     let host = Arc::new(watched("codex", session, cwd));
+    let mode = std::env::var("TEST_SERVER").unwrap();
+    let (db, _) = host.checked().unwrap();
+    let revision = u64::from(mode == "finished");
+    let inherited = Uuid::new_v4().to_string();
+    db::set(
+        &db,
+        &format!("sessionSources:{}:{session}", host.scope.project),
+        &json!([inherited]),
+    )
+    .unwrap();
+    let mut parent = host.entry.as_ref().unwrap()["resource"].clone();
+    parent["revision"] = json!(revision);
+    parent["owner"] = json!(host.scope.account);
+    db::upsert(
+        &db,
+        "resources",
+        &host.resource,
+        &host.scope.project,
+        &parent,
+    )
+    .unwrap();
     let before = host.view().unwrap();
     events::observe(&host).unwrap();
-    let mode = std::env::var("TEST_SERVER").unwrap();
     let active = matches!(mode.as_str(), "active" | "finishing");
     assert_eq!(before["sourceTurnId"].is_string(), active);
     let input = json!({"review":before["review"],"allowContinuation":true,"interruptTurnId":before["sourceTurnId"]});
@@ -355,6 +435,16 @@ pub(crate) fn continue_private(session: &str, cwd: &std::path::Path, finish: imp
     assert!(live_runtime::active("codex", session).unwrap());
     let child = host.controlled_id().unwrap();
     assert_ne!(child, session);
+    let expected = if revision > 0 {
+        json!([inherited, host.resource])
+    } else {
+        json!([inherited])
+    };
+    assert_eq!(
+        crate::native::session_sources(&db, &host.scope.project, &child).unwrap(),
+        expected
+    );
+    assert_eq!(json!(host.lock().unwrap().history.context), expected);
     assert!(host.local_action("move", &input).is_err());
     host.local_action(
         "setting",

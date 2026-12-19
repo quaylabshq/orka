@@ -126,6 +126,11 @@ Revocation removes Orka-managed context after reconnect and retains dirty work
 privately. It cannot erase previously downloaded files or existing conversations.
 A revoked resource is not represented as a project-wide deletion.
 
+You can share a fork while its original session is still on your Mac or waiting
+for its first upload. The fork keeps the access requirements of the shared
+items it inherited. If the original was already shared, those who open the fork
+also need access to the original.
+
 A session can still be shared after a skill it used is deleted. The service
 keeps the reference and checks the skill’s permissions and its sources for
 each participant, including during Live updates. This does not restore the skill

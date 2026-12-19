@@ -34,6 +34,60 @@ fn claude_parent<'a>(id: &str, records: &'a [Value]) -> Option<&'a str> {
     parents.all(|other| other == parent).then_some(parent)
 }
 
+/// Older forks recorded a local parent as a shared dependency before its first
+/// upload. Resolve those IDs for this publication only. The raw history stays
+/// intact so a later share can enforce a parent that has since been published.
+pub(crate) fn resolve_local_parents(
+    db: &Connection,
+    project: &Value,
+    tool: &str,
+    sources: &mut Vec<Value>,
+) -> Result<()> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let candidates = db::rows(
+        db,
+        "SELECT r.value FROM resources r JOIN bindings b ON b.id=r.id AND b.project=r.project
+         WHERE r.project=? AND r.id IN (SELECT value FROM json_each(?))
+           AND json_extract(r.value,'$.resourceId')=r.id
+           AND json_extract(r.value,'$.kind')='session'
+           AND json_extract(r.value,'$.revision')=0
+           AND json_extract(b.value,'$.base.revision')=0
+           AND json_extract(b.value,'$.base.resourceId')=r.id
+           AND json_extract(b.value,'$.base.owner')=json_extract(r.value,'$.owner')
+           AND json_extract(b.value,'$.nativeId') IS NOT NULL",
+        &[
+            &project_id,
+            &serde_json::to_string(sources).map_err(|e| e.to_string())?,
+        ],
+    )?;
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let user = db::get(db, "user")?;
+    let mut local = Vec::new();
+    for parent in candidates {
+        if user.is_string()
+            && parent["owner"] == user
+            && parent["source"] == tool
+            && parent["sourceId"] == project["sourceId"]
+            && parent["deleted"] == false
+            && parent["access"].is_null()
+        {
+            for inherited in parent["contextSources"].as_array().into_iter().flatten() {
+                if !sources.contains(inherited) {
+                    sources.push(inherited.clone());
+                }
+            }
+            local.push(parent["resourceId"].clone());
+        }
+    }
+    sources.retain(|id| !local.contains(id));
+    Ok(())
+}
+
 pub fn info(db: &Connection, id: &str) -> Result<Value> {
     let local = db::get(db, &format!("sessionFork:{id}"))?;
     if !local.is_null() {

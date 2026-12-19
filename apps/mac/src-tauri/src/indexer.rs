@@ -1205,6 +1205,11 @@ fn collect_with_session(
         crate::sources::scope(project, &mut input);
         if project["governed"] == true && (kind == "session" || kind == "plan") {
             input["contextSources"] = scanned_sources(db, project, logical, native_id)?;
+            if kind == "session" {
+                if let Some(refs) = input["contextSources"].as_array_mut() {
+                    crate::session_forks::resolve_local_parents(db, project, source, refs)?;
+                }
+            }
             if input["contextSources"].is_null() {
                 input
                     .as_object_mut()

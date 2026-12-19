@@ -112,17 +112,8 @@ pub(super) fn external(scope: Scope, resource: &str) -> Result<Host> {
 }
 
 impl Host {
-    pub(super) fn refresh(&self, force: bool) -> Result<()> {
-        let (db, project) = self.checked()?;
-        let mut state = self.lock()?;
-        if state.transferring {
-            return Ok(());
-        }
-        let id = state
-            .runtime
-            .as_ref()
-            .map_or(self.native.as_str(), |r| r.native_id());
-        let mut context = native::session_sources(&db, &self.scope.project, id)?
+    pub(super) fn session_context(&self, db: &Connection, id: &str) -> Result<Vec<Value>> {
+        let mut context = native::session_sources(db, &self.scope.project, id)?
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -136,6 +127,23 @@ impl Host {
                     context.push(id.clone())
                 }
             }
+        }
+        crate::session_forks::resolve_local_parents(db, &self.source, &self.tool, &mut context)?;
+        Ok(context)
+    }
+
+    pub(super) fn refresh(&self, force: bool) -> Result<()> {
+        let (db, project) = self.checked()?;
+        let mut state = self.lock()?;
+        if state.transferring {
+            return Ok(());
+        }
+        let id = state
+            .runtime
+            .as_ref()
+            .map_or(self.native.as_str(), |r| r.native_id());
+        let context = self.session_context(&db, id)?;
+        if let Some(entry) = &self.entry {
             if state.runtime.is_none() {
                 {
                     let observed = if !force {
