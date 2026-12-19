@@ -279,7 +279,8 @@
   gap: 12px;
 }
 .ob-create .ob-create__field > :first-child {
-  display: block;
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
   width: 48px;
   height: 36px;
@@ -302,10 +303,10 @@
   border-radius: var(--radius-control);
   background: var(--bg-tint);
   font-family: inherit;
-  font-size: var(--onboarding-item-font-size);
-  line-height: var(--onboarding-item-line-height);
-  letter-spacing: var(--onboarding-item-letter-spacing);
-  font-weight: var(--font-weight-semibold);
+  font-size: var(--onboarding-body-font-size);
+  line-height: var(--onboarding-body-line-height);
+  letter-spacing: var(--onboarding-body-letter-spacing);
+  font-weight: var(--font-weight-regular);
   color: var(--fg-default);
   text-align: left;
   text-overflow: ellipsis;

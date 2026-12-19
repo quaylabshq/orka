@@ -530,6 +530,13 @@ button.ob-invite__project {
   position: absolute;
   inset: -1px;
 }
+.ob-team__people > span > .ob-team__person {
+  position: static;
+  color: var(--text-secondary);
+}
+.ob-team__people > span[data-pending] > .ob-team__person {
+  color: var(--text-tertiary);
+}
 .ob-team__people b {
   position: absolute;
   top: 43px;

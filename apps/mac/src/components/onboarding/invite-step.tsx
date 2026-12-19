@@ -96,7 +96,12 @@ export function InviteVisual() {
                   />
                 </svg>
               )}
-              <UserRoundIcon size={22} strokeWidth={1.5} aria-hidden="true" />
+              <UserRoundIcon
+                className="ob-team__person"
+                size={22}
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
               {joined && (
                 <b>
                   <CircleCheckIcon

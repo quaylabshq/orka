@@ -77,8 +77,9 @@
   border: 1.5px solid var(--text-tertiary);
   border-radius: var(--radius-full);
 }
-img.ob-home__status {
+.ob-home__status--done {
   border: 0;
+  color: var(--fg-success);
 }
 .ob-home__step[data-state="locked"] .ob-home__status {
   opacity: 0.5;
