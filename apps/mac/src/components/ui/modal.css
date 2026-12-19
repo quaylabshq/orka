@@ -26,7 +26,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 0 12px 0 20px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-edge);
 }
 
 .ui-modal-header:has(> h2:only-child) {
