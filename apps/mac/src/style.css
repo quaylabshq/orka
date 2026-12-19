@@ -1250,7 +1250,7 @@
     min-inline-size: 10rem;
   }
   .setup-error {
-    @apply mt-5 flex items-start gap-2.5 rounded-md border border-strong bg-raised p-3 text-body-xs;
+    @apply mt-5 flex items-start gap-2.5 rounded-md border border-edge bg-raised p-3 text-body-xs;
     overflow-wrap: anywhere;
   }
   .setup-error svg {
@@ -1260,7 +1260,7 @@
     @apply flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-8;
   }
   .folder-connection {
-    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-strong bg-content p-4;
+    @apply mx-7 my-4 flex shrink-0 items-start gap-3 rounded-lg border border-edge bg-raised p-4;
   }
   .connection-symbol {
     @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-raised;
