@@ -3643,6 +3643,32 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
             let id = original["resourceId"].as_str().unwrap();
             db::upsert(&f.db, "resources", id, project_id, &original).unwrap();
             let mut binding = indexer::binding(&f.db, id).unwrap();
+            if revision == 0 {
+                // The pending fork has its own local parent in the original provider.
+                let mut ancestor = session(&f, source, false);
+                ancestor["revision"] = json!(0);
+                ancestor["sourceId"] = json!(source_id);
+                ancestor["contextSources"] = json!([inherited]);
+                let prior = ancestor["resourceId"].as_str().unwrap();
+                db::upsert(&f.db, "resources", prior, project_id, &ancestor).unwrap();
+                db::upsert(
+                    &f.db,
+                    "bindings",
+                    prior,
+                    project_id,
+                    &json!({"nativeId":uuid::Uuid::new_v4(),"base":ancestor}),
+                )
+                .unwrap();
+                db::set(
+                    &f.db,
+                    &format!(
+                        "sessionSources:{project_id}:{}",
+                        binding["nativeId"].as_str().unwrap()
+                    ),
+                    &json!([prior]),
+                )
+                .unwrap();
+            }
             binding["base"] = original.clone();
             db::upsert(&f.db, "bindings", id, project_id, &binding).unwrap();
             id.to_owned()
@@ -3726,6 +3752,31 @@ fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
         assert_eq!(sources.len(), if shared { 2 } else { 1 });
         assert!(sources.contains(&json!(inherited)));
         assert_eq!(sources.contains(&json!(original_id)), shared);
+        if revision.is_none() {
+            let mut published = crate::local_resources::resource(&f.db, &original_id).unwrap();
+            published["revision"] = json!(1);
+            db::upsert(&f.db, "resources", &original_id, project_id, &published).unwrap();
+            let preview =
+                crate::selective_sharing::preview_from_local(&f.db, &f.project, &request, local)
+                    .unwrap();
+            let change = db::get(
+                &f.db,
+                &format!(
+                    "share-preview:{}",
+                    preview["previewToken"].as_str().unwrap()
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                change["change"]["resource"]["contextSources"],
+                json!([inherited, original_id])
+            );
+            native::bind_handoff(&f.db, project_id, &id.to_string(), &records).unwrap();
+            assert_eq!(
+                native::session_sources(&f.db, project_id, &id.to_string()).unwrap(),
+                json!([inherited, original_id])
+            );
+        }
     }
 }
 

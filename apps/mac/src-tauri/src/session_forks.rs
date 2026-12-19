@@ -70,12 +70,12 @@ pub(crate) fn resolve_local_parents(
     }
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let mut local = Vec::new();
-    let mut next = 0;
-    // Follow nested local forks. Leave each visited ID in the list until the
-    // end so a self-reference or cycle cannot make the walk repeat.
-    while next < sources.len() {
-        let pending = serde_json::to_string(&sources[next..]).map_err(|e| e.to_string())?;
-        next = sources.len();
+    // Group references by the provider that recorded them. After a handoff,
+    // the original provider may itself have forks with no handoff of their own.
+    let mut pending_by_tool =
+        std::collections::BTreeMap::from([(tool.to_owned(), sources.clone())]);
+    while let Some((tool, ids)) = pending_by_tool.pop_first() {
+        let pending = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
         let candidates = db::rows(
             db,
             "SELECT json_object('parent',json(r.value),'nativeId',json_extract(b.value,'$.nativeId'))
@@ -105,7 +105,7 @@ pub(crate) fn resolve_local_parents(
             &[&project_id, &pending],
         )?;
         if candidates.is_empty() {
-            break;
+            continue;
         }
         let user = db::get(db, "user")?;
         for row in candidates {
@@ -115,7 +115,8 @@ pub(crate) fn resolve_local_parents(
             else {
                 continue;
             };
-            if !user.is_string()
+            if local.contains(&parent["resourceId"])
+                || !user.is_string()
                 || parent["sourceId"] != project["sourceId"]
                 || parent["deleted"] != false
                 || !parent["access"].is_null()
@@ -124,7 +125,7 @@ pub(crate) fn resolve_local_parents(
             }
             // Only a recorded handoff can link two different providers.
             if provider != tool
-                && !handoffs(db, project, tool)?
+                && !handoffs(db, project, &tool)?
                     .iter()
                     .any(|handoff| handoff["parentId"] == parent["resourceId"])
             {
@@ -151,11 +152,16 @@ pub(crate) fn resolve_local_parents(
             } else if parent["owner"] != user {
                 continue;
             }
-            extend_sources(sources, &parent["contextSources"]);
-            extend_sources(
-                sources,
-                &crate::native::session_sources(db, project_id, native)?,
-            );
+            let saved = crate::native::session_sources(db, project_id, native)?;
+            for inherited in [&parent["contextSources"], &saved] {
+                if inherited.as_array().is_some_and(|ids| !ids.is_empty()) {
+                    extend_sources(sources, inherited);
+                    extend_sources(
+                        pending_by_tool.entry(provider.to_owned()).or_default(),
+                        inherited,
+                    );
+                }
+            }
             local.push(parent["resourceId"].clone());
         }
     }
@@ -874,6 +880,28 @@ pub fn handoff_origin(
     }))
 }
 
+/// A handoff made from a private session recorded its parent separately.
+/// A later share must include that parent once the service has accepted it.
+pub(crate) fn include_published_parent(
+    db: &Connection,
+    project: &str,
+    parent: &Value,
+    sources: &mut Vec<Value>,
+) -> Result<()> {
+    let Some(id) = parent.as_str().filter(|_| !sources.contains(parent)) else {
+        return Ok(());
+    };
+    let published: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resources WHERE project=? AND id=? AND json_extract(value,'$.revision')>0)",
+        [project, id],
+        |row| row.get(0),
+    ).map_err(|e| e.to_string())?;
+    if published {
+        sources.push(parent.clone());
+    }
+    Ok(())
+}
+
 /// Recover the original access references from the exact records being
 /// shared. This also covers native tools that Orka only scans for its local
 /// catalog, without relying on a provider's native ID or an automatic sync.
@@ -896,7 +924,7 @@ pub(crate) fn inherit_handoff_sources(
         }) {
             continue;
         }
-        let inherited = match handoff["contextSources"].as_array() {
+        let mut inherited = match handoff["contextSources"].as_array() {
             Some(sources) => sources.clone(),
             _ => {
                 // Older receipts kept the references in the revocation record.
@@ -920,6 +948,7 @@ pub(crate) fn inherit_handoff_sources(
                 sources
             }
         };
+        include_published_parent(db, project_id, &handoff["parentId"], &mut inherited)?;
         for source in inherited {
             if source != resource["resourceId"] && !sources.contains(&source) {
                 sources.push(source);

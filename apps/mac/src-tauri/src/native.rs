@@ -410,7 +410,14 @@ pub fn bind_handoff(
         if !records.iter().any(|v| mentions(v, path)) {
             continue;
         }
-        for source in handoff["sources"].as_array().cloned().unwrap_or_default() {
+        let mut sources = handoff["sources"].as_array().cloned().unwrap_or_default();
+        crate::session_forks::include_published_parent(
+            db,
+            project,
+            &handoff["resource"]["resourceId"],
+            &mut sources,
+        )?;
+        for source in sources {
             if !known.contains(&source) {
                 known.push(source.clone());
             }
