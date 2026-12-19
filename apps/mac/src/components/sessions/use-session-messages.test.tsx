@@ -201,7 +201,9 @@ for (const intent of ["pointerEnter", "focus"] as const) {
         <Profiler
           id="intent"
           onRender={() =>
-            loadingCommits.push(Boolean(screen.queryByRole("status")))
+            loadingCommits.push(
+              Boolean(screen.queryByText("Loading messages…")),
+            )
           }
         >
           <SessionIndex />

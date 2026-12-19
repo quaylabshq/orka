@@ -17,7 +17,6 @@ export interface HeadingWarning {
   };
 }
 
-/** Screens that can raise warnings pass `warnings`, even empty, so the live region exists before one appears. */
 export function PageHeading({
   children,
   warnings,
