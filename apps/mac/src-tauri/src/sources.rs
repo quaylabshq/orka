@@ -284,6 +284,12 @@ pub(crate) fn matches_current_remote(source: &Value, root: &Path) -> bool {
     current_repository_remote(source, &remote_keys(root))
 }
 
+fn same_folder_identity(source: &Value, root: &Path) -> bool {
+    source["folderIdentity"]
+        .as_str()
+        .is_some_and(|expected| indexer::folder_identity_matches(root, expected).unwrap_or(false))
+}
+
 fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {
     has_repository(source)
         && check_pin(source, remotes).is_ok()
@@ -322,6 +328,18 @@ fn checkout_source_match(
     if let Some((index, _)) = repository.next() {
         return if repository.next().is_some() {
             Err("Several sources match this repository. Use Choose folder beside the intended source.".into())
+        } else {
+            Ok(CheckoutSourceMatch::Existing(index))
+        };
+    }
+    let mut folder = active()
+        .filter(|(_, source)| source["path"].is_string() && same_folder_identity(source, root));
+    if let Some((index, _)) = folder.next() {
+        return if folder.next().is_some() {
+            Err(
+                "Several sources match this folder. Use Choose folder beside the intended source."
+                    .into(),
+            )
         } else {
             Ok(CheckoutSourceMatch::Existing(index))
         };
@@ -704,7 +722,7 @@ pub(crate) fn checkout_location_conflict(
             let Some(path) = view["path"].as_str().map(Path::new) else {
                 continue;
             };
-            if project["id"] == project_id && path == root {
+            if project["id"] == project_id && (path == root || same_folder_identity(&view, root)) {
                 if source_id.is_some_and(|id| view["sourceId"] != id) {
                     return Some("This folder is already connected to another source. Choose a different checkout.");
                 }
@@ -1220,7 +1238,10 @@ pub(crate) async fn connect_sources_locked(
         let verified = verified_repository_checkout(source, &root, &remote) == Some(true);
         if !verified && !unchanged {
             check_pin(source, &remote)?;
-            if moved && !current_repository_remote(source, &remote) {
+            if moved
+                && !current_repository_remote(source, &remote)
+                && !same_folder_identity(source, &root)
+            {
                 return Err("Disconnect this folder before moving an unverified source.".into());
             }
         }
