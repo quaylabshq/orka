@@ -15,6 +15,10 @@
   "include": [
     "apps/mac/src/**/*.ts",
     "apps/mac/src/**/*.tsx",
+    "packages/*/src/**/*.ts",
+    "packages/*/scripts/**/*.ts",
+    "packages/*/gallery/**/*.ts",
+    "packages/*/gallery/**/*.tsx",
     "tests/**/*.ts",
     "scripts/**/*.ts",
     "playwright*.config.ts",

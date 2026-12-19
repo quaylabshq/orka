@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "apps/mac"
+    "apps/mac",
+    "packages/thencee-ui"
   ],
   "scripts": {
     "dev": "bun run --cwd apps/mac dev",
