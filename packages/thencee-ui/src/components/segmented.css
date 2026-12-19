@@ -7,7 +7,7 @@
   height: var(--control-md);
   padding: var(--space-half);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-segmented);
   background: var(--bg-control);
 }
 
@@ -20,7 +20,7 @@
   min-width: 0;
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: calc(var(--radius-md) - var(--space-half));
+  border-radius: calc(var(--radius-segmented) - var(--space-half));
   background: transparent;
   color: var(--fg-muted);
   font: var(--text-label);

@@ -543,6 +543,10 @@ body {
   font: var(--text-small);
 }
 
+.g-pairs--roles {
+  margin-top: var(--space-4);
+}
+
 .g-detail__body code {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);

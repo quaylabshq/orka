@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import {
   copperJob,
   directions,
+  radiusValue,
   type Direction,
   type Theme,
 } from "../src/registry.js";
@@ -17,6 +18,28 @@ type ThemeChoice = Theme | "system";
 type View = { direction: Direction; theme: ThemeChoice };
 
 const page = globalThis.window;
+
+function dialSummary({
+  dials: { density, radius, borders, focus, motion },
+}: Direction): readonly (readonly [string, string])[] {
+  const contrast = borders.contrast.every((k) => k === 1)
+    ? ""
+    : `, ${borders.contrast.map((k) => `${k * 100}%`).join("/")} contrast`;
+  return [
+    [
+      "Density",
+      `${density.name}, controls ${density.controlSm}/${density.controlMd}/${density.controlLg}px`,
+    ],
+    [
+      "Radius",
+      `${radius.name}, controls ${radiusValue(radius, radius.roles.control)}, menus ${radius.lg}px, dialogs ${radius.xl}px`,
+    ],
+    ["Borders", `${borders.name}${contrast}`],
+    ["Focus", `${focus.name}, ${focus.width}px ring, ${focus.offset}px gap`],
+    ["Motion", `${motion.name}, ${motion.base}ms`],
+  ];
+}
+
 const darkQuery = page.matchMedia("(prefers-color-scheme: dark)");
 
 function readUrl(): View {
@@ -137,32 +160,12 @@ function Gallery() {
           </h1>
           <p className="g-intro__rationale">{direction.rationale}</p>
           <dl className="g-dials">
-            <div>
-              <dt>Density</dt>
-              <dd>
-                {direction.dials.density.name}, controls{" "}
-                {direction.dials.density.controlSm}/
-                {direction.dials.density.controlMd}/
-                {direction.dials.density.controlLg}px
-              </dd>
-            </div>
-            <div>
-              <dt>Radius</dt>
-              <dd>
-                {direction.dials.radius.name}, controls{" "}
-                {direction.dials.radius.md}px
-              </dd>
-            </div>
-            <div>
-              <dt>Borders</dt>
-              <dd>{direction.dials.borders}</dd>
-            </div>
-            <div>
-              <dt>Motion</dt>
-              <dd>
-                {direction.dials.motion.name}, {direction.dials.motion.base}ms
-              </dd>
-            </div>
+            {dialSummary(direction).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
           </dl>
           <p className="g-intro__copper">
             <span className="th-badge th-badge--unread th-badge--dot" />

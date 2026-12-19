@@ -33,6 +33,17 @@ export type ScaleName = (typeof scaleNames)[number];
 export type Scale = { steps: Twelve<Hex>; contrast: Hex };
 export type RawScales = Record<ScaleName, Scale>;
 
+/** Shapes whose radius a direction chooses. Containers use the scale directly. */
+export const radiusRoles = {
+  control: "Buttons, icon buttons, fields, search and select triggers",
+  item: "List and sidebar item highlights",
+  badge: "Badges",
+  segmented: "Segmented control track and thumb",
+} as const;
+export type RadiusRole = keyof typeof radiusRoles;
+/** A step of the radius scale. `full` is a pill. */
+export type RadiusStep = "sm" | "md" | "lg" | "xl" | "full";
+
 export type Dials = {
   density: {
     name: string;
@@ -40,10 +51,28 @@ export type Dials = {
     controlMd: number;
     controlLg: number;
     row: number;
+    /** Extra inline padding inside rounded controls and items, so content clears the curve. */
+    inset: number;
   };
-  radius: { name: string; sm: number; md: number; lg: number; xl: number };
-  /** Border contrast is built into gray steps 6 to 8; this names the choice. */
-  borders: string;
+  /** Small shapes to large: sm for badges and tooltips, md for banners, lg for menus and toasts, xl for dialogs. */
+  radius: {
+    name: string;
+    sm: number;
+    md: number;
+    lg: number;
+    xl: number;
+    roles: Record<RadiusRole, RadiusStep>;
+  };
+  /**
+   * Gray steps 6 to 8 are the borders: subtle, default, strong. Each multiplier scales
+   * that step's lightness distance from the app background. 1 keeps the gray curve.
+   */
+  borders: {
+    name: string;
+    contrast: readonly [subtle: number, standard: number, strong: number];
+  };
+  /** Keyboard focus ring. Offset is the gap outside a control; rows draw it inside. */
+  focus: { name: string; width: number; offset: number; ring: TokenValue };
   motion: {
     name: string;
     fast: number;
@@ -53,6 +82,9 @@ export type Dials = {
     easeInOut: string;
   };
 };
+
+export const radiusValue = (radius: Dials["radius"], step: RadiusStep) =>
+  step === "full" ? "full" : `${radius[step]}px`;
 
 export type DirectionId = "a" | "b" | "c";
 export type Direction = {
@@ -130,7 +162,6 @@ export const foundations = {
   opacity: { disabled: 0.45, hover: 0.88, pressed: 0.76 },
   iconStroke: 1.75,
   spin: 900,
-  focus: { width: 2, offset: 2 },
 } as const;
 export type FontRole = keyof typeof foundations.font;
 
@@ -213,7 +244,6 @@ export const semanticTokens = {
   "border-subtle": { ref: ["gray", 6], use: "Dividers, list hairlines" },
   "border-default": { ref: ["gray", 7], use: "Control and panel edges" },
   "border-strong": { ref: ["gray", 8], use: "Control edge on hover" },
-  "border-focus": { ref: ["verdigris", 9], use: "Keyboard focus ring" },
   "border-success": { ref: ["green", 7], use: "Success banner edge" },
   "border-warning": { ref: ["amber", 7], use: "Warning banner edge" },
   "border-danger": { ref: ["red", 8], use: "Error field and banner edge" },
@@ -232,7 +262,9 @@ export const componentTokens = {
 } as const satisfies Record<string, Token>;
 
 export type SemanticName = keyof typeof semanticTokens;
-export type TokenName = SemanticName | keyof typeof componentTokens;
+/** --border-focus is the one color a direction picks, through its focus dial. */
+export type TokenName =
+  SemanticName | keyof typeof componentTokens | "border-focus";
 
 export const isThemed = (
   value: TokenValue,
@@ -249,13 +281,19 @@ export function resolveToken(
   theme: Theme,
   name: TokenName,
 ): Hex {
-  const { ref } = { ...semanticTokens, ...componentTokens }[name];
+  const ref =
+    name === "border-focus"
+      ? direction.dials.focus.ring
+      : { ...semanticTokens, ...componentTokens }[name].ref;
   return resolve(direction, theme, isThemed(ref) ? ref[theme] : ref);
 }
 
-/** Pairs the gallery reports against WCAG AA. Text needs 4.5:1, focus rings 3:1. */
+/**
+ * Pairs the gallery reports against WCAG AA. Text needs 4.5:1, focus rings 3:1 against
+ * every surface they are drawn on: outside controls, and inside rows and sidebar items.
+ */
 export const contrastPairs: readonly {
-  fg: SemanticName;
+  fg: TokenName;
   bg: SemanticName;
   min: 4.5 | 3;
 }[] = [
@@ -291,6 +329,11 @@ export const contrastPairs: readonly {
   { fg: "fg-on-info", bg: "bg-info", min: 4.5 },
   { fg: "border-focus", bg: "bg-app", min: 3 },
   { fg: "border-focus", bg: "bg-subtle", min: 3 },
+  { fg: "border-focus", bg: "bg-panel", min: 3 },
+  { fg: "border-focus", bg: "bg-hover", min: 3 },
+  { fg: "border-focus", bg: "bg-current", min: 3 },
+  { fg: "border-focus", bg: "bg-selected", min: 3 },
+  { fg: "border-focus", bg: "bg-selected-hover", min: 3 },
 ];
 
 // Tier 1, per direction: scales generated in OKLCH from a few numbers each.
@@ -389,7 +432,21 @@ const solids: Record<Exclude<ScaleName, "gray">, SolidRecipe> = {
   blue: { hue: 255, chroma: 0.16, light: 0.57, dark: 0.57 },
 };
 
-function rawScales(gray: GrayRecipe): Record<Theme, RawScales> {
+function rawScales(
+  base: GrayRecipe,
+  { contrast }: Dials["borders"],
+): Record<Theme, RawScales> {
+  const borders = (curve: Twelve<number>) =>
+    curve.map((l, index) =>
+      index >= 5 && index <= 7
+        ? curve[0] + (l - curve[0]) * contrast[index - 5]
+        : l,
+    ) as unknown as Twelve<number>;
+  const gray = {
+    ...base,
+    light: borders(base.light),
+    dark: borders(base.dark),
+  };
   const build = (theme: Theme): RawScales => ({
     gray: grayScale(gray, theme),
     verdigris: accentScale(solids.verdigris, gray, theme),
@@ -402,8 +459,58 @@ function rawScales(gray: GrayRecipe): Record<Theme, RawScales> {
   return { light: build("light"), dark: build("dark") };
 }
 
+const direction = ({
+  gray,
+  ...rest
+}: Omit<Direction, "tokens"> & { gray: GrayRecipe }): Direction => ({
+  ...rest,
+  tokens: rawScales(gray, rest.dials.borders),
+});
+
+const asTuned = [1, 1, 1] as const;
+const boldFocus: Dials["focus"] = {
+  name: "Bold",
+  width: 2,
+  offset: 2,
+  ring: ["verdigris", 9],
+};
+
+const crispGray: GrayRecipe = {
+  hue: verdigris.h,
+  chroma: 0.01,
+  tint: 1.3,
+  light: [
+    1, 0.975, 0.955, 0.935, 0.915, 0.83, 0.77, 0.68, 0.64, 0.61, 0.5, 0.22,
+  ],
+  dark: [
+    0.145, 0.18, 0.225, 0.258, 0.29, 0.4, 0.46, 0.54, 0.56, 0.6, 0.79, 0.96,
+  ],
+};
+const crispMotion: Dials["motion"] = {
+  name: "Snappy",
+  fast: 90,
+  base: 150,
+  slow: 240,
+  easeOut: "cubic-bezier(0.165, 0.84, 0.44, 1)",
+  easeInOut: "cubic-bezier(0.4, 0, 0.2, 1)",
+};
+const crispDensity: Dials["density"] = {
+  name: "Mac-native",
+  controlSm: 24,
+  controlMd: 28,
+  controlLg: 32,
+  row: 28,
+  inset: 0,
+};
+const scaleRoles: Dials["radius"]["roles"] = {
+  control: "md",
+  item: "md",
+  badge: "sm",
+  segmented: "md",
+};
+
 export const directions: readonly Direction[] = [
-  {
+  direction({
     id: "a",
     name: "Quiet",
     rationale:
@@ -415,9 +522,18 @@ export const directions: readonly Direction[] = [
         controlMd: 32,
         controlLg: 36,
         row: 32,
+        inset: 0,
       },
-      radius: { name: "Medium", sm: 4, md: 6, lg: 10, xl: 14 },
-      borders: "Soft, low contrast",
+      radius: {
+        name: "Medium",
+        sm: 4,
+        md: 6,
+        lg: 10,
+        xl: 14,
+        roles: scaleRoles,
+      },
+      borders: { name: "Soft, low contrast", contrast: asTuned },
+      focus: boldFocus,
       motion: {
         name: "Calm",
         fast: 120,
@@ -427,7 +543,7 @@ export const directions: readonly Direction[] = [
         easeInOut: "cubic-bezier(0.65, 0, 0.35, 1)",
       },
     },
-    tokens: rawScales({
+    gray: {
       hue: 0,
       chroma: 0,
       tint: 0.75,
@@ -439,9 +555,9 @@ export const directions: readonly Direction[] = [
         0.225, 0.25, 0.28, 0.305, 0.33, 0.345, 0.375, 0.44, 0.56, 0.6, 0.77,
         0.93,
       ],
-    }),
-  },
-  {
+    },
+  }),
+  direction({
     id: "b",
     name: "Ink",
     rationale:
@@ -453,9 +569,18 @@ export const directions: readonly Direction[] = [
         controlMd: 36,
         controlLg: 44,
         row: 40,
+        inset: 0,
       },
-      radius: { name: "Large", sm: 6, md: 10, lg: 14, xl: 20 },
-      borders: "Standard",
+      radius: {
+        name: "Large",
+        sm: 6,
+        md: 10,
+        lg: 14,
+        xl: 20,
+        roles: scaleRoles,
+      },
+      borders: { name: "Standard", contrast: asTuned },
+      focus: boldFocus,
       motion: {
         name: "Soft",
         fast: 160,
@@ -465,7 +590,7 @@ export const directions: readonly Direction[] = [
         easeInOut: "cubic-bezier(0.45, 0, 0.2, 1)",
       },
     },
-    tokens: rawScales({
+    gray: {
       hue: 75,
       chroma: 0.012,
       tint: 1,
@@ -477,44 +602,22 @@ export const directions: readonly Direction[] = [
         0.175, 0.2, 0.24, 0.272, 0.302, 0.34, 0.392, 0.475, 0.56, 0.6, 0.81,
         0.97,
       ],
-    }),
-  },
-  {
+    },
+  }),
+  direction({
     id: "c",
     name: "Crisp",
     rationale:
       "White content, cool greys tinted toward verdigris and sharp hairline borders give a precise, tool-like frame. Mac-native control sizes and a tight radius fit the most content in a window.",
     dials: {
-      density: {
-        name: "Mac-native",
-        controlSm: 24,
-        controlMd: 28,
-        controlLg: 32,
-        row: 28,
-      },
-      radius: { name: "Tight", sm: 3, md: 4, lg: 6, xl: 10 },
-      borders: "Hairline, high contrast",
-      motion: {
-        name: "Snappy",
-        fast: 90,
-        base: 150,
-        slow: 240,
-        easeOut: "cubic-bezier(0.165, 0.84, 0.44, 1)",
-        easeInOut: "cubic-bezier(0.4, 0, 0.2, 1)",
-      },
+      density: crispDensity,
+      radius: { name: "Tight", sm: 3, md: 4, lg: 6, xl: 10, roles: scaleRoles },
+      borders: { name: "Hairline, high contrast", contrast: asTuned },
+      focus: boldFocus,
+      motion: crispMotion,
     },
-    tokens: rawScales({
-      hue: verdigris.h,
-      chroma: 0.01,
-      tint: 1.3,
-      light: [
-        1, 0.975, 0.955, 0.935, 0.915, 0.83, 0.77, 0.68, 0.64, 0.61, 0.5, 0.22,
-      ],
-      dark: [
-        0.145, 0.18, 0.225, 0.258, 0.29, 0.4, 0.46, 0.54, 0.56, 0.6, 0.79, 0.96,
-      ],
-    }),
-  },
+    gray: crispGray,
+  }),
 ];
 
 /** Copper's one job. Shown in the gallery so nobody spends it elsewhere. */

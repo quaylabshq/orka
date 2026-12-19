@@ -13,8 +13,10 @@ Run these from the repository root.
 
 `src/registry.ts` is the only source. Never edit `src/tokens.css` by hand.
 
-- Tier 1 holds raw values. Fixed scales cover type, space, icons, layout, layers, and opacity. Each direction sets twelve-step color scales and a few dials: control height, radius, and motion. Border contrast lives in gray steps 6 to 8.
-- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step, and the mapping is the same in every direction.
+- Tier 1 holds raw values. Fixed scales cover type, space, icons, layout, layers, and opacity. Each direction sets twelve-step color scales and a few dials: control height, radius, border contrast, focus ring, and motion.
+- Borders are gray steps 6 to 8. The border dial scales how far each step sits from the app background, so a direction can quiet its hairlines without new greys.
+- Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and four roles a direction maps onto it: `--radius-control`, `--radius-item`, `--radius-badge`, and `--radius-segmented`. Component CSS uses only these variables. A shape nested inside another subtracts the gap, as menu items do with `calc(var(--radius-lg) - var(--space-1))`. `--curve-inset` adds inline padding inside rounded controls so labels clear the curve.
+- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step, and the mapping is the same in every direction. The exception is `--border-focus`, which each direction's focus dial picks along with the ring's width and gap.
 - Tier 3 holds component tokens such as `--switch-thumb`. Add one only when a component cannot use a semantic token.
 
 Set `data-direction` on `<html>`. The theme follows `prefers-color-scheme`. Set `data-theme="light"` or `data-theme="dark"` to override it.

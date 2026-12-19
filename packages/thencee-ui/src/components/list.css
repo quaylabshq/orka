@@ -15,8 +15,8 @@
   column-gap: var(--space-2);
   box-sizing: border-box;
   height: calc(var(--row-height) + var(--space-5));
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-md);
+  padding: 0 calc(var(--space-3) + var(--curve-inset));
+  border-radius: var(--radius-item);
   color: var(--fg-default);
   cursor: default;
   transition: background-color var(--duration-fast) var(--ease-out);

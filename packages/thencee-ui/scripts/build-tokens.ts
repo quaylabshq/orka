@@ -19,6 +19,7 @@ import {
   type RawScales,
   type Ref,
   type Theme,
+  type TokenValue,
 } from "../src/registry.js";
 
 const path = fileURLToPath(new URL("../src/tokens.css", import.meta.url));
@@ -42,7 +43,6 @@ function fixed() {
     layout,
     z,
     opacity,
-    focus,
     spin,
     monoScale,
   } = foundations;
@@ -70,22 +70,30 @@ function fixed() {
     ),
     `--icon-stroke: ${iconStroke};`,
     `--duration-spin: ${spin}ms;`,
-    `--focus-width: ${px(focus.width)};`,
-    `--focus-offset: ${px(focus.offset)};`,
     "--radius-full: 999px;",
   ];
 }
 
-function dials({ dials: { density, radius, motion } }: Direction) {
+const focusRing = (ring: TokenValue, theme: Theme) =>
+  `--border-focus: ${ref(isThemed(ring) ? ring[theme] : ring)};`;
+
+function dials({ dials: { density, radius, focus, motion } }: Direction) {
   return [
     `--control-sm: ${px(density.controlSm)};`,
     `--control-md: ${px(density.controlMd)};`,
     `--control-lg: ${px(density.controlLg)};`,
     `--row-height: ${px(density.row)};`,
+    `--curve-inset: ${px(density.inset)};`,
     `--radius-sm: ${px(radius.sm)};`,
     `--radius-md: ${px(radius.md)};`,
     `--radius-lg: ${px(radius.lg)};`,
     `--radius-xl: ${px(radius.xl)};`,
+    ...Object.entries(radius.roles).map(
+      ([role, step]) => `--radius-${role}: var(--radius-${step});`,
+    ),
+    `--focus-width: ${px(focus.width)};`,
+    `--focus-offset: ${px(focus.offset)};`,
+    focusRing(focus.ring, "light"),
     `--duration-fast: ${motion.fast}ms;`,
     `--duration-base: ${motion.base}ms;`,
     `--duration-slow: ${motion.slow}ms;`,
@@ -128,6 +136,9 @@ const css = [
     ]),
     darkRules(`[data-direction="${direction.id}"]`, [
       "color-scheme: dark;",
+      ...(isThemed(direction.dials.focus.ring)
+        ? [focusRing(direction.dials.focus.ring, "dark")]
+        : []),
       ...scales(direction.tokens.dark),
     ]),
   ]),

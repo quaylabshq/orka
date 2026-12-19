@@ -62,8 +62,6 @@
   --opacity-pressed: 0.76;
   --icon-stroke: 1.75;
   --duration-spin: 900ms;
-  --focus-width: 2px;
-  --focus-offset: 2px;
   --radius-full: 999px;
 }
 
@@ -75,10 +73,18 @@
   --control-md: 32px;
   --control-lg: 36px;
   --row-height: 32px;
+  --curve-inset: 0px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
   --radius-xl: 14px;
+  --radius-control: var(--radius-md);
+  --radius-item: var(--radius-md);
+  --radius-badge: var(--radius-sm);
+  --radius-segmented: var(--radius-md);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --border-focus: var(--verdigris-9);
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 320ms;
@@ -377,10 +383,18 @@
   --control-md: 36px;
   --control-lg: 44px;
   --row-height: 40px;
+  --curve-inset: 0px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
+  --radius-control: var(--radius-md);
+  --radius-item: var(--radius-md);
+  --radius-badge: var(--radius-sm);
+  --radius-segmented: var(--radius-md);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --border-focus: var(--verdigris-9);
   --duration-fast: 160ms;
   --duration-base: 260ms;
   --duration-slow: 400ms;
@@ -679,10 +693,18 @@
   --control-md: 28px;
   --control-lg: 32px;
   --row-height: 28px;
+  --curve-inset: 0px;
   --radius-sm: 3px;
   --radius-md: 4px;
   --radius-lg: 6px;
   --radius-xl: 10px;
+  --radius-control: var(--radius-md);
+  --radius-item: var(--radius-md);
+  --radius-badge: var(--radius-sm);
+  --radius-segmented: var(--radius-md);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --border-focus: var(--verdigris-9);
   --duration-fast: 90ms;
   --duration-base: 150ms;
   --duration-slow: 240ms;
@@ -1052,7 +1074,6 @@
   --border-subtle: var(--gray-6);
   --border-default: var(--gray-7);
   --border-strong: var(--gray-8);
-  --border-focus: var(--verdigris-9);
   --border-success: var(--green-7);
   --border-warning: var(--amber-7);
   --border-danger: var(--red-8);

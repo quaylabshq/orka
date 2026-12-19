@@ -3,11 +3,14 @@ import {
   componentTokens,
   foundations,
   isThemed,
+  radiusRoles,
+  radiusValue,
   scaleNames,
   semanticTokens,
   stepRoles,
   steps,
   type Direction,
+  type RadiusRole,
   type Ref,
   type Theme,
 } from "../src/registry.js";
@@ -239,13 +242,28 @@ export function Foundations({
                 />
                 <code>--radius-{name}</code>
                 <span className="g-muted">
-                  {name === "full"
-                    ? "pill"
-                    : `${direction.dials.radius[name]}px`}
+                  {radiusValue(direction.dials.radius, name)}
                 </span>
               </div>
             ))}
           </div>
+          <dl className="g-pairs g-pairs--roles">
+            {Object.entries(radiusRoles).map(([role, use]) => {
+              const step = direction.dials.radius.roles[role as RadiusRole];
+              return (
+                <div key={role} title={use}>
+                  <dt>
+                    <code>--radius-{role}</code>
+                  </dt>
+                  <dd>
+                    {step === "full"
+                      ? "full"
+                      : `${step}, ${radiusValue(direction.dials.radius, step)}`}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
         </div>
         <div>
           <h3 className="g-subtitle">Elevation</h3>

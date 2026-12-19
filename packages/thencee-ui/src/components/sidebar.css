@@ -18,7 +18,8 @@
 }
 
 .th-sidebar__heading {
-  padding: var(--space-2) var(--space-2) var(--space-1);
+  padding: var(--space-2) calc(var(--space-2) + var(--curve-inset))
+    var(--space-1);
   color: var(--fg-muted);
   font: var(--text-caption);
   letter-spacing: var(--text-caption-tracking);
@@ -31,9 +32,9 @@
   box-sizing: border-box;
   width: 100%;
   height: var(--row-height);
-  padding: 0 var(--space-2);
+  padding: 0 calc(var(--space-2) + var(--curve-inset));
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-item);
   background: transparent;
   color: var(--fg-default);
   font: var(--text-body);
