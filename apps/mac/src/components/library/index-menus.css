@@ -127,7 +127,7 @@
 
 .index-access-pill:hover,
 .index-access-pill[data-state="open"] {
-  border-color: currentColor;
+  background-image: linear-gradient(var(--bg-tint), var(--bg-tint));
 }
 
 .index-access-pill:focus-visible {
