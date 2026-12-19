@@ -383,7 +383,7 @@ test("Settings asks before closing while a revert is in flight", async ({
         !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
     ),
   ).toBe(true);
-  await guard.getByRole("button", { name: "Stay" }).click();
+  await guard.getByRole("button", { name: "Cancel" }).click();
   await expect(guard).toHaveCount(0);
   await expect(
     dialog.getByRole("button", { name: "Reverting changes…" }),

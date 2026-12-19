@@ -456,7 +456,7 @@ test("a row that leaves the panel respects a Settings draft", async ({
   };
   const guard = page.getByRole("dialog", { name: "Save your changes?" });
   await openRequests();
-  await guard.getByRole("button", { name: "Stay", exact: true }).press("Enter");
+  await guard.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
   await expect(interval).toHaveAttribute("aria-pressed", "true");
   await expect(chip(page)).toBeFocused();
 
@@ -509,7 +509,7 @@ test("signing in preserves a Settings draft until the user chooses Save", async 
     );
   const guard = page.getByRole("dialog", { name: "Save your changes?" });
   await signIn();
-  await guard.getByRole("button", { name: "Stay", exact: true }).press("Enter");
+  await guard.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
   await expect(interval).toHaveAttribute("aria-pressed", "true");
   expect(await writes()).toEqual([]);
   await expect(chip(page)).toBeFocused();

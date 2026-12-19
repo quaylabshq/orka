@@ -566,7 +566,7 @@ export function SettingsDanger({
           footer={
             <>
               <Button size="sm" disabled={working} onClick={close}>
-                {dialog.kind === "leave" ? "Stay" : "Cancel"}
+                Cancel
               </Button>
               <Button
                 size="sm"

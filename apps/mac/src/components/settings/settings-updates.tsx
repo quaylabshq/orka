@@ -30,10 +30,7 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
       : RefreshCwIcon;
   return (
     <>
-      <SettingsHeading
-        title="Updates"
-        description="Keep Thencee up to date on this Mac."
-      />
+      <SettingsHeading title="Updates" />
       <section
         className="settings-update-card settings-group"
         aria-label="Application updates"
@@ -66,11 +63,7 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
                 ? "Early access update. Thencee will restart to finish updating."
                 : "Ready when you are. Thencee will restart to finish updating."}
             </p>
-          ) : (
-            <p>
-              Thencee checks when it opens and every four hours while running.
-            </p>
-          )}
+          ) : null}
           {checkedAt && (
             <p className="settings-update-checked">
               Last checked{" "}
@@ -109,10 +102,7 @@ export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
               </span>
             </summary>
             <div className="settings-update-notes-content">
-              <p>
-                {release.notes.trim() ||
-                  "Read the full changelog for details about this release."}
-              </p>
+              {release.notes.trim() && <p>{release.notes.trim()}</p>}
               <UpdateChangelog version={release.version} updates={updates} />
             </div>
           </details>

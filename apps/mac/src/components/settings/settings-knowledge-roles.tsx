@@ -229,7 +229,7 @@ export function ReviewRoles({
             </p>
           )}
           <Button size="sm" disabled={busy} onClick={onClose}>
-            Stay
+            Cancel
           </Button>
           <Button
             size="sm"

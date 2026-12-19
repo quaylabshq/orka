@@ -375,7 +375,12 @@
     letter-spacing: var(--label-sm-letter-spacing);
   }
   .settings-panel .ui-field__label {
-    @apply mb-3 text-label-sm text-muted;
+    margin-bottom: var(--space-3);
+    font-size: var(--label-sm-font-size);
+    line-height: var(--label-sm-line-height);
+    letter-spacing: var(--label-sm-letter-spacing);
+    font-weight: var(--label-sm-font-weight);
+    color: var(--fg-muted);
   }
   .settings-panel .ui-field--lg {
     --field-font: var(--body-md-font-size);
@@ -385,43 +390,81 @@
     --field-gap: 8px;
   }
   .settings-panel .ui-field__input {
-    @apply min-w-0;
+    min-width: 0;
   }
   .settings-group {
-    @apply m-0 list-none border border-card-edge bg-card p-0;
-    border-radius: var(--radius-list);
+    margin: 0;
+    list-style: none;
+    border: 1px solid var(--border-card);
+    background: var(--bg-card);
+    padding: 0;
+    border-radius: var(--radius-block);
   }
   .settings-update-card {
-    @apply flex min-w-0 flex-col gap-6 p-5;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-6);
+    padding: var(--space-5);
   }
   .settings-update-identity {
-    @apply flex items-center gap-3;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
   }
   .settings-update-icon {
-    @apply flex size-12 shrink-0 items-center justify-center rounded-xl bg-tint text-muted;
+    display: flex;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    background: var(--bg-tint);
+    color: var(--fg-muted);
   }
   .settings-update-identity h3 {
-    @apply mb-0 text-label-item;
+    margin-bottom: 0;
+    font-size: var(--label-item-font-size);
+    line-height: var(--label-item-line-height);
+    letter-spacing: var(--label-item-letter-spacing);
+    font-weight: var(--label-item-font-weight);
   }
   .settings-update-status {
-    @apply flex flex-col gap-2;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
   .settings-update-status strong {
-    @apply text-label-sm font-medium;
+    font-size: var(--label-sm-font-size);
+    line-height: var(--label-sm-line-height);
+    letter-spacing: var(--label-sm-letter-spacing);
+    font-weight: var(--label-sm-font-weight);
+    font-weight: var(--font-weight-medium);
   }
   .settings-update-status .settings-update-checked,
   .settings-update-release-version {
-    @apply text-label-caption text-muted;
+    font-size: var(--label-caption-font-size);
+    line-height: var(--label-caption-line-height);
+    letter-spacing: var(--label-caption-letter-spacing);
+    font-weight: var(--label-caption-font-weight);
+    color: var(--fg-muted);
   }
   .settings-update-actions {
-    @apply flex flex-wrap items-center gap-3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
   }
   .settings-update-actions > [role="alert"],
   .settings-update-actions > .sidebar-update-progress {
-    @apply w-full;
+    width: 100%;
   }
   .settings-update-release {
-    @apply flex min-w-0 flex-col gap-3;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-3);
   }
   .settings-update-notes summary,
   .connector-add-integrations summary {
@@ -429,7 +472,7 @@
     list-style: none;
   }
   .settings-update-notes summary {
-    @apply p-5;
+    padding: var(--space-5);
   }
   .settings-update-notes summary::-webkit-details-marker,
   .connector-add-integrations summary::-webkit-details-marker {
@@ -450,10 +493,15 @@
     transform: rotate(45deg);
   }
   .settings-update-release-version {
-    @apply ml-auto;
+    margin-left: auto;
   }
   .settings-update-notes-content {
-    @apply flex flex-col items-start gap-4 border-t border-line p-5;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    border-top: 1px solid var(--border-subtle);
+    padding: var(--space-5);
   }
   .settings-update-notes-content p {
     white-space: pre-wrap;
@@ -462,91 +510,156 @@
     display: none;
   }
   .settings-updates-dialog .settings-panel {
-    @apply overflow-visible p-0;
+    overflow: visible;
+    padding: 0;
   }
   .settings-project-name {
-    @apply flex min-w-0 items-start gap-2.5;
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    gap: var(--space-2);
   }
   .settings-project-name > .ui-field {
-    @apply min-w-0 flex-1;
+    min-width: 0;
+    flex: 1 1 0%;
   }
   .settings-project-name > .ui-button {
-    @apply mt-8;
+    margin-top: var(--space-8);
   }
   .settings-panel .ui-field__control > .ui-icon {
     --icon-container: 16px;
     --icon-size: 16px;
   }
   .settings-row {
-    @apply flex min-h-[76px] items-center justify-between gap-5 py-4;
+    display: flex;
+    min-height: 76px;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    padding-top: var(--space-4);
+    padding-bottom: var(--space-4);
   }
   .settings-row + .settings-row {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-row > div:first-child {
-    @apply min-w-0 flex-1;
+    min-width: 0;
+    flex: 1 1 0%;
   }
   .settings-row h3 {
-    @apply mb-1;
+    margin-bottom: var(--space-1);
   }
   .settings-diagnostics {
-    @apply flex-wrap;
+    flex-wrap: wrap;
   }
   .settings-diagnostics-list {
-    @apply m-0 w-full list-none rounded-lg border border-card-edge bg-card p-0;
+    margin: 0;
+    width: 100%;
+    list-style: none;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-card);
+    background: var(--bg-card);
+    padding: 0;
   }
   .settings-diagnostics-list > li {
-    @apply px-3 py-2.5;
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+    padding-top: var(--space-2);
+    padding-bottom: var(--space-2);
   }
   .settings-diagnostics-list > li + li {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-diagnostics-list p {
-    @apply m-0 text-body-xs text-foreground;
+    margin: 0;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
+    color: var(--fg-default);
     overflow-wrap: anywhere;
   }
   .settings-diagnostics-list small {
-    @apply text-body-xs text-muted;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
+    color: var(--fg-muted);
     overflow-wrap: anywhere;
   }
   .settings-row .actions {
-    @apply flex-none flex-wrap justify-end;
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   .settings-path {
-    @apply break-all;
+    word-break: break-all;
   }
   #settings-folder > h3 {
-    @apply text-label-sm text-muted;
+    font-size: var(--label-sm-font-size);
+    line-height: var(--label-sm-line-height);
+    letter-spacing: var(--label-sm-letter-spacing);
+    font-weight: var(--label-sm-font-weight);
+    color: var(--fg-muted);
   }
   .settings-source-list {
-    border-radius: var(--radius-list);
+    border-radius: var(--radius-block);
   }
   .settings-folder-row {
-    @apply flex h-[60px] min-w-0 items-center gap-3 px-4;
+    display: flex;
+    height: 60px;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-3);
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
   }
   .settings-folder-row + .settings-folder-row {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-folder-identity {
-    @apply flex min-w-0 flex-1 items-center gap-3 text-label-item;
+    display: flex;
+    min-width: 0;
+    flex: 1 1 0%;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--label-item-font-size);
+    line-height: var(--label-item-line-height);
+    letter-spacing: var(--label-item-letter-spacing);
+    font-weight: var(--label-item-font-weight);
   }
   .settings-folder-actions {
-    @apply flex shrink-0 items-center gap-2;
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-2);
   }
   .settings-folder-reconnect {
     background: var(--state-hover);
   }
   .settings-folder-name {
-    @apply min-w-0 truncate;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .settings-folder-repair-identity {
-    @apply flex min-w-0 flex-col gap-1;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   .settings-folder-repair-identity .settings-folder-hint {
-    @apply truncate;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .settings-folder-hint {
-    @apply shrink-0 text-xs;
+    flex-shrink: 0;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
     color: var(--text-secondary);
   }
   .settings-folder-icon {
@@ -555,55 +668,99 @@
     color: var(--text-disabled);
   }
   .settings-folder-empty {
-    @apply p-4;
+    padding: var(--space-4);
   }
   .settings-folder-notice {
-    @apply mt-3;
+    margin-top: var(--space-3);
   }
   .settings-notice {
-    @apply space-y-3 rounded-lg border border-card-edge bg-card p-4;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-card);
+    background: var(--bg-card);
+    padding: var(--space-4);
   }
   .settings-page-status {
-    @apply space-y-2;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
   .settings-page-status:empty {
-    @apply absolute;
+    position: absolute;
   }
   .settings-codex-trust-detail {
-    @apply m-0 text-body-xs text-muted;
+    margin: 0;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
+    color: var(--fg-muted);
   }
   .settings-danger {
-    @apply flex min-w-0 flex-col gap-3;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-3);
   }
   .settings-danger-heading h3 {
-    @apply m-0;
+    margin: 0;
   }
   .settings-danger-heading p {
-    @apply mt-1;
+    margin-top: var(--space-1);
   }
   .settings-lifecycle-actions .settings-row {
-    @apply flex-wrap gap-4 px-4;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
   }
   .settings-project-list {
-    @apply overflow-hidden;
+    overflow: hidden;
   }
   .settings-project-row {
-    @apply flex min-w-0 flex-wrap items-center justify-between gap-3 px-4 py-4;
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-4);
+    padding-bottom: var(--space-4);
   }
   .settings-project-summary {
-    @apply min-w-0 flex-1 basis-44;
+    min-width: 0;
+    flex: 1 1 0%;
+    flex-basis: 11rem;
   }
   .settings-project-row > .settings-inline-actions {
-    @apply ml-auto shrink-0 gap-2;
+    margin-left: auto;
+    flex-shrink: 0;
+    gap: var(--space-2);
   }
   .settings-project-row + .settings-project-row {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-project-row strong {
-    @apply block truncate text-label-item font-medium;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--label-item-font-size);
+    line-height: var(--label-item-line-height);
+    letter-spacing: var(--label-item-letter-spacing);
+    font-weight: var(--label-item-font-weight);
+    font-weight: var(--font-weight-medium);
   }
   .settings-project-row p {
-    @apply mt-1 text-body-xs;
+    margin-top: var(--space-1);
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
   }
   .modal.settings-confirm {
     @apply z-40;
@@ -647,16 +804,28 @@
     @apply rounded-xl border border-card-edge bg-card p-3;
   }
   .settings-lifecycle-feedback {
-    @apply basis-full;
+    flex-basis: 100%;
   }
   .settings-check {
-    @apply flex items-start gap-3 text-body-sm;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    font-size: var(--body-sm-font-size);
+    line-height: var(--body-sm-line-height);
+    letter-spacing: var(--body-sm-letter-spacing);
+    font-weight: var(--body-sm-font-weight);
   }
   .settings-check input {
-    @apply mt-1 h-4 w-4 shrink-0;
+    margin-top: var(--space-1);
+    height: 16px;
+    width: 16px;
+    flex-shrink: 0;
   }
   .settings-sync-group > .settings-row {
-    @apply px-4 py-3.5;
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
     height: 76px;
   }
   .settings-sync-group {
@@ -666,7 +835,8 @@
     height: auto;
   }
   .settings-sync-group .segmented-control {
-    @apply gap-1 p-1;
+    gap: var(--space-1);
+    padding: var(--space-1);
     border-radius: var(--radius-control);
   }
   .settings-sync-group .segmented-control .ui-button {
@@ -677,35 +847,82 @@
     color: var(--text-primary);
   }
   .settings-private-cloud {
-    @apply p-px;
+    padding: 1px;
   }
   .settings-private-cloud .settings-row {
-    @apply px-4 py-3.5;
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
     overflow-wrap: anywhere;
   }
   .settings-private-cloud-options {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-field-pair {
-    @apply grid grid-cols-2 gap-5;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-5);
   }
   .settings-profile-fields {
-    @apply space-y-7;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
   }
   .settings-profile-inputs {
-    @apply space-y-5;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
   }
   .settings-avatar {
-    @apply relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-full border border-edge bg-selected text-heading-settings text-secondary;
+    position: relative;
+    display: flex;
+    height: 72px;
+    width: 72px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-full);
+    background: var(--bg-tint-strong);
+    font-size: var(--heading-settings-font-size);
+    line-height: var(--heading-settings-line-height);
+    letter-spacing: var(--heading-settings-letter-spacing);
+    font-weight: var(--heading-settings-font-weight);
+    color: var(--fg-muted);
   }
   .settings-avatar > img {
-    @apply h-[72px] w-[72px] rounded-full object-cover;
+    height: 72px;
+    width: 72px;
+    border-radius: var(--radius-full);
+    object-fit: cover;
   }
   .settings-avatar-edit {
-    @apply absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-edge bg-panel;
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    width: 20px;
+    height: 20px;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-edge);
+    background: var(--bg-panel);
   }
   .settings-copy-value {
-    @apply flex h-10 min-w-0 items-center gap-2.5 bg-tint pl-4 pr-1 text-body-sm text-secondary;
+    display: flex;
+    height: 40px;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-2);
+    background: var(--bg-tint);
+    padding-left: var(--space-4);
+    padding-right: var(--space-1);
+    font-size: var(--body-sm-font-size);
+    line-height: var(--body-sm-line-height);
+    letter-spacing: var(--body-sm-letter-spacing);
+    font-weight: var(--body-sm-font-weight);
+    color: var(--fg-muted);
     border-radius: var(--field-radius);
   }
   .settings-copy-value__text {
@@ -715,23 +932,30 @@
     white-space: nowrap;
   }
   .settings-account-rows > h3 {
-    @apply text-muted;
+    color: var(--fg-muted);
   }
   .settings-account-rows > .settings-row {
-    @apply border-0 border-b border-line p-0;
+    border: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0;
     min-height: 76px;
   }
   .settings-account-rows > .settings-row:last-child {
-    @apply border-b-0;
+    border-bottom: 0;
   }
   .settings-account-rows .settings-row > div:first-child {
-    @apply flex flex-col gap-0.5;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-half);
   }
   .settings-account-rows .settings-row h3 {
-    @apply m-0;
+    margin: 0;
   }
   .settings-account-rows .settings-row p {
-    @apply text-body-caption;
+    font-size: var(--body-caption-font-size);
+    line-height: var(--body-caption-line-height);
+    letter-spacing: var(--body-caption-letter-spacing);
+    font-weight: var(--body-caption-font-weight);
   }
   .settings-service-action {
     --control-icon-container: 16px;
@@ -740,44 +964,84 @@
     color: var(--fg-danger);
   }
   .settings-service-setup {
-    @apply w-full space-y-4;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
   }
   .settings-inline-actions {
-    @apply flex flex-wrap gap-3;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
   }
   .settings-account-rows > .settings-row:has(.settings-service-setup) {
-    @apply flex-wrap;
+    flex-wrap: wrap;
   }
   .settings-account-rows
     > .settings-row:has(.settings-service-setup)
     > div:first-child {
-    @apply basis-full;
+    flex-basis: 100%;
   }
   .settings-device-row {
-    @apply flex min-h-[76px] items-center gap-3 px-3 py-3.5;
+    display: flex;
+    min-height: 76px;
+    align-items: center;
+    gap: var(--space-3);
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
   }
   .settings-device-row + .settings-device-row,
   .settings-member-row + .settings-member-row {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-device-row > img {
-    @apply h-12 w-12 shrink-0 object-contain;
+    height: 48px;
+    width: 48px;
+    flex-shrink: 0;
+    object-fit: contain;
   }
   .settings-device-row > div {
-    @apply min-w-0 flex-1 space-y-1;
+    min-width: 0;
+    flex: 1 1 0%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   .settings-identity-name {
-    @apply flex min-w-0 items-center gap-[9px];
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-2);
   }
   .settings-identity-name strong {
-    @apply min-w-0 truncate text-label-item;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--label-item-font-size);
+    line-height: var(--label-item-line-height);
+    letter-spacing: var(--label-item-letter-spacing);
+    font-weight: var(--label-item-font-weight);
   }
   .settings-device-row p,
   .settings-member-row p {
-    @apply text-body-caption text-muted;
+    font-size: var(--body-caption-font-size);
+    line-height: var(--body-caption-line-height);
+    letter-spacing: var(--body-caption-letter-spacing);
+    font-weight: var(--body-caption-font-weight);
+    color: var(--fg-muted);
   }
   .settings-device-label {
-    @apply shrink-0 rounded-md px-[9px] text-label-badge;
+    flex-shrink: 0;
+    border-radius: var(--radius-sm);
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
+    font-size: var(--label-badge-font-size);
+    line-height: var(--label-badge-line-height);
+    letter-spacing: var(--label-badge-letter-spacing);
+    font-weight: var(--label-badge-font-weight);
     color: var(--fg-info);
     background: var(--bg-info-subtle);
     display: inline-flex;
@@ -787,23 +1051,54 @@
     padding-bottom: 0;
   }
   .settings-handoffs {
-    @apply flex min-w-0 flex-col gap-7;
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-6);
   }
   .settings-handoff-row {
-    @apply flex min-h-[72px] min-w-0 items-center justify-between gap-4 px-4 py-3.5;
+    display: flex;
+    min-height: 72px;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
   }
   .settings-handoff-row + .settings-handoff-row {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-handoff-summary {
-    @apply min-w-0 flex-1 space-y-1;
+    min-width: 0;
+    flex: 1 1 0%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   .settings-handoff-row p {
-    @apply text-body-caption text-muted;
+    font-size: var(--body-caption-font-size);
+    line-height: var(--body-caption-line-height);
+    letter-spacing: var(--body-caption-letter-spacing);
+    font-weight: var(--body-caption-font-weight);
+    color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
   }
   .settings-handoff-badge {
-    @apply inline-flex shrink-0 items-center rounded-full border border-edge bg-tint px-2 text-label-badge text-secondary;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    border-radius: var(--radius-full);
+    background: var(--bg-tint);
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
+    font-size: var(--label-badge-font-size);
+    line-height: var(--label-badge-line-height);
+    letter-spacing: var(--label-badge-letter-spacing);
+    font-weight: var(--label-badge-font-weight);
+    color: var(--fg-muted);
     height: 20px;
   }
   .settings-handoff-status:empty {
@@ -833,20 +1128,47 @@
     background: var(--bg-tint);
   }
   .settings-member-row {
-    @apply relative flex min-h-[72px] items-center gap-3 px-4 py-3.5;
+    position: relative;
+    display: flex;
+    min-height: 72px;
+    align-items: center;
+    gap: var(--space-3);
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
   }
   .settings-member-list {
     width: 100%;
     max-width: 875px;
   }
   .settings-member-avatar {
-    @apply flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-tint text-label-item text-secondary;
+    display: flex;
+    height: 40px;
+    width: 40px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tint);
+    font-size: var(--label-item-font-size);
+    line-height: var(--label-item-line-height);
+    letter-spacing: var(--label-item-letter-spacing);
+    font-weight: var(--label-item-font-weight);
+    color: var(--fg-muted);
   }
   .settings-member-avatar img {
-    @apply h-10 w-10 object-cover;
+    height: 40px;
+    width: 40px;
+    object-fit: cover;
   }
   .settings-member-identity {
-    @apply min-w-0 flex-1 space-y-1;
+    min-width: 0;
+    flex: 1 1 0%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
     min-height: 44px;
     display: flex;
     flex-direction: column;
@@ -856,32 +1178,64 @@
     flex-wrap: nowrap;
   }
   .settings-member-identity p {
-    @apply truncate;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .settings-member-identity strong {
-    @apply truncate;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .settings-member-role {
-    @apply inline-flex h-8 items-center rounded-lg border border-edge px-3 text-label-xs text-foreground;
+    display: inline-flex;
+    height: 32px;
+    align-items: center;
+    border-radius: var(--radius-full);
+    background: var(--bg-tint);
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+    font-size: var(--label-xs-font-size);
+    line-height: var(--label-xs-line-height);
+    letter-spacing: var(--label-xs-letter-spacing);
+    font-weight: var(--label-xs-font-weight);
+    color: var(--fg-default);
   }
   .settings-member-controls {
-    @apply flex shrink-0 items-center gap-2;
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-2);
   }
   .settings-seat-role {
-    @apply text-body-xs text-secondary;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
+    color: var(--fg-muted);
   }
   .settings-seat-knowledge-role {
-    @apply inline-flex min-w-[7.5rem] justify-end text-body-xs;
+    display: inline-flex;
+    min-width: 7.5rem;
+    justify-content: flex-end;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
   }
   .settings-panel .settings-member-controls .permission-select-trigger {
     background: var(--bg-tint);
-    border: 1px solid var(--border-edge);
   }
   .settings-add-member {
     background: var(--state-hover);
   }
   .settings-content > .settings-role-tables {
-    @apply flex min-h-0 flex-col gap-6 overflow-y-scroll pb-4;
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    gap: var(--space-6);
+    overflow-y: scroll;
+    padding-bottom: var(--space-4);
     flex: 1 1 auto;
     width: calc(100% + 8px);
   }
@@ -889,35 +1243,59 @@
     flex-shrink: 0;
   }
   .settings-policy-table {
-    @apply w-full border-separate;
+    width: 100%;
+    border-collapse: separate;
     border-spacing: 0;
     table-layout: fixed;
   }
   .settings-policy-table tr + tr > * {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-policy-table th,
   .settings-policy-table td {
-    @apply h-[52px] px-4 py-2;
+    height: 52px;
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-2);
+    padding-bottom: var(--space-2);
   }
   .settings-policy-table th {
-    @apply text-left text-label-sm;
+    text-align: left;
+    font-size: var(--label-sm-font-size);
+    line-height: var(--label-sm-line-height);
+    letter-spacing: var(--label-sm-letter-spacing);
+    font-weight: var(--label-sm-font-weight);
   }
   .settings-policy-table th svg {
-    @apply mr-2.5 inline-block text-muted;
+    margin-right: var(--space-2);
+    display: inline-block;
+    color: var(--fg-muted);
     vertical-align: -3px;
   }
   .settings-policy-table td {
-    @apply text-right text-body-xs;
+    text-align: right;
+    font-size: var(--body-xs-font-size);
+    line-height: var(--body-xs-line-height);
+    letter-spacing: var(--body-xs-letter-spacing);
+    font-weight: var(--body-xs-font-weight);
   }
   .settings-fixed-access {
-    @apply inline-flex items-center gap-2 text-body-caption text-muted;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--body-caption-font-size);
+    line-height: var(--body-caption-line-height);
+    letter-spacing: var(--body-caption-letter-spacing);
+    font-weight: var(--body-caption-font-weight);
+    color: var(--fg-muted);
   }
   .settings-readonly-access {
-    @apply inline-flex min-h-8 items-center;
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
   }
   .settings-panel .permission-select-trigger {
-    @apply bg-tint;
+    background: var(--bg-tint);
     display: inline-flex;
     width: auto;
     min-height: 32px;
@@ -934,34 +1312,50 @@
     color: var(--text-tertiary);
   }
   .settings-panel .project-sharing {
-    @apply m-0;
+    margin: 0;
   }
   .settings-panel .project-sharing-choices {
-    @apply flex flex-col gap-0 overflow-visible border border-card-edge bg-card p-0;
-    border-radius: var(--radius-list);
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: visible;
+    border: 1px solid var(--border-card);
+    background: var(--bg-card);
+    padding: 0;
+    border-radius: var(--radius-block);
   }
   .settings-panel .project-sharing-choice--switch,
   .settings-panel .project-sharing-choice--switch:hover {
-    @apply flex min-h-12 flex-row items-center gap-3 rounded-none bg-transparent px-4 py-3;
+    display: flex;
+    min-height: 48px;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-3);
+    border-radius: 0;
+    background: transparent;
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
   }
   .settings-panel
     .project-sharing-choice--switch
     + .project-sharing-choice--switch {
-    @apply border-t border-line;
+    border-top: 1px solid var(--border-subtle);
   }
   .settings-panel .project-sharing-copy {
-    @apply flex-1;
+    flex: 1 1 0%;
   }
   .settings-panel .project-sharing-icon {
-    @apply text-muted;
+    color: var(--fg-muted);
     --icon-container: 16px;
     --icon-size: 16px;
   }
   #settings-sharing > h3 {
-    @apply text-muted;
+    color: var(--fg-muted);
   }
   .settings-panel .project-sharing-choice--switch .ui-switch-control {
-    @apply order-1;
+    order: 1;
   }
   .settings-migration--permissions .ui-modal-body {
     @apply overflow-hidden;
@@ -1046,7 +1440,7 @@
     @apply w-full resize-none rounded-lg bg-tint p-3 text-body-sm;
   }
   .settings-panel p[role="alert"] {
-    @apply text-foreground;
+    color: var(--fg-default);
   }
   @media (max-width: 1160px) {
     .settings-workspace {
@@ -1084,11 +1478,26 @@
 
 @layer components {
   .settings-source-list > .settings-add-folder-row {
-    @apply flex h-[60px] items-center px-2;
+    display: flex;
+    height: 60px;
+    align-items: center;
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
     border-top: 1px solid var(--border-subtle);
   }
   .settings-source-list .settings-add-folder {
-    @apply m-0 justify-start gap-3 px-3 py-0 text-label-item text-muted;
+    margin: 0;
+    justify-content: flex-start;
+    gap: var(--space-3);
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+    padding-top: 0;
+    padding-bottom: 0;
+    font-size: var(--label-item-font-size);
+    line-height: var(--label-item-line-height);
+    letter-spacing: var(--label-item-letter-spacing);
+    font-weight: var(--label-item-font-weight);
+    color: var(--fg-muted);
     --control-height: 40px;
     --control-icon-container: 16px;
     --control-icon-size: 16px;
@@ -1105,7 +1514,7 @@
     color: var(--text-primary);
   }
   .settings-source-list > .settings-add-folder-row:first-child {
-    @apply border-t-0;
+    border-top: 0;
   }
   .connection-changes-region,
   .connection-changes-region ~ .connector-card-section,

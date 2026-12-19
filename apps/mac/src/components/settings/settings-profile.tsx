@@ -20,7 +20,11 @@ import { LoadingRegion } from "../ui/loading-region.js";
 import { SettingsAccount } from "./settings-account.js";
 import { Modal } from "../ui/modal.js";
 import { PermissionSelect } from "../access/permission-select.js";
-import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
+import {
+  SettingsHeading,
+  SettingsLoadError,
+  type SettingsEditor,
+} from "./settings-shared.js";
 import { useWorkspaceQuery } from "../platform/use-workspace-query.js";
 
 type Profile = AccountProfile & { email?: string };
@@ -251,9 +255,47 @@ export const SettingsProfile = forwardRef<
     <>
       <SettingsHeading
         title="Profile"
-        description="Manage your profile and account."
+        warnings={[
+          ...(!editable
+            ? [
+                {
+                  id: "profile-read-only",
+                  label: "Read only",
+                  title: "Profile edits unavailable",
+                  description:
+                    "This service does not support profile edits yet. Update the service to edit your profile.",
+                },
+              ]
+            : []),
+          ...(query.error && value
+            ? [
+                {
+                  id: "profile-refresh",
+                  label: "Refresh failed",
+                  title: "Couldn’t refresh your profile",
+                  description: "The fields show what Thencee found last time.",
+                  action: {
+                    label: "Try again",
+                    onAction: () => void query.refresh(),
+                    retry: { fixed: "Profile refreshed." },
+                  },
+                },
+              ]
+            : []),
+          ...(query.extended
+            ? [
+                {
+                  id: "profile-slow",
+                  label: "Still loading",
+                  title: "Still loading your profile",
+                  description: "You can use the other settings meanwhile.",
+                },
+              ]
+            : []),
+        ]}
         action={
           <Button
+            size="sm"
             variant="primary"
             disabled={!editable || !dirty || saving || preparing}
             onClick={() => void save()}
@@ -271,10 +313,11 @@ export const SettingsProfile = forwardRef<
         loading={!value && query.loading}
         error={
           !value && query.error ? (
-            <p role="alert">
-              {query.error}{" "}
-              <Button onClick={() => void query.refresh()}>Retry</Button>
-            </p>
+            <SettingsLoadError
+              title="Couldn’t load your profile"
+              detail={query.error}
+              onRetry={() => void query.refresh()}
+            />
           ) : undefined
         }
       >
@@ -323,25 +366,8 @@ export const SettingsProfile = forwardRef<
         }}
       />
       {preparing && <p role="status">Preparing photo…</p>}
-      {!editable && (
-        <p role="status">
-          This service does not support profile edits yet. Update the service to
-          edit your profile.
-        </p>
-      )}
       {error && <p role="alert">{error}</p>}
       {saved && <p role="status">Profile saved.</p>}
-      {query.extended && (
-        <p>Still loading your profile. You can use the other settings.</p>
-      )}
-      {query.error && value && (
-        <p role="alert">
-          Couldn’t refresh your profile.{" "}
-          <Button size="sm" onClick={() => void query.refresh()}>
-            Retry
-          </Button>
-        </p>
-      )}
       {review && value && base && (
         <Modal
           title="Review latest profile"
@@ -351,7 +377,7 @@ export const SettingsProfile = forwardRef<
           footer={
             <>
               <Button size="sm" onClick={() => setReview(null)}>
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"

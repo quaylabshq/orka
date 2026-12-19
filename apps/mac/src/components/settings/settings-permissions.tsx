@@ -1021,7 +1021,7 @@ export const SettingsPermissions = forwardRef<
           footer={
             <>
               <Button size="sm" onClick={() => setMigrationOpen(false)}>
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"
@@ -1167,7 +1167,7 @@ export const SettingsPermissions = forwardRef<
           footer={
             <>
               <Button size="sm" onClick={() => setConflict(null)}>
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"

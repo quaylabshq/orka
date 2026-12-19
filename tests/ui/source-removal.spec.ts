@@ -34,7 +34,7 @@ test("an owner can reset a conflicting Git repository even with queued work", as
   await expect(confirmation).toContainText(
     "Local files and GitHub links are kept.",
   );
-  await confirmation.getByRole("button", { name: "Stay" }).click();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
   expect(
     (await settingsCalls(page)).filter(
       (call) => call.args.action === "reset-source-remote",
@@ -118,7 +118,7 @@ test("owner removes a source after review while retaining its historical metadat
     path: info.outputPath("source-removal-after.png"),
     animations: "disabled",
   });
-  await confirmation.getByRole("button", { name: "Stay", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(
     (await settingsCalls(page)).some(
       (call) => call.args.action === "remove-source",
@@ -192,7 +192,7 @@ test("source removal failure keeps the source and retry visible", async ({
       exact: true,
     }),
   ).toBeEnabled();
-  await confirmation.getByRole("button", { name: "Stay", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
     settings.getByRole("button", { name: "Options for orka", exact: true }),
   ).toBeVisible();

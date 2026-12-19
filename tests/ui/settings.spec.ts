@@ -297,10 +297,13 @@ test("a failed sharing autosave shows the saved mode and can retry the exact cha
   const sessions = settings.getByRole("combobox", { name: "Sessions sharing" });
   await expect(sessions).toContainText("Only when asked");
   await choose(settings, "Sessions sharing", "Share automatically");
-  await expect(settings.getByRole("alert")).toContainText("Sync is busy.");
+  await button(settings, "Sharing not saved").click();
+  const failed = page.getByRole("dialog", {
+    name: "Couldn’t save the sharing choice",
+  });
+  await expect(failed).toContainText("Sync is busy.");
   await expect(sessions).toContainText("Only when asked");
-  await expect(button(settings, "Save changes")).toBeDisabled();
-  await button(settings, "Retry sharing change").click();
+  await button(failed, "Retry sharing change").click();
   await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
   await expect(sessions).toContainText("Share automatically");
   expect(
@@ -324,7 +327,7 @@ test("an acknowledged sharing save stays visible while the workspace refresh fai
   await expect(
     settings.getByRole("combobox", { name: "Skills sharing" }),
   ).toContainText("Only when asked");
-  await expect(button(settings, "Retry sharing change")).toHaveCount(0);
+  await expect(button(settings, "Sharing not saved")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -369,7 +372,7 @@ test("source picker cancellation and disconnect confirmation preserve unrelated 
     .click();
   await page
     .getByRole("dialog", { name: "Disconnect folder?" })
-    .getByRole("button", { name: "Stay", exact: true })
+    .getByRole("button", { name: "Cancel", exact: true })
     .click();
   expect(
     (await settingsCalls(page)).some(
@@ -1257,7 +1260,7 @@ test("Save Discard and Stay navigation protect drafts, including a failed Save",
   await name.fill("Keep this edit");
   await button(settings, "Devices").click();
   let guard = page.getByRole("dialog", { name: "Save your changes?" });
-  await guard.getByRole("button", { name: "Stay", exact: true }).click();
+  await guard.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(name).toHaveValue("Keep this edit");
   await button(settings, "Devices").click();
   guard = page.getByRole("dialog", { name: "Save your changes?" });
@@ -1606,7 +1609,7 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
     name: "Save your changes?",
     exact: true,
   });
-  await guard.getByRole("button", { name: "Stay", exact: true }).click();
+  await guard.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
     settings.getByRole("textbox", { name: "Display name", exact: true }),
   ).toHaveValue("Unsaved name");
@@ -1616,7 +1619,7 @@ test("profile drafts guard service setup and confirmed sign-out clears the Setti
   await expect(confirm).toContainText(
     "Assistants that connect through Hosted MCP are signed out too, so restart any that are open. Settings → Connections lists any you need to sign out yourself.",
   );
-  await confirm.getByRole("button", { name: "Stay", exact: true }).click();
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
   await button(settings, "Sign out").click();
   await confirm.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(settings).toHaveCount(0);
@@ -1764,7 +1767,7 @@ test("migration uses each current role and personal exceptions in the comparison
     "New items: Publish directly",
   );
   await expect(dialog).toContainText("People keep their current roles");
-  await dialog.getByRole("button", { name: "Stay", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(
     (await settingsCalls(page)).filter(
       (call) => call.args.action === "save-role-policy",

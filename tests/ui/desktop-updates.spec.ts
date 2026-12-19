@@ -486,7 +486,7 @@ test("the app-menu check preserves Settings drafts through Stay and Discard", as
     exact: true,
   });
   await expect(guard).toBeVisible();
-  await guard.getByRole("button", { name: "Stay", exact: true }).click();
+  await guard.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(name).toHaveValue("Keep this project name");
   await expect(updatesPanel(page)).toHaveCount(0);
   await emitMenuCheck(page);

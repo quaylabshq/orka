@@ -80,6 +80,6 @@ test("a refused leave keeps its message in the open dialog", async ({
     "Sync queued changes before leaving this project.",
   );
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Stay", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });

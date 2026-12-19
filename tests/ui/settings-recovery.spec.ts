@@ -40,7 +40,7 @@ for (const section of ["General", "Profile"])
     await name.fill("Saved from header navigation");
     await openRequests();
     await expect(dialog).toBeVisible();
-    await button(dialog, "Stay").click();
+    await button(dialog, "Cancel").click();
     await expect(name).toHaveValue("Saved from header navigation");
     await openRequests();
     await button(dialog, "Save").click();
@@ -79,8 +79,8 @@ for (const section of ["Profile", "Permissions"])
     await expect(dialog.getByRole("alert")).toContainText(
       section === "Profile" ? "Enter a name" : "no confirmed result",
     );
-    await expect(button(dialog, "Stay")).toBeEnabled();
-    await button(dialog, "Stay").click();
+    await expect(button(dialog, "Cancel")).toBeEnabled();
+    await button(dialog, "Cancel").click();
     await expect(
       settings.getByRole("heading", { name: section, exact: true }),
     ).toBeVisible();
@@ -100,7 +100,7 @@ for (const section of ["Profile", "Permissions"])
     await button(settings, "Devices").click();
     const dialog = page.getByRole("dialog", { name: "Save your changes?" });
     await button(dialog, "Save").click();
-    await expect(button(dialog, "Stay")).toBeDisabled();
+    await expect(button(dialog, "Cancel")).toBeDisabled();
     await expect(button(dialog, "Discard")).toBeDisabled();
     await expect(button(dialog, "Save")).toBeDisabled();
     await page.keyboard.press("Escape");
@@ -165,11 +165,14 @@ test("G5: unsupported profiles are read-only before editing", async ({
 }) => {
   const settings = await settingsFixture(page, { profileSupported: false });
   await button(settings, "Profile").click();
-  await expect(
-    settings.getByText("This service does not support profile edits yet.", {
-      exact: false,
-    }),
-  ).toBeVisible();
+  await button(settings, "Read only").click();
+  const readOnly = page.getByRole("dialog", {
+    name: "Profile edits unavailable",
+  });
+  await expect(readOnly).toContainText(
+    "This service does not support profile edits yet.",
+  );
+  await button(readOnly, "Close").click();
   await expect(
     settings.getByRole("textbox", { name: "Display name", exact: true }),
   ).toBeDisabled();
@@ -346,7 +349,7 @@ test("C1: native quit and reload guard drafts and honor Stay or Discard", async 
     (window as any).settingsEmit("settings-close-requested", "quit"),
   );
   const dialog = page.getByRole("dialog", { name: "Save your changes?" });
-  await button(dialog, "Stay").click();
+  await button(dialog, "Cancel").click();
   await expect(name).toHaveValue("Unsaved name");
   expect(
     (await settingsCalls(page)).filter(
@@ -400,7 +403,7 @@ test("closing to the menu bar discards Settings and protects edits after reopeni
   await page.evaluate(() =>
     (window as any).settingsEmit("settings-close-requested", "quit"),
   );
-  await button(dialog, "Stay").click();
+  await button(dialog, "Cancel").click();
   await expect(name).toHaveValue("Protected after reopening");
   await page.evaluate(() =>
     (window as any).settingsEmit("settings-close-requested", "quit"),

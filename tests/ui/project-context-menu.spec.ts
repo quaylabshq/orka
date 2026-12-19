@@ -83,7 +83,7 @@ test("the Source folders shortcut preserves drafts through Stay and focuses the 
   const menu = await projectMenu(page, "Website");
   await menu.getByRole("menuitem", { name: "Source folders…" }).press("Enter");
   const guard = page.getByRole("dialog", { name: "Save your changes?" });
-  await guard.getByRole("button", { name: "Stay", exact: true }).press("Enter");
+  await guard.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
   await expect(name).toHaveValue("Unsaved Orka name");
   await expect(
     page.getByRole("combobox", { name: "Select project", exact: true }),
@@ -219,7 +219,7 @@ test("project context navigation preserves a settings draft until explicitly dis
     exact: true,
   });
   await expect(guard).toBeVisible();
-  await guard.getByRole("button", { name: "Stay", exact: true }).click();
+  await guard.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(name).toHaveValue("Unsaved Orka name");
   await expect(
     page.getByRole("combobox", { name: "Select project", exact: true }),
@@ -613,7 +613,7 @@ test("archiving from the picker respects the unsaved settings guard", async ({
     .click();
   await page
     .getByRole("dialog", { name: "Save your changes?" })
-    .getByRole("button", { name: "Stay" })
+    .getByRole("button", { name: "Cancel" })
     .click();
   await expect(name).toHaveValue("Unsaved project name");
   expect(
@@ -672,7 +672,7 @@ test("keyboard focus follows the choice made in the settings guard for delete", 
   for (const fromRow of [false, true]) {
     await openGuard(fromRow);
     await guard
-      .getByRole("button", { name: "Stay", exact: true })
+      .getByRole("button", { name: "Cancel", exact: true })
       .press("Enter");
     await expect(guard).toHaveCount(0);
     await expect(picker).toBeFocused();

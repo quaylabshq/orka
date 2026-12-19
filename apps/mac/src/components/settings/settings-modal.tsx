@@ -19,6 +19,7 @@ import { Switch } from "../ui/switch.js";
 import { SegmentedControl } from "../ui/segmented-control.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { LoadingRegion } from "../ui/loading-region.js";
+import { EmptyState } from "../ui/empty-state.js";
 import {
   productAction,
   DesktopUsageScreen,
@@ -30,6 +31,7 @@ import {
 import { useConnectProject } from "../projects/use-project-setup.js";
 import {
   SettingsNavigation,
+  settingsSections,
   type SettingsSection,
 } from "./settings-navigation.js";
 import { SettingsGeneral, SettingsFolder } from "./settings-sections.js";
@@ -794,14 +796,21 @@ export const SettingsModal = forwardRef<
             {!project &&
             ["general", "members", "permissions"].includes(section) ? (
               <>
-                <SettingsHeading
-                  title={section[0].toUpperCase() + section.slice(1)}
+                <SettingsHeading title={settingsSections[section].label} />
+                <EmptyState
+                  size="compact"
+                  heading="h3"
+                  title={
+                    state.projects.length
+                      ? "This project is no longer available"
+                      : "No projects yet"
+                  }
+                  description={
+                    state.projects.length
+                      ? "Choose another project."
+                      : "Create or join a project to manage its settings."
+                  }
                 />
-                <p>
-                  {state.projects.length
-                    ? "This project is no longer available. Choose another project."
-                    : "Create or join a project to manage its settings."}
-                </p>
               </>
             ) : (
               <>
@@ -809,9 +818,32 @@ export const SettingsModal = forwardRef<
                   <>
                     <SettingsHeading
                       title="General"
-                      description="Project name, connected folders, and sharing."
+                      warnings={
+                        sharingEdit?.status === "failed"
+                          ? [
+                              {
+                                id: "sharing-failed",
+                                label: "Sharing not saved",
+                                title: "Couldn’t save the sharing choice",
+                                description:
+                                  sharingError ||
+                                  "The choice shows what this project saved last.",
+                                action: {
+                                  label: "Retry sharing change",
+                                  busy,
+                                  onAction: () =>
+                                    void saveSharing(
+                                      sharingEdit.kind,
+                                      sharingEdit.enabled,
+                                    ),
+                                },
+                              },
+                            ]
+                          : undefined
+                      }
                       action={
                         <Button
+                          size="sm"
                           variant="primary"
                           disabled={busy || !nameDirty}
                           onClick={() => void save()}
@@ -995,24 +1027,6 @@ export const SettingsModal = forwardRef<
                       {sharingEdit?.status === "saved" && (
                         <p role="status">Sharing choice saved.</p>
                       )}
-                      {sharingEdit?.status === "failed" && (
-                        <div className="settings-notice">
-                          <p role="alert">
-                            Couldn’t save the sharing choice. {sharingError}
-                          </p>
-                          <Button
-                            disabled={busy}
-                            onClick={() =>
-                              void saveSharing(
-                                sharingEdit.kind,
-                                sharingEdit.enabled,
-                              )
-                            }
-                          >
-                            Retry sharing change
-                          </Button>
-                        </div>
-                      )}
                     </section>
                   </>
                 )}
@@ -1020,9 +1034,27 @@ export const SettingsModal = forwardRef<
                   <>
                     <SettingsHeading
                       title="Sync & startup"
-                      description="Applies to all projects on this Mac."
+                      warnings={
+                        syncExtended
+                          ? [
+                              {
+                                id: "sync-slow",
+                                label: "Still loading",
+                                title: "Still checking preferences",
+                                description:
+                                  "You can use the other settings meanwhile.",
+                                action: {
+                                  label: "Try again",
+                                  busy,
+                                  onAction: () => void run(async () => {}),
+                                },
+                              },
+                            ]
+                          : undefined
+                      }
                       action={
                         <Button
+                          size="sm"
                           variant="primary"
                           disabled={busy || !syncDirty || syncUnavailable}
                           onClick={() => void save()}
@@ -1036,7 +1068,6 @@ export const SettingsModal = forwardRef<
                       <div className="settings-row">
                         <div>
                           <h3>Sync interval</h3>
-                          <p>How often Thencee checks for project updates.</p>
                           {sync.minutes &&
                             !["1", "5", "15"].includes(sync.minutes) && (
                               <p>
@@ -1134,19 +1165,6 @@ export const SettingsModal = forwardRef<
                       </div>
                       <SettingsDiagnostics state={state} />
                     </div>
-                    {syncExtended && (
-                      <p>
-                        Still checking preferences. You can use the other
-                        settings.{" "}
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => void run(async () => {})}
-                        >
-                          Retry
-                        </Button>
-                      </p>
-                    )}
                   </>
                 )}
                 {section === "updates" && <SettingsUpdates updates={updates} />}
@@ -1254,6 +1272,7 @@ export const SettingsModal = forwardRef<
                 : "Save your changes?"
           }
           className="settings-confirm"
+          error={error || undefined}
           onCloseAutoFocus={(event) => {
             const restore = guardCloseAutoFocus.current;
             if (!restore) return;
@@ -1273,7 +1292,7 @@ export const SettingsModal = forwardRef<
                 disabled={saving}
                 onClick={() => setPending(null)}
               >
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"
@@ -1319,13 +1338,16 @@ export const SettingsModal = forwardRef<
               outcome later.
             </p>
           )}
-          {error && <p role="alert">{error}</p>}
         </Modal>
       )}
       {confirmation && (
         <Modal
           title={`${confirmationLabel}?`}
           className="settings-confirm"
+          error={
+            (confirmation.action !== "signout" ? folderError : error) ||
+            undefined
+          }
           onClose={() => {
             if (!busy && !folderBusy) setConfirmation(null);
           }}
@@ -1351,7 +1373,7 @@ export const SettingsModal = forwardRef<
                 disabled={busy || folderBusy}
                 onClick={() => setConfirmation(null)}
               >
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"
@@ -1380,9 +1402,6 @@ export const SettingsModal = forwardRef<
                     ? `History from ${project?.sources?.find((source) => source.id === confirmation.sourceId)?.name ?? "the original source"} will appear under ${project?.sources?.find((source) => source.id === confirmation.targetSourceId)?.name ?? "the destination source"}. Existing access stays the same. New work uses the destination source.`
                     : "Projects and queued changes are kept. Sign in to this account again to resume sync. Assistants that connect through Hosted MCP are signed out too, so restart any that are open. Settings → Connections lists any you need to sign out yourself."}
           </p>
-          {confirmation.action !== "signout"
-            ? folderError && <p role="alert">{folderError}</p>
-            : error && <p role="alert">{error}</p>}
         </Modal>
       )}
     </RevertInFlight.Provider>
