@@ -59,6 +59,7 @@ import { projectAttention } from "../sync/sync-attention.js";
 import { useToastNotice, useToasts } from "../ui/toasts.js";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { writeError } from "../sync/sync-issues.js";
+import { PageHeading } from "../ui/page-heading.js";
 import "./reviews-page.css";
 
 export type ReviewsView = "open" | "history";
@@ -654,6 +655,7 @@ export function ReviewsPage({
           }}
         />
       )}
+      {!reviewed && <PageHeading>Reviews</PageHeading>}
       <div className="reviews-scroll" ref={scroll} hidden={Boolean(reviewed)}>
         {showReviews && (
           <div className="reviews-toolbar">
