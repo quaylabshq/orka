@@ -53,6 +53,8 @@ export async function resourceLibraryFixture(
     nativeForkAfterRefresh?: boolean;
     deferredTitleId?: string;
     failTitles?: boolean;
+    /** Every refresh of local items fails until a spec clears `failCatalog`. */
+    failRefresh?: boolean;
     projectName?: string;
     publicLinks?: boolean;
     browserHandoffs?: boolean;
@@ -86,7 +88,7 @@ export async function resourceLibraryFixture(
       user: "user",
       apiUrl: "https://library.example",
       calls: [],
-      failCatalog: false,
+      failCatalog: options.failRefresh ?? false,
       busyCatalog: false,
       folderState: "connected",
       catalogErrors: [],
