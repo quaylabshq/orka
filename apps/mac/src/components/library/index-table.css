@@ -183,6 +183,11 @@
   user-select: none;
 }
 
+.index-table-open[data-untitled] {
+  color: var(--text-tertiary);
+  font-weight: var(--font-weight-regular);
+}
+
 .index-table-open:focus-visible {
   outline-offset: 2px;
 }

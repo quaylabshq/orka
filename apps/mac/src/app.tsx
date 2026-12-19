@@ -106,6 +106,7 @@ import {
   resourceDisplayTitle,
   displayText,
   sessionFallbackTitle,
+  untitledTitle,
 } from "./components/library/resource-presentation.js";
 import {
   SettingsModal,
@@ -844,7 +845,8 @@ function WorkspaceApp({
             )
           : (item.kind === "skill" &&
               skillSummaries[skillSummaryKey(item)]?.name) ||
-              resourceDisplayTitle(item.title, projectPath),
+              resourceDisplayTitle(item.title, projectPath) ||
+              untitledTitle(item.kind),
       ),
     [sessionTitles.previews, skillSummaries, projectPath],
   );

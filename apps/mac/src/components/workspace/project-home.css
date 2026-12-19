@@ -197,6 +197,10 @@
   letter-spacing: var(--label-sm-letter-spacing);
 }
 
+.home-update-title[data-untitled] {
+  color: var(--text-tertiary);
+}
+
 .home-update-metadata {
   @apply truncate;
   color: var(--text-tertiary);

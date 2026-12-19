@@ -36,6 +36,7 @@ import type { ResourceRow } from "./resource-catalog.js";
 import { statusRank, type IndexStatus } from "../skills/skill-status.js";
 import { SourceLabel, sourceName } from "../projects/source-label.js";
 import { UpdatedTime } from "../ui/updated-time.js";
+import { untitledTitle } from "./resource-presentation.js";
 import type { SkillSummaries } from "../skills/use-skill-summaries.js";
 import { useHoverPreview } from "../ui/use-hover-preview.js";
 import "./index-table.css";
@@ -635,6 +636,9 @@ const IndexRow = React.memo(function IndexRow({
                   ?.map((copy) => copy.resourceId)
                   .join(" ")}
                 title={resource.title}
+                data-untitled={
+                  title === untitledTitle(resource.kind) || undefined
+                }
                 aria-label={titleDetail ? rowLabel : undefined}
                 aria-describedby={peekId}
                 onClick={(event) => {

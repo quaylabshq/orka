@@ -53,6 +53,8 @@ export async function resourceLibraryFixture(
     nativeForkAfterRefresh?: boolean;
     deferredTitleId?: string;
     failTitles?: boolean;
+    /** Adds a shared session with no title, updated last so it lists first. */
+    untitledSession?: boolean;
     /** Every refresh of local items fails until a spec clears `failCatalog`. */
     failRefresh?: boolean;
     projectName?: string;
@@ -183,6 +185,13 @@ export async function resourceLibraryFixture(
                 source,
                 logicalPath,
               }))
+            : []),
+          ...(options.untitledSession && kind === "session"
+            ? [
+                resource(kind, "untitled", "", "user", {
+                  updatedAt: "2026-11-12T11:00:00Z",
+                }),
+              ]
             : []),
           ...Array.from({ length: options.extraRows ?? 0 }, (_, index) =>
             resource(

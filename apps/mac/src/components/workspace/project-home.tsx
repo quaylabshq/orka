@@ -12,6 +12,7 @@ import { groupSkillCopies } from "../library/resource-catalog.js";
 import {
   resourceDisplayTitle,
   sessionFallbackTitle,
+  untitledTitle,
 } from "../library/resource-presentation.js";
 import {
   sessionTitleWarning,
@@ -209,7 +210,8 @@ export function ProjectHome({
                         )
                       : (item.kind === "skill" &&
                           skillSummaries[skillSummaryKey(item)]?.name) ||
-                        resourceDisplayTitle(item.title, project.path);
+                        resourceDisplayTitle(item.title, project.path) ||
+                        untitledTitle(item.kind);
                   const actor = memberName(item.updatedBy);
                   const time = updatedTime(item.updatedAt, now);
                   return (
@@ -236,7 +238,14 @@ export function ProjectHome({
                               />
                             </span>
                             <span className="home-update-description">
-                              <span className="home-update-title" title={title}>
+                              <span
+                                className="home-update-title"
+                                title={title}
+                                data-untitled={
+                                  title === untitledTitle(item.kind) ||
+                                  undefined
+                                }
+                              >
                                 {pendingTitles.has(item.resourceId) ? (
                                   <>
                                     <span className="sr-only">{title}</span>

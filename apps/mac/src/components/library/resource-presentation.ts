@@ -1,3 +1,14 @@
+import type { ProjectResource } from "../../types.js";
+
+const untitled: Record<ProjectResource["kind"], string> = {
+  session: "Untitled session",
+  skill: "Untitled skill",
+  memory: "Untitled memory",
+  plan: "Untitled plan",
+};
+
+export const untitledTitle = (kind: ProjectResource["kind"]) => untitled[kind];
+
 export const displayText = (value: string) =>
   value.replace(/\s*\u2014\s*/g, " · ");
 
@@ -14,7 +25,7 @@ export function sessionFallbackTitle(title: string): string {
     clean.startsWith("<") ||
     /^Imported session$/i.test(clean)
   ) {
-    return "Untitled session";
+    return untitled.session;
   }
   return displayText(clean);
 }
