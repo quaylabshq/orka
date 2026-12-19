@@ -7,7 +7,7 @@
   width: calc(var(--space-8) + var(--space-half));
   height: var(--space-5);
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-full);
   background: var(--bg-control-pressed);
   cursor: default;
@@ -37,12 +37,8 @@
   transform: translateX(calc(var(--space-3) + var(--space-half)));
 }
 
-.th-switch:is(:hover, [data-force~="hover"]):not([data-state="checked"]) {
-  border-color: var(--border-strong);
-}
-
 .th-switch:is(:focus-visible, [data-force~="focus"]) {
-  outline: var(--focus-width) solid var(--border-focus);
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 

@@ -1,5 +1,10 @@
 /* Gallery layout and chrome only. Component styles live in ../src/components. */
 
+/* The gallery is a document, so it sits on the content sheet. The sample screen shows the frame. */
+:root {
+  background: var(--bg-content);
+}
+
 body {
   margin: 0;
 }
@@ -17,20 +22,30 @@ body {
   gap: var(--space-4);
   height: var(--layout-toolbar-height);
   padding: 0 var(--space-6);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-edge);
   background: var(--bg-subtle);
+}
+
+.g-header__choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-small);
 }
 
 .g-header__title {
   margin: 0;
+  white-space: nowrap;
   font: var(--text-title);
   letter-spacing: var(--text-title-tracking);
 }
 
 .g-header__nav {
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-3);
   margin-left: auto;
+  font: var(--text-small);
+  white-space: nowrap;
 }
 
 .g-header__nav a {
@@ -64,9 +79,8 @@ body {
   gap: var(--space-3);
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-block);
-  background: var(--bg-subtle);
+  background: var(--bg-raised);
   color: var(--fg-muted);
 }
 
@@ -83,8 +97,6 @@ body {
 
 .g-section__title {
   margin: 0 0 var(--space-3);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-subtle);
   font: var(--text-heading);
   letter-spacing: var(--text-heading-tracking);
 }
@@ -261,7 +273,6 @@ body {
 .g-radius {
   width: var(--space-12);
   height: var(--space-12);
-  border: 1px solid var(--border-default);
   background: var(--bg-control);
 }
 
@@ -312,6 +323,90 @@ body {
 
 .g-motion__dot[data-moved="true"] {
   transform: translateX(calc(var(--space-16) * 3 - var(--space-4)));
+}
+
+/* Surfaces */
+
+.g-theme {
+  background: var(--bg-content);
+  color: var(--fg-default);
+}
+
+.g-ladder {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-ladder__strip {
+  display: grid;
+}
+
+/* Bars touch, so the step between neighbors is what the eye judges. */
+.g-ladder__rung {
+  display: grid;
+  grid-template-columns: calc(var(--space-16) * 1.5) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  font: var(--text-small);
+}
+
+.g-ladder__swatch {
+  grid-row: 1 / span 3;
+  min-height: var(--space-12);
+}
+
+.g-ladder__name {
+  padding-top: var(--space-1);
+  font: var(--text-label);
+}
+
+.g-steps td:not(:first-child) {
+  font-variant-numeric: tabular-nums;
+}
+
+.g-edges {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-edges__select {
+  width: calc(var(--space-16) * 3);
+}
+
+/* Focus */
+
+.g-focus-cell {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.g-focus-numbers {
+  display: grid;
+  gap: var(--space-half);
+  margin: 0;
+  font: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.g-focus-numbers div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.g-focus-numbers dt {
+  color: var(--fg-muted);
+}
+
+.g-focus-numbers dd {
+  margin: 0;
 }
 
 /* Shape */
@@ -368,8 +463,8 @@ body {
   justify-self: stretch;
   height: calc(var(--space-16) * 4.5);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background: var(--bg-raised);
   transform: translateZ(0);
 }
 
@@ -391,8 +486,8 @@ body {
   justify-self: stretch;
   gap: var(--space-3);
   padding: var(--space-4);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background: var(--bg-raised);
 }
 
 .g-loading__row {
@@ -403,12 +498,14 @@ body {
 .g-frame {
   justify-self: stretch;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background: var(--bg-raised);
 }
 
+/* A table sits on the page, as it does in a window. */
 .g-frame--table {
   max-width: calc(var(--space-16) * 11);
+  background: none;
 }
 
 .g-toast {
@@ -427,7 +524,6 @@ body {
 /* Pill items sit 8px in, so the frame takes their 16px half height plus the gap. */
 .g-sidebar-specimen {
   height: auto;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
 }
 
@@ -440,7 +536,8 @@ body {
   width: 1160px;
   height: 800px;
   overflow: hidden;
-  border: 1px solid var(--border-default);
+  /* The window frame macOS draws around every window, not part of the interface. */
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
   background: var(--bg-app);
   box-shadow: var(--shadow-lg);
@@ -468,11 +565,17 @@ body {
   font: var(--text-caption);
 }
 
+/* The content sheet rests on the frame: white on soft gray in light; in dark the two are one tone. */
 .g-window__main {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  margin: var(--space-2) var(--space-2) var(--space-2) 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--bg-content);
+  box-shadow: var(--shadow-sm);
 }
 
 .g-window__banner {
@@ -486,6 +589,7 @@ body {
   min-height: 0;
 }
 
+/* The list and detail panes share the app tone, so a hairline divides them. */
 .g-window__list {
   align-content: start;
   overflow: auto;
@@ -555,12 +659,6 @@ body {
   padding: var(--space-4);
 }
 
-.g-island {
-  justify-self: stretch;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-}
-
 .g-focus__list {
   padding: 0;
 }
@@ -568,15 +666,14 @@ body {
 .g-detail__body code {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--bg-control);
+  background: var(--bg-field);
 }
 
 .g-code {
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-block);
-  background: var(--bg-subtle);
+  background: var(--bg-field);
 }
 
 .g-detail__body .g-code code {

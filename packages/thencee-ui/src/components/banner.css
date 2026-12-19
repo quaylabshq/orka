@@ -1,4 +1,5 @@
-/* Inline banner. It lives in a slot whose height is always reserved, so showing it moves nothing. */
+/* Inline banner. It lives in a slot whose height is always reserved, so showing it moves nothing.
+   Its tinted fill separates it from the page; the edge appears only under more contrast. */
 
 .th-banner-slot {
   box-sizing: border-box;
@@ -15,7 +16,7 @@
   min-width: 0;
   height: 100%;
   padding: 0 calc(var(--space-1) + var(--curve-inset)) 0 var(--space-3);
-  border: 1px solid var(--border-info);
+  border: 1px solid var(--border-edge);
   border-radius: var(--radius-block);
   background: var(--bg-info-subtle);
   color: var(--fg-default);
@@ -46,7 +47,6 @@
 }
 
 .th-banner--warning {
-  border-color: var(--border-warning);
   background: var(--bg-warning-subtle);
 }
 
@@ -55,7 +55,6 @@
 }
 
 .th-banner--danger {
-  border-color: var(--border-danger);
   background: var(--bg-danger-subtle);
 }
 
@@ -64,7 +63,6 @@
 }
 
 .th-banner--success {
-  border-color: var(--border-success);
   background: var(--bg-success-subtle);
 }
 

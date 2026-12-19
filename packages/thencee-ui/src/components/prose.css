@@ -1,0 +1,248 @@
+/* Prose: rendered Markdown inside a reading column. It is the one piece that spaces its own children,
+   because Markdown arrives as bare elements with no layout around them. Blocks such as code and quotes
+   sit on the subtle surface instead of behind lines. */
+
+.th-prose {
+  min-width: 0;
+  color: var(--fg-default);
+  font: var(--text-body);
+  letter-spacing: var(--text-body-tracking);
+  overflow-wrap: anywhere;
+}
+
+.th-prose
+  :where(
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+    p,
+    ul,
+    ol,
+    li,
+    blockquote,
+    pre,
+    table,
+    figure,
+    figcaption,
+    hr
+  ) {
+  margin: 0;
+}
+
+/* Rhythm: one step between blocks, more above a heading, less below it. */
+.th-prose > * + *,
+.th-prose li > * + *,
+.th-prose blockquote > * + * {
+  margin-top: var(--space-3);
+}
+
+.th-prose > * + :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: var(--space-6);
+}
+
+.th-prose > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: var(--space-2);
+}
+
+.th-prose h1 {
+  font: var(--text-heading);
+  letter-spacing: var(--text-heading-tracking);
+}
+
+.th-prose h2 {
+  font: var(--text-title);
+  letter-spacing: var(--text-title-tracking);
+}
+
+.th-prose :is(h3, h4, h5, h6) {
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+.th-prose :is(h4, h5, h6) {
+  color: var(--fg-muted);
+}
+
+.th-prose :is(ul, ol) {
+  padding-inline-start: var(--space-6);
+}
+
+.th-prose li + li,
+.th-prose li > :is(ul, ol) {
+  margin-top: var(--space-1);
+}
+
+.th-prose li::marker {
+  color: var(--fg-muted);
+}
+
+/* Task lists line their boxes up with the text edge. The boxes are read-only in a reader. */
+.th-prose :is(ul, ol):has(> li > input[type="checkbox"]) {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.th-prose li > input[type="checkbox"] {
+  margin: 0 var(--space-2) 0 0;
+  vertical-align: middle;
+  accent-color: var(--bg-accent);
+}
+
+.th-prose a {
+  border-radius: var(--radius-sm);
+  color: var(--fg-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--border-default);
+  text-underline-offset: var(--space-half);
+  transition-property: text-decoration-color, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+.th-prose a:is(:hover, [data-force~="hover"]) {
+  text-decoration-color: currentcolor;
+}
+
+.th-prose a:is(:active, [data-force~="active"]) {
+  opacity: var(--opacity-pressed);
+}
+
+.th-prose a:is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: var(--focus-offset);
+}
+
+.th-prose a[aria-disabled="true"] {
+  color: var(--fg-muted);
+  text-decoration: none;
+  pointer-events: none;
+}
+
+.th-prose :not(pre) > code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+}
+
+.th-prose :is(pre, blockquote, table, .th-prose__code) {
+  border-radius: var(--radius-block);
+  background: var(--bg-subtle);
+}
+
+.th-prose pre {
+  overflow-x: auto;
+  padding: var(--space-3) var(--space-4);
+  font: var(--text-code);
+  letter-spacing: var(--text-code-tracking);
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+.th-prose pre > code {
+  font: inherit;
+}
+
+/* A code block with its language and a copy action above the code. */
+.th-prose__code {
+  overflow: hidden;
+}
+
+.th-prose__code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) 0 var(--space-4);
+  color: var(--fg-muted);
+  font: var(--text-caption);
+  letter-spacing: var(--text-caption-tracking);
+}
+
+.th-prose .th-prose__code > pre {
+  border-radius: 0;
+  background: none;
+}
+
+.th-prose blockquote {
+  padding: var(--space-3) var(--space-4);
+  color: var(--fg-muted);
+}
+
+/* Wide tables scroll inside their own box instead of widening the column. */
+.th-prose table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+
+.th-prose :is(th, td) {
+  min-width: var(--space-16);
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  vertical-align: top;
+}
+
+.th-prose :is(th, td):first-child {
+  padding-inline-start: var(--space-4);
+}
+
+.th-prose :is(th, td):last-child {
+  padding-inline-end: var(--space-4);
+}
+
+.th-prose thead th {
+  padding-top: var(--space-2);
+  color: var(--fg-muted);
+  font: var(--text-caption);
+  letter-spacing: var(--text-caption-tracking);
+}
+
+.th-prose tbody tr:last-child > * {
+  padding-bottom: var(--space-2);
+}
+
+.th-prose :is(pre, table):is(:focus-visible, [data-force~="focus"]) {
+  outline: var(--focus-width) solid var(--border-focus);
+  outline-offset: var(--focus-offset);
+}
+
+/* A thematic break is a line the author wrote, so it stays a line. */
+.th-prose hr {
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.th-prose > hr,
+.th-prose > hr + * {
+  margin-top: var(--space-6);
+}
+
+.th-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-block);
+}
+
+/* Loading: skeleton lines in place of paragraphs. */
+.th-prose > .th-skeleton {
+  width: 100%;
+}
+
+.th-prose > .th-skeleton:nth-child(4n + 2) {
+  width: 92%;
+}
+
+.th-prose > .th-skeleton:nth-child(4n + 3) {
+  width: 96%;
+}
+
+.th-prose > .th-skeleton:nth-child(4n) {
+  width: 64%;
+}
