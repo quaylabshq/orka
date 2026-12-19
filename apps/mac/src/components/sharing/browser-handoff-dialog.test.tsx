@@ -1114,12 +1114,11 @@ test("live session hash or revision updates keep an open handoff dialog active, 
   );
   rerender(ui(makeResource("h2", true)));
 
-  // In-flight create must not be hidden behind an enabled Close button or stale screen
-  expect(
-    screen
-      .getAllByRole("button", { name: /^Close$/ })
-      .every((button) => (button as HTMLButtonElement).disabled),
-  ).toBe(true);
+  // In-flight create must not be hidden behind an enabled way out or stale screen
+  const exits = screen.getAllByRole("button", { name: /^(Close|Cancel)$/ });
+  expect(exits.every((button) => (button as HTMLButtonElement).disabled)).toBe(
+    true,
+  );
   expect(screen.queryByText(/no longer available/)).toBeNull();
   expect(screen.getByRole("button", { name: "Creating link…" })).toBeTruthy();
 

@@ -96,7 +96,6 @@
   .source-folder-result {
     @apply block text-body-xs text-secondary;
   }
-  /* Open blocks inside a dialog: the card line, no fill of their own. */
   .repository-folder-options,
   .repository-connection-summary {
     @apply rounded-xl border border-card-edge;
@@ -139,7 +138,6 @@
   .repository-picker-field {
     @apply flex min-w-0 flex-col gap-2 text-label-xs;
   }
-  /* Clone to: the path on one line, Change… beside it. */
   .repository-location-value {
     @apply flex min-w-0 items-center gap-2;
   }

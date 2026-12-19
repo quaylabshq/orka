@@ -7,7 +7,6 @@ import { useUiMotion } from "./use-ui-motion.js";
 import { ToastViewport, useToastEscape } from "./toasts.js";
 import "./modal.css";
 
-/** Width by dialog type: compact for a confirm or notice, default for a form or share, wide for a review. */
 export type ModalSize = "compact" | "default" | "wide";
 
 interface DialogEvents {
@@ -21,25 +20,15 @@ interface DialogEvents {
 export interface ModalProps extends DialogEvents {
   title: string;
   heading?: string;
-  /** What the dialog acts on, under the title: an icon, its name and quiet facts, on one line. */
   subject?: { icon: LucideIcon; name: string; meta?: string };
-  /** One or two sentences under the title: the consequence in a confirm, the fact in a notice. */
   description?: React.ReactNode;
-  /** Names the work in progress on the reserved line, in three words or fewer. An error replaces it. */
   progress?: string;
   onClose: () => void;
   size?: ModalSize;
   footer?: React.ReactNode;
-  /** Shown on the reserved line above the actions; the dialog stays open and keeps what was typed. */
   error?: string;
-  /** Lets a long error wrap and scroll instead of clamping to two lines. */
   fullWidthError?: boolean;
-  /**
-   * Dialogs have no corner close: Cancel or Close in the footer, and Escape, close them. A dialog with
-   * no footer gets a Close button there, unless this is false.
-   */
   closeButton?: boolean;
-  /** Accessible name of that Close button, when it needs more than “Close”. */
   closeLabel?: string;
   closeDisabled?: boolean;
   className?: string;
@@ -170,11 +159,6 @@ const focusable = "input, select, textarea, button, a[href], [tabindex]";
 const textEntry =
   "input:not([type=checkbox], [type=radio], [type=button], [type=hidden]), textarea";
 
-/**
- * Focus on open, in order: an element marked data-autofocus; the first text field in the body; the
- * footer's last button, the main action, unless it destroys something, when Cancel (the first) takes
- * focus instead; any other control; the frame.
- */
 function focusModalContent(event: Event) {
   const frame = event.currentTarget as HTMLElement;
   event.preventDefault();

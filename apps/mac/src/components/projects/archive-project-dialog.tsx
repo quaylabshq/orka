@@ -4,7 +4,6 @@ import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 
-/** Archiving is reversible, so the confirm focuses its action, not Cancel. */
 export function ArchiveProjectDialog({
   project,
   onArchive,

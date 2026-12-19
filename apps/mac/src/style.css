@@ -711,7 +711,6 @@
     max-width: var(--resource-detail-max-width);
     align-self: center;
   }
-  /* A pill holding pills: the chosen segment is a pill inside the track. */
   .segmented-control {
     @apply inline-flex p-0.5;
     border-radius: var(--radius-control);
@@ -1132,7 +1131,6 @@
     @apply fixed inset-0 z-10;
     background: var(--state-scrim);
   }
-  /* A dialog takes the content tone and the dialog edge, not the lighter panel tone of menus. */
   .modal {
     @apply fixed left-1/2 top-1/2 z-20 max-h-[90vh] w-[440px] max-w-[calc(100vw-48px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border p-7;
     border-color: var(--border-overlay);
@@ -1167,7 +1165,6 @@
   .source-folders-heading h3 {
     @apply m-0 text-label-sm;
   }
-  /* An open block: a dialog's blocks take its tone and show only their line. */
   .source-folder-list {
     @apply overflow-hidden rounded-xl;
     box-shadow: inset 0 0 0 1px var(--border-card);
@@ -1232,7 +1229,6 @@
   .project-sharing-choice strong {
     @apply text-label-sm;
   }
-  /* In the Sharing disclosure the choices are an open block: the card line, no fill of their own. */
   .create-project-modal .project-sharing {
     margin: 0;
   }
@@ -1288,7 +1284,6 @@
   .folder-connection p strong {
     @apply font-medium;
   }
-  /* A drawer is a dialog at the window's edge: the content tone and the dialog edge on its open side. */
   .drawer {
     @apply fixed bottom-0 right-0 top-0 z-20 w-[380px] max-w-full overflow-y-auto border-l p-7;
     border-color: var(--border-overlay);
@@ -1404,7 +1399,6 @@
   border-radius: var(--field-radius);
   padding: 8px;
 }
-/* The loading shape is an open block in the dialog; only its bars take the tint. */
 .governance-dialog .review-skeleton {
   background: none;
 }

@@ -2,16 +2,12 @@ import React, { useId } from "react";
 import { ChevronRightIcon, type LucideIcon } from "lucide-react";
 import { Switch } from "./switch.js";
 
-// Dialog pieces from the design system: th-choice, th-disclosure and th-path. Each renders package
-// classes only, so the app and the gallery draw them the same way.
-
 export type ChoiceOption<T extends string> = {
   value: T;
   title: string;
   hint?: React.ReactNode;
 };
 
-/** One choice from a short list where each option needs a one-line hint, such as who can see a link. */
 export function ChoiceGroup<T extends string>({
   legend,
   meta,
@@ -59,7 +55,6 @@ export function ChoiceGroup<T extends string>({
   );
 }
 
-/** Several choices from a list, such as teammates. Past five it scrolls inside its block. */
 export function CheckList({
   legend,
   options,
@@ -108,7 +103,6 @@ export function CheckList({
   );
 }
 
-/** An on and off setting: its title, the consequence as a hint, and a switch. Put it in SettingGroup. */
 export function Setting({
   title,
   hint,
@@ -134,7 +128,6 @@ export function SettingGroup({ children }: { children: React.ReactNode }) {
   return <div className="th-choice__options">{children}</div>;
 }
 
-/** Controls most people never change. The summary states their current values while closed. */
 export function Disclosure({
   icon: Icon,
   label,
@@ -167,7 +160,6 @@ export function Disclosure({
   );
 }
 
-/** A path or URL on one line; the head truncates so its last segment stays visible. */
 export function Path({ value, invalid }: { value: string; invalid?: boolean }) {
   const cut = value.replace(/\/+$/, "").lastIndexOf("/");
   const head = cut > 0 ? value.slice(0, cut) : "";

@@ -9,7 +9,6 @@ import { SegmentedControl } from "../ui/segmented-control.js";
 import { ChoiceGroup, Path } from "../ui/choice.js";
 import type { KnowledgeRole } from "../../types.js";
 
-// Content access names: View is the consumer role, Edit the contributor role.
 const roleChoices = [
   { value: "consumer", title: "View", hint: "Read and post in the Inbox" },
   { value: "contributor", title: "Edit", hint: "Also share to the team" },

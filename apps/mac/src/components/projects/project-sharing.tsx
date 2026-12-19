@@ -42,7 +42,6 @@ export function SharingModeSelect({
   );
 }
 
-/** The current sharing values in one line, for a closed Sharing disclosure. */
 export function sharingSummary(value: ProjectSharing) {
   const on = sharingChoices.filter(({ key }) => value[key]);
   if (!on.length) return "Nothing shares automatically";
@@ -82,7 +81,6 @@ export function ProjectSharingChoices({
   value: ProjectSharing;
   disabled: boolean;
   onChange: (value: ProjectSharing, kind: keyof ProjectSharing) => void;
-  /** setup: onboarding, with its legend; dialog: inside the Create project Sharing disclosure. */
   context?: "setup" | "settings" | "dialog";
 }) {
   const id = useId();

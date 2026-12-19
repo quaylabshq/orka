@@ -267,7 +267,6 @@ export function RepositoryPicker({
   const defaultName = selected?.fullName.split("/")[1] ?? "";
   const name = folderName ?? defaultName;
   const destination = directory && `${directory.replace(/\/+$/, "")}/${name}`;
-  // One macOS save panel picks the folder and names the checkout: its last segment is the name.
   const changeLocation = () =>
     run(async () => {
       const value = await save({
