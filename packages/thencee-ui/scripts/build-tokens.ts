@@ -5,9 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   componentTokens,
   contrastPairs,
-  defaultFocus,
   focusCss,
-  focusStyles,
+  focusStyle,
   moreContrastFocus,
   foundations,
   grayAlpha,
@@ -135,7 +134,7 @@ const shared = [
       ? []
       : [`--${name}: ${value === "transparent" ? value : ref(value)};`],
   ),
-  ...declarations(focusCss(focusStyles[defaultFocus])),
+  ...declarations(focusCss(focusStyle)),
 ];
 const moreContrast = [
   ...allTokens.flatMap(([name, token]) =>
@@ -201,9 +200,9 @@ console.log(
 );
 
 const flat = themes.flatMap((theme) =>
-  surfaceSteps.flatMap(({ label, a, b, kind, shadow }) => {
+  surfaceSteps.flatMap(({ label, a, b, kind, exempt }) => {
     const { ratio } = measureStep(theme, a, b);
-    return shadow !== theme && ratio < stepMinimum[kind]
+    return exempt?.theme !== theme && ratio < stepMinimum[kind]
       ? [`${theme}: ${label} ${ratio.toFixed(3)} < ${stepMinimum[kind]}`]
       : [];
   }),

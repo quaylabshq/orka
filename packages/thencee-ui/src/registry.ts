@@ -18,7 +18,10 @@ type Twelve<T> = readonly [T, T, T, T, T, T, T, T, T, T, T, T];
 
 /** Each step of every scale has one job, as in Radix Colors. */
 export const stepRoles: readonly { steps: readonly Step[]; role: string }[] = [
-  { steps: [1, 2], role: "App background, and panels, cards and wells" },
+  {
+    steps: [1, 2],
+    role: "Backgrounds: the content sheet, the app frame, panels, cards and wells",
+  },
   { steps: [3, 4, 5], role: "Component fills at rest, hover, pressed" },
   { steps: [6, 7, 8], role: "Borders: subtle, default, strong" },
   { steps: [9, 10], role: "Solid fill and its hover" },
@@ -41,9 +44,8 @@ export type Scale = { steps: Twelve<Hex>; contrast: Hex };
 export type RawScales = Record<ScaleName, Scale>;
 
 /**
- * Gray as translucent fills, `--gray-a1` to `--gray-a12`. Over the app background each one
- * paints exactly its gray step; over any other surface it steps that surface by the same
- * tone. Fills that sit on more than one surface (fields, controls, row states) use these.
+ * Gray as translucent fills, `--gray-a1` to `--gray-a12`. Over gray step 1 each one paints
+ * exactly its gray step; over any other surface it steps that surface by the same tone. Fills that sit on more than one surface (fields, controls, row states) use these.
  */
 export const alphaScale = "gray-a";
 
@@ -209,11 +211,21 @@ type Token = {
 };
 
 export const semanticTokens = {
-  "bg-app": { ref: ["gray", 1], use: "Window content" },
-  "bg-subtle": { ref: ["gray", 2], use: "Panels: the sidebar" },
+  "bg-app": {
+    ref: { light: ["gray", 2], dark: ["gray", 1] },
+    use: "App background: the window frame behind the sidebar and the content sheet. A soft gray in light; in dark the darkest tone, and the content sits on it directly",
+  },
+  "bg-content": {
+    ref: ["gray", 1],
+    use: "The content sheet, where lists, detail and editors sit. White in light, resting on the frame; the frame's own tone in dark",
+  },
+  "bg-subtle": {
+    ref: ["gray", 2],
+    use: "Panels: the sidebar. One with the frame in light, a step above it in dark",
+  },
   "bg-raised": {
     ref: ["gray", 2],
-    use: "Cards and grouped blocks in content. One step from the page, toward gray in light and lighter in dark",
+    use: "Cards and grouped blocks on the content sheet. One step from it, toward gray in light and lighter in dark",
   },
   "bg-panel": {
     ref: { light: ["gray", 1], dark: ["gray", 4] },
@@ -355,16 +367,17 @@ export function paint(
 
 /**
  * Text pairs the gallery reports against WCAG AA, 4.5:1. `on` names the surface under a
- * translucent background, the app background unless set. Focus is measured per style in
- * the gallery's Focus section.
+ * translucent background, the app background unless set: the darker of the two in light,
+ * so the worst case. Focus is measured in the gallery's Focus section.
  */
 export const contrastPairs: readonly {
   fg: TokenName;
   bg: SemanticName;
   on?: SemanticName;
-  min: 4.5 | 3;
+  min: 4.5;
 }[] = [
   { fg: "fg-default", bg: "bg-app", min: 4.5 },
+  { fg: "fg-default", bg: "bg-content", min: 4.5 },
   { fg: "fg-default", bg: "bg-subtle", min: 4.5 },
   { fg: "fg-default", bg: "bg-panel", min: 4.5 },
   { fg: "fg-default", bg: "bg-control-pressed", min: 4.5 },
@@ -372,10 +385,12 @@ export const contrastPairs: readonly {
   { fg: "fg-default", bg: "bg-current", on: "bg-subtle", min: 4.5 },
   { fg: "fg-default", bg: "bg-selected", min: 4.5 },
   { fg: "fg-muted", bg: "bg-app", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-content", min: 4.5 },
   { fg: "fg-muted", bg: "bg-subtle", min: 4.5 },
   { fg: "fg-muted", bg: "bg-raised", min: 4.5 },
   { fg: "fg-muted", bg: "bg-panel", min: 4.5 },
   { fg: "fg-muted", bg: "bg-field", min: 4.5 },
+  { fg: "fg-muted", bg: "bg-field", on: "bg-content", min: 4.5 },
   { fg: "fg-muted", bg: "bg-field", on: "bg-subtle", min: 4.5 },
   { fg: "fg-muted", bg: "bg-control", min: 4.5 },
   { fg: "fg-muted", bg: "bg-hover", min: 4.5 },
@@ -406,73 +421,35 @@ export const contrastPairs: readonly {
 export type Ink = { readonly ref: Ref; readonly alpha: number };
 
 /**
- * How keyboard focus looks. Components read five tokens: `--focus-ring` and `--focus-halo`
- * around controls, outside their edge after a `--focus-offset` gap, and `--focus-row` and
- * `--focus-fill` inside rows and sidebar items, as an inset line and a tone laid over the
- * row's own fill. Focus shows only for :focus-visible, so pointer clicks never draw it.
+ * How keyboard focus looks, and only for :focus-visible, so a pointer click never draws it.
+ * Components read four tokens: `--focus-ring` outside a control's edge after a
+ * `--focus-offset` gap, and `--focus-fill` and `--focus-row` inside rows and sidebar items,
+ * as a tone laid over the row's own fill and an inset line. Each is an outline, a
+ * background or a shadow, so focus never moves anything by a pixel.
  */
 export type FocusStyle = {
-  readonly label: string;
-  readonly summary: string;
   readonly ring?: {
     readonly ink: Ink;
     readonly width: number;
     readonly gap: number;
   };
-  readonly halo?: {
-    readonly ink: Ink;
-    readonly blur: number;
-    readonly spread: number;
-  };
-  readonly row?: {
-    readonly ink: Ink;
-    readonly width: number;
-    readonly blur?: number;
-  };
+  readonly row?: { readonly ink: Ink; readonly width: number };
   readonly fill?: Ink;
 };
 
 const text: Ref = ["gray", 12];
 
-/** Four quieter focus styles for the operator to choose from. The default ships in tokens.css. */
-export const focusStyles = {
-  hairline: {
-    label: "A. Neutral hairline",
-    summary:
-      "A 1px ring in the text color at half strength, 1px out from controls and inside rows.",
-    ring: { ink: { ref: text, alpha: 0.5 }, width: 1, gap: 1 },
-    row: { ink: { ref: text, alpha: 0.5 }, width: 1 },
-  },
-  surface: {
-    label: "B. Surface shift",
-    summary:
-      "Rows and sidebar items step one tone, with no ring. Buttons and fields get a soft 1px ring.",
-    ring: { ink: { ref: text, alpha: 0.3 }, width: 1, gap: 1 },
-    fill: { ref: ["gray-a", 3], alpha: 1 },
-  },
-  halo: {
-    label: "C. Soft halo",
-    summary:
-      "No hard ring: a faint edge and a blurred glow in the verdigris-tinted gray, outside controls and inside rows.",
-    halo: { ink: { ref: text, alpha: 0.18 }, blur: 6, spread: 2 },
-    row: { ink: { ref: text, alpha: 0.16 }, width: 1, blur: 8 },
-  },
-  tone: {
-    label: "D. Tone and hairline",
-    summary:
-      "Two quiet cues instead of one loud one. Rows take the hover tone plus a faint inner line, so focus still reads on selected rows and never looks like a stray hover. Controls take a 1px ring at 40%.",
-    ring: { ink: { ref: text, alpha: 0.4 }, width: 1, gap: 1 },
-    row: { ink: { ref: text, alpha: 0.22 }, width: 1 },
-    fill: { ref: ["gray-a", 2], alpha: 1 },
-  },
-} as const satisfies Record<string, FocusStyle>;
-export type FocusName = keyof typeof focusStyles;
-export const defaultFocus: FocusName = "tone";
+/**
+ * Surface shift. Rows and sidebar items step one tone, with no ring. Buttons and fields take
+ * a soft 1px ring in the text color at 30%, 1px out from their edge.
+ */
+export const focusStyle: FocusStyle = {
+  ring: { ink: { ref: text, alpha: 0.3 }, width: 1, gap: 1 },
+  fill: { ref: ["gray-a", 3], alpha: 1 },
+};
 
 /** Under more contrast, focus is a solid 2px ring in the text color everywhere. */
 export const moreContrastFocus: FocusStyle = {
-  label: "More contrast",
-  summary: "A solid 2px ring in the text color.",
   ring: { ink: { ref: text, alpha: 1 }, width: 2, gap: 1 },
   row: { ink: { ref: text, alpha: 1 }, width: 2 },
 };
@@ -481,12 +458,9 @@ const inkCss = ({ ref, alpha }: Ink) =>
   alpha === 1
     ? `var(${stepVar(ref)})`
     : `color-mix(in srgb, var(${stepVar(ref)}) ${Math.round(alpha * 100)}%, transparent)`;
-const none = "0 0 0 0 transparent";
-
-/** The five focus tokens as CSS declarations. */
+/** The focus tokens as CSS declarations. */
 export function focusCss({
   ring,
-  halo,
   row,
   fill,
 }: FocusStyle): Record<string, string> {
@@ -494,15 +468,9 @@ export function focusCss({
     "--focus-width": `${ring?.width ?? row?.width ?? 0}px`,
     "--focus-offset": `${ring?.gap ?? 0}px`,
     "--focus-ring": ring ? `${ring.width}px solid ${inkCss(ring.ink)}` : "none",
-    "--focus-halo": halo
-      ? `0 0 0 1px ${inkCss(halo.ink)}, 0 0 ${halo.blur}px ${halo.spread}px ${inkCss(halo.ink)}`
-      : none,
     "--focus-row": row
-      ? [
-          `inset 0 0 0 ${row.width}px ${inkCss(row.ink)}`,
-          ...(row.blur ? [`inset 0 0 ${row.blur}px ${inkCss(row.ink)}`] : []),
-        ].join(", ")
-      : none,
+      ? `inset 0 0 0 ${row.width}px ${inkCss(row.ink)}`
+      : "0 0 0 0 transparent",
     "--focus-fill": fill ? inkCss(fill) : "transparent",
   };
 }
@@ -525,17 +493,25 @@ export function pairContrast(
   return contrast(composite(resolveToken(theme, fg), surface), surface);
 }
 
-/** The surface ladder, from the app background up, as the gallery draws it. */
-export const surfaceLadder: readonly { rung: string; token: SemanticName }[] = [
-  { rung: "App background", token: "bg-app" },
-  { rung: "Sunken: fields, code", token: "bg-field" },
-  { rung: "Panel: sidebar", token: "bg-subtle" },
+/**
+ * The surface ladder as the gallery draws it, from the frame up. Fills are translucent, so
+ * each is shown on the surface it mostly sits on.
+ */
+export const surfaceLadder: readonly {
+  rung: string;
+  token: SemanticName;
+  on?: SemanticName;
+}[] = [
+  { rung: "App background: the frame", token: "bg-app" },
+  { rung: "Sidebar", token: "bg-subtle" },
+  { rung: "Content sheet", token: "bg-content" },
+  { rung: "Sunken: fields, code", token: "bg-field", on: "bg-content" },
   { rung: "Raised: cards", token: "bg-raised" },
   { rung: "Raised: selected rows", token: "bg-selected" },
   { rung: "Overlay: menus, dialogs, toasts", token: "bg-panel" },
-  { rung: "Control at rest", token: "bg-control" },
-  { rung: "Control on hover", token: "bg-control-hover" },
-  { rung: "Control pressed", token: "bg-control-pressed" },
+  { rung: "Control at rest", token: "bg-control", on: "bg-content" },
+  { rung: "Control on hover", token: "bg-control-hover", on: "bg-content" },
+  { rung: "Control pressed", token: "bg-control-pressed", on: "bg-content" },
 ];
 
 /** A token on its own, or a translucent fill and the surface under it. */
@@ -554,35 +530,68 @@ export const stepMinimum: Record<StepKind, number> = {
 };
 
 /**
- * Every pair of neighbors that tone alone must separate. `shadow` marks the one pair that
- * cannot step: a white overlay over a white page in light, whose shadow is its edge.
+ * Every pair of neighbors that tone alone must separate. `exempt` marks a pair that is not
+ * meant to step in one theme, and says what carries it instead.
  */
 export const surfaceSteps: readonly {
   label: string;
   a: Paint;
   b: Paint;
   kind: StepKind;
-  shadow?: Theme;
+  exempt?: { theme: Theme; why: string };
 }[] = [
-  { label: "Sidebar, content", a: "bg-subtle", b: "bg-app", kind: "region" },
-  { label: "Card, content", a: "bg-raised", b: "bg-app", kind: "region" },
   {
-    label: "Overlay, content",
+    label: "Sidebar, content sheet",
+    a: "bg-subtle",
+    b: "bg-content",
+    kind: "region",
+  },
+  {
+    label: "Content sheet, frame",
+    a: "bg-content",
+    b: "bg-app",
+    kind: "region",
+    exempt: { theme: "dark", why: "one surface: content sits on the frame" },
+  },
+  {
+    label: "Card, content sheet",
+    a: "bg-raised",
+    b: "bg-content",
+    kind: "region",
+  },
+  {
+    label: "Overlay, content sheet",
     a: "bg-panel",
-    b: "bg-app",
+    b: "bg-content",
     kind: "region",
-    shadow: "light",
+    exempt: { theme: "light", why: "shadow is the edge" },
   },
-  { label: "Overlay, sidebar", a: "bg-panel", b: "bg-subtle", kind: "region" },
-  { label: "Overlay, card", a: "bg-panel", b: "bg-raised", kind: "region" },
   {
-    label: "Banner, content",
+    label: "Overlay, frame and sidebar",
+    a: "bg-panel",
+    b: "bg-subtle",
+    kind: "region",
+  },
+  {
+    label: "Overlay, card",
+    a: "bg-panel",
+    b: "bg-raised",
+    kind: "region",
+  },
+  {
+    label: "Banner, content sheet",
     a: "bg-warning-subtle",
-    b: "bg-app",
+    b: "bg-content",
     kind: "region",
   },
   {
-    label: "Field, content",
+    label: "Field, content sheet",
+    a: ["bg-field", "bg-content"],
+    b: "bg-content",
+    kind: "affordance",
+  },
+  {
+    label: "Field, frame",
     a: ["bg-field", "bg-app"],
     b: "bg-app",
     kind: "affordance",
@@ -600,7 +609,13 @@ export const surfaceSteps: readonly {
     kind: "affordance",
   },
   {
-    label: "Button, content",
+    label: "Button, content sheet",
+    a: ["bg-control", "bg-content"],
+    b: "bg-content",
+    kind: "affordance",
+  },
+  {
+    label: "Button, frame",
     a: ["bg-control", "bg-app"],
     b: "bg-app",
     kind: "affordance",
@@ -619,26 +634,26 @@ export const surfaceSteps: readonly {
   },
   {
     label: "Button, field beside it",
-    a: ["bg-control", "bg-app"],
-    b: ["bg-field", "bg-app"],
+    a: ["bg-control", "bg-content"],
+    b: ["bg-field", "bg-content"],
     kind: "state",
   },
   {
     label: "Control hover, rest",
-    a: ["bg-control-hover", "bg-app"],
-    b: ["bg-control", "bg-app"],
+    a: ["bg-control-hover", "bg-content"],
+    b: ["bg-control", "bg-content"],
     kind: "state",
   },
   {
     label: "Control pressed, hover",
-    a: ["bg-control-pressed", "bg-app"],
-    b: ["bg-control-hover", "bg-app"],
+    a: ["bg-control-pressed", "bg-content"],
+    b: ["bg-control-hover", "bg-content"],
     kind: "state",
   },
   {
-    label: "Row hover, content",
-    a: ["bg-hover", "bg-app"],
-    b: "bg-app",
+    label: "Row hover, content sheet",
+    a: ["bg-hover", "bg-content"],
+    b: "bg-content",
     kind: "state",
   },
   {
@@ -648,15 +663,27 @@ export const surfaceSteps: readonly {
     kind: "state",
   },
   {
+    label: "Selected row, content sheet",
+    a: "bg-selected",
+    b: "bg-content",
+    kind: "state",
+  },
+  {
     label: "Selected row, hovered row",
     a: "bg-selected",
-    b: ["bg-hover", "bg-app"],
+    b: ["bg-hover", "bg-content"],
     kind: "state",
   },
   {
     label: "Selected row hover, selected",
     a: "bg-selected-hover",
     b: "bg-selected",
+    kind: "state",
+  },
+  {
+    label: "Sidebar item hover, sidebar",
+    a: ["bg-hover", "bg-subtle"],
+    b: "bg-subtle",
     kind: "state",
   },
   {
@@ -690,10 +717,11 @@ export function measureStep(theme: Theme, a: Paint, b: Paint) {
 // Tier 1 color: scales generated in OKLCH from a few numbers each.
 
 /** Gray lightness per step and theme, its tint, and how strongly accents tint steps 1 to 8. */
-type GrayRecipe = { hue: number; chroma: number; tint: number } & Record<
-  Theme,
-  Twelve<number>
->;
+type GrayRecipe = {
+  hue: number;
+  chroma: Record<Theme, number>;
+  tint: number;
+} & Record<Theme, Twelve<number>>;
 type SolidRecipe = { hue: number; chroma: number } & Record<
   Theme,
   number | Hex
@@ -733,7 +761,7 @@ const tint = {
 
 function grayScale(recipe: GrayRecipe, theme: Theme): Scale {
   const scale = recipe[theme].map((l) =>
-    oklch(l, recipe.chroma, recipe.hue),
+    oklch(l, recipe.chroma[theme], recipe.hue),
   ) as unknown as Twelve<Hex>;
   return { steps: scale, contrast: solid(recipe.hue, 0, scale[8]).label };
 }
@@ -790,10 +818,10 @@ const solids: Record<Exclude<ScaleName, "gray">, SolidRecipe> = {
  */
 const gray: GrayRecipe = {
   hue: verdigris.h,
-  chroma: 0.01,
+  chroma: { light: 0.0055, dark: 0.01 },
   tint: 1.3,
   light: [
-    1, 0.962, 0.94, 0.92, 0.9, 0.88, 0.816, 0.712, 0.64, 0.61, 0.47, 0.22,
+    1, 0.955, 0.932, 0.912, 0.892, 0.88, 0.816, 0.712, 0.64, 0.61, 0.47, 0.22,
   ],
   dark: [
     0.16, 0.218, 0.245, 0.27, 0.295, 0.32, 0.4, 0.5005, 0.56, 0.6, 0.79, 0.96,

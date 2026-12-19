@@ -52,7 +52,6 @@
 .th-select:is(:focus-visible, [data-force~="focus"]) {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
-  box-shadow: var(--focus-halo);
 }
 
 .th-select[aria-invalid="true"] {

@@ -51,14 +51,6 @@
 .th-segmented__item:is(:focus-visible, [data-force~="focus"]) {
   outline: var(--focus-ring);
   outline-offset: 0;
-  box-shadow: var(--focus-halo);
-}
-
-.th-segmented__item:is([data-state="on"], [aria-checked="true"]):is(
-    :focus-visible,
-    [data-force~="focus"]
-  ) {
-  box-shadow: var(--focus-halo), var(--shadow-sm);
 }
 
 .th-segmented[aria-invalid="true"] {

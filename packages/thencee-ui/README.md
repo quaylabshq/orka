@@ -9,7 +9,7 @@ Run these from the repository root.
 - `bun run gallery` regenerates the tokens and opens the gallery at `http://127.0.0.1:5180/`. Add `?theme=light` or `?theme=dark` to pin a theme.
 - `bun packages/thencee-ui/scripts/build-tokens.ts` writes `src/tokens.css` from `src/registry.ts`, prints text contrast pairs below WCAG AA, and prints surface steps too flat to separate without a line. Add `--check` to fail when `tokens.css` is stale.
 
-The gallery header switches the theme, the contrast mode and the focus style. `?contrast=more` and `?focus=hairline`, `surface`, `halo` or `tone` pin them in the URL.
+The gallery header switches the theme and the contrast mode. `?theme=dark` and `?contrast=more` pin them in the URL. `bun packages/thencee-ui/scripts/check-focus-layout.mjs <gallery url>` focuses every focusable element in the gallery and fails if focus moves any box.
 
 ## Tokens
 
@@ -17,8 +17,8 @@ The gallery header switches the theme, the contrast mode and the focus style. `?
 
 - Tier 1 holds raw values: type, space, icons, layout, layers, opacity, control heights, radius, motion, and twelve-step color scales per theme. `--gray-a1` to `--gray-a12` are gray as translucent fills: over the app background each paints its gray step, and over any other surface it steps that surface by the same tone.
 - Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and two roles mapped onto it, `--radius-control` and `--radius-block`. [Shape](#shape) says which one a component takes. `--curve-inset` adds inline padding inside pills so labels clear the curve.
-- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step. A few, such as `--bg-panel`, point at a different step in dark.
-- Focus is five tokens chosen from the focus styles in the registry: `--focus-ring`, `--focus-offset` and `--focus-halo` outside controls, and `--focus-row` and `--focus-fill` inside rows and sidebar items. Components draw them only for `:focus-visible`.
+- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step. A few, such as `--bg-app` and `--bg-panel`, point at a different step in dark.
+- Focus is four tokens from `focusStyle` in the registry: `--focus-ring` and `--focus-offset` outside controls, and `--focus-fill` and `--focus-row` inside rows and sidebar items. Rows and sidebar items step one tone; buttons and fields take a soft 1px ring. Components draw focus only for `:focus-visible`, and only with outline, background and box-shadow, so it never moves layout.
 - Tier 3 holds component tokens such as `--switch-thumb`. Add one only when a component cannot use a semantic token.
 
 Tokens live on `:root`. The theme follows `prefers-color-scheme` and the contrast mode follows `prefers-contrast`. Set `data-theme="light"` or `data-theme="dark"`, or `data-contrast="more"` or `data-contrast="standard"`, on the root or on any element to override them for its subtree.
@@ -27,7 +27,7 @@ Tokens live on `:root`. The theme follows `prefers-color-scheme` and the contras
 
 Tone separates regions and shows what is a control. A border is the exception, and every component follows the same rule.
 
-- **Surfaces are opaque**: `--bg-app` for content, `--bg-subtle` for the sidebar, `--bg-raised` for cards, `--bg-panel` for overlays. Overlays also take `--shadow-md` or `--shadow-lg`. In dark the overlay is the lightest surface, so its tone is its edge; in light it is white, so its shadow is.
+- **Surfaces are opaque**: `--bg-app` for the window frame, `--bg-subtle` for the sidebar, `--bg-content` for the content sheet, `--bg-raised` for cards, `--bg-panel` for overlays. In light the frame and sidebar are one soft gray and the content rests on a white sheet; in dark the content sits on the frame, the darkest tone, and the sidebar is a step above it. Overlays also take `--shadow-md` or `--shadow-lg`. In dark the overlay is the lightest surface, so its tone is its edge; in light it is white, so its shadow is.
 - **Fills are translucent**, so they read on any surface: `--bg-field` for wells (fields, select triggers, textareas, code), `--bg-control` for filled controls (secondary buttons, segmented tracks, badges), `--bg-hover`, `--bg-pressed` and `--bg-current` for row states.
 - **A control's edge is `--border-edge`.** It is transparent, so the shape keeps its size, and it draws when the person asks for more contrast.
 - **A visible line is allowed only** for focus, for an error (`--border-danger`), between two regions that share a tone (the list and detail panes, a table header, a menu separator, all `--border-subtle`), and under more contrast. Name the reason in a comment where you draw it.
@@ -70,6 +70,6 @@ Import `@thencee/ui/index.css`, or import `@thencee/ui/fonts.css`, `@thencee/ui/
 | Error          | `[aria-invalid=true]`                                          |
 | Loading        | `[aria-busy=true]`                                             |
 
-The gallery shows every state at once with `data-force="hover"`, `data-force="active"`, or `data-force="focus"`, and `data-focus` picks a focus style. Use both only in the gallery.
+The gallery shows every state at once with `data-force="hover"`, `data-force="active"`, or `data-force="focus"`. Use it only in the gallery.
 
 Variables that start with `--_`, such as `--_bg` in `button.css`, are private to one stylesheet.

@@ -99,7 +99,6 @@
 ) {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
-  box-shadow: var(--focus-halo);
 }
 
 :is(.th-input, .th-textarea):is(

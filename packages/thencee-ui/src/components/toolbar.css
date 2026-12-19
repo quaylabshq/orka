@@ -8,7 +8,7 @@
   height: var(--layout-toolbar-height);
   padding: 0 var(--space-3) 0 var(--space-4);
   border-bottom: 1px solid var(--border-edge);
-  background: var(--bg-app);
+  background: var(--bg-content);
   color: var(--fg-default);
 }
 

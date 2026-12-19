@@ -15,23 +15,25 @@ import { ChevronsUpDown, Ellipsis, Search, TriangleAlert } from "lucide-react";
 const themeLabel = { light: "Light", dark: "Dark" } as const;
 
 function Ladder({ theme }: { theme: Theme }) {
-  const app = paint(theme, "bg-app");
+  const sheet = paint(theme, "bg-content");
   return (
     <div className="g-theme g-ladder" data-theme={theme}>
       <span className="g-specimen__title">{themeLabel[theme]}</span>
       <div className="g-ladder__strip">
-        {surfaceLadder.map(({ rung, token }) => {
-          const color = paint(theme, token);
+        {surfaceLadder.map(({ rung, token, on }) => {
+          const color = on ? paint(theme, token, on) : paint(theme, token);
           return (
             <div key={token} className="g-ladder__rung">
               <span
                 className="g-ladder__swatch"
-                style={{ background: `var(--${token})` }}
+                style={{
+                  background: `linear-gradient(var(--${token}), var(--${token})), var(--${on ?? token})`,
+                }}
               />
               <span className="g-ladder__name">{rung}</span>
               <code>--{token}</code>
               <span className="g-muted">
-                {color} · {contrast(color, app).toFixed(2)}:1 on the app
+                {color} · {contrast(color, sheet).toFixed(2)}:1 on the sheet
               </span>
             </div>
           );
@@ -119,9 +121,11 @@ export function Surfaces() {
       <h2 className="g-section__title">Surfaces</h2>
       <p className="g-muted">
         Tone separates regions and shows what is a control; a line is the
-        exception. Panels and overlays are opaque. Fields, controls and row
-        states are translucent gray, so each steps whatever surface it sits on
-        by the same amount.
+        exception. In light the frame and sidebar are a soft gray and the
+        content rests on a white sheet; in dark the content sits on the darkest
+        tone and everything above it is lighter. Surfaces are opaque. Fields,
+        controls and row states are translucent gray, so each steps whatever
+        surface it sits on, frame or sheet, by the same amount.
       </p>
       <div className="g-columns">
         {themes.map((theme) => (
@@ -160,18 +164,19 @@ export function Surfaces() {
           </tr>
         </thead>
         <tbody>
-          {surfaceSteps.map(({ label, a, b, kind, shadow }) => (
+          {surfaceSteps.map(({ label, a, b, kind, exempt }) => (
             <tr key={label}>
               <td>{label}</td>
               <td className="g-muted">{kind}</td>
               <td>{stepMinimum[kind].toFixed(2)}:1</td>
               {themes.map((theme) => {
                 const { ratio, lightness } = measureStep(theme, a, b);
-                const flat = shadow !== theme && ratio < stepMinimum[kind];
+                const excused = exempt?.theme === theme;
+                const flat = !excused && ratio < stepMinimum[kind];
                 return (
                   <td key={theme} className={flat ? "g-fail" : "g-pass"}>
                     ΔL {lightness.toFixed(1)} · {ratio.toFixed(3)}:1
-                    {shadow === theme ? " · shadow is the edge" : ""}
+                    {excused ? ` · ${exempt.why}` : ""}
                   </td>
                 );
               })}

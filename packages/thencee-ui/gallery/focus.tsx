@@ -1,34 +1,14 @@
-// The focus styles side by side in both themes, with the contrast each one draws.
+// The shipped focus style in both themes, with the contrast it draws on each surface.
 import { NotebookText, Plus, Search } from "lucide-react";
 import { composite, contrast, type Hex } from "../src/color.js";
 import {
-  defaultFocus,
-  focusCss,
-  focusStyles,
+  focusStyle,
   inkOver,
   paint,
   resolve,
   themes,
-  type FocusName,
-  type FocusStyle,
   type Theme,
 } from "../src/registry.js";
-
-export const focusNames = Object.keys(focusStyles) as FocusName[];
-
-/**
- * Gallery-only rules that swap the focus tokens under `data-focus`. Each theme scope inside
- * redeclares them, so the ink resolves in that scope's theme. More contrast keeps its own ring.
- */
-export const focusStyleSheet = focusNames
-  .map((name) => {
-    const body = Object.entries(focusCss(focusStyles[name]))
-      .map(([property, value]) => `${property}: ${value};`)
-      .join(" ");
-    const scope = ':root:not([data-contrast="more"])';
-    return `${scope}[data-focus="${name}"], ${scope} [data-focus="${name}"], ${scope}[data-focus="${name}"] [data-theme]:not([data-focus]) { ${body} }`;
-  })
-  .join("\n");
 
 const themeLabel = { light: "Light", dark: "Dark" } as const;
 
@@ -103,29 +83,23 @@ function FocusSet() {
 const ratio = (mark: Hex, surface: Hex) =>
   `${contrast(mark, surface).toFixed(2)}:1`;
 
-/** What focus changes against each surface it is drawn on: its edge, and its tone. */
-function measure(theme: Theme, style: FocusStyle) {
-  const surfaces = {
-    content: paint(theme, "bg-app"),
-    sidebar: paint(theme, "bg-subtle"),
-    selected: paint(theme, "bg-selected"),
-    current: paint(theme, "bg-current", "bg-subtle"),
-  };
-  const controlInk = style.ring?.ink ?? style.halo?.ink;
-  const edge = (surface: Hex, ink = style.row?.ink) =>
-    ink ? `edge ${ratio(inkOver(theme, ink, surface), surface)}` : "";
-  const tone = (surface: Hex) =>
-    style.fill
-      ? `tone ${ratio(composite(resolve(theme, style.fill.ref), surface), surface)}`
+/** What focus changes against each surface it is drawn on: an edge on controls, a tone on rows. */
+function measure(theme: Theme) {
+  const edge = (surface: Hex) =>
+    focusStyle.ring
+      ? `edge ${ratio(inkOver(theme, focusStyle.ring.ink, surface), surface)}`
       : "";
-  const both = (surface: Hex) =>
-    [edge(surface), tone(surface)].filter(Boolean).join(", ");
+  const tone = (surface: Hex) =>
+    focusStyle.fill
+      ? `tone ${ratio(composite(resolve(theme, focusStyle.fill.ref), surface), surface)}`
+      : "";
   return [
-    ["Button or field, on content", edge(surfaces.content, controlInk)],
-    ["Button or field, on the sidebar", edge(surfaces.sidebar, controlInk)],
-    ["Row", both(surfaces.content)],
-    ["Selected row", both(surfaces.selected)],
-    ["Current sidebar item", both(surfaces.current)],
+    ["Button or field, on the content sheet", edge(paint(theme, "bg-content"))],
+    ["Button or field, on the frame", edge(paint(theme, "bg-app"))],
+    ["Row", tone(paint(theme, "bg-content"))],
+    ["Selected row", tone(paint(theme, "bg-selected"))],
+    ["Sidebar item", tone(paint(theme, "bg-subtle"))],
+    ["Current sidebar item", tone(paint(theme, "bg-current", "bg-subtle"))],
   ] as const;
 }
 
@@ -134,49 +108,28 @@ export function Focus() {
     <section id="focus" className="g-section">
       <h2 className="g-section__title">Focus</h2>
       <p className="g-muted">
-        Keyboard focus only, through :focus-visible, so a pointer click never
-        draws it. Here every element is focused at once, which exaggerates it;
-        the sample screen shows one focused row in context. Switch the style for
-        the whole gallery with Focus in the header. The default is{" "}
-        {focusStyles[defaultFocus].label}.
+        Surface shift. Rows and sidebar items step one tone, with no ring;
+        buttons and fields take a soft 1px ring in the text color at 30%, 1px
+        out from their edge. Focus is an outline or a background, so it never
+        moves anything by a pixel, and it shows only for keyboard focus, through
+        :focus-visible. Here every element is focused at once; the sample screen
+        shows one focused row in context.
       </p>
-      <div className="g-focus-grid">
-        <span />
+      <div className="g-columns">
         {themes.map((theme) => (
-          <span key={theme} className="g-specimen__title">
-            {themeLabel[theme]}
-          </span>
+          <div key={theme} className="g-theme g-focus-cell" data-theme={theme}>
+            <span className="g-specimen__title">{themeLabel[theme]}</span>
+            <FocusSet />
+            <dl className="g-focus-numbers">
+              {measure(theme).map(([where, value]) => (
+                <div key={where}>
+                  <dt>{where}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         ))}
-        {focusNames.map((name) => {
-          const style = focusStyles[name];
-          return [
-            <div key={`${name}-about`} className="g-focus-grid__about">
-              <h3 className="g-focus-grid__name">
-                {style.label}
-                {name === defaultFocus ? " · default" : ""}
-              </h3>
-              <p className="g-muted">{style.summary}</p>
-            </div>,
-            ...themes.map((theme) => (
-              <div
-                key={`${name}-${theme}`}
-                className="g-theme g-focus-grid__cell"
-                data-theme={theme}
-                data-focus={name}
-              >
-                <FocusSet />
-                <dl className="g-focus-grid__numbers">
-                  {measure(theme, style).map(([where, value]) => (
-                    <div key={where}>
-                      <dt>{where}</dt>
-                      <dd>{value || "none"}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            )),
-          ];
-        })}
       </div>
     </section>
   );

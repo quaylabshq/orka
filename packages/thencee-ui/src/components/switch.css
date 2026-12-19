@@ -40,7 +40,6 @@
 .th-switch:is(:focus-visible, [data-force~="focus"]) {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
-  box-shadow: var(--focus-halo);
 }
 
 .th-switch[aria-invalid="true"] {
