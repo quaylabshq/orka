@@ -303,11 +303,12 @@ was opened from, recorded when Orka opened or continued it, the session OpenCode
 In a governed project the service hides it from anyone who cannot read all of
 them, as it does for a Codex or Claude copy it makes itself. Recorded sources
 that are not sessions, such as memories, or that this Mac has not cached are
-named as recorded, as for Codex and Claude sessions. The service refuses a
-session that names a source you cannot read, such as a memory hidden from you,
-with "Source context is unavailable". The session then shows as **Upload
-refused**, as a Codex or Claude session would, and other uploads continue. The
-service refuses more than 100 sources for one resource. A session that would
+named as recorded, as for Codex and Claude sessions. A deleted skill keeps
+its permission record for [session sharing](governed-sharing.md). If a required
+source is missing or hidden from you, the session shows as **Upload refused**
+and other uploads continue.
+
+The service refuses more than 100 sources for one resource. A session that would
 name more is not shared automatically, and once shared it stops updating, with
 its new turns shown as local edits. Shared by hand, it is refused with "Too many
 context references" and shows as **Upload refused**.

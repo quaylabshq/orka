@@ -6,6 +6,7 @@ export async function openLive(
   mode:
     | "team"
     | "owner"
+    | "restricted-source"
     | "moving"
     | "peer"
     | "queue"
@@ -574,6 +575,10 @@ export async function openLive(
             !input.blocked.includes("mira")
           )
             throw new Error("Check collaboration settings");
+          if (mode === "restricted-source" && !failedOnce) {
+            failedOnce = true;
+            throw new Error("403: Source context is unavailable");
+          }
           local.roomId = "ours";
           local.state = "working";
           notice = true;

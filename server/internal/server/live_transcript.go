@@ -79,7 +79,7 @@ func (r *liveRoom) publish(input Object, revision int64) Object {
 		}
 	}
 	for _, ref := range stringsOf(r.resource["contextSources"]) {
-		if !q.Require(r.store.canRead(q, r.user, r.project, ref), 403, "Source context is unavailable") {
+		if !q.Require(r.store.canUseSource(q, r.user, r.project, r.resource, ref), 403, "Source context is unavailable") {
 			return nil
 		}
 	}

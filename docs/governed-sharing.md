@@ -126,6 +126,12 @@ Revocation removes Orka-managed context after reconnect and retains dirty work
 privately. It cannot erase previously downloaded files or existing conversations.
 A revoked resource is not represented as a project-wide deletion.
 
+A session can still be shared after a skill it used is deleted. The service
+keeps the reference and checks the skill’s permissions and its sources for
+each participant, including during Live updates. This does not restore the skill
+or its files. If the reference is missing or your access was revoked, check
+project permissions before sharing again.
+
 ## Native agent bridge
 
 Trusted native hooks inject bounded authorized, accepted knowledge with paths,

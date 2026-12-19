@@ -376,6 +376,30 @@ test("an owner reviews history, moves the session, and can veto outside Live", a
   await expect(page.getByText(/Morgan wants to steer/)).toHaveCount(0);
 });
 
+test("source access errors preserve sharing choices for a retry", async ({
+  page,
+}) => {
+  await openLive(page, "restricted-source");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Move session", exact: true }).click();
+  await page.getByRole("button", { name: "Share live" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Watch-only exceptions").click();
+  await dialog.getByText("Mira", { exact: true }).click();
+  const share = dialog.getByRole("button", { name: "Share live" });
+  await share.click();
+  await expect(
+    dialog.getByText(/A linked item is missing or restricted/),
+  ).toBeVisible();
+  await expect(dialog.getByRole("switch", { name: "Mira" })).toBeChecked();
+  await expect(dialog).not.toContainText("403:");
+  await share.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".live-option")).toHaveAccessibleName(
+    /Shared by you/,
+  );
+});
+
 test("compact, older services keep local sessions private and usable", async ({
   page,
 }) => {

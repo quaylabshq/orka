@@ -100,7 +100,7 @@ func (s *Store) setAccess(q *Queries, user, project, id, recipient string, rule 
 	}
 	if text(rule["mode"]) != "hidden" {
 		for _, source := range stringsOf(r["contextSources"]) {
-			if !q.Require(s.canRead(q, recipient, project, source), 403, "Grant access to the source context first") {
+			if !q.Require(s.canUseSource(q, recipient, project, r, source), 403, "Grant access to the source context first") {
 				return
 			}
 		}
@@ -511,7 +511,7 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 				}
 				readable := true
 				for _, source := range stringsOf(prepared["contextSources"]) {
-					if !s.canRead(q, reader, project, source) {
+					if !s.canUseSource(q, reader, project, prepared, source) {
 						readable = false
 						break
 					}

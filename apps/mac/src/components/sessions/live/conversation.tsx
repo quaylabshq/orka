@@ -5,6 +5,7 @@ import { LiveMarkdown } from "./live-markdown.js";
 import { SessionAccess } from "./live-sharing.js";
 import { SessionSources, useFileReferences } from "./session-sources.js";
 import { Notes } from "./annotations.js";
+import { sourceAccessMessage } from "../../../lib/source-access.js";
 import { createRequestId } from "../../../lib/request-id.js";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -301,7 +302,7 @@ export function Conversation({
       team.refresh();
       return true;
     } catch (e) {
-      setError(String(e));
+      setError(sourceAccessMessage(String(e)));
       if (
         [
           "answer",
@@ -404,6 +405,7 @@ export function Conversation({
     return ok;
   }
   const failure = local.error ?? team.error;
+  const warning = host?.warning || host?.error;
   if (!current)
     return (
       <div className="live-empty">
@@ -676,9 +678,9 @@ export function Conversation({
           )
         )}
       </header>
-      {(failure || host?.warning || host?.error || (!panel && error)) && (
+      {(failure || warning || (!panel && error)) && (
         <p className="live-notice" role="alert">
-          {error || failure || host?.warning || host?.error}
+          {error || failure || (warning && sourceAccessMessage(warning))}
         </p>
       )}
       {unread > 0 && lastRead && (
