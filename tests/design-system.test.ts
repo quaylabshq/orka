@@ -108,6 +108,12 @@ const samples: {
     file: "apps/mac/src/components/sample/sample.ts",
     violation: 'export const icons = () => import("react-icons/fa");\n',
   },
+  {
+    check: "raw-button",
+    file: "apps/mac/src/components/sample/sample.tsx",
+    violation: 'export const raw = <button type="button" />;\n',
+    allowed: 'export const shared = <Button variant="primary" />;\n',
+  },
 ];
 
 const report = (check: string, file: string, allowed: number, found: number) =>
@@ -183,6 +189,18 @@ await test("token sources may hold raw values", () => {
     {
       "apps/mac/src/design-system.css": tokens,
       "packages/thencee-ui/tokens.css": tokens,
+    },
+    {},
+  );
+  assert.equal(checked.status, 0, checked.output);
+});
+
+await test("shared UI components may render a <button>", () => {
+  const button = 'export const Button = () => <button type="button" />;\n';
+  const checked = run(
+    {
+      "apps/mac/src/components/ui/button.tsx": button,
+      "apps/mac/src/components/ui/onboarding/shell.tsx": button,
     },
     {},
   );

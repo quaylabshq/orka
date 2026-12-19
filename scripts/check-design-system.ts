@@ -143,6 +143,9 @@ function iconImports(text: string) {
 }
 
 const css = (file: string) => file.endsWith(".css");
+const tsx = (file: string) => file.endsWith(".tsx");
+const occurrences = (pattern: RegExp) => (text: string) =>
+  text.match(pattern)?.length ?? 0;
 
 const checks: Check[] = [
   {
@@ -176,6 +179,15 @@ const checks: Check[] = [
     id: "icon-set",
     description: "Import icons from lucide-react, the only icon set.",
     count: perFile((file) => /\.tsx?$/.test(file), iconImports),
+  },
+  {
+    id: "raw-button",
+    description:
+      "Use Button or IconButton from components/ui instead of a raw <button>.",
+    count: perFile(
+      (file) => tsx(file) && !file.startsWith(`${source}/components/ui/`),
+      occurrences(/<button\b/g),
+    ),
   },
 ];
 
