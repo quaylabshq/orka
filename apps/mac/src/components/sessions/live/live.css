@@ -545,6 +545,16 @@
 .live-transcript {
   gap: 18px;
 }
+.live-continue.ui-button {
+  align-self: center;
+  min-inline-size: 150px;
+  margin-block-end: var(--space-6);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-workspace);
+}
+.live-dock-wrap:has(> .session-dock:empty) {
+  display: none;
+}
 .live-dock-wrap {
   flex: none;
   max-height: 48%;

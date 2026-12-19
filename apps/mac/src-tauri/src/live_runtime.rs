@@ -13,8 +13,6 @@ mod stream;
 pub(crate) mod tools;
 
 use crate::{db::Result, session_redaction::SessionRedactor};
-#[cfg(target_os = "macos")]
-pub(crate) use app_server::desktop_endpoint;
 pub(crate) use app_server::{recorded_sandbox, ExternalQueue};
 
 use approvals::Approval;
@@ -355,7 +353,8 @@ impl Runtime {
         mode: Option<&InheritedMode>,
     ) -> Result<Self> {
         valid_id(original)?;
-        let session = Session::new(protocol(tool)?, workspace(cwd)?, None);
+        let mut session = Session::new(protocol(tool)?, workspace(cwd)?, None);
+        session.integrations = session.protocol == Protocol::Server;
         Self::connect(session, mode, Some(original))
     }
 

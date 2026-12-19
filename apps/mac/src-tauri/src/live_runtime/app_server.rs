@@ -5,10 +5,6 @@ use super::{
 use crate::native;
 use std::{fs::OpenOptions, io::ErrorKind, path::Path};
 
-#[cfg(target_os = "macos")]
-mod desktop;
-#[cfg(target_os = "macos")]
-pub(crate) use desktop::desktop_endpoint;
 mod external_queue;
 pub(crate) use external_queue::ExternalQueue;
 mod shared;

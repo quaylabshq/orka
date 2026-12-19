@@ -335,10 +335,15 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
                         })
                 {
                     if let Some(host) = weak.upgrade() {
+                        if host.tool == "codex"
+                            && (e.need_rescan() || e.paths.iter().any(|p| tracked.contains(p)))
+                        {
+                            handover::on_change(&host, true);
+                        }
                         if host.tool == "claude"
                             && catalog_change(&e).is_some_and(|change| change.registry)
                         {
-                            handover::on_change(&host);
+                            handover::on_change(&host, false);
                             directory::invalidate(
                                 &host.scope,
                                 directory::Change {
@@ -377,13 +382,47 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn watch_writes<'a>(
+    host: &Arc<Host>,
+    paths: impl Iterator<Item = &'a std::path::Path>,
+) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use kqueue::{EventFilter, FilterFlag, Ident};
+    use std::os::{fd::AsRawFd, unix::net::UnixStream};
+    let (cancel, closed) = UnixStream::pair()?;
+    let mut writes = kqueue::Watcher::new()?;
+    writes.add_fd(
+        closed.as_raw_fd(),
+        EventFilter::EVFILT_READ,
+        FilterFlag::empty(),
+    )?;
+    for path in paths {
+        writes.add_filename(path, EventFilter::EVFILT_VNODE, FilterFlag::NOTE_WRITE)?;
+    }
+    writes.watch()?;
+    let host = Arc::downgrade(host);
+    std::thread::Builder::new()
+        .name("live-reply".into())
+        .spawn(move || {
+            // Dropping the pending move closes the peer and wakes this iterator.
+            for event in &writes {
+                if event.ident == Ident::Fd(closed.as_raw_fd()) {
+                    break;
+                }
+                let Some(host) = host.upgrade() else { break };
+                handover::on_change(&host, true);
+            }
+        })?;
+    Ok(cancel)
+}
+
 // An advisory unlock does not modify the file. Wait in the OS instead of
 // re-reading the provider registry or repeatedly testing the lock.
 fn watch_release(host: &Arc<Host>) {
     let weak = Arc::downgrade(host);
     wait_release(&host.native, move || {
         if let Some(host) = weak.upgrade() {
-            handover::on_change(&host);
+            handover::on_change(&host, false);
             host.signal();
             tell(&host.scope, "catalog");
         }
