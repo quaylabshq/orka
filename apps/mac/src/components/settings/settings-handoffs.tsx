@@ -276,7 +276,7 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
         <EmptyState
           size="compact"
           heading="h3"
-          title="Sign in to see your links"
+          title="Sign in to view and manage your active handoff links"
         />
       </div>
     );
@@ -299,7 +299,7 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
               size="compact"
               heading="h3"
               title="Handoff links unavailable"
-              description="Update this Thencee service to create and manage handoff links."
+              description="This Thencee service doesn’t support browser handoffs yet. Update the service to create and manage handoff links."
             />
           ) : (
             <EmptyState

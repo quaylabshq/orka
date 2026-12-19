@@ -192,7 +192,7 @@ test("an owner refusal points to transferring ownership from Members", async () 
   within(dialog).getByRole("button", { name: "Leave project" }).click();
   expect(
     await within(dialog).findByText(
-      /Transfer ownership to another member from Members first/,
+      /Transfer ownership to a teammate in Team first/,
     ),
   ).toBeTruthy();
 });

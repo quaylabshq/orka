@@ -458,7 +458,7 @@ async function fixture(
   await page.goto("/");
   if (mode === "role-policy-skills") return;
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   await page
     .getByRole("button", {
       name: /Review pending requests|View requests and history/,
@@ -484,7 +484,7 @@ const toMembers = async (page: Page) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("region", { name: "Settings", exact: true })
-    .getByRole("button", { name: "Members", exact: true })
+    .getByRole("button", { name: "Team", exact: true })
     .click();
 };
 const draftRow = (page: Page) =>
@@ -571,7 +571,7 @@ test("Settings Members opens activity logs, paginates, and returns to Members", 
     .getByRole("button", { name: "Back to Members", exact: true })
     .click();
   await expect(
-    settings.getByRole("heading", { name: "Members", exact: true }),
+    settings.getByRole("heading", { name: "Team", exact: true }),
   ).toBeVisible();
 });
 
@@ -698,7 +698,7 @@ test("Reviews stays reachable from Settings and lists every request without pagi
   await expect(
     page
       .getByRole("region", { name: "Settings", exact: true })
-      .getByRole("heading", { name: "Members", exact: true }),
+      .getByRole("heading", { name: "Team", exact: true }),
   ).toBeVisible();
 });
 
@@ -724,7 +724,7 @@ test("switching projects keeps Reviews open and returns to Settings Members", as
   await expect(
     page
       .getByRole("region", { name: "Settings", exact: true })
-      .getByRole("heading", { name: "Members", exact: true }),
+      .getByRole("heading", { name: "Team", exact: true }),
   ).toBeVisible();
 });
 

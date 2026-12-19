@@ -43,7 +43,7 @@ async function capture(page: Page, state: string) {
 
 async function settingsPage(
   page: Page,
-  section: "Connections" | "Members",
+  section: "Connections" | "Team",
   service?: RevertService,
   options: Parameters<typeof settingsFixture>[1] = {},
 ) {
@@ -95,7 +95,7 @@ test("Connections and Members pages before and after", async ({ page }) => {
   await settingsPage(page, "Connections", revertScene());
   await scrollToEnd(page);
   await capture(page, "connections-page");
-  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   await expect(page.getByText("Jamie Rivera").first()).toBeVisible();
   await scrollToEnd(page);
   await capture(page, "members-page");
@@ -110,7 +110,7 @@ test("a service without connection reverts shows nothing new", async ({
   ).toBeVisible();
   await settle(page);
   await expect(changes(page)).toHaveCount(0);
-  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await settings.getByRole("button", { name: "Team", exact: true }).click();
   await expect(settings.getByText("Jamie Rivera").first()).toBeVisible();
   await settle(page);
   await expect(changes(page)).toHaveCount(0);
@@ -750,7 +750,7 @@ for (const role of ["owner", "admin"] as const)
   test(`an ${role} reverts a member's connection changes from project settings`, async ({
     page,
   }) => {
-    await settingsPage(page, "Members", revertScene(), { role });
+    await settingsPage(page, "Team", revertScene(), { role });
     const seats = changes(page).getByRole("listitem");
     await expect(seats).toHaveCount(2);
     await expect(seats.filter({ hasText: "Morgan Taylor" })).toContainText(
@@ -781,7 +781,7 @@ test("seat rows keep members' names whole in the smallest window", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  await settingsPage(page, "Members", revertScene());
+  await settingsPage(page, "Team", revertScene());
   const seats = changes(page).getByRole("listitem");
   await expect(seats).toHaveCount(2);
   for (const [name, count] of [
@@ -815,7 +815,7 @@ test("a former member's seat says so and its changes stay reviewable", async ({
     client: "Cursor",
   });
   scene.changes[`one/${formerCursor}`] = manyChanges(1);
-  await settingsPage(page, "Members", scene);
+  await settingsPage(page, "Team", scene);
   const seat = changes(page)
     .getByRole("listitem")
     .filter({ hasText: "Former member" });
@@ -836,7 +836,7 @@ test("project settings say when the connection check is slow", async ({
   page,
 }) => {
   await page.clock.install();
-  await settingsPage(page, "Members", revertScene({ pending: "list" }));
+  await settingsPage(page, "Team", revertScene({ pending: "list" }));
   const slow = changes(page).getByText(
     "Still checking cloud connections. You can use the other settings.",
   );
@@ -858,7 +858,7 @@ test("a seat review tells apart connections with the same name", async ({
     client: "Cursor",
   });
   scene.changes[`one/${second}`] = manyChanges(1);
-  await settingsPage(page, "Members", scene);
+  await settingsPage(page, "Team", scene);
   await changes(page)
     .getByRole("listitem")
     .filter({ hasText: "Morgan Taylor" })
@@ -884,7 +884,7 @@ test("a seat review tells apart connections with the same name", async ({
 test("a Member reverts only their own connection's changes", async ({
   page,
 }) => {
-  const settings = await settingsPage(page, "Members", revertScene(), {
+  const settings = await settingsPage(page, "Team", revertScene(), {
     role: "member",
   });
   await expect(settings.getByText("Jamie Rivera").first()).toBeVisible();

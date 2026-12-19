@@ -10,7 +10,7 @@ test("invite modes stay grouped and link rules appear once after copying", async
     });
   });
   const settings = await settingsFixture(page, { emailInvites: true });
-  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await settings.getByRole("button", { name: "Team", exact: true }).click();
   await settings
     .getByRole("button", { name: "Invite member", exact: true })
     .click();

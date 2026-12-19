@@ -304,7 +304,7 @@ export function SettingsDanger({
       const message = errorText(error);
       setDialogError(
         leaving && message.includes("Transfer ownership before leaving")
-          ? `${message} Transfer ownership to another member from Members first.`
+          ? `${message} Transfer ownership to a teammate in Team first.`
           : message,
       );
     } finally {

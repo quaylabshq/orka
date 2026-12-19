@@ -959,7 +959,7 @@ test("request review still records coordination without granting GitHub access",
   await fixture(page);
   await page
     .getByRole("region", { name: "Settings", exact: true })
-    .getByRole("button", { name: "Members", exact: true })
+    .getByRole("button", { name: "Team", exact: true })
     .click();
   const requests = page.getByRole("region", {
     name: "Repository access requests",

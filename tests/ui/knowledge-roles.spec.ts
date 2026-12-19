@@ -63,7 +63,7 @@ test("an older service keeps today’s permissions and invite", async ({
   await expect(
     settings.getByText(/Current permissions still apply/),
   ).toHaveCount(0);
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await dialog.getByLabel("Email", { exact: true }).fill("person@example.com");
@@ -669,7 +669,7 @@ test("an unconfirmed save goes once another Mac converts the project", async ({
   await button(settings, "Save changes").click();
   await expect(button(settings, "Check save outcome")).toBeVisible();
   await convertElsewhere(page);
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(
     page.getByRole("dialog", { name: "Save your changes?" }),
     "Leave and check later",
@@ -1019,7 +1019,7 @@ test("an invite carries a role, View until Edit is picked, and a link carries th
     knowledgeRoles: "unconverted",
     emailInvites: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   const address = dialog.getByLabel("Email", { exact: true });
@@ -1079,7 +1079,7 @@ test("a converted project still offers a role when invite options can’t load",
     emailInvites: true,
     failInviteCapabilities: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByRole("alert")).toHaveText(
@@ -1105,7 +1105,7 @@ test("an open invite offers a role once the project converts", async ({
     emailInvites: true,
     failInviteCapabilities: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByRole("alert")).toHaveText(
@@ -1140,7 +1140,7 @@ test("Members show each person’s role and each invite’s role, and Resend kee
       },
     ],
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   const members = settings
     .getByRole("list")
     .filter({ hasText: "Jamie Rivera" });

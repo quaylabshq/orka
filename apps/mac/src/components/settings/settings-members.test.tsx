@@ -45,7 +45,7 @@ const reads = () =>
         name === "governance_command" &&
         (args as { action: string }).action === "catalog",
     );
-const loading = () => screen.queryByText("Loading members…");
+const loading = () => screen.queryByText("Loading your team…");
 
 function Members({
   state,
@@ -331,9 +331,9 @@ test("a failed policy refresh keeps confirmed members and owner controls", async
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(screen.getByText("Confirmed member")).toBeTruthy();
   await act(async () => requests[1].reject(new Error("Service unavailable")));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Couldn’t refresh members.",
-  );
+  expect(
+    await screen.findByRole("button", { name: "Refresh failed" }),
+  ).toBeTruthy();
   expect(screen.getByText("Confirmed member")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Invite teammate" })).toBeTruthy();
 });

@@ -35,7 +35,8 @@ import {
 import { Modal } from "../ui/modal.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
-import { SettingsHeading } from "./settings-shared.js";
+import { EmptyState } from "../ui/empty-state.js";
+import { SettingsHeading, SettingsLoadError } from "./settings-shared.js";
 import { MemberIdentity } from "./member-identity.js";
 import { ProjectConnectionChanges } from "./settings-connection-changes.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
@@ -333,8 +334,34 @@ export function SettingsMembers({
   return (
     <>
       <SettingsHeading
-        title="Members"
-        description="Manage project members and their roles."
+        title="Team"
+        warnings={[
+          ...(query.result.error && query.result.isFetchedAfterMount && members
+            ? [
+                {
+                  id: "team-refresh",
+                  label: "Refresh failed",
+                  title: "Couldn’t refresh your team",
+                  description: "The list shows what Thencee found last time.",
+                  action: {
+                    label: "Try again",
+                    onAction: () => void query.refresh(),
+                    retry: { fixed: "Team refreshed." },
+                  },
+                },
+              ]
+            : []),
+          ...(query.extended
+            ? [
+                {
+                  id: "team-slow",
+                  label: "Still loading",
+                  title: "Still loading your team",
+                  description: "You can use the other settings meanwhile.",
+                },
+              ]
+            : []),
+        ]}
         action={
           (owner || admin) && (
             <Button
@@ -350,28 +377,34 @@ export function SettingsMembers({
       />
       <LoadingRegion
         id={`settings-members:${projectId}`}
-        label="Loading members…"
+        label="Loading your team…"
         data={members}
         sample={sampleMembers}
         loading={!members && query.loading}
         empty={members?.length === 0}
         emptyMessage={
-          <p>
-            No members were returned. Refresh to check your access.{" "}
-            <Button
-              disabled={query.loading}
-              onClick={() => void query.refresh()}
-            >
-              {query.loading ? "Refreshing…" : "Refresh"}
-            </Button>
-          </p>
+          <EmptyState
+            size="compact"
+            heading="h3"
+            title="No teammates to show"
+            description="Refresh to check your access."
+            actions={
+              <Button
+                size="sm"
+                disabled={query.loading}
+                onClick={() => void query.refresh()}
+              >
+                {query.loading ? "Refreshing…" : "Refresh"}
+              </Button>
+            }
+          />
         }
         error={
           !members && query.error ? (
-            <p role="alert">
-              Members are unavailable.{" "}
-              <Button onClick={() => void query.refresh()}>Retry</Button>
-            </p>
+            <SettingsLoadError
+              title="Couldn’t load your team"
+              onRetry={() => void query.refresh()}
+            />
           ) : undefined
         }
       >
@@ -477,28 +510,23 @@ export function SettingsMembers({
           </ul>
         </section>
       )}
-      {query.result.error && query.result.isFetchedAfterMount && members && (
-        <p role="alert">
-          Couldn’t refresh members.{" "}
-          <Button onClick={() => void query.refresh()}>Retry</Button>
-        </p>
-      )}
-      {query.extended && (
-        <p>Still loading members. You can use the other settings.</p>
-      )}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {requests.length > 0 && (
-        <Button onClick={onReviews}>
-          {pendingRequests.length > 0
-            ? `Review pending requests (${pendingRequests.length})`
-            : "View requests and history"}
-        </Button>
-      )}
-      {query.data && (
-        <Button size="sm" variant="secondary" onClick={onLogs}>
-          <HistoryIcon size={16} aria-hidden="true" /> View logs
-        </Button>
+      {(requests.length > 0 || query.data) && (
+        <div className="settings-inline-actions">
+          {requests.length > 0 && (
+            <Button size="sm" onClick={onReviews}>
+              {pendingRequests.length > 0
+                ? `Review pending requests (${pendingRequests.length})`
+                : "View requests and history"}
+            </Button>
+          )}
+          {query.data && (
+            <Button size="sm" variant="secondary" onClick={onLogs}>
+              <HistoryIcon size={16} aria-hidden="true" /> View logs
+            </Button>
+          )}
+        </div>
       )}
       <RepositoryRequests project={project} state={state} />
       {revertsMembersChanges && members && (
@@ -530,6 +558,7 @@ export function SettingsMembers({
         <Modal
           title="Revoke invite?"
           className="settings-confirm"
+          error={error || undefined}
           onClose={() => {
             if (!busy) setRevoking("");
           }}
@@ -542,7 +571,7 @@ export function SettingsMembers({
                 disabled={Boolean(busy)}
                 onClick={() => setRevoking("")}
               >
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"
@@ -557,16 +586,21 @@ export function SettingsMembers({
           }
         >
           <p>Links sent to {revoking} will stop working.</p>
-          {error && <p role="alert">{error}</p>}
         </Modal>
       )}
       {confirmation && (
         <Modal
           title={
             confirmation.action === "remove-member"
-              ? "Remove member?"
+              ? "Remove teammate?"
               : "Transfer ownership?"
           }
+          subject={{
+            icon: UserRoundIcon,
+            name: targetName ?? "",
+            meta: targetAccount !== targetName ? targetAccount : undefined,
+          }}
+          error={error || undefined}
           className="settings-confirm"
           onClose={() => {
             if (!busy) setConfirmation(null);
@@ -580,7 +614,7 @@ export function SettingsMembers({
                 disabled={Boolean(busy)}
                 onClick={() => setConfirmation(null)}
               >
-                Stay
+                Cancel
               </Button>
               <Button
                 size="sm"
@@ -595,29 +629,24 @@ export function SettingsMembers({
                         expectedPolicyRevision: query.data?.policyRevision,
                       }),
                     confirmation.action === "remove-member"
-                      ? "Member removed."
+                      ? "Teammate removed."
                       : "Ownership transferred.",
                   )
                 }
               >
                 {busy && <ActivityIndicator />}
                 {confirmation.action === "remove-member"
-                  ? "Remove member"
+                  ? "Remove teammate"
                   : "Transfer ownership"}
               </Button>
             </>
           }
         >
-          <div className="settings-confirm-member">
-            <h3>{targetName}</h3>
-            {targetAccount !== targetName && <p>{targetAccount}</p>}
-          </div>
           <p>
             {confirmation.action === "remove-member"
               ? "Their access to shared content will end. Private local work stays on their Mac, and queued writes are checked again when they reconnect."
               : "They will become the Owner. You will become a Member with the project’s Member permissions."}
           </p>
-          {error && <p role="alert">{error}</p>}
         </Modal>
       )}
     </>

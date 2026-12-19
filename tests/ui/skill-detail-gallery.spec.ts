@@ -339,7 +339,7 @@ test("incoming up to date", async ({ page }) => {
 test("approved removal", async ({ page }) => {
   await open(page, wide, { installation: "removal", open: false });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   await page
     .getByRole("button", { name: "View requests and history", exact: true })
     .click();

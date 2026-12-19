@@ -307,7 +307,7 @@ export function RepositoryConnections({
                     });
                     setRequested((values) => [...values, sourceId]);
                     setNotice(
-                      "Access request sent. Follow it in Settings → Members.",
+                      "Access request sent. Follow it in Settings → Team.",
                     );
                     close();
                   })

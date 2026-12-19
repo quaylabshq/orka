@@ -544,7 +544,7 @@ for (const browserInvites of [true, false]) {
       exact: true,
     });
     await settings
-      .getByRole("button", { name: "Members", exact: true })
+      .getByRole("button", { name: "Team", exact: true })
       .click();
     const addMember = settings.getByRole("button", {
       name: "Invite teammate",

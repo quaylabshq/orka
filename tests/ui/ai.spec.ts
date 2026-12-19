@@ -140,7 +140,7 @@ for (const noProject of [false, true]) {
         "Connections",
         "Updates",
         "General",
-        "Members",
+        "Team",
         "Permissions",
       ]);
       for (const name of ["Devices", "Projects", "Sync & startup", "Profile"]) {

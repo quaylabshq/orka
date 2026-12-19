@@ -209,7 +209,7 @@ test("renders empty, unsupported, error+retry, and signed-out states cleanly", a
   // 1. Signed out: never invokes list_handoffs
   const { rerender } = renderHandoffs(makeSnapshot(null, ""));
   expect(
-    screen.getByText("Sign in to view and manage your active handoff links."),
+    screen.getByText("Sign in to view and manage your active handoff links"),
   ).toBeTruthy();
   expect(invoke).not.toHaveBeenCalled();
 
@@ -239,11 +239,10 @@ test("renders empty, unsupported, error+retry, and signed-out states cleanly", a
   );
 
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain(
-    "Couldn’t load handoff links: Sign in required",
-  );
-  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText(/No active handoff links\./)).toBeTruthy();
+  expect(alert.textContent).toContain("Couldn’t load handoff links");
+  expect(alert.textContent).toContain("Sign in required");
+  fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No active handoff links")).toBeTruthy();
 });
 
 test.each(["404: Handoff not found", "Connection lost"])(

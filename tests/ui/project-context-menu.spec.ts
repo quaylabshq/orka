@@ -258,14 +258,14 @@ test("sharing autosave and a guarded rename both target the original project", a
   await name.fill("Renamed workspace");
 
   const menu = await projectMenu(page, "Website");
-  await menu.getByRole("menuitem", { name: "Members…", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Team…", exact: true }).click();
   const guard = page.getByRole("dialog", {
     name: "Save your changes?",
     exact: true,
   });
   await guard.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
-    settings.getByRole("heading", { name: "Members", exact: true }),
+    settings.getByRole("heading", { name: "Team", exact: true }),
   ).toBeVisible();
   const writes = (await settingsCalls(page))
     .map((call) => call.args)
@@ -332,7 +332,7 @@ test("member context removal opens the existing confirmation without removing th
   page,
 }) => {
   const settings = await settingsFixture(page);
-  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await settings.getByRole("button", { name: "Team", exact: true }).click();
   const member = settings
     .locator(".settings-member-row")
     .filter({ hasText: "Jamie Rivera" });
@@ -353,7 +353,7 @@ test("member context removal opens the existing confirmation without removing th
     .getByRole("menuitem", { name: "Remove Member", exact: true })
     .click();
   const confirmation = page.getByRole("dialog", {
-    name: "Remove member?",
+    name: "Remove teammate?",
     exact: true,
   });
   await expect(confirmation).toBeVisible();
@@ -362,13 +362,15 @@ test("member context removal opens the existing confirmation without removing th
       (call) => call.args.action === "remove-member",
     ),
   ).toBe(false);
-  await confirmation.getByRole("button", { name: "Stay", exact: true }).click();
+  await confirmation
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
   await expect(member).toBeVisible();
 });
 
 test("member role cannot access owner context actions", async ({ page }) => {
   const settings = await settingsFixture(page, { role: "member" });
-  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await settings.getByRole("button", { name: "Team", exact: true }).click();
   const member = settings
     .locator(".settings-member-row")
     .filter({ hasText: "Jamie Rivera" });

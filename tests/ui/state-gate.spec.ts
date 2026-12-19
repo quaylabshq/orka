@@ -214,7 +214,7 @@ const connectionReview = (page: Page) =>
 async function openConnectionChanges(
   page: Page,
   service: RevertService,
-  section: "Connections" | "Members" = "Connections",
+  section: "Connections" | "Team" = "Connections",
 ) {
   await connectionRevertFixture(page, service);
   const settings = await settingsFixture(page);
@@ -231,7 +231,7 @@ async function reviewConnectionChanges(page: Page, service = revertScene()) {
 /** The same Settings page on a service without connection reverts. */
 async function settingsWithoutReverts(
   page: Page,
-  section: "Connections" | "Members" = "Connections",
+  section: "Connections" | "Team" = "Connections",
 ) {
   const settings = await settingsFixture(page);
   await settings.getByRole("button", { name: section, exact: true }).click();
@@ -1771,7 +1771,7 @@ async function openInvite(page: Page, knowledgeRoles: boolean) {
     emailInvites: true,
     ...(knowledgeRoles && { knowledgeRoles: "converted" as const }),
   });
-  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await settings.getByRole("button", { name: "Team", exact: true }).click();
   await inviteMember(page).click();
   const dialog = page.getByRole("dialog", { name: "Invite teammate" });
   await expect(dialog.getByLabel("Email", { exact: true })).toBeFocused();
@@ -2160,14 +2160,14 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
   ],
   [
     "settings: no member connection changes",
-    (page) => settingsWithoutReverts(page, "Members"),
+    (page) => settingsWithoutReverts(page, "Team"),
     {
       kind: "empty",
       open: async (page) => {
         const section = await openConnectionChanges(
           page,
           revertScene({ connections: {} }),
-          "Members",
+          "Team",
         );
         await expect(section).toContainText(
           "No cloud connections changed Team items in this project.",

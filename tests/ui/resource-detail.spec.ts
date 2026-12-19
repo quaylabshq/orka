@@ -986,7 +986,7 @@ for (const [width, height, memberCatalog] of [
     if (memberCatalog === "cached")
       expect(await calls(page, "governance_command")).toEqual([]);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Members", exact: true }).click();
+    await page.getByRole("button", { name: "Team", exact: true }).click();
     await expect(
       page
         .getByRole("region", { name: "Settings", exact: true })

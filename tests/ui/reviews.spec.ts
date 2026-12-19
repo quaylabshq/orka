@@ -271,7 +271,7 @@ test("40 entry: Settings pending work opens Open from History", async ({
     reviews(page).getByRole("button", { name: "Old deploy notes" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   await page.getByRole("button", { name: /Review pending requests/ }).click();
   await expect(
     reviews(page).getByRole("button", { name: "Open", exact: true }),
@@ -298,7 +298,7 @@ test("41 no tab without permissions", async ({ page }) => {
 test("42 permissions off still reaches setup", async ({ page }) => {
   await start(page, { governed: false, requests: mixed });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
   await page
     .getByRole("button", { name: /Review pending requests|View requests/ })
     .click();

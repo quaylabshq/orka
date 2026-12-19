@@ -1490,7 +1490,7 @@ function WorkspaceApp({
                     "general",
                     PencilIcon,
                   ),
-                  settingsAction("members", "Members…", "members", UsersIcon),
+                  settingsAction("members", "Team…", "members", UsersIcon),
                   settingsAction(
                     "folders",
                     "Source folders…",

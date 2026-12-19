@@ -97,7 +97,7 @@ test("Settings -> Handoff links shows empty, unsupported, and error-retry states
     .getByRole("button", { name: "Handoff links", exact: true })
     .click();
   await expect(
-    emptySettings.getByText(/No active handoff links\./),
+    emptySettings.getByText("No active handoff links", { exact: true }),
   ).toBeVisible();
 
   // Unsupported service (must not emit Skullet height-jump warnings)
@@ -128,11 +128,11 @@ test("Settings -> Handoff links shows empty, unsupported, and error-retry states
   await errorSettings
     .getByRole("button", { name: "Handoff links", exact: true })
     .click();
-  await expect(errorSettings.getByRole("alert")).toContainText(
-    "Couldn’t load handoff links: Couldn’t reach your Thencee service.",
-  );
+  const failure = errorSettings.getByRole("alert");
+  await expect(failure).toContainText("Couldn’t load handoff links");
+  await expect(failure).toContainText("Couldn’t reach your Thencee service.");
   await errorSettings
-    .getByRole("button", { name: "Retry", exact: true })
+    .getByRole("button", { name: "Try again", exact: true })
     .click();
   await expect(errorSettings.getByRole("listitem")).toHaveCount(2);
 });

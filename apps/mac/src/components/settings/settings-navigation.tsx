@@ -21,7 +21,7 @@ export const settingsSections = {
   connections: { label: "Connections", icon: PlugIcon },
   sync: { label: "Sync & startup", icon: RefreshCwIcon },
   general: { label: "General", icon: FolderIcon },
-  members: { label: "Members", icon: UsersIcon },
+  members: { label: "Team", icon: UsersIcon },
   permissions: { label: "Permissions", icon: ShieldUserIcon },
   folder: { label: "Source folders", icon: FolderIcon },
   sharing: { label: "Sharing", icon: UsersIcon },

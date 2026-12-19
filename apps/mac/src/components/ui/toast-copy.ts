@@ -13,7 +13,7 @@ export function noticeToast(message: string): ToastInput {
     ],
     [/^Invite copied/i, "Invite copied"],
     [/^Folder disconnected/i, "Folder disconnected"],
-    [/^Member removed/i, "Member removed"],
+    [/^Teammate removed/i, "Teammate removed"],
     [/^Suggestion submitted/i, "Suggestion sent for review"],
     [
       /^The resource or permissions changed/i,

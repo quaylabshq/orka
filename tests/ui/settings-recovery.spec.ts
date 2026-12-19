@@ -120,9 +120,9 @@ test("G3: an empty member list can refresh in place", async ({ page }) => {
   await page.evaluate(() => {
     (window as any).settingsCatalog.members = [];
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(
-    settings.getByText("No members were returned.", { exact: false }),
+    settings.getByText("No teammates to show", { exact: true }),
   ).toBeVisible();
   await page.evaluate(() => {
     (window as any).settingsCatalog.members = [
@@ -229,7 +229,7 @@ for (const code of [403, 409])
     page,
   }) => {
     const settings = await settingsFixture(page);
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     await page.evaluate((code) => {
       const w = window as any,
         original = w.__TAURI_INTERNALS__.invoke;
@@ -248,9 +248,7 @@ for (const code of [403, 409])
       };
     }, code);
     await choose(settings, "Role for Jamie Rivera", "Admin");
-    await expect(
-      settings.getByText("Couldn’t refresh members.", { exact: false }),
-    ).toBeVisible();
+    await expect(button(settings, "Refresh failed")).toBeVisible();
     await expect(
       settings.getByRole("combobox", {
         name: "Role for Jamie Rivera",
@@ -260,7 +258,11 @@ for (const code of [403, 409])
     await page.evaluate(() => {
       (window as any).settingsControls.failRefresh = false;
     });
-    await button(settings, "Retry").click();
+    await button(settings, "Refresh failed").click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Try again", exact: true })
+      .click();
     if (code === 403) {
       await expect(
         settings.getByRole("combobox", {

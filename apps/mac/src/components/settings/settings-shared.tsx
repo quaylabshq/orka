@@ -53,9 +53,9 @@ export function SettingsHeading({
           {action}
         </div>
       )}
-      {warnings && (
+      {shown && (
         <span className="sr-only" role="status">
-          {warnings.map((warning) => warning.title).join(". ")}
+          {shown.map((warning) => warning.title).join(". ")}
         </span>
       )}
     </div>
@@ -72,18 +72,19 @@ export function SettingsLoadError({
   onRetry: () => void;
 }) {
   return (
-    <EmptyState
-      size="compact"
-      heading="h3"
-      icon={TriangleAlertIcon}
-      title={title}
-      description={detail || undefined}
-      announce
-      actions={
-        <Button size="sm" variant="primary" onClick={onRetry}>
-          Try again
-        </Button>
-      }
-    />
+    <div role="alert">
+      <EmptyState
+        size="compact"
+        heading="h3"
+        icon={TriangleAlertIcon}
+        title={title}
+        description={detail || undefined}
+        actions={
+          <Button size="sm" variant="primary" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
+    </div>
   );
 }

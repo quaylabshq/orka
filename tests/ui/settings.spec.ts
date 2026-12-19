@@ -93,7 +93,7 @@ test("reports every committed settings change, including two in the same visit",
     "Couldn’t change startup",
   );
 
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect
     .poll(() => usageSignals(page))
@@ -1364,7 +1364,7 @@ test("members create a join link, promote explicitly, and confirm removal", asyn
   page,
 }) => {
   const settings = await settingsFixture(page);
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   const members = settings.getByRole("list");
   await expect(
     members.getByText("morgan@example.com", { exact: true }),
@@ -1388,10 +1388,10 @@ test("members create a join link, promote explicitly, and confirm removal", asyn
     .getByRole("menuitem", { name: "Remove Admin", exact: true })
     .click();
   const confirm = page.getByRole("dialog", {
-    name: "Remove member?",
+    name: "Remove teammate?",
     exact: true,
   });
-  await confirm.getByRole("button", { name: "Stay", exact: true }).click();
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(
     members.getByText("Jamie Rivera", { exact: true }),
   ).toBeVisible();
@@ -1412,7 +1412,7 @@ for (const [width, height] of [
       "Profile",
       "Devices",
       "Sync & startup",
-      "Members",
+      "Team",
       "Permissions",
     ]) {
       await button(settings, section).click();
@@ -1432,7 +1432,7 @@ for (const [width, height] of [
                 .boundingBox(),
             }
           : null;
-      if (section === "Members" || section === "Permissions") {
+      if (section === "Team" || section === "Permissions") {
         await page.waitForTimeout(220);
         await page.screenshot({
           path: info.outputPath(
@@ -1442,7 +1442,7 @@ for (const [width, height] of [
       }
       if (section === "Permissions")
         await expect(settings.getByRole("combobox")).toHaveCount(8);
-      else if (section === "Members")
+      else if (section === "Team")
         await expect(
           settings
             .getByRole("list")
@@ -1520,7 +1520,7 @@ for (const [width, height] of [
       delay: 500,
       debug: true,
     });
-    for (const section of ["Members", "Permissions"]) {
+    for (const section of ["Team", "Permissions"]) {
       await button(diagnostic, section).click();
       await expect(
         diagnostic.getByRole("heading", { name: section, exact: true }),
@@ -1986,8 +1986,8 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   // waits on that request. Hold its answer rather than delaying it: a delay
   // starts before Members opens, so its answer can come before the notice.
   const settings = await settingsFixture(page, { deferCatalog: true });
-  await button(settings, "Members").click();
-  await expect(settings.getByRole("status")).toHaveText("Loading members…");
+  await button(settings, "Team").click();
+  await expect(settings.getByRole("status")).toHaveText("Loading your team…");
   await expect(button(settings, "Invite teammate")).toHaveCount(0);
   await expect(settings.getByRole("listitem")).toHaveCount(0);
   await expect(settings.locator('[aria-hidden="true"][inert]')).not.toHaveCount(
@@ -1996,11 +1996,9 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   await page.screenshot({
     path: info.outputPath("members-reduced-motion-loading.png"),
   });
-  await expect(
-    settings.getByText(
-      "Still loading members. You can use the other settings.",
-    ),
-  ).toBeVisible({ timeout: 10000 });
+  await expect(button(settings, "Still loading")).toBeVisible({
+    timeout: 10000,
+  });
   await button(settings, "General").click();
   await expect(
     settings.getByRole("textbox", { name: "Project name", exact: true }),
@@ -2067,9 +2065,9 @@ test("initial errors end loading and Retry restores real rows", async ({
   page,
 }, info) => {
   const settings = await settingsFixture(page, { failInitial: true });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("alert")).toContainText(
-    "Members are unavailable",
+    "Couldn’t load your team",
   );
   await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
   await expect(settings.getByRole("status")).toHaveCount(0);
@@ -2077,7 +2075,7 @@ test("initial errors end loading and Retry restores real rows", async ({
   await page.evaluate(() => {
     (window as any).settingsControls.failRefresh = false;
   });
-  await button(settings, "Retry").click();
+  await button(settings, "Try again").click();
   await expect(settings.getByRole("listitem")).toHaveCount(3);
   await expect(settings.getByRole("alert")).toHaveCount(0);
 });
@@ -2086,7 +2084,7 @@ test("refresh failure retains confirmed members, focus, and editable role contro
   page,
 }) => {
   const settings = await settingsFixture(page);
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("listitem")).toHaveCount(3);
   const role = settings.getByRole("combobox", {
     name: "Role for Jamie Rivera",
@@ -2098,10 +2096,9 @@ test("refresh failure retains confirmed members, focus, and editable role contro
     w.settingsControls.failRefresh = true;
     w.settingsState.projects[0].policyRevision++;
   });
-  await expect(settings.getByRole("alert")).toContainText(
-    "Couldn’t refresh members",
-    { timeout: 10000 },
-  );
+  await expect(button(settings, "Refresh failed")).toBeVisible({
+    timeout: 10000,
+  });
   await expect(settings.getByRole("listitem")).toHaveCount(3);
   await expect(role).toBeFocused();
   await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
@@ -2110,7 +2107,11 @@ test("refresh failure retains confirmed members, focus, and editable role contro
     w.settingsControls.failRefresh = false;
     w.settingsCatalog.members[1].name = "Alex Updated";
   });
-  await button(settings, "Retry").click();
+  await button(settings, "Refresh failed").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Try again", exact: true })
+    .click();
   await expect(settings.getByRole("list")).toContainText("Alex Updated");
 });
 
@@ -2227,11 +2228,9 @@ test("cached member identities stay readable while refresh fails and older servi
     failInitial: true,
     olderService: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(settings.getByRole("list")).toContainText("Jamie Rivera");
-  await expect(settings.getByRole("alert")).toContainText(
-    "Couldn’t refresh members",
-  );
+  await expect(button(settings, "Refresh failed")).toBeVisible();
   await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).settingsControls.failRefresh = false;
@@ -2306,7 +2305,7 @@ for (const width of [1160, 900])
   }) => {
     await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
     const settings = await settingsFixture(page, { emailInvites: true });
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     await button(settings, "Invite teammate").click();
     const dialog = page.getByRole("dialog", {
       name: "Invite teammate",
@@ -2349,7 +2348,7 @@ for (const role of ["owner", "admin"] as const)
       role,
       pendingInvites: [{ email, expiresAt: "2026-11-14T12:00:00Z" }],
     });
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     const pending = settings.getByRole("region", {
       name: "Pending invites",
       exact: true,
@@ -2374,7 +2373,7 @@ for (const role of ["owner", "admin"] as const)
     await page.evaluate(() => {
       (window as any).settingsCatalog.pendingInvites = [];
     });
-    await button(settings, "Members").click();
+    await button(settings, "Team").click();
     await expect(pending).toHaveCount(0);
     await expect(
       settings.getByRole("list").getByText("Jamie Rivera", { exact: true }),
@@ -2388,7 +2387,7 @@ test("ordinary members do not render invite recipients", async ({ page }) => {
       { email: "private@example.com", expiresAt: "2026-11-14T12:00:00Z" },
     ],
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await expect(
     settings.getByRole("list").getByText("Jamie Rivera", { exact: true }),
   ).toBeVisible();
@@ -2402,7 +2401,7 @@ test("failed email invite preserves the address and offers an invite link", asyn
     emailInvites: true,
     failEmailInvite: true,
   });
-  await button(settings, "Members").click();
+  await button(settings, "Team").click();
   await button(settings, "Invite teammate").click();
   const dialog = page.getByRole("dialog", {
     name: "Invite teammate",
