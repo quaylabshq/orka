@@ -60,6 +60,7 @@
   pointer-events: none;
 }
 
+/* Groups inside one overlay share its tone, so a hairline separates them. */
 .th-menu__separator {
   height: 1px;
   border: 0;

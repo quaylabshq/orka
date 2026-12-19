@@ -7,19 +7,31 @@ Thencee's design system: tokens and component stylesheets in plain CSS. It impor
 Run these from the repository root.
 
 - `bun run gallery` regenerates the tokens and opens the gallery at `http://127.0.0.1:5180/`. Add `?theme=light` or `?theme=dark` to pin a theme.
-- `bun packages/thencee-ui/scripts/build-tokens.ts` writes `src/tokens.css` from `src/registry.ts` and prints contrast pairs below WCAG AA. Add `--check` to fail when `tokens.css` is stale.
+- `bun packages/thencee-ui/scripts/build-tokens.ts` writes `src/tokens.css` from `src/registry.ts`, prints text contrast pairs below WCAG AA, and prints surface steps too flat to separate without a line. Add `--check` to fail when `tokens.css` is stale.
+
+The gallery header switches the theme, the contrast mode and the focus style. `?contrast=more` and `?focus=hairline`, `surface`, `halo` or `tone` pin them in the URL.
 
 ## Tokens
 
 `src/registry.ts` is the only source. Never edit `src/tokens.css` by hand.
 
-- Tier 1 holds raw values: type, space, icons, layout, layers, opacity, control heights, radius, focus ring width, motion, and twelve-step color scales per theme.
-- Borders are gray steps 6 to 8, kept close to the app background so tone between surfaces does more of the separating than lines do.
+- Tier 1 holds raw values: type, space, icons, layout, layers, opacity, control heights, radius, motion, and twelve-step color scales per theme. `--gray-a1` to `--gray-a12` are gray as translucent fills: over the app background each paints its gray step, and over any other surface it steps that surface by the same tone.
 - Radius has a scale (`--radius-sm` to `--radius-xl`, plus `--radius-full`) and two roles mapped onto it, `--radius-control` and `--radius-block`. [Shape](#shape) says which one a component takes. `--curve-inset` adds inline padding inside pills so labels clear the curve.
-- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step. A few, such as `--bg-panel` and `--border-focus`, point at a different step in dark.
+- Tier 2 holds semantic tokens such as `--bg-app` and `--fg-muted`. Each one points at a raw step. A few, such as `--bg-panel`, point at a different step in dark.
+- Focus is five tokens chosen from the focus styles in the registry: `--focus-ring`, `--focus-offset` and `--focus-halo` outside controls, and `--focus-row` and `--focus-fill` inside rows and sidebar items. Components draw them only for `:focus-visible`.
 - Tier 3 holds component tokens such as `--switch-thumb`. Add one only when a component cannot use a semantic token.
 
-Tokens live on `:root`. The theme follows `prefers-color-scheme`. Set `data-theme="light"` or `data-theme="dark"` to override it.
+Tokens live on `:root`. The theme follows `prefers-color-scheme` and the contrast mode follows `prefers-contrast`. Set `data-theme="light"` or `data-theme="dark"`, or `data-contrast="more"` or `data-contrast="standard"`, on the root or on any element to override them for its subtree.
+
+## Surface first
+
+Tone separates regions and shows what is a control. A border is the exception, and every component follows the same rule.
+
+- **Surfaces are opaque**: `--bg-app` for content, `--bg-subtle` for the sidebar, `--bg-raised` for cards, `--bg-panel` for overlays. Overlays also take `--shadow-md` or `--shadow-lg`. In dark the overlay is the lightest surface, so its tone is its edge; in light it is white, so its shadow is.
+- **Fills are translucent**, so they read on any surface: `--bg-field` for wells (fields, select triggers, textareas, code), `--bg-control` for filled controls (secondary buttons, segmented tracks, badges), `--bg-hover`, `--bg-pressed` and `--bg-current` for row states.
+- **A control's edge is `--border-edge`.** It is transparent, so the shape keeps its size, and it draws when the person asks for more contrast.
+- **A visible line is allowed only** for focus, for an error (`--border-danger`), between two regions that share a tone (the list and detail panes, a table header, a menu separator, all `--border-subtle`), and under more contrast. Name the reason in a comment where you draw it.
+- `surfaceSteps` in the registry lists every pair of neighbors that tone must separate. Add a new pair there when a component puts two surfaces side by side; the build reports it if the step is too flat.
 
 ## Shape
 
@@ -58,6 +70,6 @@ Import `@thencee/ui/index.css`, or import `@thencee/ui/fonts.css`, `@thencee/ui/
 | Error          | `[aria-invalid=true]`                                          |
 | Loading        | `[aria-busy=true]`                                             |
 
-The gallery shows every state at once with `data-force="hover"`, `data-force="active"`, or `data-force="focus"`. Use `data-force` only in the gallery.
+The gallery shows every state at once with `data-force="hover"`, `data-force="active"`, or `data-force="focus"`, and `data-focus` picks a focus style. Use both only in the gallery.
 
 Variables that start with `--_`, such as `--_bg` in `button.css`, are private to one stylesheet.
