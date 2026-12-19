@@ -70,6 +70,17 @@ export function measure({
       const size = resolve("font-size", name, "11px", "13px");
       if (size) allowed.fontSize.add(size);
     }
+    // The package sets type with font shorthands such as --text-body.
+    if (name.startsWith("--text-") && !name.endsWith("-tracking")) {
+      probe.style.setProperty("font", `var(${name})`);
+      host.style.setProperty("font-size", "11px");
+      const first = getComputedStyle(probe).fontSize;
+      host.style.setProperty("font-size", "13px");
+      if (getComputedStyle(probe).fontSize === first)
+        allowed.fontSize.add(first);
+      probe.style.removeProperty("font");
+      host.style.removeProperty("font-size");
+    }
     if (name.startsWith("--font-") && !name.startsWith("--font-weight-")) {
       const font = resolve("font-family", name, "serif", "monospace");
       if (font) families.add(family(font));
