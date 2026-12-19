@@ -23,7 +23,6 @@ import { CollectionSkeleton } from "../library/collection-skeleton.js";
 
 import { AccessRequestDialog } from "../access/access-request-dialog.js";
 import { Icon } from "../ui/icon.js";
-import { IconButton } from "../ui/icon-button.js";
 import type { IconGlyph } from "../ui/icons.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { PermissionSetup } from "../projects/permission-setup.js";
@@ -59,7 +58,7 @@ import { projectAttention } from "../sync/sync-attention.js";
 import { useToastNotice, useToasts } from "../ui/toasts.js";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { writeError } from "../sync/sync-issues.js";
-import { PageHeading } from "../ui/page-heading.js";
+import { HeadingRefresh, PageHeading } from "../ui/page-heading.js";
 import "./reviews-page.css";
 
 export type ReviewsView = "open" | "history";
@@ -655,7 +654,21 @@ export function ReviewsPage({
           }}
         />
       )}
-      {!reviewed && <PageHeading>Reviews</PageHeading>}
+      {!reviewed && (
+        <PageHeading
+          actions={
+            showReviews && (
+              <HeadingRefresh
+                label="Refresh reviews"
+                busy={busy}
+                onRefresh={() => void (catalog ? run(async () => {}) : retry())}
+              />
+            )
+          }
+        >
+          Reviews
+        </PageHeading>
+      )}
       <div className="reviews-scroll" ref={scroll} hidden={Boolean(reviewed)}>
         {showReviews && (
           <div className="reviews-toolbar">
@@ -684,15 +697,6 @@ export function ReviewsPage({
                 },
               ]}
               onChange={setView}
-            />
-            <IconButton
-              icon={RefreshCwIcon}
-              size="sm"
-              variant="tertiary"
-              aria-label="Refresh reviews"
-              title="Refresh reviews"
-              disabled={busy}
-              onClick={() => void (catalog ? run(async () => {}) : retry())}
             />
           </div>
         )}

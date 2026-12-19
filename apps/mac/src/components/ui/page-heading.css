@@ -40,6 +40,10 @@
   display: none;
 }
 
+.page-heading-refresh[aria-busy="true"] svg {
+  animation: sync-activity-spin var(--motion-duration-spin) linear infinite;
+}
+
 .page-heading-warning {
   display: flex;
   flex-direction: column;

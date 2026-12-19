@@ -8,11 +8,14 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectResource as Resource } from "../../types.js";
-import { IconButton } from "../ui/icon-button.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { EmptyState } from "../ui/empty-state.js";
-import { PageHeading, type HeadingWarning } from "../ui/page-heading.js";
+import {
+  HeadingRefresh,
+  PageHeading,
+  type HeadingWarning,
+} from "../ui/page-heading.js";
 import { AccessPill, IndexAccessDialog } from "./index-access.js";
 import type { RequestAccessProps } from "../access/request-access.js";
 import { useToasts } from "../ui/toasts.js";
@@ -337,19 +340,15 @@ export function ResourceIndex({
     ) : (
       accessRequest
     );
-  const refreshButton = onRefreshLocal && (
-    <IconButton
-      icon={RefreshCwIcon}
-      size="sm"
-      variant="secondary"
-      aria-label="Refresh local items"
-      title="Refresh local items"
-      disabled={refreshing}
-      onClick={refreshLocal}
-    />
-  );
-  const trailing =
-    list && (toolbarShown || emptyRefresh) ? refreshButton : undefined;
+  const refreshButton = list &&
+    onRefreshLocal &&
+    (toolbarShown || emptyRefresh) && (
+      <HeadingRefresh
+        label="Refresh local items"
+        busy={refreshing}
+        onRefresh={refreshLocal}
+      />
+    );
   const headingStatus =
     list && toolbarShown
       ? access
@@ -375,7 +374,7 @@ export function ResourceIndex({
         description: `They aren’t in this list. Fix or remove these files, then refresh.`,
         details: discoveryErrors,
       };
-  const headShown = toolbarShown || emptyRefresh || Boolean(tabs);
+  const headShown = toolbarShown || Boolean(tabs);
   const toolbar = (
     <IndexToolbar
       key="index-toolbar"
@@ -385,7 +384,6 @@ export function ResourceIndex({
       categories={categories}
       filters={filters}
       onChange={onFilters}
-      trailing={trailing}
       actions={
         React.isValidElement<{ compact?: boolean }>(floatingAction)
           ? React.cloneElement(floatingAction, { compact: toolbarAction })
@@ -453,6 +451,7 @@ export function ResourceIndex({
             : warnings
         }
         status={headingStatus}
+        actions={refreshButton}
       >
         {heading}
       </PageHeading>

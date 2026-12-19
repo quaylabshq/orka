@@ -28,6 +28,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { invoke } from "../platform/product-command.js";
 import type { Project, ResourceSource } from "../../types.js";
 import { Button } from "../ui/button.js";
+import { IconButton } from "../ui/icon-button.js";
 import { Icon } from "../ui/icon.js";
 import { activeSources, repositoryLabel } from "../projects/project-sources.js";
 import { isSnapshotSource, sourceName } from "../projects/source-label.js";
@@ -140,21 +141,26 @@ export function GlobalSkillImport({
       onOpenChange={(next) => (next || !adding) && setOpen(next)}
     >
       <Popover.Trigger asChild>
-        <Button
-          size={compact ? "sm" : "lg"}
-          variant="primary"
-          title="Add global skills"
-          aria-haspopup="dialog"
-        >
-          {compact ? (
-            "Add skills"
-          ) : (
-            <>
-              <Icon icon={PlusIcon} />
-              Add skills
-            </>
-          )}
-        </Button>
+        {compact ? (
+          <IconButton
+            icon={PlusIcon}
+            size="sm"
+            variant="primary"
+            aria-label="Add skills"
+            title="Add global skills"
+            aria-haspopup="dialog"
+          />
+        ) : (
+          <Button
+            size="lg"
+            variant="primary"
+            title="Add global skills"
+            aria-haspopup="dialog"
+          >
+            <Icon icon={PlusIcon} />
+            Add skills
+          </Button>
+        )}
       </Popover.Trigger>
       {adding &&
         createPortal(

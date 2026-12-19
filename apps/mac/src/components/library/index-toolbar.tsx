@@ -44,7 +44,6 @@ export function IndexToolbar({
   categories,
   filters,
   onChange,
-  trailing,
   actions,
 }: {
   page: IndexPage;
@@ -53,7 +52,6 @@ export function IndexToolbar({
   categories: FilterCategory[];
   filters: IndexFilters;
   onChange: (filters: IndexFilters) => void;
-  trailing?: React.ReactNode;
   actions?: React.ReactNode;
 }) {
   const noun = collectionNoun(page.kind);
@@ -76,15 +74,7 @@ export function IndexToolbar({
   const sort = page.sorts.some((option) => option.value === filters.sort)
     ? filters.sort
     : page.defaultSort;
-  const head = showTools || Boolean(trailing) || Boolean(leading);
-  const end = trailing ? (
-    <>
-      {trailing}
-      {actions}
-    </>
-  ) : (
-    actions
-  );
+  const head = showTools || Boolean(leading);
   const tools = (
     <>
       {showTools && (
@@ -116,11 +106,11 @@ export function IndexToolbar({
           />
         </>
       )}
-      {end && (
+      {actions && (
         <div
           className={head ? "index-toolbar-actions" : "resource-index-action"}
         >
-          {end}
+          {actions}
         </div>
       )}
     </>

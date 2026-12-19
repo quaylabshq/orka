@@ -16,7 +16,7 @@
 .index-toolbar-group > .ui-field {
   flex: 1 1 144px;
   min-width: 0;
-  max-width: 360px;
+  max-width: 300px;
 }
 
 .library-tabs .ui-button[aria-selected="true"] {

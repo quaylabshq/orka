@@ -1,6 +1,7 @@
-import { TriangleAlertIcon } from "lucide-react";
+import { LoaderIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./button.js";
+import { IconButton } from "./icon-button.js";
 import { Modal } from "./modal.js";
 import "./page-heading.css";
 
@@ -55,6 +56,32 @@ export function PageHeading({
         </span>
       )}
     </div>
+  );
+}
+
+export function HeadingRefresh({
+  label,
+  busy,
+  onRefresh,
+}: {
+  label: string;
+  busy: boolean;
+  onRefresh: () => void;
+}) {
+  return (
+    <IconButton
+      icon={busy ? LoaderIcon : RefreshCwIcon}
+      size="sm"
+      variant="secondary"
+      className="page-heading-refresh"
+      aria-label={label}
+      title={busy ? "Refreshing…" : label}
+      aria-busy={busy}
+      aria-disabled={busy || undefined}
+      onClick={() => {
+        if (!busy) onRefresh();
+      }}
+    />
   );
 }
 
