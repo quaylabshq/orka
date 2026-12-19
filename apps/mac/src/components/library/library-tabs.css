@@ -12,7 +12,6 @@
 }
 
 .library-tab-count {
-  margin-inline-start: 6px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
