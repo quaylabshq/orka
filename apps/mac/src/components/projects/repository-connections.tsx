@@ -54,7 +54,7 @@ type RecoveryDialog = {
   selection?: RecoverySelection;
 };
 type ConnectionDialog =
-  | { kind: "connect"; source?: RepositorySource; resume?: RecoveryDialog }
+  | { kind: "connect"; source?: RepositorySource }
   | { kind: "request"; source: RepositorySource }
   | RecoveryDialog
   | { kind: "folders" }
@@ -205,7 +205,7 @@ export function RepositoryConnections({
         projectId={project.id}
         projectName={project.name}
         owner={project.role === "owner"}
-        call={call}
+        controller={controller}
         selection={dialog.selection}
         onClose={(selection) => {
           const nextPending = { ...pendingRecovery };
@@ -223,13 +223,6 @@ export function RepositoryConnections({
           void run(refresh);
           onConnecting?.();
         }}
-        onGitHub={(selection) =>
-          setDialog({
-            kind: "connect",
-            source: dialog.source.repository ? dialog.source : undefined,
-            resume: { ...dialog, selection },
-          })
-        }
         onAddRepository={() => openPicker()}
       />
     ) : dialog?.kind === "folders" ? (
@@ -251,8 +244,8 @@ export function RepositoryConnections({
             : undefined
         }
         controller={controller}
-        onClose={dialog.resume ? () => setDialog(dialog.resume!) : close}
-        onUseExistingFolder={recovery && !dialog.resume ? recover : undefined}
+        onClose={close}
+        onUseExistingFolder={recovery ? recover : undefined}
         onRequestAccess={(source) => {
           setReason("");
           setDialog({ kind: "request", source });

@@ -176,7 +176,7 @@ pub fn start_source_sync(id: String, source_id: String) -> Result<()> {
     SyncQueue::request(&db, &id, Priority::User, "folder")
 }
 
-const PIN_MISMATCH: &str = "This folder does not match the source's saved Git repository. Choose the matching checkout, or ask a project owner to use Reset Git repository in Settings → Source folders.";
+const PIN_MISMATCH: &str = "This folder does not match the source's saved Git repository. Choose the matching checkout or repair the connection in Source folders.";
 
 pub(crate) use orka_core::sources::is_active_source;
 use orka_core::sources::{has_repository, linked_keys, matches_pin};
@@ -488,9 +488,15 @@ pub fn source_folder_state(source: &Value) -> &'static str {
 
 pub(crate) fn connected_checkout_source<'a>(
     project: &'a Value,
-    selected: &Value,
+    selected: &'a Value,
     root: &Path,
 ) -> Option<&'a Value> {
+    if selected["path"].as_str().map(Path::new) == Some(root)
+        && selected["verifiedRepositoryCheckout"].is_object()
+        && source_folder_state(selected) == "connected"
+    {
+        return Some(selected);
+    }
     let saved_conflict = selected["path"].as_str().map(Path::new) == Some(root)
         && source_folder_state(selected) == "repository-conflict";
     let mut candidates = project["sources"].as_array()?.iter().filter(|source| {
@@ -1193,9 +1199,7 @@ pub(crate) async fn connect_sources_locked(
             if let Some((key, identity)) = clone_checkout {
                 remember_verified_checkout(source, &root, key, identity)?;
             } else {
-                let unavailable =
-                    "Couldn’t verify this checkout yet. Retry, or choose another folder.";
-                let (owner, origin) = identity_scope.ok_or(unavailable)?;
+                let (owner, origin) = identity_scope.ok_or("Sign in to verify this checkout.")?;
                 let git_identity = github_checkout_identity(&root)?;
                 let verified = recovery::verify((owner, origin), &id, source, &root, None).await?;
                 match verified["state"].as_str() {
@@ -1213,7 +1217,7 @@ pub(crate) async fn connect_sources_locked(
                         }
                     }
                     Some("different") => return Err(PIN_MISMATCH.into()),
-                    _ => return Err(unavailable.into()),
+                    _ => return Err(recovery::verification_error(&verified).into()),
                 }
             }
         }

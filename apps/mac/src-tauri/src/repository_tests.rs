@@ -191,3 +191,298 @@ fn interrupted_jobs_are_recoverable_and_service_scoped() {
         ))
         .is_err());
 }
+
+mod transfer {
+    use super::*;
+    use crate::onboarding::discovery::key_for_remote;
+    use crate::test_http::serve;
+    use crate::tests::{
+        knowledge_role_tests::{loopback, CATALOG_ROUTE},
+        worktree_tests::{git, init},
+    };
+
+    const SOURCE: &str = "1d55cca3-9d23-4583-b287-49bf9e8d8132";
+    const ORIGINAL: &str = "git@github.com:former/desktop.git";
+    const CURRENT: &str = "https://github.com/team/renamed.git";
+    const ACTION: &str = "POST /v2/github/action";
+    type Exchange = (&'static str, Value, u16, Value);
+
+    async fn finish(server: tokio::task::JoinHandle<()>) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .expect("The service is still waiting for a repository request")
+            .unwrap();
+    }
+
+    fn capabilities() -> Exchange {
+        (
+            "GET /v2/projects/capabilities",
+            Value::Null,
+            200,
+            json!({"sourceRemoteKey":1, "sourceRepositoryRecovery":1}),
+        )
+    }
+
+    fn verified() -> Value {
+        json!({
+            "state":"verified","remoteKey":key_for_remote(ORIGINAL),"bindingRevision":1,
+            "repository":{"id":"42","fullName":"team/renamed","cloneUrl":CURRENT,
+                "previousCloneUrls":["https://github.com/former/desktop.git"]}
+        })
+    }
+
+    async fn moved_checkout(f: &mut Fixture, linked: bool) -> (tokio::net::TcpListener, Context) {
+        let listener = loopback(f).await;
+        f.db = db::open().unwrap();
+        let context = serde_json::from_value(json!({
+            "user": db::get(&f.db, "user").unwrap(),
+            "service": db::get(&f.db, "config").unwrap()["apiUrl"],
+        }))
+        .unwrap();
+        init(&f.root);
+        git(&f.root, &["remote", "add", "origin", ORIGINAL]);
+        let mut source = json!({"id":SOURCE,"name":"desktop","remoteKey":key_for_remote(ORIGINAL)});
+        if linked {
+            source["repository"] = json!({
+                "id":"42","fullName":"former/desktop",
+                "cloneUrl":"https://github.com/former/desktop.git"
+            });
+            source["repositoryRevision"] = json!(1);
+        }
+        let role = if linked { "member" } else { "owner" };
+        f.project = json!({"id":f.project["id"],"name":"Team","role":role,"sources":[source]});
+        let id = f.project["id"].as_str().unwrap();
+        let mut saved = f.project.clone();
+        saved["sources"][0]["path"] = json!(f.root);
+        saved["sources"][0]["folderIdentity"] = json!(indexer::folder_identity(&f.root).unwrap());
+        db::upsert(&f.db, "projects", id, id, &saved).unwrap();
+        let queued = json!({
+            "id":uuid::Uuid::new_v4().to_string(),"projectId":id,
+            "resource":{"resourceId":uuid::Uuid::new_v4().to_string(),"sourceId":SOURCE}
+        });
+        f.db.execute(
+            "INSERT INTO outbox VALUES(?,?,?,?,NULL)",
+            rusqlite::params![
+                queued["id"].as_str(),
+                id,
+                "/v2/sync/push",
+                queued.to_string()
+            ],
+        )
+        .unwrap();
+
+        let moved = f.root.with_file_name("local copy");
+        fs::rename(&f.root, &moved).unwrap();
+        f.root = moved;
+        git(&f.root, &["remote", "set-url", "origin", CURRENT]);
+        (listener, context)
+    }
+
+    fn verify_request(id: &str) -> Value {
+        json!({
+            "action":"verify-source",
+            "input":{"projectId":id,"sourceId":SOURCE,"remote":"team/renamed"}
+        })
+    }
+
+    fn assert_connected(f: &Fixture) {
+        let project = crate::governance::project(&f.db, f.project["id"].as_str().unwrap()).unwrap();
+        assert_eq!(project["sources"].as_array().unwrap().len(), 1);
+        let source = &project["sources"][0];
+        assert_eq!(source["id"], SOURCE);
+        assert_eq!(source["path"], json!(f.root));
+        assert_eq!(source["repository"]["id"], "42");
+        assert_eq!(source["repository"]["cloneUrl"], CURRENT);
+        assert_eq!(source["repositoryRevision"], 1);
+        assert_eq!(
+            git(&f.root, &["remote", "get-url", "origin"]).trim(),
+            CURRENT
+        );
+        assert_eq!(source["remoteKey"], json!(key_for_remote(ORIGINAL)));
+        assert_eq!(
+            source["verifiedRepositoryCheckout"]["remoteKey"],
+            json!(key_for_remote(CURRENT))
+        );
+        assert_eq!(crate::sources::source_folder_state(source), "connected");
+        for (_, path) in native::Hooks::FILES {
+            assert!(f.root.join(path).is_file());
+        }
+    }
+
+    #[tokio::test]
+    async fn member_reconnects_a_transferred_checkout_after_one_transient_retry() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, true).await;
+        let id = f.project["id"].as_str().unwrap();
+        let queued = f.outbox();
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([f.project])),
+                (
+                    ACTION,
+                    verify_request(id),
+                    200,
+                    json!({"state":"unavailable","reason":"retry"}),
+                ),
+                (ACTION, verify_request(id), 200, verified()),
+            ],
+        ));
+        repository_command(
+            "connect-source-folder".into(),
+            json!({"projectId":id,"sourceId":SOURCE,"path":f.root}),
+            context,
+        )
+        .await
+        .unwrap();
+        finish(server).await;
+        assert_connected(&f);
+        assert_eq!(f.outbox(), queued);
+    }
+
+    #[tokio::test]
+    async fn missing_github_access_waits_for_the_member_to_retry() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, true).await;
+        let id = f.project["id"].as_str().unwrap();
+        let queued = f.outbox();
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([f.project])),
+                (
+                    ACTION,
+                    verify_request(id),
+                    200,
+                    json!({"state":"unavailable","reason":"github-access"}),
+                ),
+                // A fresh attempt starts with capabilities. Repeating verification here fails.
+                capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([f.project])),
+                (ACTION, verify_request(id), 200, verified()),
+            ],
+        ));
+        let input = json!({"projectId":id,"sourceId":SOURCE,"path":f.root});
+        let error = repository_command(
+            "connect-source-folder".into(),
+            input.clone(),
+            context.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.contains("GitHub") && error.contains("access"),
+            "{error}"
+        );
+        for (_, path) in native::Hooks::FILES {
+            assert!(!f.root.join(path).exists());
+        }
+        repository_command("connect-source-folder".into(), input, context)
+            .await
+            .unwrap();
+        finish(server).await;
+        assert_connected(&f);
+        assert_eq!(f.outbox(), queued);
+    }
+
+    #[tokio::test]
+    async fn a_different_repository_never_replaces_the_saved_checkout() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, true).await;
+        let id = f.project["id"].as_str().unwrap();
+        let queued = f.outbox();
+        let original = crate::governance::project(&f.db, id).unwrap();
+        let mut wrong_id = verified();
+        wrong_id["repository"]["id"] = json!("99");
+        let mut expected = Vec::new();
+        for reply in [json!({"state":"different"}), wrong_id] {
+            expected.extend([
+                capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([f.project])),
+                (ACTION, verify_request(id), 200, reply),
+            ]);
+        }
+        let server = tokio::spawn(serve(listener, expected));
+        for _ in 0..2 {
+            repository_command(
+                "connect-source-folder".into(),
+                json!({"projectId":id,"sourceId":SOURCE,"path":f.root}),
+                context.clone(),
+            )
+            .await
+            .unwrap_err();
+            let saved = crate::governance::project(&f.db, id).unwrap();
+            let source = &saved["sources"][0];
+            for key in ["path", "folderIdentity", "remoteKey", "repository"] {
+                assert_eq!(source[key], original["sources"][0][key]);
+            }
+            assert_eq!(f.outbox(), queued);
+            for (_, path) in native::Hooks::FILES {
+                assert!(!f.root.join(path).exists());
+            }
+        }
+        finish(server).await;
+    }
+
+    #[tokio::test]
+    async fn owner_confirms_the_original_clone_remote_to_repair_a_pin_only_source() {
+        let mut f = Fixture::new();
+        let (listener, context) = moved_checkout(&mut f, false).await;
+        let log = f.root.join(".git/logs/HEAD");
+        let entry = fs::read_to_string(&log).unwrap();
+        let (prefix, _) = entry.split_once('\t').unwrap();
+        fs::write(log, format!("{prefix}\tclone: from {ORIGINAL}\n")).unwrap();
+        let id = f.project["id"].as_str().unwrap();
+        let queued = f.outbox();
+        let mut check = verify_request(id);
+        check["input"]["previousRemote"] = json!("former/desktop");
+        let mut repair = check.clone();
+        repair["action"] = json!("repair-source");
+        repair["input"]["expectedRemoteKey"] = json!(key_for_remote(ORIGINAL));
+        repair["input"]["expectedRevision"] = json!(0);
+        repair["input"]["expectedRepositoryId"] = json!("42");
+        let mut offer = verified();
+        offer["state"] = json!("repairable");
+        offer["bindingRevision"] = json!(0);
+        let mut updated = f.project.clone();
+        updated["sources"][0]["repository"] = verified()["repository"].clone();
+        updated["sources"][0]["repositoryRevision"] = json!(1);
+        let server = tokio::spawn(serve(
+            listener,
+            vec![
+                (ACTION, check.clone(), 200, offer.clone()),
+                (ACTION, check, 200, offer),
+                (ACTION, repair, 200, verified()),
+                capabilities(),
+                (CATALOG_ROUTE, Value::Null, 200, json!([updated])),
+                (ACTION, verify_request(id), 200, verified()),
+            ],
+        ));
+        let mut input = json!({"projectId":id,"sourceId":SOURCE,"path":f.root});
+        let review = repository_command(
+            "verify-source-folder".into(),
+            input.clone(),
+            context.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(review["state"], "repairable");
+        assert_eq!(review["previousRemote"], "former/desktop");
+        assert!(
+            crate::governance::project(&f.db, id).unwrap()["sources"][0]["repository"].is_null()
+        );
+        input["previousRemote"] = review["previousRemote"].clone();
+        input["expectedRemoteKey"] = review["expectedRemoteKey"].clone();
+        input["expectedRevision"] = review["expectedRevision"].clone();
+        input["expectedRepositoryId"] = review["repository"]["id"].clone();
+        let result = repository_command("repair-source-folder".into(), input, context)
+            .await
+            .unwrap();
+        assert_eq!(result["state"], "connected");
+        finish(server).await;
+        assert_connected(&f);
+        assert_eq!(f.outbox(), queued);
+    }
+}

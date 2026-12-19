@@ -57,8 +57,8 @@ const formerPin = createHash("sha256")
 const movedRepository = { ...repository, previousCloneUrls: [formerUrl] };
 const movedAgain = {
   ...repository,
-  fullName: "fixtures/moved-again",
-  cloneUrl: "https://github.com/fixtures/moved-again.git",
+  fullName: "new-team/moved-again",
+  cloneUrl: "https://github.com/new-team/moved-again.git",
   previousCloneUrls: [formerUrl, repository.cloneUrl],
 };
 const inaccessibleRemote = "fixtures/inaccessible";
@@ -652,6 +652,15 @@ try {
     { state: "connected" },
   );
   assert.equal(recovery.linked, true);
+  assert.equal(
+    (
+      await command<{ alreadyConnected?: { id: string } }>(
+        "verify-source-folder",
+        moved,
+      )
+    ).alreadyConnected?.id,
+    sourceId,
+  );
   const vanishedAlias = {
     ...input,
     path: createCheckout("reused-alias", formerUrl),
@@ -667,7 +676,7 @@ try {
   };
   await assert.rejects(
     command("connect-source-folder", pending),
-    /verify this checkout yet/,
+    /Check GitHub access/,
   );
   assert.equal(
     await command("connect-source-folder", moved),
@@ -690,6 +699,7 @@ try {
     false,
   );
   assert.deepEqual(matchRequests.slice(beforeMatch), [
+    inaccessibleRemote,
     inaccessibleRemote,
     movedAgain.fullName,
   ]);
@@ -869,6 +879,62 @@ try {
   } finally {
     separateDb.close();
   }
+  // The fourth checkout needs access. A later retry must leave the others alone.
+  const folders = ["one", "two", "three", "four", "five"].map((name, i) =>
+    createCheckout(
+      name,
+      i === 3 ? movedAgain.cloneUrl : `git@github.com:team/${name}.git`,
+    ),
+  );
+  const otherSources = folders.map((_, i) => ({
+    id: i === 3 ? sourceId : randomUUID(),
+    name: `source-${i}`,
+  }));
+  recovery.registered = otherSources.filter(({ id }) => id !== sourceId);
+  recovery.unavailableSource = sourceId;
+  await mac.request({
+    action: "setup",
+    user,
+    url: service,
+    projectId,
+    path: home,
+    sources: [originalSource, ...recovery.registered],
+  });
+  const connectAt = (i: number) =>
+    command("connect-source-folder", {
+      projectId,
+      sourceId: otherSources[i].id,
+      path: folders[i],
+    });
+  for (let i = 0; i < folders.length; i++) {
+    if (i === 3) await assert.rejects(connectAt(i), /Check GitHub access/);
+    else assert.equal(await connectAt(i), true);
+  }
+  const readFolders = () => {
+    const db = database();
+    try {
+      const value = db
+        .prepare("SELECT value FROM projects WHERE id=?")
+        .get(projectId)?.value;
+      const { sources } = JSON.parse(String(value)) as {
+        sources: { id: string; path?: string }[];
+      };
+      assert.equal(sources.length, 5);
+      return otherSources.map(
+        ({ id }) => sources.find((s) => s.id === id)?.path ?? null,
+      );
+    } finally {
+      db.close();
+    }
+  };
+  const expected = await Promise.all(folders.map((path) => realpath(path)));
+  assert.deepEqual(
+    readFolders(),
+    expected.map((path, i) => (i === 3 ? null : path)),
+  );
+  recovery.unavailableSource = undefined;
+  assert.equal(await connectAt(3), true);
+  assert.deepEqual(readFolders(), expected);
   recovery = undefined;
 
   await setup();

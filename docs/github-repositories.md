@@ -59,12 +59,19 @@ a verified match.
 
 If a source shows a repository mismatch, choose **Repair connection** and check
 the checkout you want to use. If a matching repository is already connected to
-the project on this Mac, Orka shows that connection. When a linked GitHub
-repository moves, Orka can verify its repository ID and connect the checkout at
-the new address. For an older source with only a saved remote, the project owner
-can enter the original GitHub repository and confirm a repair when GitHub verifies the move. The repair
-keeps the existing source and its shared history. If verification is unavailable,
-keep the selection and retry, choose another checkout, or finish setup later.
+the project on this Mac, Orka shows that connection. After a rename or transfer,
+Orka checks the linked repository’s GitHub ID, so the folder name and remote
+address can change. A temporary failure gets one automatic retry. If GitHub
+needs authorization, sign in or check access in the same dialog. Orka checks
+the selected folder again when you return.
+
+For an older source, Orka looks for the original address in the checkout’s
+first Git clone record or the previously connected folder. It uses that address
+only if it matches the saved remote fingerprint. If the address is missing,
+the project owner can enter the original GitHub URL or `owner/repository`.
+GitHub must confirm that both addresses refer to the same repository. Review
+the move and choose **Repair and connect** to keep the source and its shared
+history. This leaves your Git remotes and local changes in place.
 
 If Orka asks for an owner to verify the repository, choose **Copy request for
 owner** and send the request to a project owner. The owner can open **Repair

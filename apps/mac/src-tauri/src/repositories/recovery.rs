@@ -2,17 +2,50 @@ use super::{clone_url, source, Context};
 use crate::{
     db::{self, Result},
     onboarding::discovery::{
-        github_checkout_identity, github_remote_name, github_source_remotes, key_for_remote,
-        remote_keys,
+        github_checkout_identity, github_clone_name, github_remote_name, github_source_remotes,
+        key_for_remote, remote_keys,
     },
     projects, sources, sync,
 };
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
+use tokio::time::{timeout_at, Instant};
 
 const MAX_REMOTE_CHECKS: usize = 8;
 const MATCH_UNAVAILABLE: &str =
     "Couldn’t check whether this repository is already in this project. Retry or choose an existing source.";
+
+// Give a transient failure one more attempt within the original folder deadline.
+// Only identity checks go through here. Never replay a repair or a connection.
+async fn check_repository(
+    context: &Context,
+    action: &str,
+    input: Value,
+    deadline: Instant,
+) -> Result<Value> {
+    let first = deadline.min(Instant::now() + Duration::from_secs(5));
+    for limit in [first, deadline] {
+        if Instant::now() >= limit {
+            break;
+        }
+        match timeout_at(limit, context.api(action, input.clone())).await {
+            Ok(Ok(reply)) if reply["state"] == "unavailable" && reply["reason"] == "retry" => {}
+            Ok(Err(error)) if sync::temporary_service_failure(&error) => {}
+            Ok(result) => return result,
+            Err(_) => {}
+        }
+        context.check()?;
+    }
+    Ok(json!({"state":"unavailable","reason":"retry"}))
+}
+
+pub(crate) fn verification_error(reply: &Value) -> &'static str {
+    match reply["reason"].as_str() {
+        Some("github-access") => "Check GitHub access to this repository, then retry.",
+        Some("github-sign-in") => "Connect GitHub in Source folders, then retry.",
+        _ => "Couldn’t verify this checkout yet. Retry, or choose another folder.",
+    }
+}
 
 pub(crate) async fn matching_source(
     (user, service): (&str, &str),
@@ -23,24 +56,25 @@ pub(crate) async fn matching_source(
         user: user.into(),
         service: service.into(),
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let names = github_source_remotes(root)?;
     if names.len() > MAX_REMOTE_CHECKS {
         return Err(MATCH_UNAVAILABLE.into());
     }
+    let mut matched = None;
     let mut unavailable = None;
     for remote in names {
         let input = json!({"projectId":project,"remote":remote});
-        let reply = tokio::time::timeout_at(deadline, context.api("match-source", input))
+        let reply = check_repository(&context, "match-source", input, deadline)
             .await
-            .map_err(|_| MATCH_UNAVAILABLE)?
             .map_err(|_| MATCH_UNAVAILABLE)?;
         match reply["state"].as_str() {
             Some("matched") => {
-                return reply["sourceId"]
-                    .as_str()
-                    .map(|id| Some(id.to_owned()))
-                    .ok_or_else(|| MATCH_UNAVAILABLE.into())
+                let id = reply["sourceId"].as_str().ok_or(MATCH_UNAVAILABLE)?;
+                if matched.as_deref().is_some_and(|previous| previous != id) {
+                    return Err("Several sources match this repository. Use Choose folder beside the intended source.".into());
+                }
+                matched = Some(id.to_owned());
             }
             Some("no-match") => {}
             Some("unavailable") => {
@@ -54,6 +88,9 @@ pub(crate) async fn matching_source(
             }
             _ => return Err(MATCH_UNAVAILABLE.into()),
         }
+    }
+    if matched.is_some() {
+        return Ok(matched);
     }
     match unavailable {
         Some("") => Err(MATCH_UNAVAILABLE.into()),
@@ -203,24 +240,13 @@ pub(crate) async fn verify(
         names.swap(0, index);
     }
     let mut fallback = json!({"state":"different","checkoutRemote":names.first()});
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     for name in names.into_iter().take(MAX_REMOTE_CHECKS) {
         let mut input = json!({"projectId":project,"sourceId":source["id"],"remote":name});
         if let Some(previous) = previous {
             input["previousRemote"] = json!(previous);
         }
-        let result = tokio::time::timeout_at(deadline, context.api("verify-source", input)).await;
-        let mut reply = match result {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(error)) if sync::service_error(&error) => {
-                context.check()?;
-                return Ok(json!({"state":"unavailable","reason":"retry","checkoutRemote":name}));
-            }
-            Ok(Err(error)) => return Err(error),
-            Err(_) => {
-                return Ok(json!({"state":"unavailable","reason":"retry","checkoutRemote":name}))
-            }
-        };
+        let mut reply = check_repository(&context, "verify-source", input, deadline).await?;
         reply["checkoutRemote"] = json!(name);
         match reply["state"].as_str() {
             Some("verified" | "repairable") => {
@@ -303,6 +329,23 @@ pub(crate) async fn remember_new_source(
     Ok(())
 }
 
+fn original_remote(source: &Value, root: &Path) -> Option<String> {
+    let pin = source["remoteKey"].as_str()?;
+    if source["repository"]["id"].is_string() || sources::matches_current_remote(source, root) {
+        return None;
+    }
+    let pinned = |name: &String| remote_key(name).as_deref() == Some(pin);
+    if let Some(name) = github_clone_name(root).filter(pinned) {
+        return Some(name);
+    }
+    // A second checkout may still have the old remote configured.
+    let old = Path::new(source["path"].as_str()?);
+    if old == root || sources::source_folder_state(source) != "connected" {
+        return None;
+    }
+    github_source_remotes(old).ok()?.into_iter().find(pinned)
+}
+
 pub(super) async fn folder_command(context: &Context, action: &str, input: Value) -> Result<Value> {
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
     let source_id = input["sourceId"].as_str().ok_or("Missing source")?;
@@ -356,12 +399,24 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                 return Ok(json!({"state":"different","matchingSource":alternate}));
             }
         }
-        previous
+        if previous.is_none() && project["role"] == "owner" {
+            original_remote(&selected, &root)
+        } else {
+            previous
+        }
     } else {
         previous_remote(&input["previousRemote"])?
     };
     let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
+    let repair_identity = if repairing {
+        Some((
+            crate::indexer::folder_identity(&root)?,
+            github_checkout_identity(&root)?,
+        ))
+    } else {
+        None
+    };
     let mut reply = match location {
         Ok(()) => verify(scope, project_id, &selected, &root, previous.as_deref()).await?,
         Err(message) if repairing => return Err(message),
@@ -430,6 +485,16 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
             return Err("Enter this source’s previous GitHub repository before repairing it".into())
         }
     };
+    if let Some((folder, git)) = repair_identity {
+        if crate::indexer::folder_identity(&root)? != folder
+            || github_checkout_identity(&root)? != git
+            || !github_source_remotes(&root)?
+                .iter()
+                .any(|name| name == remote)
+        {
+            return Err("This checkout changed. Choose the folder again.".into());
+        }
+    }
     let repaired = context
         .api(
             "repair-source",

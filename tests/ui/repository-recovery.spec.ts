@@ -515,3 +515,81 @@ for (const role of ["owner", "member"] as const)
       page.getByRole("menuitem", { name: "Merge source…" }),
     ).toHaveCount(0);
   });
+
+for (const reason of ["github-access", "github-sign-in"] as const) {
+  test(`the chosen folder is rechecked after ${reason} without connecting it`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 640 });
+    const settings = await settingsFixture(page, {
+      sourceRows: [desktop],
+      repositoryRecovery: reason,
+    });
+    await settings
+      .getByRole("button", { name: "Repair connection for desktop" })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Connect repository folder",
+    });
+    await dialog.getByRole("button", { name: "Change folder" }).click();
+    if (reason === "github-access") {
+      await dialog.getByRole("button", { name: "Check GitHub access" }).click();
+      await expect(dialog.getByRole("button", { name: "Retry" })).toBeEnabled();
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    } else {
+      await dialog.getByRole("button", { name: "Connect GitHub" }).click();
+      await expect(dialog.getByText("ABCD-EFGH")).toBeVisible();
+    }
+    await expect(dialog.getByRole("status")).toHaveText("Repository matches.", {
+      timeout: 10000,
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(
+      dialog.getByText("/Projects/website", { exact: true }),
+    ).toBeVisible();
+    const calls = await settingsCalls(page);
+    expect(
+      calls
+        .filter(({ args }) => args.action === "verify-source-folder")
+        .map(({ args }) => args.input.path),
+    ).toEqual(["/Projects/website", "/Projects/website"]);
+    expect(
+      calls.some(({ args }) => args.action === "connect-source-folder"),
+    ).toBe(false);
+    await dialog
+      .getByRole("button", { name: "Connect folder", exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+  });
+}
+
+test("an owner can confirm a transferred clone without entering its former name", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [desktop],
+    repositoryRecovery: "original-clone",
+  });
+  await settings
+    .getByRole("button", { name: "Repair connection for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(
+    dialog.getByText(/former\/desktop.*team\/renamed/),
+  ).toBeVisible();
+  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Repair and connect" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    (await settingsCalls(page)).find(
+      ({ args }) => args.action === "repair-source-folder",
+    )?.args.input,
+  ).toMatchObject({
+    previousRemote: "former/desktop",
+    path: "/Projects/website",
+    expectedRepositoryId: "1234",
+  });
+});

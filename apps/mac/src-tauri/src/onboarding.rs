@@ -719,10 +719,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
             })
         })
     {
-        source_id = crate::repositories::recovery::matching_source(scope, &id, &path)
-            .await
-            .ok()
-            .flatten();
+        source_id = crate::repositories::recovery::matching_source(scope, &id, &path).await?;
     }
     if project["sources"]
         .as_array()

@@ -1494,6 +1494,33 @@ pub(crate) fn github_remote_name(url: &str) -> Option<String> {
     .then(|| name.to_owned())
 }
 
+// The first HEAD reflog entry can still name the original clone after origin
+// changed. Return only a normalized GitHub name, never the URL or log text.
+pub(crate) fn github_clone_name(path: &Path) -> Option<String> {
+    let home = dirs::home_dir().map(|home| resolved(&home));
+    let root = source_git_root(path, home.as_deref()).ok()??;
+    let (_, common) = git_directories(&root)?;
+    let logs = common.join("logs");
+    if !logs.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(logs.join("HEAD")).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut first = String::new();
+    BufReader::new(file.take(4096)).read_line(&mut first).ok()?;
+    let (_, url) = first.strip_suffix('\n')?.split_once("\tclone: from ")?;
+    github_remote_name(url)
+}
+
 pub(crate) fn github_source_remotes(path: &Path) -> Result<Vec<String>> {
     let home = dirs::home_dir().map(|home| resolved(&home));
     let mut names = Vec::new();

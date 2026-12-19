@@ -227,7 +227,7 @@ check(
 r = await b.connect(bWrong, api);
 check(
   "B: other repo is refused when chosen for the source",
-  /Reset Git repository/.test(r.error ?? ""),
+  /repair the connection/.test(r.error ?? ""),
   r,
 );
 const bPlain = join(b.home, "Downloads", "api");
@@ -261,7 +261,7 @@ omitNextPin = true;
 r = await c.connect(cWrong);
 check(
   "C: a stale catalog still gets the server's refusal",
-  /Reset Git repository/.test(r.error ?? ""),
+  /repair the connection/.test(r.error ?? ""),
   r,
 );
 check(

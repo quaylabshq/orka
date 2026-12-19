@@ -189,6 +189,9 @@ export async function settingsFixture(
     repositoryRecovery?:
       | "repair"
       | "retry"
+      | "github-sign-in"
+      | "github-access"
+      | "original-clone"
       | "owner-verification"
       | "matching-source"
       | "already-connected"
@@ -1027,7 +1030,22 @@ export async function settingsFixture(
             if (action === "capabilities")
               return { enabled: true, recovery: true };
             if (action === "jobs") return [];
-            if (action === "status") return { connected: true };
+            if (action === "status")
+              return {
+                connected: true,
+                installationUrl:
+                  "https://github.com/apps/example/installations/new",
+              };
+            if (action === "begin")
+              return {
+                id: "test",
+                userCode: "ABCD-EFGH",
+                interval: 5,
+                expiresIn: 300,
+                verificationUrl: "https://github.com/login/device",
+              };
+            if (action === "poll") return { connected: true };
+            if (action === "open-github") return;
             if (action === "access-status") return { state: "ready" };
             if (action === "review-source-folders") {
               if (options.failFolderReviewAfterFirst && folderReviews++ > 0)
@@ -1066,6 +1084,21 @@ export async function settingsFixture(
               return true;
             }
             if (action === "verify-source-folder") {
+              if (
+                options.repositoryRecovery === "github-sign-in" ||
+                options.repositoryRecovery === "github-access"
+              )
+                return recoveryChecks++ === 0
+                  ? { state: "unavailable", reason: options.repositoryRecovery }
+                  : { state: "verified" };
+              if (options.repositoryRecovery === "original-clone")
+                return {
+                  state: "repairable",
+                  previousRemote: "former/desktop",
+                  repository: { id: "1234", fullName: "team/renamed" },
+                  expectedRemoteKey: "a".repeat(64),
+                  expectedRevision: 0,
+                };
               if (options.repositoryRecovery === "owner-verification") {
                 return input.path === "/Projects/desktop"
                   ? { state: "needs-owner", checkoutRemote: "example/desktop" }
