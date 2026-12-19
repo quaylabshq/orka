@@ -19,6 +19,13 @@
   letter-spacing: var(--text-body-tracking);
 }
 
+/* Plain: facts in a dialog or form. No fill, so they read as information beside the filled controls. */
+.th-dl--plain {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
 .th-dl > div {
   display: contents;
 }

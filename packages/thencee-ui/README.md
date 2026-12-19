@@ -56,6 +56,32 @@ Layout owns spacing. Regions have fixed sizes, and nothing sets an outer margin,
 - Regions never pad their content. The piece that fills a region insets itself: a toolbar, a list, an empty state or a reading column. Components pad only their own insides.
 - `th-prose` is the one exception that spaces its own children, because Markdown arrives as bare elements.
 
+## Dialogs
+
+Every dialog is one of five types. Each has the same three regions: `th-dialog__header` names the task and, in `th-dialog__subject`, the thing it acts on; `th-dialog__body` holds the decision; `th-dialog__footer` holds the reserved `th-dialog__status` line above `th-dialog__actions`.
+
+| Type    | Job                                                          | Width           | Header and body                                                                                                                                                    | Footer                                                                    |
+| ------- | ------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Confirm | Ask before an action that loses something or is hard to undo | `th-dialog--sm` | A question title, a subject, and one sentence in `th-dialog__description`: what is lost and for whom. No body, except one typed-name field for a permanent delete. | Cancel, then the title’s verb. `th-button--danger` only when it destroys. |
+| Notice  | One fact to acknowledge                                      | `th-dialog--sm` | A statement title and at most two sentences.                                                                                                                       | One verb, or Close and one verb.                                          |
+| Form    | Make or change one thing, including picking from a list      | default         | A task title. Five controls at most, facts in `th-dl--plain`, one `th-disclosure` at most.                                                                         | Cancel, then one primary. A second path goes in `th-dialog__aside`.       |
+| Share   | Decide who can see something, then get the link              | default         | A subject naming what is shared, Visible to as a `th-choice`, then what is included. Once created, the link as a `th-path` and its facts in `th-dl--plain`.        | Cancel, then Create or Share. Once created, Close, then Copy link.        |
+| Review  | Read longer content, then decide                             | `th-dialog--lg` | The only body that scrolls as a whole.                                                                                                                             | Cancel, then the decision.                                                |
+
+A Settings section opened in a modal belongs on its page, and an image preview is a viewer; neither is a dialog.
+
+Content rules, in dialogs and everywhere else:
+
+- **Paths and URLs** use `th-path`: one line, mono, the head truncates so the last segment stays visible, the full value in `title`. A path the person may copy gets a ghost icon button after it. A path appears once per screen.
+- **A fact is not a control.** Facts sit in `th-dl--plain`: a muted term, plain text, no fill. Decisions are filled controls. A fact the person can change gets a ghost button beside it (“Change…”), not a field.
+- **Disclosure** is only for controls most people never change. Its summary states their current values, its body never repeats a fact shown above it, and a dialog has one at most.
+- **One primary action**, last in the footer. Cancel, or Close when nothing can be cancelled, comes before it. The header has no close button; Cancel and Escape close.
+- **Errors and progress** take the status line. It is one line and keeps its height when empty, so showing or clearing either never moves the buttons. A busy button keeps its width and the status line names the work in three words or fewer. A field’s own error takes its `th-field__message` slot.
+- **Length.** A confirm or notice says at most two sentences, a form holds five controls at most, and neither a form nor a share body scrolls. When one would, the content belongs on a page or in a review.
+- **Long lists** scroll inside `th-choice--scroll`, which shows four and a half rows. The dialog never grows past the window.
+- **Titles** are one line and never hold a name the person typed; the subject does, and truncates.
+- **Copy** follows the twelve rules in the copy draft. `bun packages/thencee-ui/scripts/check-dialogs.ts <gallery url>` checks the gallery’s dialogs against these rules, and that an error or a busy state never changes a dialog’s size or moves its buttons.
+
 ## Fonts
 
 `index.css` imports `fonts.css`, which loads every face from the package's dependencies, so nothing needs installing. All three are under the SIL Open Font License.

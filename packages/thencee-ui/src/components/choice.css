@@ -1,0 +1,186 @@
+/* Choice list: pick one option (radios) or several (checkboxes) when each needs a one-line hint, such as
+   who can see a link or which folders a project connects. Two or three short options with no hints take
+   th-segmented instead. Put it on a <fieldset> with a <legend class="th-choice__legend">, or on an element
+   with role="radiogroup" and aria-labelledby. Each option is a <label class="th-choice__item"> holding a
+   native input, so the browser owns checked, disabled and keyboard state. The option's title and hint each
+   stay on one line and truncate. */
+
+.th-choice {
+  display: grid;
+  gap: var(--space-half);
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A long list scrolls inside itself, so the dialog around it keeps its size. It shows four and a half rows,
+   so a cut row says there is more. */
+.th-choice--scroll {
+  max-height: calc(
+    (var(--row-height) + var(--space-5) + var(--space-half)) * 4.5
+  );
+  overflow: auto;
+}
+
+.th-choice__legend {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 0 var(--space-1);
+  color: var(--fg-default);
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+/* A fact about every option, such as when a link expires, sits at the end of the legend. */
+.th-choice__legend-meta {
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+}
+
+/* Two lines, so the option is a block, never a pill. */
+.th-choice__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  box-sizing: border-box;
+  min-width: 0;
+  height: calc(var(--row-height) + var(--space-5));
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-block);
+  color: var(--fg-default);
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+/* An on and off setting: the text first, a th-switch at the end. */
+.th-choice__item:has(> .th-switch) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* A hint that states a consequence wraps instead of truncating. */
+.th-choice__item--wrap {
+  height: auto;
+  min-height: calc(var(--row-height) + var(--space-5));
+  padding-block: var(--space-2);
+}
+
+.th-choice__item--wrap .th-choice__hint {
+  white-space: normal;
+}
+
+.th-choice__item:is(:hover, [data-force~="hover"]) {
+  background: var(--bg-hover);
+}
+
+.th-choice__item:has(:checked) {
+  background: var(--bg-current);
+}
+
+/* Focus draws inside the option, like a list row, so it never moves anything. */
+.th-choice__item:is(:has(:focus-visible), [data-force~="focus"]) {
+  background-image: linear-gradient(var(--focus-fill), var(--focus-fill));
+  box-shadow: var(--focus-row);
+}
+
+.th-choice__item:has(:disabled) {
+  opacity: var(--opacity-disabled);
+  pointer-events: none;
+}
+
+.th-choice[aria-invalid="true"] .th-choice__item {
+  border-color: var(--border-danger);
+}
+
+.th-choice__text {
+  display: grid;
+  min-width: 0;
+}
+
+.th-choice__title,
+.th-choice__hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-choice__title {
+  font: var(--text-label);
+  letter-spacing: var(--text-label-tracking);
+}
+
+.th-choice__hint {
+  color: var(--fg-muted);
+  font: var(--text-small);
+  letter-spacing: var(--text-small-tracking);
+}
+
+/* Paths in a hint keep their end, as in th-path. */
+.th-choice__hint > .th-path {
+  color: inherit;
+}
+
+/* The native input, drawn as a filled well: round for one choice, a rounded square for several. */
+.th-choice__input {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--icon-md);
+  height: var(--icon-md);
+  margin: 0;
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-full);
+  background: var(--bg-control-pressed);
+  outline: none;
+  appearance: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.th-choice__input[type="checkbox"] {
+  border-radius: var(--radius-sm);
+}
+
+.th-choice__input:checked {
+  border-color: transparent;
+  background: var(--bg-accent);
+}
+
+.th-choice__input[type="radio"]:checked::after {
+  width: var(--space-1);
+  height: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--fg-on-accent);
+  content: "";
+}
+
+/* A check mark from two borders, so it needs no image. */
+.th-choice__input[type="checkbox"]:checked::after {
+  box-sizing: border-box;
+  width: var(--space-1);
+  height: var(--space-2);
+  border: solid var(--fg-on-accent);
+  border-width: 0 var(--space-half) var(--space-half) 0;
+  content: "";
+  transform: translateY(calc(var(--space-half) * -0.5)) rotate(45deg);
+}
+
+/* Something about one option that is not a choice, such as a badge, sits at its end. */
+.th-choice__end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg-muted);
+  font: var(--text-small);
+}
+
+.th-choice__item > .th-skeleton {
+  grid-column: 2;
+  width: calc(var(--space-16) * 2);
+}

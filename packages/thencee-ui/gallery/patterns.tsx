@@ -13,12 +13,15 @@ import {
 } from "./memory-content.js";
 import { addSection } from "./sections.js";
 
-type Row = readonly [string, ReactNode];
+export type Row = readonly [string, ReactNode];
 
 /** One state: its specimen, or a string saying why the state doesn’t apply. */
-const state = (name: string, specimen: ReactNode): Row => [name, specimen];
+export const state = (name: string, specimen: ReactNode): Row => [
+  name,
+  specimen,
+];
 
-function States({ rows }: { rows: readonly Row[] }) {
+export function States({ rows }: { rows: readonly Row[] }) {
   return (
     <div className="g-states">
       {rows.map(([name, specimen]) => (

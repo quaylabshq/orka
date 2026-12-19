@@ -111,7 +111,10 @@ export const foundations = {
     "reading-width": 520,
     "banner-slot": 40,
     "field-message": 16,
+    /** Dialog widths by type: sm for confirm and notice, the default for form and share, lg for review. */
+    "dialog-width-sm": 380,
     "dialog-width": 440,
+    "dialog-width-lg": 640,
     "toast-width": 360,
   },
   z: {

@@ -49,7 +49,9 @@
   --layout-reading-width: 520px;
   --layout-banner-slot: 40px;
   --layout-field-message: 16px;
+  --layout-dialog-width-sm: 380px;
   --layout-dialog-width: 440px;
+  --layout-dialog-width-lg: 640px;
   --layout-toast-width: 360px;
   --z-base: 0;
   --z-sticky: 10;
