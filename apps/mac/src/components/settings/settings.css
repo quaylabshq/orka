@@ -221,7 +221,6 @@
     min-height: 0;
     grid-template-columns: 239px minmax(0, 1fr);
   }
-  /* The sections column takes the sidebar's tone, so its current item reads lighter in both themes. */
   .settings-navigation {
     min-height: 0;
     overflow-y: auto;
@@ -320,7 +319,6 @@
     overflow-y: auto;
     scrollbar-gutter: auto;
   }
-  /* The page heading line, as on Library and Home: title, then warnings and actions at the end. */
   .settings-heading {
     display: flex;
     align-items: center;
@@ -969,7 +967,6 @@
     flex-direction: column;
     gap: var(--space-4);
   }
-  /* These stacks became flex columns; a button in one keeps its own width. */
   .settings-content > .ui-button,
   .settings-notice > .ui-button,
   .settings-service-setup > .ui-button,
