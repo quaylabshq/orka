@@ -280,7 +280,7 @@ function home(
       },
     });
     await page.locator(".ob-home__progress").getByText(/of \d/).waitFor();
-    await page.locator('[data-step="agent"] img').waitFor();
+    await page.locator('[data-step="agent"] [role="img"]').waitFor();
     await then(page);
   };
 }
@@ -393,7 +393,7 @@ export const states: Record<string, StateOpener> = {
     async (page) => {
       await turnOn(page);
       await page.getByText("Background sync is on.").waitFor();
-      await page.locator('[data-step="background"] img').waitFor();
+      await page.locator('[data-step="background"] [role="img"]').waitFor();
     },
   ),
   "11 Background sync · 06 Just for me": asking(
