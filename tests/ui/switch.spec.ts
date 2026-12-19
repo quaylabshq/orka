@@ -16,7 +16,7 @@ async function fixture(page: Page) {
 
 async function thumb(input: Locator) {
   return input.evaluate((el) => {
-    const r = el.nextElementSibling!.firstElementChild!.getBoundingClientRect();
+    const r = el.nextElementSibling!.getBoundingClientRect();
     const inputRect = el.getBoundingClientRect();
     return {
       x: Math.round((r.x - inputRect.x) * 10) / 10,
@@ -77,16 +77,16 @@ test("pointer feedback stays within the track, rapid reversals settle, and keybo
   await input.hover();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 2, width: 22, height: 20 });
+    .toEqual({ x: 1, width: 18, height: 16 });
   await page.mouse.down();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 2, width: 24, height: 16 });
+    .toEqual({ x: 1, width: 20, height: 12 });
   await page.mouse.up();
   await expect(input).toBeChecked();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 16, width: 22, height: 20 });
+    .toEqual({ x: 13, width: 18, height: 16 });
   await input.click();
   await input.click();
   await input.click();
@@ -95,13 +95,13 @@ test("pointer feedback stays within the track, rapid reversals settle, and keybo
   await expect(input).toBeChecked();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 18, width: 20, height: 20 });
+    .toEqual({ x: 15, width: 16, height: 16 });
   await expect(input).toBeFocused();
   await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(input).not.toBeChecked();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 2, width: 20, height: 20 });
+    .toEqual({ x: 1, width: 16, height: 16 });
 });
 
 test("native labels, reset, forwarded focus and disabled fieldsets keep their behavior", async ({
@@ -112,7 +112,7 @@ test("native labels, reset, forwarded focus and disabled fieldsets keep their be
   await expect(input).toBeChecked();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 18, width: 20, height: 20 });
+    .toEqual({ x: 15, width: 16, height: 16 });
   await page
     .getByText("Uncontrolled", { exact: true })
     .click({ position: { x: 5, y: 5 } });
@@ -121,7 +121,7 @@ test("native labels, reset, forwarded focus and disabled fieldsets keep their be
   await expect(input).toBeChecked();
   await expect
     .poll(() => thumb(input))
-    .toEqual({ x: 18, width: 20, height: 20 });
+    .toEqual({ x: 15, width: 16, height: 16 });
   await page.getByRole("button", { name: "Focus input", exact: true }).click();
   await expect(input).toBeFocused();
   const disabled = page.getByRole("switch", { name: "Disabled", exact: true });
@@ -129,7 +129,7 @@ test("native labels, reset, forwarded focus and disabled fieldsets keep their be
   await disabled.hover({ force: true });
   await expect
     .poll(() => thumb(disabled))
-    .toEqual({ x: 18, width: 20, height: 20 });
+    .toEqual({ x: 15, width: 16, height: 16 });
   await page
     .getByRole("button", { name: "Toggle fieldset", exact: true })
     .click();
@@ -145,14 +145,14 @@ test("reduced motion snaps directly between states and has no hover/press deform
   await fixture(page);
   const input = page.getByRole("switch", { name: "Controlled", exact: true });
   await input.hover();
-  expect(await thumb(input)).toEqual({ x: 2, width: 20, height: 20 });
+  expect(await thumb(input)).toEqual({ x: 1, width: 16, height: 16 });
   await page.mouse.down();
-  expect(await thumb(input)).toEqual({ x: 2, width: 20, height: 20 });
+  expect(await thumb(input)).toEqual({ x: 1, width: 16, height: 16 });
   await page.mouse.up();
   await expect(input).toBeChecked();
-  expect(await thumb(input)).toEqual({ x: 18, width: 20, height: 20 });
+  expect(await thumb(input)).toEqual({ x: 15, width: 16, height: 16 });
   await input.press("Space");
-  expect(await thumb(input)).toEqual({ x: 2, width: 20, height: 20 });
+  expect(await thumb(input)).toEqual({ x: 1, width: 16, height: 16 });
 });
 
 test("the switch track preserves its starting appearance when the color transition starts", async ({
@@ -162,7 +162,7 @@ test("the switch track preserves its starting appearance when the color transiti
   await fixture(page);
   const input = page.getByRole("switch", { name: "Controlled", exact: true });
   const { before, start, end } = await input.evaluate(async (element) => {
-    const track = element.nextElementSibling!;
+    const track = element.parentElement!;
     const appearance = () => {
       const { backgroundColor, boxShadow } = getComputedStyle(track);
       return { backgroundColor, boxShadow };

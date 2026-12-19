@@ -4,6 +4,7 @@
 @import "@thencee/ui/components/spinner.css";
 @import "@thencee/ui/components/field.css";
 @import "@thencee/ui/components/segmented.css";
+@import "@thencee/ui/components/switch.css";
 @import "./design-system.css";
 @import "./components/settings/settings.css";
 @import "./components/connectors/plugin-connections.css";

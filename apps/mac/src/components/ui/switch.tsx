@@ -11,8 +11,6 @@ export type SwitchProps = Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
   "type" | "role" | "size"
 >;
-const travel = 16;
-const thumbSize = 20;
 
 export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
   { className = "", ...props },
@@ -34,15 +32,26 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
   const suppressClick = useRef(false);
   const clearClickFrame = useRef(0);
   const resetFrame = useRef(0);
-  const initialPosition = (props.checked ?? props.defaultChecked) ? travel : 0;
-  const x = useSpring(initialPosition, spring.moderate);
+  const thumb = useRef<HTMLSpanElement>(null);
+  const x = useSpring(0, spring.moderate);
   const y = useSpring(0, spring.moderate);
   const scaleX = useSpring(1, spring.moderate);
   const scaleY = useSpring(1, spring.moderate);
 
+  function geometry() {
+    const track = input.current?.parentElement;
+    const knob = thumb.current;
+    if (!track || !knob) return { travel: 0, size: 1 };
+    return {
+      travel: track.clientWidth - knob.offsetWidth - 2 * knob.offsetLeft,
+      size: knob.offsetWidth || 1,
+    };
+  }
+
   function updateThumb(direct = false) {
     const element = input.current;
     if (!element) return;
+    const { travel, size } = geometry();
     const still =
       reducedMotion || keyboard.current || element.matches(":disabled");
     const extra = still ? 0 : pressed.current ? 4 : hovered.current ? 2 : 0;
@@ -56,8 +65,8 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
     const values = [
       [x, Math.min(position, travel - extra)],
       [y, shrink / 2],
-      [scaleX, (thumbSize + extra) / thumbSize],
-      [scaleY, (thumbSize - shrink) / thumbSize],
+      [scaleX, (size + extra) / size],
+      [scaleY, (size - shrink) / size],
     ] as const;
     for (const [value, target] of values) {
       if (still || direct) value.jump(target);
@@ -65,7 +74,11 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
     }
   }
 
-  useLayoutEffect(() => updateThumb());
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    updateThumb(!placed.current);
+    placed.current = true;
+  });
   useLayoutEffect(() => {
     const form = input.current?.form;
     const reset = () => {
@@ -105,20 +118,13 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
   }
 
   return (
-    <span
-      className="ui-switch-control"
-      style={
-        {
-          "--switch-color-duration": `${spring.fast.duration}s`,
-        } as React.CSSProperties
-      }
-    >
+    <span className="th-switch">
       <input
         {...props}
         ref={input}
         type="checkbox"
         role="switch"
-        className={`ui-switch ${className}`.trim()}
+        className={`th-switch__input ${className}`.trim()}
         onChange={(event) => {
           props.onChange?.(event);
           updateThumb();
@@ -156,7 +162,7 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
           suppressClick.current = false;
           keyboard.current = false;
           pressed.current = true;
-          const position = event.currentTarget.checked ? travel : 0;
+          const position = event.currentTarget.checked ? geometry().travel : 0;
           gesture.current = {
             pointerId: event.pointerId,
             startX: event.clientX,
@@ -176,7 +182,7 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
           if (!active.dragged) return;
           active.position = Math.max(
             0,
-            Math.min(travel, active.startPosition + delta),
+            Math.min(geometry().travel, active.startPosition + delta),
           );
           updateThumb(true);
         }}
@@ -189,7 +195,8 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
           if (active.dragged) {
             if (
               !event.defaultPrevented &&
-              active.position > travel / 2 !== event.currentTarget.checked
+              active.position > geometry().travel / 2 !==
+                event.currentTarget.checked
             )
               event.currentTarget.click();
             suppressDragClick();
@@ -214,12 +221,20 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
           props.onClickCapture?.(event);
         }}
       />
-      <span className="ui-switch-track" aria-hidden="true">
-        <motion.span
-          className="ui-switch-thumb"
-          style={{ x, y, scaleX, scaleY }}
-        />
-      </span>
+      <motion.span
+        ref={thumb}
+        className="th-switch__thumb"
+        aria-hidden="true"
+        style={{
+          x,
+          y,
+          scaleX,
+          scaleY,
+          originX: 0,
+          originY: 0,
+          transition: "none",
+        }}
+      />
     </span>
   );
 });
