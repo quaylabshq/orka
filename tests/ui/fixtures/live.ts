@@ -114,6 +114,7 @@ export async function openLive(
       local.roomId = "ours";
       local.state = "working";
     }
+    let opened = mode === "shared";
     let writerAccess = true;
     let prompts: {
       id: string;
@@ -230,7 +231,17 @@ export async function openLive(
                       roomId: "offline",
                     },
                   ]
-                : [],
+                : local.roomId && opened
+                  ? [
+                      {
+                        ...room,
+                        roomId: local.roomId,
+                        title: local.title,
+                        ownerId: "user",
+                        ownerName: "Alex",
+                      },
+                    ]
+                  : [],
             eligible: ["mira"],
           };
         case "launch-desktop":
@@ -244,7 +255,7 @@ export async function openLive(
         case "discover":
           return {
             sharedDesktop: true,
-            open: [],
+            open: opened ? [{ ...local }] : [],
             sessions: [
               {
                 title: "Old example",
@@ -256,7 +267,7 @@ export async function openLive(
                 title: local.title,
                 resourceId: "session",
                 source: local.source,
-                observed: true,
+                observed: !opened,
               },
             ],
             errors: ["Archive file unavailable"],
@@ -310,6 +321,7 @@ export async function openLive(
                     ],
                     connectors: [
                       { name: "git/status", description: "Show pending work" },
+                      { name: "git/log", description: "Show commit history" },
                     ],
                     files: ["src/schedule.ts", "src/release.ts"],
                   }
@@ -403,6 +415,7 @@ export async function openLive(
           return {};
         case "open":
         case "local":
+          opened = true;
           if (mode === "released" && local.waitingForRelease) {
             await new Promise<void>((resolve) =>
               window.addEventListener("writerClosed", () => resolve(), {

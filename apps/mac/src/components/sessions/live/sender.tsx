@@ -1,15 +1,19 @@
 import { useState } from "react";
 import { useMemberPhoto } from "../../access/member-names.js";
 
-export function Sender({ name, memberId }: { name: string; memberId: string }) {
-  const [visible, show] = useState(false);
-  const photo = useMemberPhoto(memberId);
-  const initials = name
+export function memberInitials(name: string) {
+  return name
     .trim()
     .split(/\s+/, 2)
     .map((word) => Array.from(word)[0])
     .join("")
     .toLocaleUpperCase("en");
+}
+
+export function Sender({ name, memberId }: { name: string; memberId: string }) {
+  const [visible, show] = useState(false);
+  const photo = useMemberPhoto(memberId);
+  const initials = memberInitials(name);
   const label = name + (initials.length > 1 ? " · " + initials : "");
   return (
     <span className="live-sender">

@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ButtonKeyEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -19,9 +20,9 @@ import {
   Paperclip,
   Pencil,
   Plus,
-  Puzzle,
+  Plug,
   Search,
-  Sparkles,
+  Box,
   Square,
   Terminal,
   Trash2,
@@ -39,9 +40,8 @@ import {
   PromptField,
   useReferences,
   promptText,
-  matches,
   insertReference,
-  ReferenceLabel,
+  ReferencePicker,
   type LiveCatalog,
 } from "./live-references.js";
 export type { LiveCatalog } from "./live-references.js";
@@ -365,6 +365,7 @@ function useDismiss(
   ref: RefObject<HTMLElement | null>,
   active: boolean,
   dismiss: () => void,
+  restore?: RefObject<HTMLElement | null>,
 ) {
   useEffect(() => {
     if (!active) return;
@@ -375,6 +376,7 @@ function useDismiss(
       if (event.key === "Escape") {
         event.preventDefault();
         dismiss();
+        restore?.current?.focus();
       }
     }
     document.addEventListener("pointerdown", outside);
@@ -383,7 +385,20 @@ function useDismiss(
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", key);
     };
-  }, [ref, active, dismiss]);
+  }, [ref, active, dismiss, restore]);
+}
+
+function navigateAttachments(event: ButtonKeyEvent<HTMLButtonElement>) {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  event.preventDefault();
+  const button = event.currentTarget;
+  const buttons = Array.from(
+    button.parentElement?.querySelectorAll("button") ?? [],
+  );
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  buttons[
+    (buttons.indexOf(button) + step + buttons.length) % buttons.length
+  ]?.focus();
 }
 
 type Attachment = { name: string; text: string };
@@ -478,16 +493,14 @@ export function Composer({
     [readFiles],
   );
   const [warning, warn] = useState("");
-  const [query, search] = useState("");
-  const [limit, setLimit] = useState(100);
   const [confirm, ask] = useState("");
   const [attachments, attach] = useState<Attachment[]>([]);
   const attached = edit ? [] : attachments;
   const form = useRef<HTMLFormElement>(null);
-  const searchBox = useRef<HTMLInputElement>(null);
+  const firstAction = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!loading && menu) searchBox.current?.focus();
-  }, [menu, loading]);
+    if (menu === "add") firstAction.current?.focus({ preventScroll: true });
+  }, [menu]);
   const picker = useRef<HTMLInputElement>(null);
   const kind = useRef<"files" | "skills" | "connectors">("files");
   const model = catalog?.models.find((m) => m.id === timeline?.model);
@@ -495,8 +508,8 @@ export function Composer({
   const entries = useReferences(
     contextCatalog,
     files,
-    catalog?.skills ?? timeline?.skills,
-    catalog?.connectors ?? timeline?.connectors,
+    catalog?.skills.length ? catalog.skills : timeline?.skills,
+    catalog?.connectors.length ? catalog.connectors : timeline?.connectors,
     source === "claude" ? "/" : "$",
   );
   const content = [promptText(text, entries), ...attached.map((a) => a.text)]
@@ -511,12 +524,10 @@ export function Composer({
     generation.current++;
     load(false);
     setMenu(undefined);
-    search("");
-    setLimit(100);
     ask("");
     failure(undefined);
   }
-  useDismiss(form, !!menu, close);
+  useDismiss(form, !!menu, close, field);
   async function open(value: Menu, retry = false) {
     close();
     if ((menu === value && !retry) || reading) return;
@@ -525,6 +536,8 @@ export function Composer({
     if (
       !options ||
       (contextCatalog && value !== "model") ||
+      ((value === "skills" || value === "connectors") &&
+        timeline?.[value]?.length) ||
       value === "permission" ||
       value === "add" ||
       value === "files"
@@ -637,7 +650,6 @@ export function Composer({
     picker.current?.click();
     close();
   }
-  const filtered = menu ? matches(entries, query, menu, limit + 1) : [];
   return (
     <>
       <form
@@ -693,6 +705,9 @@ export function Composer({
           }}
         />
         <PromptField
+          onFocus={() => {
+            if (menu) close();
+          }}
           entries={entries}
           field={field}
           write={write}
@@ -759,7 +774,12 @@ export function Composer({
             className="session-plus"
             aria-label="Attach files, skills or MCP tools"
             disabled={disabled}
-            aria-expanded={menu === "add"}
+            aria-expanded={
+              menu === "add" ||
+              menu === "skills" ||
+              menu === "connectors" ||
+              menu === "files"
+            }
             onClick={() => void open("add")}
           >
             <Plus size={20} />
@@ -825,25 +845,46 @@ export function Composer({
           )}
         </div>
         {menu && (
-          <div className="session-pop" data-menu={menu}>
+          <div
+            className="session-pop"
+            data-menu={menu}
+            role="group"
+            aria-label="Message options"
+          >
             {menu === "add" ? (
               <>
-                <button type="button" onClick={() => browse("files")}>
+                <button
+                  onKeyDown={navigateAttachments}
+                  ref={firstAction}
+                  type="button"
+                  onClick={() => browse("files")}
+                >
                   <Paperclip size={16} />
                   {allowImages ? "Attach files or images" : "Attach files"}
                 </button>
-                <button type="button" onClick={() => void open("files")}>
+                <button
+                  onKeyDown={navigateAttachments}
+                  type="button"
+                  onClick={() => void open("files")}
+                >
                   <FileText size={16} />
                   Project files <kbd>@</kbd>
                 </button>
-                <button type="button" onClick={() => void open("skills")}>
-                  <Sparkles size={16} />
+                <button
+                  onKeyDown={navigateAttachments}
+                  type="button"
+                  onClick={() => void open("skills")}
+                >
+                  <Box size={16} />
                   Skills <kbd>/</kbd>
                 </button>
-                <button type="button" onClick={() => void open("connectors")}>
-                  <Puzzle size={16} />
-                  MCP tools
-                  <ChevronRight size={14} />
+                <button
+                  onKeyDown={navigateAttachments}
+                  type="button"
+                  onClick={() => void open("connectors")}
+                >
+                  <Plug size={16} />
+                  MCP tools <kbd aria-hidden="true">/</kbd>
                 </button>
                 <small>
                   Attachments go to the agent and are visible to people in this
@@ -924,66 +965,22 @@ export function Composer({
                 )}
               </>
             ) : (
-              <>
-                <strong>{names[menu]}</strong>
-                <input
-                  type="search"
-                  placeholder={"Find " + names[menu].toLowerCase()}
-                  aria-label={"Find " + names[menu].toLowerCase()}
-                  ref={searchBox}
-                  value={query}
-                  onChange={(e) => {
-                    search(e.target.value);
-                    setLimit(100);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.preventDefault();
-                  }}
-                />
-                {filtered.slice(0, limit).map((item) => (
-                  <button
-                    type="button"
-                    key={item.name}
-                    title={item.description || item.name}
-                    onClick={() => {
-                      if (item.kind === "files")
-                        add([{ name: item.name, text: item.token }]);
-                      else {
-                        insertReference({ field, write }, item.token);
-                        close();
-                      }
-                    }}
-                  >
-                    <ReferenceLabel item={item} />
-                  </button>
-                ))}
-                {filtered.length > limit && (
-                  <button type="button" onClick={() => setLimit(limit + 100)}>
-                    Show more
-                  </button>
-                )}
-                {!filtered.length && (
-                  <small>
-                    {query
-                      ? "No matches."
-                      : menu === "files"
-                        ? "No project files available."
-                        : "No available " +
-                          names[menu].toLowerCase() +
-                          " in this session."}
-                  </small>
-                )}
-                <button type="button" onClick={() => browse(menu)}>
-                  <Paperclip size={14} />
-                  {menu === "files"
-                    ? allowImages
-                      ? "Choose a text file or image"
-                      : "Choose a text file"
-                    : menu === "skills"
-                      ? "Attach SKILL.md"
-                      : "Attach MCP result"}
-                </button>
-              </>
+              <ReferencePicker
+                key={menu}
+                entries={entries}
+                kind={menu}
+                allowImages={allowImages}
+                back={() => void open("add")}
+                browse={() => browse(menu)}
+                pick={(item) => {
+                  if (item.kind === "files")
+                    add([{ name: item.name, text: item.token }]);
+                  else {
+                    insertReference({ field, write }, item.token);
+                    close();
+                  }
+                }}
+              />
             )}
           </div>
         )}

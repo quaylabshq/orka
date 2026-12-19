@@ -19,7 +19,7 @@
     },
     "apps/mac": {
       "name": "@portable/mac",
-      "version": "0.3.54",
+      "version": "0.3.55",
       "dependencies": {
         "@pierre/diffs": "1.6.4",
         "@radix-ui/react-context-menu": "^2.4.1",
