@@ -423,7 +423,7 @@ test("a session with no title lists as Untitled session", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("two warnings share one pill whose dialog lists both and tries both again", async ({
+test("two warnings share one pill, and Try all keeps the dialog open and says which retry worked", async ({
   page,
 }) => {
   await resourceLibraryFixture(page, {
@@ -432,32 +432,43 @@ test("two warnings share one pill whose dialog lists both and tries both again",
     failRefresh: true,
   });
   await openLibrary(page, "Sessions");
-  const pill = page.getByRole("button", { name: "2 warnings", exact: true });
-  await pill.click();
+  await page.getByRole("button", { name: "2 warnings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "2 warnings" });
   await expect(dialog).toContainText("Couldn’t load some session titles");
   await expect(dialog).toContainText("Couldn’t refresh local sessions");
   const retry = dialog.getByRole("button", { name: "Try all", exact: true });
   await expect(retry).toBeFocused();
-  const count = (command: string) =>
-    page.evaluate(
-      (command) =>
-        (window as unknown as LibraryWindow).library.calls.filter(
-          (call) => call.command === command,
-        ).length,
-      command,
-    );
-  const titles = await count("session_display_title");
-  const scans = await count("local_resource_catalog");
   await retry.click();
-  await expect(dialog).toHaveCount(0);
-  await expect
-    .poll(() => count("session_display_title"))
-    .toBeGreaterThan(titles);
-  await expect
-    .poll(() => count("local_resource_catalog"))
-    .toBeGreaterThan(scans);
-  await expect(pill).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Trying again didn’t fix these.",
+  );
+  await expect(retry).toBeFocused();
+  await page.evaluate(() => {
+    (window as unknown as LibraryWindow).library.failCatalog = false;
+  });
+  await retry.click();
+  const titles = page.getByRole("dialog", {
+    name: "Couldn’t load some session titles",
+  });
+  await expect(titles.getByRole("alert")).toHaveText(
+    "Local sessions refreshed. Trying again didn’t fix this.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(titles).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Titles missing", exact: true }),
+  ).toBeFocused();
+});
+
+test("a tab that couldn’t load shows no count", async ({ page }) => {
+  await resourceLibraryFixture(page, { emptyShared: true, failRefresh: true });
+  await openLibrary(page, "Sessions");
+  await expect(
+    page.getByText("Couldn’t load sessions", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Sessions/ })).toHaveText(
+    /^Sessions$/,
+  );
 });
 
 test("an empty collection shows its empty state without tools", async ({
