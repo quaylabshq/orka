@@ -217,8 +217,8 @@ export const semanticTokens = {
     use: "Panels: the sidebar. One with the frame in both themes",
   },
   "bg-card": {
-    ref: { light: ["gray", 1], dark: ["gray", 4] },
-    use: "Cards and grouped blocks on the content sheet. Open in light, the white sheet showing through inside --border-card; a lighter fill with no line in dark",
+    ref: { light: ["gray", 1], dark: ["gray", 2] },
+    use: "Cards, tables and grouped blocks on the content sheet. Open in both themes: the sheet shows through inside --border-card",
   },
   "bg-panel": {
     ref: { light: ["gray", 1], dark: ["gray", 6] },
@@ -282,8 +282,8 @@ export const semanticTokens = {
     more: ["gray", 10],
   },
   "border-card": {
-    ref: { tint: { light: 0.06, dark: 0 } },
-    use: "The edge of a card or grouped block: the 6% line in light, where the card is open on the white sheet, and none in dark, where its lighter fill is the edge. Drawn under more contrast",
+    ref: { tint: { light: 0.06, dark: 0.06 } },
+    use: "The edge of a card, table or grouped block: the 6% line in both themes, since the card is open on the sheet. Stronger under more contrast",
     more: ["gray", 10],
   },
   "border-success": {
@@ -517,7 +517,7 @@ export const surfaceLadder: readonly {
   { rung: "App background: the frame", token: "bg-app" },
   { rung: "Sidebar", token: "bg-subtle" },
   { rung: "Content sheet", token: "bg-content" },
-  { rung: "Card: open in light, lighter in dark", token: "bg-card" },
+  { rung: "Card: open, outlined in both themes", token: "bg-card" },
   { rung: "Raised: selected rows", token: "bg-selected" },
   { rung: "Overlay: menus, dialogs, toasts", token: "bg-panel" },
   {
@@ -569,13 +569,6 @@ export const surfaceSteps: readonly {
     a: "bg-content",
     b: "bg-app",
     kind: "region",
-  },
-  {
-    label: "Card, content sheet",
-    a: "bg-card",
-    b: "bg-content",
-    kind: "region",
-    exempt: { theme: "light", why: "the card is open; its line is the edge" },
   },
   {
     label: "Overlay, content sheet",

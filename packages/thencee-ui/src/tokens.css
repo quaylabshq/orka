@@ -303,12 +303,12 @@
   --bg-app: var(--gray-1);
   --bg-content: var(--gray-2);
   --bg-subtle: var(--gray-1);
-  --bg-card: var(--gray-4);
+  --bg-card: var(--gray-2);
   --bg-panel: var(--gray-6);
   --bg-tint: color-mix(in srgb, white 6%, transparent);
   --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
   --border-subtle: color-mix(in srgb, white 6%, transparent);
-  --border-card: transparent;
+  --border-card: color-mix(in srgb, white 6%, transparent);
   --switch-thumb: var(--gray-12);
   --segmented-thumb: var(--gray-6);
 }
@@ -418,12 +418,12 @@
     --bg-app: var(--gray-1);
     --bg-content: var(--gray-2);
     --bg-subtle: var(--gray-1);
-    --bg-card: var(--gray-4);
+    --bg-card: var(--gray-2);
     --bg-panel: var(--gray-6);
     --bg-tint: color-mix(in srgb, white 6%, transparent);
     --bg-tint-strong: color-mix(in srgb, white 8%, transparent);
     --border-subtle: color-mix(in srgb, white 6%, transparent);
-    --border-card: transparent;
+    --border-card: color-mix(in srgb, white 6%, transparent);
     --switch-thumb: var(--gray-12);
     --segmented-thumb: var(--gray-6);
   }

@@ -1,6 +1,5 @@
-/* Card: a grouped block on the content sheet. In light it is open, the white sheet inside a
-   6% line; in dark it is a lighter fill with no line. The border is always 1px, transparent
-   in dark, so a card keeps its size in both themes. */
+/* Card: a grouped block on the content sheet. It is open in both themes: the sheet shows
+   inside a 6% line. Tables and lists follow the same rule. */
 
 .th-card {
   box-sizing: border-box;
