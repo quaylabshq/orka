@@ -160,5 +160,9 @@
 
 .modal.ui-modal .ui-field[data-readonly] .ui-field__control {
   background: none;
-  box-shadow: inset 0 0 0 1px var(--border-card);
+}
+
+.modal.ui-modal .ui-field[data-readonly] .ui-field__control:not(:focus-within) {
+  outline: 1px solid var(--border-card);
+  outline-offset: -1px;
 }
