@@ -757,6 +757,20 @@ try {
     "The project owner can explicitly add a separate local folder while GitHub is unavailable",
   );
   recovery.unavailable = false;
+  const nameOnly = { id: randomUUID(), name: "web" };
+  recovery.registered = [nameOnly];
+  const collision = createCheckout(nameOnly.name, movedAgain.cloneUrl);
+  assert.equal(
+    await command("connect-source-folder", { projectId, path: collision }),
+    false,
+    "The transferred repository must win over an unlinked source with the same folder name",
+  );
+  const confirmed = await command<{ alreadyConnected?: { id: string } }>(
+    "verify-source-folder",
+    { ...input, path: collision },
+  );
+  assert.equal(confirmed.alreadyConnected?.id, sourceId);
+  assert.equal(recovery.registered[0].remoteKey, undefined);
   recovery.registered = [];
   const staleSourceId = randomUUID();
   recovery.unavailableSource = staleSourceId;

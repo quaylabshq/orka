@@ -361,7 +361,9 @@ async fn resolve_checkout_source(
     let local = checkout_source_match(sources, root, remotes)?;
     if let CheckoutSourceMatch::Existing(index) = local {
         let attached = sources[index]["path"].as_str().map(Path::new) == Some(root);
-        if attached || !remotes.as_ref().is_ok_and(|keys| keys.len() > 1) {
+        // A folder name alone cannot rule out a transferred repository.
+        let single_remote = remotes.as_ref().is_ok_and(|keys| keys.len() == 1);
+        if attached || (single_remote && has_repository(&sources[index])) {
             return Ok(Some(index));
         }
     }
@@ -373,7 +375,9 @@ async fn resolve_checkout_source(
                 .iter()
                 .position(|source| linked(source) && source["id"] == id)
                 .ok_or("The matching source changed. Refresh the project before connecting.")?;
-            if matches!(local, CheckoutSourceMatch::Existing(other) if other != index) {
+            if matches!(local, CheckoutSourceMatch::Existing(other)
+                if other != index && has_repository(&sources[other]))
+            {
                 return Err(recovery::AMBIGUOUS.into());
             }
             return Ok(Some(index));
