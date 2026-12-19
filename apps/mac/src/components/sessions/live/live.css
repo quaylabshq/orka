@@ -470,13 +470,6 @@
   font-weight: 450;
   color: var(--text-primary);
 }
-.live-project {
-  padding: 12px 8px;
-  border-top: 1px solid var(--live-queue);
-  font-size: var(--body-xs-font-size);
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
 .live-chat .live-heading {
   padding: 12px 18px;
   border-color: var(--live-queue);
@@ -497,6 +490,54 @@
   border-radius: var(--radius-overlay);
   background: var(--live-message);
   padding: 11px 16px;
+}
+.live-sender {
+  position: relative;
+  margin-right: 4px;
+  user-select: none;
+}
+.live-sender button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  background: var(--live-edge);
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+  font-size: var(--body-2xs-font-size);
+  line-height: var(--body-2xs-line-height);
+}
+.live-sender button:is(:focus-visible, :hover) {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.live-sender img {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-full);
+  object-fit: cover;
+}
+.live-sender [role="tooltip"] {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  right: calc(100% + 8px);
+  z-index: 2;
+  width: max-content;
+  max-width: min(280px, 38vw);
+  overflow-wrap: anywhere;
+  padding: 5px 9px;
+  background: var(--live-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--live-edge);
+  border-radius: var(--radius-control);
+  font-size: var(--body-xs-font-size);
+  line-height: var(--body-xs-line-height);
+  pointer-events: none;
 }
 .live-transcript {
   gap: 18px;

@@ -27,6 +27,7 @@ type Listeners = HashMap<String, oneshot::Sender<()>>;
 static LISTENERS: LazyLock<Mutex<Listeners>> = LazyLock::new(Mutex::default);
 
 pub(super) fn reset() {
+    directory::reset();
     if let Ok(mut listeners) = LISTENERS.lock() {
         listeners.clear();
     }
@@ -138,10 +139,19 @@ pub(super) fn listen(scope: Scope, input: &Value) -> Result<Value> {
     let mut rx = remote(&scope);
     let view = scope.clone();
     let catalog = input["catalog"] == true;
+    if catalog {
+        directory::subscribe(&scope);
+    }
     tauri::async_runtime::spawn(async move {
         let _files = if catalog {
             let watcher = watch_catalog(view.clone());
-            tell(&view, "catalog");
+            directory::invalidate(
+                &view,
+                directory::Change {
+                    registry: true,
+                    transcript: false,
+                },
+            );
             watcher
         } else {
             None
@@ -187,27 +197,75 @@ fn roots() -> Vec<PathBuf> {
     paths
 }
 
+pub(super) fn catalog_change(event: &notify::Event) -> Option<directory::Change> {
+    use notify::event::{EventKind, ModifyKind};
+    if event.need_rescan() {
+        return Some(directory::Change {
+            registry: true,
+            transcript: true,
+        });
+    }
+    if event.kind.is_access() {
+        return None;
+    }
+    let structural = !matches!(
+        event.kind,
+        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+    );
+    let mut change = None;
+    for path in &event.paths {
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("jsonl") if structural => {
+                change
+                    .get_or_insert_with(directory::Change::default)
+                    .transcript = true;
+            }
+            Some("json") if structural => {
+                change
+                    .get_or_insert_with(directory::Change::default)
+                    .registry = true;
+            }
+            Some("lock") => {
+                change.get_or_insert_with(directory::Change::default);
+            }
+            _ if structural && path.is_dir() => {
+                change = Some(directory::Change {
+                    registry: true,
+                    transcript: true,
+                });
+            }
+            _ => {}
+        }
+    }
+    change
+}
+
 fn watch_catalog(scope: Scope) -> Option<RecommendedWatcher> {
+    let paths = roots();
+    let tracked = paths.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if event.is_ok_and(|e| {
-            e.need_rescan()
-                || !e.kind.is_access()
-                    && e.paths.iter().any(|p| {
-                        matches!(
-                            p.extension().and_then(|s| s.to_str()),
-                            Some("jsonl" | "json" | "lock")
-                        ) || p.is_dir()
-                    })
-        }) {
-            tell(&scope, "catalog");
+        if let Ok(event) = event {
+            if event.need_rescan()
+                || event
+                    .paths
+                    .iter()
+                    .any(|path| tracked.iter().any(|root| path.starts_with(root)))
+            {
+                if let Some(change) = catalog_change(&event) {
+                    directory::invalidate(&scope, change);
+                } else if event.kind.is_modify() {
+                    directory::appended(&scope, &event.paths);
+                }
+            }
         }
     })
     .ok()?;
-    for root in roots() {
+    for root in paths {
         if root.is_dir() {
             let _ = watcher.watch(&root, RecursiveMode::Recursive);
         } else if let Some(parent) = root.parent() {
-            let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+            // The first session can create the directory after subscription.
+            let _ = watcher.watch(parent, RecursiveMode::Recursive);
         }
     }
     Some(watcher)
@@ -265,16 +323,29 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
         let id = host.native.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if event.is_ok_and(|e| {
-                    e.need_rescan()
-                        || !e.kind.is_access()
-                            && e.paths.iter().any(|p| {
-                                tracked.contains(p)
-                                    || p.file_stem().is_some_and(|s| s.to_string_lossy() == id)
-                                    || p.extension().is_some_and(|s| s == "json")
-                            })
-                }) {
+                let Ok(e) = event else {
+                    return;
+                };
+                if e.need_rescan()
+                    || !e.kind.is_access()
+                        && e.paths.iter().any(|p| {
+                            tracked.contains(p)
+                                || p.file_stem().is_some_and(|s| s.to_string_lossy() == id)
+                                || p.extension().is_some_and(|s| s == "json")
+                        })
+                {
                     if let Some(host) = weak.upgrade() {
+                        if host.tool == "claude"
+                            && catalog_change(&e).is_some_and(|change| change.registry)
+                        {
+                            directory::invalidate(
+                                &host.scope,
+                                directory::Change {
+                                    registry: true,
+                                    transcript: false,
+                                },
+                            );
+                        }
                         host.signal()
                     }
                 }
@@ -308,16 +379,26 @@ pub(super) fn observe(host: &Arc<Host>) -> Result<()> {
 // An advisory unlock does not modify the file. Wait in the OS instead of
 // re-reading the provider registry or repeatedly testing the lock.
 fn watch_release(host: &Arc<Host>) {
+    let weak = Arc::downgrade(host);
+    wait_release(&host.native, move || {
+        if let Some(host) = weak.upgrade() {
+            host.signal();
+            tell(&host.scope, "catalog");
+        }
+    });
+}
+
+pub(super) fn wait_release(native: &str, notify: impl FnOnce() + Send + 'static) -> bool {
     use std::fs::OpenOptions;
-    if Uuid::parse_str(&host.native).is_err() {
-        return;
+    if Uuid::parse_str(native).is_err() {
+        return false;
     }
     let Ok(home) = native::codex_home() else {
-        return;
+        return false;
     };
     let path = home
         .join("thread-writer-locks")
-        .join(format!("{}.lock", host.native));
+        .join(format!("{}.lock", native));
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -326,21 +407,18 @@ fn watch_release(host: &Arc<Host>) {
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let Ok(file) = options.open(path) else {
-        return;
+        return false;
     };
     if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return;
+        return false;
     }
-    let weak = Arc::downgrade(host);
-    let _ = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("session-release".into())
         .spawn(move || {
             if fs2::FileExt::lock_shared(&file).is_ok() {
                 drop(file);
-                if let Some(host) = weak.upgrade() {
-                    host.signal();
-                    tell(&host.scope, "catalog");
-                }
+                notify();
             }
-        });
+        })
+        .is_ok()
 }

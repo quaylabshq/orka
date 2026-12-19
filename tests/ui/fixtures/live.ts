@@ -6,6 +6,7 @@ export async function openLive(
   mode:
     | "team"
     | "owner"
+    | "moving"
     | "disabled"
     | "questions"
     | "formatted"
@@ -70,6 +71,8 @@ export async function openLive(
       source: "claude",
       state: "idle",
       review: "baseline",
+      folder: "/workspace/checkout",
+      continued: false,
       pendingShare: false,
       timeline: {
         model: "local",
@@ -369,6 +372,23 @@ export async function openLive(
           return {};
         case "open":
         case "local":
+          if (
+            mode === "moving" &&
+            params?.action === "local" &&
+            !local.continued
+          ) {
+            await new Promise<void>((resolve) =>
+              window.addEventListener("finishTurn", () => resolve(), {
+                once: true,
+              }),
+            );
+            local.messages.push({
+              role: "assistant",
+              text: "Ready to review.",
+              files: [],
+            });
+            return { ...local, review: "appended" };
+          }
           if (mode === "approval")
             return {
               ...local,
@@ -419,7 +439,9 @@ export async function openLive(
           requests.shift();
           return {};
         case "move":
-          if (input.review !== "baseline") throw new Error("Missing review");
+          if (input.review !== "baseline" || !input.allowContinuation)
+            throw new Error("Missing review");
+          local.continued = true;
           local.control = "redirect";
           local.shareable = true;
           return local;

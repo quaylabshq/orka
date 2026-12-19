@@ -12,6 +12,8 @@ mod stream;
 pub(crate) mod tools;
 
 use crate::{db::Result, session_redaction::SessionRedactor};
+pub(crate) use app_server::recorded_sandbox;
+
 use approvals::Approval;
 use images::Images;
 use pipe::Pipe;
@@ -33,6 +35,21 @@ const FAILED: &str =
     "The agent could not finish this turn. Check its local account and usage limits.";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum InheritedMode {
+    Server(app_server::Access),
+    Stream(String),
+}
+
+impl InheritedMode {
+    pub(crate) fn label(&self) -> &str {
+        match self {
+            Self::Server(access) => &access.label,
+            Self::Stream(mode) => mode,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Protocol {
     Server,
@@ -53,6 +70,14 @@ fn valid_id(id: &str) -> Result<()> {
     } else {
         Err("Invalid live session or message identifier.".into())
     }
+}
+
+fn workspace(cwd: &Path) -> Result<PathBuf> {
+    let root = cwd.canonicalize().map_err(|_| MISMATCH)?;
+    if !root.is_dir() || root.parent().is_none() {
+        return Err(MISMATCH.into());
+    }
+    Ok(root)
 }
 
 /// A busy writer also owns the session while waiting for the next prompt.
@@ -287,22 +312,51 @@ impl Runtime {
         if mode.is_some() && (protocol != Protocol::Stream || native_id.is_none()) {
             return Err(MISMATCH.into());
         }
-        let root = cwd.canonicalize().map_err(|_| MISMATCH)?;
-        if !root.is_dir() || root.parent().is_none() {
-            return Err(MISMATCH.into());
-        }
+        let root = workspace(cwd)?;
         if let Some(id) = native_id {
             if active(tool, id)? {
-                return Err("Close the original agent before moving control here.".into());
+                return Err("The session is active in another window. Choose Move control to continue here.".into());
             }
         }
         let mut session = Session::new(protocol, root, native_id);
         session.integrations = integrations;
-        let connection = match protocol {
-            Protocol::Server => app_server::open(session)?,
-            Protocol::Stream => stream::open(session, mode)?,
+        let mode = mode.map(|value| InheritedMode::Stream(value.to_owned()));
+        Self::connect(session, mode.as_ref(), None)
+    }
+
+    /// Keep the original writer and its turn untouched. Only the new session
+    /// accepts commands from Live, and only after the provider proves its ID.
+    pub(crate) fn continue_from(
+        tool: &str,
+        original: &str,
+        cwd: &Path,
+        mode: Option<&InheritedMode>,
+    ) -> Result<Self> {
+        valid_id(original)?;
+        let session = Session::new(protocol(tool)?, workspace(cwd)?, None);
+        Self::connect(session, mode, Some(original))
+    }
+
+    fn connect(
+        session: Session,
+        mode: Option<&InheritedMode>,
+        parent: Option<&str>,
+    ) -> Result<Self> {
+        let connection = match (session.protocol, mode) {
+            (Protocol::Server, Some(InheritedMode::Server(access))) => {
+                app_server::open(session, parent.map(|id| (id, Some(access))))?
+            }
+            (Protocol::Server, None) => app_server::open(session, parent.map(|id| (id, None)))?,
+            (Protocol::Stream, Some(InheritedMode::Stream(mode))) => {
+                stream::open(session, Some(mode), parent)?
+            }
+            (Protocol::Stream, None) => stream::open(session, None, parent)?,
+            _ => return Err(MISMATCH.into()),
         };
         valid_id(&connection.session.id)?;
+        if parent == Some(&connection.session.id) {
+            return Err(MISMATCH.into());
+        }
         Ok(Self {
             native_id: connection.session.id.clone(),
             updates: connection.pipe.updates.clone(),

@@ -480,9 +480,6 @@
 .session-buttons:has(.session-model) .session-plus {
   margin-right: 0;
 }
-.session-account {
-  justify-content: center;
-}
 .live-byline[data-active="true"]::before {
   display: inline-block;
   width: 6px;

@@ -307,7 +307,14 @@ export function LivePage({
   scope: Scope;
   project: Project;
 }) {
-  const [selected, select] = useState<Selection>();
+  const [selection, setSelection] = useState<{
+    target: Selection;
+    initial?: Local;
+  }>();
+  const selected = selection?.target;
+  function select(target?: Selection, initial?: Local) {
+    setSelection(target ? { target, initial } : undefined);
+  }
   const [creating, create] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -341,7 +348,8 @@ export function LivePage({
   }, [scope.projectId, startRequest, consumed, connected]);
   const connection = useSubscription(scope);
   const local = useFeed(
-    () => live<Directory>(scope, "discover", { refresh: true }),
+    (last?: Directory) =>
+      live<Directory>(scope, "discover", { refresh: !last }),
     "catalog",
     connected ? scope.projectId : undefined,
     scope.projectId,
@@ -364,7 +372,7 @@ export function LivePage({
     setError("");
     try {
       const result = await live<Local>(scope, action, input);
-      select({ localId: result.localId });
+      select({ localId: result.localId }, result);
       create(false);
       refresh();
     } catch (e) {
@@ -419,7 +427,13 @@ export function LivePage({
       entry.localId,
       entry.title,
       entry.source,
-      entry.roomId ? "Sharing" : "Open",
+      entry.continued
+        ? entry.roomId
+          ? "Sharing continuation"
+          : "Continuation"
+        : entry.roomId
+          ? "Sharing"
+          : "Open",
       selected?.localId === entry.localId,
       () => select({ localId: entry.localId }),
     );
@@ -505,9 +519,9 @@ export function LivePage({
             </p>
           )}
           {error && !creating && <p role="alert">{error}</p>}
-          {connected && !local.value && !local.error && (
-            <p role="status">Checking this Mac…</p>
-          )}
+          {connected &&
+            (!local.value || (!groups.size && local.value.refreshPending)) &&
+            !local.error && <p role="status">Checking this Mac…</p>}
           {!shared.value && !shared.error && (
             <p role="status">Checking team sessions…</p>
           )}
@@ -519,17 +533,21 @@ export function LivePage({
                 {groups.get(group)}
               </React.Fragment>
             ))}
-          {!groups.size && (shared.value || shared.error) && (
-            <p>{query ? "No matching sessions." : "No running sessions."}</p>
-          )}
+          {!groups.size &&
+            (!connected ||
+              local.error ||
+              (local.value && !local.value.refreshPending)) &&
+            (shared.value || shared.error) && (
+              <p>{query ? "No matching sessions." : "No running sessions."}</p>
+            )}
         </div>
-        <small className="live-project">{project.name}</small>
       </aside>
       {selected ? (
         <Conversation
           key={selected.localId ?? selected.roomId}
           scope={scope}
           selected={selected}
+          initial={selection?.initial}
           members={members
             .filter(
               (m) =>

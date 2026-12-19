@@ -84,18 +84,22 @@ pub(super) fn active(id: &str) -> Result<bool> {
     Ok(!agents(id)?.is_empty())
 }
 
-pub(super) fn only_writer(c: &Connection) -> Result<()> {
-    let rows = agents(&c.session.id)?;
-    let [agent] = rows.as_slice() else {
-        return Err(MISMATCH.into());
-    };
-    if agent["pid"] != c.pipe.pid()
-        || agent["cwd"]
+fn single_writer(id: &str, root: &Path) -> Result<Value> {
+    let mut rows = agents(id)?;
+    if rows.len() != 1
+        || rows[0]["cwd"]
             .as_str()
             .and_then(|dir| Path::new(dir).canonicalize().ok())
-            .as_ref()
-            != Some(&c.session.root)
+            .as_deref()
+            != Some(root)
     {
+        return Err(MISMATCH.into());
+    }
+    Ok(rows.remove(0))
+}
+
+pub(super) fn only_writer(c: &Connection) -> Result<()> {
+    if single_writer(&c.session.id, &c.session.root)?["pid"] != c.pipe.pid() {
         return Err(MISMATCH.into());
     }
     Ok(())
@@ -138,7 +142,11 @@ pub(super) fn account_mode(account: &Value) -> &'static str {
     "Unknown"
 }
 
-pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Connection> {
+pub(super) fn open(
+    mut session: Session,
+    previous: Option<&str>,
+    parent: Option<&str>,
+) -> Result<Connection> {
     let mut cmd = command(&session.root)?;
     cmd.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         .env("DISABLE_AUTOUPDATER", "1")
@@ -175,6 +183,7 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
     }
     // Without an override --resume follows today's defaults and silently
     // loses a one-off mode chosen for the original conversation.
+    let previous = previous.or(parent.map(|_| "default"));
     if let Some(previous) = previous {
         mode(previous)?;
         cmd.args(["--permission-mode", previous]);
@@ -192,6 +201,10 @@ pub(super) fn open(mut session: Session, previous: Option<&str>) -> Result<Conne
             cmd.env("ANTHROPIC_BASE_URL", origin)
                 .env("CLAUDE_CODE_TMPDIR", std::env::temp_dir());
         }
+    }
+    if let Some(original) = parent {
+        single_writer(original, &session.root)?;
+        cmd.args(["--resume", original, "--fork-session"]);
     }
     if session.id.is_empty() {
         session.id = Uuid::new_v4().to_string();

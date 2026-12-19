@@ -1,4 +1,5 @@
 import { PlanQuestions } from "./plan-questions.js";
+import { Sender } from "./sender.js";
 import { EditSession } from "./session-settings.js";
 import { LiveMarkdown } from "./live-markdown.js";
 import { SessionAccess } from "./live-sharing.js";
@@ -15,6 +16,7 @@ import {
   RadioIcon,
   XIcon,
   FileIcon,
+  FolderIcon,
 } from "lucide-react";
 import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
@@ -63,6 +65,7 @@ export function Conversation({
   automatic,
   scope,
   selected,
+  initial,
   sharing,
   refresh,
   back,
@@ -71,6 +74,7 @@ export function Conversation({
   automatic: boolean;
   scope: Scope;
   selected: Selection;
+  initial?: Local;
   sharing: boolean;
   refresh: () => void;
   back: () => void;
@@ -92,6 +96,7 @@ export function Conversation({
     "local",
     selected.localId,
     scope.projectId,
+    initial,
   );
   const host = local.value;
   const roomId = host?.roomId ?? selected.roomId;
@@ -259,7 +264,12 @@ export function Conversation({
     setBusy(true);
     setError("");
     try {
-      await live(scope, action, { ...selected, roomId, ...extra });
+      const result = await live<Local>(scope, action, {
+        ...selected,
+        roomId,
+        ...extra,
+      });
+      if (action === "move") local.replace(result);
       closePanel();
       if (action === "close") {
         back();
@@ -475,17 +485,25 @@ export function Conversation({
                 : host
                   ? "Sharing"
                   : room?.ownerName
+                    ? `${room.ownerName}’s Mac`
+                    : "Live"
               : host?.pendingShare
                 ? "Live after first prompt"
                 : automatic
                   ? "Automatic sharing"
                   : "Local"}
+            {host?.continued && " · Continuation"}
           </span>
         </div>
         {host && !controlled && (
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy || !host.messages.length}
+            title={
+              host.messages.length
+                ? undefined
+                : "Waiting for the first saved message"
+            }
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
               inspect("move");
@@ -696,12 +714,16 @@ export function Conversation({
               <Bubble
                 message={m}
                 position={position}
+                ownerId={room?.ownerId || scope.accountId}
                 name={
                   m.role === "assistant"
                     ? sourceName(current.source)
-                    : byTeammate
-                      ? `${m.authorName ?? "Member"} via ${room.ownerName}’s account`
-                      : (m.authorName ?? room?.ownerName ?? "You")
+                    : m.authorName?.trim() ||
+                      (byTeammate
+                        ? "Teammate"
+                        : room
+                          ? room.ownerName.trim() || "Session host"
+                          : "You")
                 }
               />
             </Notes>
@@ -928,7 +950,6 @@ export function Conversation({
                 )
               }
               folder={host?.folder?.split("/").pop()}
-              accountName={!host ? room?.ownerName : undefined}
             />
           ) : (
             <p className="live-notice">
@@ -1036,13 +1057,11 @@ export function Conversation({
                 )}
                 <Button
                   variant="primary"
-                  disabled={
-                    busy ||
-                    (panel === "move" && host?.review !== preview.review)
-                  }
+                  disabled={busy}
                   onClick={() =>
                     void run(panel, {
                       review: preview.review,
+                      ...(panel === "move" ? { allowContinuation: true } : {}),
                       ...(panel === "approve"
                         ? { id: preview.approval?.id, allow: true }
                         : {}),
@@ -1051,7 +1070,7 @@ export function Conversation({
                 >
                   {
                     {
-                      move: "Move control",
+                      move: busy ? "Moving…" : "Move control",
                       close: "Close session",
                       end: "End Live",
                       approve: "Allow once",
@@ -1069,34 +1088,37 @@ export function Conversation({
               {panel === "move" && (
                 <>
                   <p>
-                    Finish the current turn and close the original session. This
-                    Mac will reopen it in the same folder. Unsaved changes in
-                    the agent may be lost.
+                    If the original is still running, you’ll continue from its
+                    latest saved messages. Both sessions can edit the same
+                    files. New replies stay separate.
                   </p>
                   {preview.roomId && (
-                    <p>Live stays open for two minutes while you switch.</p>
+                    <p>Your team stays in this Live session.</p>
                   )}
-                  {preview.folder && <code>{preview.folder}</code>}
-                  {preview.messages.length > 0 && (
-                    <details className="live-disclosure">
-                      <summary>
-                        Last recorded message
-                        <ChevronRightIcon size={15} />
-                      </summary>
-                      <div className="live-review">
-                        <LiveMarkdown
-                          text={
-                            preview.messages[preview.messages.length - 1].text
-                          }
-                        />
-                      </div>
-                    </details>
+                  {preview.folder && (
+                    <div className="live-setting">
+                      Folder
+                      <span className="live-folder" title={preview.folder}>
+                        <FolderIcon size={15} />
+                        <span>
+                          {preview.folder.split("/").pop() || preview.folder}
+                        </span>
+                      </span>
+                    </div>
                   )}
-                  {host && host.review !== preview.review && (
-                    <Button onClick={() => freeze(host)}>
-                      Review latest message
-                    </Button>
-                  )}
+                  <details className="live-disclosure">
+                    <summary>
+                      Latest saved message
+                      <ChevronRightIcon size={15} />
+                    </summary>
+                    <div className="live-review">
+                      <LiveMarkdown
+                        text={
+                          host?.messages[host.messages.length - 1]?.text ?? ""
+                        }
+                      />
+                    </div>
+                  </details>
                 </>
               )}
               {panel === "end" && (
@@ -1174,10 +1196,12 @@ function Bubble({
   message,
   name,
   position,
+  ownerId,
 }: {
   message: Message;
   name: string;
   position?: number;
+  ownerId?: string;
 }) {
   return (
     <article
@@ -1186,7 +1210,11 @@ function Bubble({
       className="live-message"
       data-role={message.role}
     >
-      <strong>{name}</strong>
+      {message.role === "user" ? (
+        <Sender name={name} memberId={message.authorId || ownerId || ""} />
+      ) : (
+        <strong>{name}</strong>
+      )}
       <PromptImages images={message.images} />
       <LiveMarkdown text={message.text} streaming={position === undefined} />
     </article>

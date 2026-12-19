@@ -12,6 +12,8 @@ The runner builds the native tests and starts a synthetic model on loopback. Eac
 
 Each provider runs once with ordinary permissions and once with full access set in its temporary owner profile. The test verifies exact prompt text, stale steer rejection, interruption and delivery of partial replies through native events. The model requests a native read and an edit to a dummy file. In ordinary mode the write waits for a local, single-use approval. In full access mode the provider handles the edit directly. The test also exercises duplicate control rejection, handover through the local catalog, and reopening the same conversation with its original mode.
 
+A second handover starts while the original is answering. Move control must create a separate session in the same folder, preserve the saved conversation and keep the reviewed permissions even if the local default changed. The test sends a prompt in each window and checks that later replies stay in their respective histories.
+
 ## Optional subscription check
 
 With both local CLIs already signed in to subscriptions, this separate check opens idle sessions in temporary directories using the existing native logins. It sends no prompts, approves no actions and reports only the account category and readiness. A CLI may record an empty session in its normal history.

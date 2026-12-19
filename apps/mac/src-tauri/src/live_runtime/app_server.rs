@@ -42,6 +42,103 @@ fn same_path(value: &Value, expected: &Path) -> bool {
     path.is_dir() && expected.canonicalize().is_ok_and(|root| root == path)
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Access {
+    pub(super) label: String,
+    sandbox: &'static str,
+    approval: String,
+    reviewer: String,
+}
+
+/// A fork may otherwise pick up a more permissive *current* user default.
+/// Trust native turn metadata from this checkout only, never quoted messages.
+pub(crate) fn recorded_sandbox(
+    records: &[Value],
+    native: &str,
+    cwd: &Path,
+) -> Option<super::InheritedMode> {
+    let meta = records
+        .first()
+        .filter(|row| row["type"] == "session_meta")?;
+    if meta["payload"]["id"] != native {
+        return None;
+    }
+    let index = records.iter().rposition(|r| r["type"] == "turn_context")?;
+    let context = &records[index]["payload"];
+    if !same_path(&context["cwd"], cwd) {
+        return None;
+    }
+    // A later native update can replace the turn's settings while idle.
+    for record in &records[index + 1..] {
+        let event = &record["payload"];
+        if record["type"] == "event_msg" && event["type"] == "thread_settings_applied" {
+            let settings = &event["thread_settings"];
+            if event["thread_id"] != native
+                || settings["permission_profile"] != context["permission_profile"]
+                || settings["approval_policy"] != context["approval_policy"]
+                || settings["approvals_reviewer"] != context["approvals_reviewer"]
+                || settings["cwd"] != context["cwd"]
+            {
+                return None;
+            }
+        }
+    }
+    let sandbox = &context["sandbox_policy"];
+    let kind = match sandbox["type"].as_str()? {
+        "read-only" => "readOnly",
+        "workspace-write"
+            if sandbox["exclude_tmpdir_env_var"] != true
+                && sandbox["exclude_slash_tmp"] != true =>
+        {
+            "workspaceWrite"
+        }
+        "danger-full-access" if context["permission_profile"]["type"] == "disabled" => {
+            "dangerFullAccess"
+        }
+        _ => return None,
+    };
+    if !context["approval_policy"].is_string() {
+        return None;
+    }
+    let label = mode(&json!({
+        "sandbox":{"type":kind},
+        "approvalPolicy":context["approval_policy"],
+        "approvalsReviewer":context["approvals_reviewer"]
+    }))
+    .ok()?;
+    Some(super::InheritedMode::Server(Access {
+        label,
+        sandbox: match kind {
+            "readOnly" => "read-only",
+            "workspaceWrite" => "workspace-write",
+            "dangerFullAccess" => "danger-full-access",
+            _ => return None,
+        },
+        approval: context["approval_policy"].as_str()?.into(),
+        reviewer: context["approvals_reviewer"].as_str()?.into(),
+    }))
+}
+
+fn fork_safe(result: &Value, expected: &str) -> bool {
+    // Compare the complete reviewed access, approval policy and reviewer.
+    // An inherited workspace may not add other writable roots or networking.
+    if mode(result).as_deref() != Ok(expected) {
+        return false;
+    }
+    let sandbox = &result["sandbox"];
+    match sandbox["type"].as_str() {
+        Some("readOnly") => sandbox["networkAccess"] == false,
+        Some("workspaceWrite") => {
+            sandbox["networkAccess"] == false
+                && sandbox["writableRoots"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+        }
+        Some("dangerFullAccess") => true,
+        _ => false,
+    }
+}
+
 pub(super) fn account_mode(account: &Value) -> &'static str {
     match account["account"]["type"].as_str() {
         Some("apiKey") => "API key",
@@ -104,7 +201,10 @@ fn mode(settings: &Value) -> Result<String> {
     Ok(format!("{access} · {approval}{reviewer}"))
 }
 
-pub(super) fn open(session: Session) -> Result<Connection> {
+pub(super) fn open(
+    session: Session,
+    parent: Option<(&str, Option<&Access>)>,
+) -> Result<Connection> {
     let home = native::codex_home()?;
     let mut cmd = pipe::command("codex", &session.root)?;
     cmd.env("CODEX_HOME", &home)
@@ -180,10 +280,39 @@ pub(super) fn open(session: Session) -> Result<Connection> {
     if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
         return Err("Sign in to the local agent before starting a session.".into());
     }
-    // Omit sandbox and approval overrides. This also lets the provider
-    // restore the original thread's one-off settings on resume.
+    // Resume restores the original one-off policy. For a continuation pin
+    // the reviewed sandbox and defer all model work until explicit input.
     let mut params = json!({"cwd":cwd, "config":{"mcp_servers":servers}});
-    let method = if c.session.id.is_empty() {
+    let mut source_provider = None;
+    let method = if let Some((original, reviewed)) = parent {
+        let source = rpc(
+            &mut c,
+            "thread/read",
+            json!({"threadId":original,"includeTurns":false}),
+        )?;
+        if source["thread"]["id"] != original || !same_path(&source["thread"]["cwd"], &cwd) {
+            return Err(MISMATCH.into());
+        }
+        source_provider = source["thread"]["modelProvider"]
+            .as_str()
+            .map(str::to_owned);
+        if let Some(model) = super::preferences::label(&source["thread"]["model"]) {
+            params["model"] = json!(model);
+        }
+        if let Some(effort) = super::preferences::label(&source["thread"]["reasoningEffort"]) {
+            params["config"]["model_reasoning_effort"] = json!(effort);
+        }
+        params["threadId"] = json!(original);
+        params["runtimeWorkspaceRoots"] = json!([cwd]);
+        params["excludeTurns"] = json!(true);
+        params["deferGoalContinuation"] = json!(true);
+        params["sandbox"] = json!(reviewed.map_or("read-only", |access| access.sandbox));
+        params["approvalPolicy"] =
+            json!(reviewed.map_or("on-request", |access| access.approval.as_str()));
+        params["approvalsReviewer"] =
+            json!(reviewed.map_or("user", |access| access.reviewer.as_str()));
+        "thread/fork"
+    } else if c.session.id.is_empty() {
         "thread/start"
     } else {
         params["threadId"] = json!(c.session.id);
@@ -193,6 +322,22 @@ pub(super) fn open(session: Session) -> Result<Connection> {
     let result = rpc(&mut c, method, params)?;
     let thread = &result["thread"];
     let id = thread["id"].as_str().ok_or(MISMATCH)?;
+    if let Some((original, reviewed)) = parent {
+        super::valid_id(id)?;
+        if thread["forkedFromId"] != original
+            || id == original
+            || source_provider.is_some_and(|provider| result["modelProvider"] != provider)
+            || !fork_safe(
+                &result,
+                reviewed.map_or("Read only · Ask when needed", |access| {
+                    access.label.as_str()
+                }),
+            )
+            || !active(id)?
+        {
+            return Err(MISMATCH.into());
+        }
+    }
     if !same_path(&thread["cwd"], &cwd)
         || (!c.session.id.is_empty() && c.session.id != id)
         || thread["status"]["type"] != "idle"

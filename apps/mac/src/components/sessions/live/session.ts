@@ -99,7 +99,7 @@ export type Local = Connection & {
   localId: string;
   running?: boolean;
   folder?: string;
-  awaitingMove?: boolean;
+  continued?: boolean;
   roomId?: string;
   shareable: boolean;
   review: string;
@@ -110,7 +110,10 @@ export type Local = Connection & {
   error?: string;
 };
 export type Directory = {
-  open: Pick<Local, "localId" | "title" | "source" | "roomId" | "running">[];
+  open: Pick<
+    Local,
+    "localId" | "title" | "source" | "roomId" | "running" | "continued"
+  >[];
   sessions: {
     resourceId: string;
     title: string;
@@ -232,8 +235,11 @@ export function useFeed<T>(
   kind: Feed,
   key: string | undefined,
   projectId?: string,
+  initial?: T,
 ) {
-  const [result, set] = useState<{ key: string; value?: T; error?: string }>();
+  const [result, set] = useState<
+    { key: string; value?: T; error?: string } | undefined
+  >(() => (key && initial ? { key, value: initial } : undefined));
   const read = useEffectEvent(load);
   const [revision, bump] = useState(0);
   useEffect(() => {
@@ -267,7 +273,7 @@ export function useFeed<T>(
           timer = undefined;
           void refresh();
         },
-        kind === "catalog" ? 400 : kind === "team" ? 100 : 0,
+        kind === "catalog" ? 65 : kind === "team" ? 100 : 0,
       );
     }
     const receive = (event: Invalidation) => {
@@ -289,6 +295,9 @@ export function useFeed<T>(
   return {
     ...(result?.key === key ? result : undefined),
     refresh: () => bump((i) => i + 1),
+    replace: (value: T) => {
+      if (key) set({ key, value });
+    },
   };
 }
 

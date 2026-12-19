@@ -220,7 +220,7 @@ impl Room {
         let state = self.active()?;
         let view = state.preview()?;
         if let Some(token) = review {
-            Review::check_share(token, &self.host.id, &state, &view)?;
+            Review::check(token, &self.host.id, &state, &view)?;
         }
         if view["state"] == "offline" {
             return Err("410: The local agent disconnected.".into());
@@ -536,6 +536,7 @@ impl Room {
                 if self.active().is_ok_and(|s| {
                     s.released
                         && s.moving.is_none()
+                        && !s.transferring
                         && !s.ending
                         && cursor == s.history.messages.len()
                 }) {
@@ -608,6 +609,9 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
     let automatic = request.is_none();
     let input = {
         let mut state = room.host.lock()?;
+        if state.transferring {
+            return Err("Wait for control to move before sharing.".into());
+        }
         if state.room.is_some() {
             return Err("This session is already live.".into());
         }
@@ -644,6 +648,8 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
         frame["title"] = json!(room.active()?.title);
         frame["source"] = json!(room.host.tool);
         frame["sourceId"] = room.host.source["sourceId"].clone();
+        // A continuation still publishes the original history. Keep that
+        // resource bound to owner and publish checks even on a cold client.
         frame["sourceResourceId"] = json!(room.host.resource);
         frame["collaborate"] = json!(input["collaborate"] == true);
         if input["blocked"].is_array(){frame["blocked"]=input["blocked"].clone();}

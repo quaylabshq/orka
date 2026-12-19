@@ -46,6 +46,27 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   await (await picker).setFiles([]);
 });
 
+test("opening paints the first transcript and accepts progress during a move", async ({
+  page,
+}) => {
+  await openLive(page, "moving");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await expect(page.getByText(/The release job/)).toBeVisible();
+  await page.getByRole("button", { name: "Move control" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("New replies stay separate.");
+  await expect(dialog).toContainText("checkout");
+  await page.evaluate(() => window.dispatchEvent(new Event("finishTurn")));
+  await dialog.getByText("Latest saved message", { exact: true }).click();
+  await expect(dialog.getByText("Ready to review.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Move control" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".live-byline")).toContainText("Continuation");
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toBeEnabled();
+});
+
 test("an owner reviews history, hands over control, and can veto outside Live", async ({
   page,
 }) => {
@@ -97,7 +118,16 @@ test("writer attribution and notes stay separate from agent drafts", async ({
 }) => {
   await openLive(page);
   await page.getByRole("button", { name: /Fix the release checklist/ }).click();
-  await expect(page.getByText("Avery via Morgan’s account")).toBeVisible();
+  await expect(page.locator(".live-byline")).toContainText("Morgan’s Mac");
+  const sender = page.getByRole("button", {
+    name: "Sent by Avery",
+    exact: true,
+  });
+  await sender.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Avery");
+  await sender.focus();
+  await sender.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   const add = page.getByRole("button", { name: "Add note" }).first();
   await page.mouse.move(0, 0);
   await expect(add).toHaveCSS("opacity", "0");

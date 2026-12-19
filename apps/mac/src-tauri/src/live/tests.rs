@@ -20,7 +20,7 @@ fn local_host() -> Host {
 }
 
 #[test]
-fn live_share_follows_appends_while_handover_requires_the_exact_preview() -> Result<()> {
+fn live_share_and_handover_allow_progress_during_review() -> Result<()> {
     let host = local_host();
     let mut state = host.lock()?;
     state.history.messages = vec![json!({"role":"user","text":"Run the checks"})];
@@ -28,8 +28,8 @@ fn live_share_follows_appends_while_handover_requires_the_exact_preview() -> Res
     let token = Review::issue(&host.id, &state, &state.preview()?)?;
     state.history.tools[0]["status"] = json!("completed");
     let view = state.preview()?;
-    assert_ne!(token, Review::issue(&host.id, &state, &view)?);
-    Review::check_share(&token, &host.id, &state, &view)?;
+    assert_eq!(token, Review::issue(&host.id, &state, &view)?);
+    Review::check(&token, &host.id, &state, &view)?;
 
     state
         .history
@@ -37,12 +37,12 @@ fn live_share_follows_appends_while_handover_requires_the_exact_preview() -> Res
         .push(json!({"role":"assistant","text":"All passed"}));
     let view = state.preview()?;
     assert_ne!(token, Review::issue(&host.id, &state, &view)?);
-    Review::check_share(&token, &host.id, &state, &view)?;
+    Review::check(&token, &host.id, &state, &view)?;
     Ok(())
 }
 
 #[test]
-fn live_share_rejects_revisions_or_access_changes() -> Result<()> {
+fn live_share_and_handover_reject_revisions_or_access_changes() -> Result<()> {
     let host = local_host();
     let mut state = host.lock()?;
     let empty = Review::issue(&host.id, &state, &state.preview()?)?;
@@ -52,9 +52,9 @@ fn live_share_rejects_revisions_or_access_changes() -> Result<()> {
         .push(json!({"role":"user","text":"Task"}));
     let view = state.preview()?;
     let token = Review::issue(&host.id, &state, &view)?;
-    assert!(Review::check_share(&empty, &host.id, &state, &view).is_err());
-    assert!(Review::check_share("invalid", &host.id, &state, &view).is_err());
-    assert!(Review::check_share(&token, "other", &state, &view).is_err());
+    assert!(Review::check(&empty, &host.id, &state, &view).is_err());
+    assert!(Review::check("invalid", &host.id, &state, &view).is_err());
+    assert!(Review::check(&token, "other", &state, &view).is_err());
     for field in [
         "control",
         "shareable",
@@ -65,17 +65,17 @@ fn live_share_rejects_revisions_or_access_changes() -> Result<()> {
         let mut changed = view.clone();
         changed[field] = json!("changed");
         assert!(
-            Review::check_share(&token, &host.id, &state, &changed).is_err(),
+            Review::check(&token, &host.id, &state, &changed).is_err(),
             "{field}"
         );
     }
     let mut changed = view.clone();
     changed["messages"][0]["text"] = json!("Rewritten");
-    assert!(Review::check_share(&token, &host.id, &state, &changed).is_err());
+    assert!(Review::check(&token, &host.id, &state, &changed).is_err());
     changed["messages"] = json!([]);
-    assert!(Review::check_share(&token, &host.id, &state, &changed).is_err());
+    assert!(Review::check(&token, &host.id, &state, &changed).is_err());
     state.history.context.push(json!("new source"));
-    assert!(Review::check_share(&token, &host.id, &state, &view).is_err());
+    assert!(Review::check(&token, &host.id, &state, &view).is_err());
     Ok(())
 }
 
@@ -134,7 +134,7 @@ pub(crate) fn reopen(
     session: &str,
     cwd: &std::path::Path,
     original: Runtime,
-) -> Arc<Runtime> {
+) -> (Arc<Runtime>, impl FnOnce() -> Arc<Runtime>) {
     let user = Uuid::new_v4().to_string();
     let project = Uuid::new_v4().to_string();
     let origin = "http://127.0.0.1:1";
@@ -153,8 +153,9 @@ pub(crate) fn reopen(
     let scope =
         Scope::from(&json!({"projectId":project,"accountId":user,"serviceOrigin":origin})).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
+    directory::reconcile(&scope).expect("catalog reconciliation");
     let catalog = rt
-        .block_on(transcript::discover(scope.clone(), true))
+        .block_on(directory::discover(scope.clone(), false))
         .expect("catalog");
     let item = catalog["sessions"]
         .as_array()
@@ -170,14 +171,41 @@ pub(crate) fn reopen(
     assert!(preview["messages"].to_string().contains("probe-one"));
     assert!(!preview["messages"].to_string().contains("data:image/"));
     assert!(!preview["messages"].to_string().contains("[Image: source:"));
-    assert!(host.takeover(preview["review"].as_str().unwrap()).is_err());
+    assert!(host
+        .takeover(preview["review"].as_str().unwrap(), false)
+        .is_err());
     drop(original);
     assert!(!live_runtime::active(tool, session).unwrap());
-    assert!(host.takeover("stale-review").is_err());
-    host.takeover(preview["review"].as_str().unwrap())
+    assert!(host.takeover("stale-review", true).is_err());
+    host.takeover(preview["review"].as_str().unwrap(), false)
         .expect("move");
     let controlled = host.lock().unwrap().runtime.clone().unwrap();
-    controlled
+    assert_eq!(host.summary().unwrap()["continued"], false);
+    let watch = transcript::external(host.scope, &host.resource).unwrap();
+    let before = watch.view().unwrap();
+    let continue_running = move || {
+        let moved = watch
+            .local_action(
+                "move",
+                &json!({
+                    "review": before["review"], "allowContinuation":true,
+                }),
+            )
+            .expect("move during an active turn");
+        assert_eq!(moved["continued"], true);
+        assert_eq!(moved["localId"], before["localId"]);
+        assert!(moved["messages"].to_string().contains("probe-after"));
+        assert_ne!(
+            watch.controlled_id().as_deref(),
+            Some(watch.native.as_str())
+        );
+        assert!(watch
+            .takeover(before["review"].as_str().unwrap(), true)
+            .is_err());
+        let child = watch.lock().unwrap().runtime.clone().unwrap();
+        child
+    };
+    (controlled, continue_running)
 }
 
 #[test]

@@ -1,8 +1,10 @@
 //! One local controller per native conversation. A room is a revocable lease
 //! on its redacted output and queue, independent of the renderer's lifetime.
 mod catalog;
+mod directory;
 pub(crate) mod events;
 mod evidence;
+mod handover;
 mod inventory;
 pub(crate) use inventory::project_synced;
 mod local_queue;
@@ -125,6 +127,7 @@ struct State {
     ending: bool,
     released: bool,
     moving: Option<Uuid>,
+    transferring: bool,
     veto: Option<(String, u64, std::time::Instant)>,
 }
 
@@ -146,7 +149,11 @@ impl State {
         }
         let permission = view["permissionMode"]
             .as_str()
-            .or(self.history.mode.as_deref())
+            .or(self
+                .history
+                .mode
+                .as_ref()
+                .map(live_runtime::InheritedMode::label))
             .unwrap_or("Managed by the original app");
         let mut tools = self.history.tools.clone();
         for mut call in view["tools"].as_array().into_iter().flatten().cloned() {
@@ -168,13 +175,12 @@ impl State {
     }
 }
 
-// A handover requires the exact snapshot. A live share also covers new
-// messages and tool activity, provided the reviewed history and access match.
+// New messages and tool activity may arrive during review. Bind the decision
+// to the reviewed prefix, checkout permissions and access instead.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Review {
     through: usize,
     prefix: String,
-    tools: String,
 }
 
 impl Review {
@@ -204,13 +210,12 @@ impl Review {
         serde_json::to_string(&Self {
             through: messages.len(),
             prefix: Self::prefix(host, state, view, messages)?,
-            tools: db::digest(view["timeline"]["tools"].to_string().as_bytes()),
         })
         .map_err(|e| e.to_string())
     }
 
-    fn check_share(token: &str, host: &str, state: &State, view: &Value) -> Result<()> {
-        let reopen = "Reopen Share live to check this session and its access.";
+    fn check(token: &str, host: &str, state: &State, view: &Value) -> Result<()> {
+        let reopen = "Session details changed. Review the session and try again.";
         let review: Self = serde_json::from_str(token).map_err(|_| reopen)?;
         let messages = view["messages"]
             .as_array()
@@ -278,6 +283,7 @@ impl Host {
                 ending: false,
                 released: false,
                 moving: None,
+                transferring: false,
                 veto: None,
             }),
         }
@@ -307,10 +313,17 @@ impl Host {
         sources::validate(&source)?;
         Ok((db, project))
     }
+    fn controlled_id(&self) -> Option<String> {
+        self.lock()
+            .ok()?
+            .runtime
+            .as_ref()
+            .map(|r| r.native_id().to_owned())
+    }
     fn summary(&self) -> Result<Value> {
         let state = self.lock()?;
         Ok(
-            json!({"localId":self.id,"title":state.title,"source":self.tool,"roomId":state.room,"running": state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())}),
+            json!({"localId":self.id,"title":state.title,"source":self.tool,"roomId":state.room,"continued":state.runtime.as_ref().is_some_and(|r|r.native_id()!=self.native),"running": state.runtime.as_ref().map_or(state.history.observed, |runtime| runtime.shareable())}),
         )
     }
     fn view(&self) -> Result<Value> {
@@ -403,7 +416,7 @@ impl Host {
             return self.queued(action, input);
         }
         if action == "move" {
-            self.takeover(field(input, "review")?)?;
+            self.takeover(field(input, "review")?, input["allowContinuation"] == true)?;
             return self.view();
         }
         let state = self.lock()?;
@@ -453,14 +466,15 @@ fn register(host: Host) -> Result<Value> {
     let host = Arc::new(host);
     let view = host.view()?;
     let mut registry = hosts()?;
-    if let Some(existing) = registry
-        .values()
-        .find(|h| h.tool == host.tool && h.native == host.native)
-    {
+    if let Some(existing) = registry.values().find(|h| {
+        h.tool == host.tool && h.controlled_id().as_deref().unwrap_or(&h.native) == host.native
+    }) {
         if existing.scope != host.scope {
             return Err("This session is already open in another project.".into());
         }
-        return existing.summary();
+        let existing = existing.clone();
+        drop(registry);
+        return existing.view();
     }
     events::observe(&host)?;
     registry.insert(host.id.clone(), host);
@@ -497,7 +511,7 @@ pub(crate) async fn live_command(action: String, input: Value) -> Result<Value> 
     let scope = Scope::from(&input)?;
     match action.as_str() {
         "subscribe" => return events::listen(scope, &input),
-        "discover" => return transcript::discover(scope, input["refresh"] == true).await,
+        "discover" => return directory::discover(scope, input["refresh"] == true).await,
         "start" | "open" => {
             return blocking(move || {
                 register(if action == "start" {

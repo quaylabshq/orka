@@ -103,6 +103,23 @@ async function exercise(local, streaming) {
   const resumed = await local.request(6);
   assert.match(JSON.stringify(resumed.input), /probe-one.*probe-after/);
   resumed.release();
+  const parent = await local.request(7);
+  const branch = await local.request(8);
+  assert.equal(parent.closed, false);
+  assert.match(
+    JSON.stringify(branch.input),
+    /probe-after.*Reply-7.*probe-branch/,
+  );
+  assert.doesNotMatch(JSON.stringify(branch.input), /Reply-8/);
+  branch.release();
+  parent.release();
+  const continued = await local.request(9);
+  assert.match(
+    JSON.stringify(continued.input),
+    /probe-running.*Reply-8.*probe-original-next/,
+  );
+  assert.doesNotMatch(JSON.stringify(continued.input), /probe-branch|Reply-9/);
+  continued.release();
 }
 
 const executable = await build();

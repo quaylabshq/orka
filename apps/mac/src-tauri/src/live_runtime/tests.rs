@@ -15,6 +15,48 @@ fn rejects_untrusted_identifiers() {
     assert!(
         Runtime::open_with_mode("claude", None, Path::new("."), Some("bypassPermissions")).is_err()
     );
+    assert!(Runtime::continue_from("codex", "../outside", Path::new("."), None).is_err());
+}
+
+#[test]
+fn continuation_only_inherits_the_current_native_sandbox_in_the_same_checkout() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let cwd = root.path();
+    let id = Uuid::new_v4().to_string();
+    let mut rows = vec![
+        json!({"type":"session_meta","payload":{"id":id}}),
+        json!({"type":"turn_context","payload":{
+            "cwd":cwd, "sandbox_policy":{"type":"workspace-write"},
+            "approval_policy":"on-request","approvals_reviewer":"user",
+            "permission_profile":{"type":"managed"}
+        }}),
+        json!({"type":"response_item","payload":{
+            "cwd":cwd,"sandbox_policy":{"type":"danger-full-access"}
+        }}),
+    ];
+    assert_eq!(
+        recorded_sandbox(&rows, &id, cwd)
+            .as_ref()
+            .map(InheritedMode::label),
+        Some("Default · Ask when needed")
+    );
+    assert!(recorded_sandbox(&rows, "wrong", cwd).is_none());
+    assert!(recorded_sandbox(&rows, &id, other.path()).is_none());
+    rows[1]["payload"]["sandbox_policy"]["type"] = json!("danger-full-access");
+    assert!(recorded_sandbox(&rows, &id, cwd).is_none());
+    rows[1]["payload"]["permission_profile"]["type"] = json!("disabled");
+    assert_eq!(
+        recorded_sandbox(&rows, &id, cwd)
+            .as_ref()
+            .map(InheritedMode::label),
+        Some("Full access · Ask when needed")
+    );
+    rows.push(json!({"type":"event_msg","payload":{
+        "type":"thread_settings_applied", "thread_id":id,
+        "thread_settings":{"cwd":cwd,"permission_profile":{"type":"managed"}}
+    }}));
+    assert!(recorded_sandbox(&rows, &id, cwd).is_none());
 }
 
 #[test]
@@ -469,12 +511,57 @@ fn exercise_local_adapters() {
         )
         .unwrap();
     }
-    let r = crate::live::tests::reopen(&tool, &session, &cwd, r);
+    let (r, continue_running) = crate::live::tests::reopen(&tool, &session, &cwd, r);
     assert_eq!(r.native_id(), session);
     assert_eq!(r.snapshot()["permissionMode"], permission);
     r.send("probe-after", &id(), None).expect("resumed input");
     let last = wait(&r, |v| v["state"] == "idle");
     assert_eq!(last["messages"].as_array().unwrap().len(), 2);
+
+    // Keep the original request open until the fork's first request reaches
+    // loopback inference. Both writers must then accept independent prompts.
+    r.send("probe-running", &id(), None).expect("parent input");
+    let running = wait(&r, |v| v["partial"].as_str().is_some_and(|s| !s.is_empty()));
+    if !bypass {
+        if tool == "claude" {
+            std::fs::write(
+                crate::native::claude_home().unwrap().join("settings.json"),
+                r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#,
+            )
+            .unwrap();
+        } else {
+            let config = crate::native::codex_home().unwrap().join("config.toml");
+            let changed = std::fs::read_to_string(&config)
+                .unwrap()
+                .replace("read-only", "danger-full-access")
+                .replace("on-request", "never");
+            std::fs::write(config, changed).unwrap();
+        }
+    }
+    assert!(Runtime::continue_from(&tool, &session, test_root, None).is_err());
+    let child = continue_running();
+    assert_ne!(child.native_id(), session);
+    assert_eq!(child.snapshot()["permissionMode"], permission);
+    if tool == "codex" {
+        assert_eq!(child.snapshot()["model"], running["model"]);
+        assert_eq!(child.snapshot()["effort"], running["effort"]);
+    }
+    assert_eq!(child.snapshot()["state"], "idle");
+    assert_eq!(r.snapshot()["turnId"], running["turnId"]);
+    assert!(active(&tool, child.native_id()).unwrap());
+    assert!(active(&tool, &session).unwrap());
+    child
+        .send("probe-branch", &id(), None)
+        .expect("child input");
+    let branch = wait(&child, |v| v["state"] == "idle");
+    assert!(branch["messages"].to_string().contains("Reply-9"));
+    drop(child);
+    let finished = wait(&r, |v| v["state"] == "idle");
+    assert!(finished["messages"].to_string().contains("Reply-8"));
+    assert!(!finished["messages"].to_string().contains("probe-branch"));
+    r.send("probe-original-next", &id(), None)
+        .expect("parent still accepts input");
+    wait(&r, |v| v["state"] == "idle");
 }
 
 #[test]

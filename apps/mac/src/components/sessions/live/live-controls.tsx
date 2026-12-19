@@ -407,7 +407,6 @@ type Props = {
   action: string;
   placeholder: string;
   folder?: string;
-  accountName?: string;
   permission?: string;
   timeline?: Timeline;
   contextCatalog?: LiveCatalog;
@@ -444,7 +443,6 @@ export function Composer({
   placeholder,
   edit,
   folder,
-  accountName,
   permission,
   timeline,
   contextCatalog,
@@ -969,11 +967,6 @@ export function Composer({
           </div>
         )}
       </form>
-      {accountName && (
-        <div className="session-foot session-account">
-          <span>Uses {accountName}’s account</span>
-        </div>
-      )}
       {folder && (
         <div className="session-foot">
           <FolderIcon size={13} />
