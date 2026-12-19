@@ -1048,13 +1048,6 @@ const stepWalks: Walk[] = [
         used("home", "prompt_copy", "first"),
       ],
       [
-        (page) =>
-          homeStep(page, "Invite a teammate")
-            .getByRole("button", { name: "Copy link" })
-            .click(),
-        used("home", "invite_copy_link"),
-      ],
-      [
         async (page) => {
           await homeStep(page, "Turn on background sync")
             .getByRole("button", { name: "Turn on" })
@@ -1124,7 +1117,7 @@ const stepWalks: Walk[] = [
   },
   {
     name: "Home checklist · View a teammate’s skill",
-    options: home({ home: { skillFrom: "maya" } }),
+    options: home({ home: { teammates: ["maya"], skillFrom: "maya" } }),
     ready: (page) =>
       expect(homeStep(page, "Try a teammate’s skill")).toBeVisible(),
     steps: [
@@ -1310,19 +1303,6 @@ const toastsOutsideFailures: {
         .getByRole("button", { name: "Copy" })
         .click();
       await expect(page.getByText("Couldn’t copy the prompt.")).toBeVisible();
-    },
-  },
-  {
-    name: "Home · an invite link that can’t be copied",
-    event: "home:invite_copy",
-    run: async (page) => {
-      await signedOut(page, home({ clipboard: false }));
-      await homeStep(page, "Invite a teammate")
-        .getByRole("button", { name: "Copy link" })
-        .click();
-      await expect(
-        page.getByText(/Couldn’t copy\. Select the link/),
-      ).toBeVisible();
     },
   },
   {

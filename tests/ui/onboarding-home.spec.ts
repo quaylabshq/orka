@@ -3,6 +3,7 @@ import {
   drawnAt,
   onboardingCalls,
   onboardingCopied,
+  release,
   signedOut,
   type SignedOutOptions,
 } from "./fixtures/onboarding-2.js";
@@ -15,6 +16,11 @@ const checklist = (page: Page) =>
 const steps = (page: Page) => checklist(page).locator(".ob-home__step");
 const step = (page: Page, title: string) =>
   steps(page).filter({ hasText: title });
+const progress = (page: Page) => checklist(page).locator(".ob-home__progress");
+const updates = (page: Page) =>
+  page.getByRole("heading", { name: "Recent updates", exact: true });
+const dismiss = (page: Page) =>
+  checklist(page).getByRole("button", { name: "Dismiss checklist" });
 const usage = async (page: Page) =>
   (await onboardingCalls(page, "record_desktop_usage")).flatMap(
     (args) => args.events as string[],
@@ -24,14 +30,28 @@ const actions = async (page: Page, action: string) =>
     .filter((args) => args.action === action)
     .map((args) => args.input as Record<string, unknown>);
 
-const firstRun = [
+const solo = [
   "Run your first prompt",
   "Turn on background sync",
-  "Invite a teammate",
   "Connect a GitHub repo",
-  "Try a teammate’s skill",
   "Connect a second agent",
 ];
+const withTeammate: SignedOutOptions["home"] = {
+  teammates: ["maya"],
+  skillFrom: "maya",
+};
+
+function open(
+  page: Page,
+  options: SignedOutOptions["home"] = {},
+  more: SignedOutOptions = {},
+) {
+  return signedOut(page, {
+    plugins: { claude: "installed", codex: "installed" },
+    ...more,
+    home: { ...options, draft: { backgroundAsked: true, ...options.draft } },
+  });
+}
 
 async function home(
   page: Page,
@@ -39,44 +59,58 @@ async function home(
   more: SignedOutOptions = {},
 ) {
   await page.clock.setFixedTime(drawnAt);
-  await signedOut(page, {
-    plugins: { claude: "installed", codex: "installed" },
-    ...more,
-    home: { ...options, draft: { backgroundAsked: true, ...options.draft } },
-  });
+  await open(page, options, more);
   await expect(checklist(page)).toBeVisible();
 }
 
-test("first run lists the six steps with the one already done last, counts it, and has no accessibility violations", async ({
+/** Home’s setup has mounted, which asks for agent status, and drew no checklist. */
+async function closed(page: Page) {
+  await expect(updates(page)).toBeVisible();
+  await expect
+    .poll(async () => (await actions(page, "agents")).length)
+    .toBeGreaterThan(0);
+  await expect(checklist(page)).toHaveCount(0);
+}
+
+async function turnOnBackgroundSync(page: Page) {
+  await step(page, "Turn on background sync")
+    .getByRole("button", { name: "Turn on" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Always have the latest from your team?" })
+    .getByRole("button", { name: "Turn on" })
+    .click();
+  await expect(page.locator(".ob-home-toast")).toHaveText(
+    "Background sync is on.",
+  );
+}
+
+test("a solo project lists only the steps one person can finish, with the one already done last, and has no accessibility violations", async ({
   page,
 }) => {
   await home(page);
-  await expect(steps(page).locator(".ob-home__title")).toHaveText(firstRun);
-  await expect(checklist(page).locator(".ob-home__progress")).toHaveText(
-    "1 of 6",
-  );
+  await expect(steps(page).locator(".ob-home__title")).toHaveText(solo);
+  await expect(progress(page)).toHaveText("1 of 4");
   await expect(steps(page).locator(".ob-home__action")).toHaveText([
     "Copy",
     "Turn on",
-    "Copy link",
     "Connect",
-    "Invite",
   ]);
-  await expect(
-    step(page, "Try a teammate’s skill").getByRole("button"),
-  ).toBeDisabled();
+  await expect(checklist(page).getByText("Invite a teammate")).toHaveCount(0);
+  await expect(checklist(page).getByText("Try a teammate’s skill")).toHaveCount(
+    0,
+  );
+  await expect(dismiss(page)).toBeVisible();
   await expect(
     step(page, "Connect a second agent").getByRole("button"),
   ).toHaveCount(0);
   await expect(
     step(page, "Connect a second agent").getByRole("img"),
   ).toHaveAccessibleName("Done");
-  await expect(
-    page.getByRole("heading", { name: "Recent updates", exact: true }),
-  ).toBeVisible();
+  await expect(updates(page)).toBeVisible();
   const first = (await checklist(page).boundingBox())!;
-  const updates = (await page.locator(".home-updates").boundingBox())!;
-  expect(updates.y).toBeGreaterThan(first.y + first.height);
+  const recent = (await page.locator(".home-updates").boundingBox())!;
+  expect(recent.y).toBeGreaterThan(first.y + first.height);
   expect(
     (await new AxeBuilder({ page }).include(".project-home").analyze())
       .violations,
@@ -89,10 +123,10 @@ test("at 1440 by 900 the checklist sits beside Recent updates", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await home(page);
   const list = (await checklist(page).boundingBox())!;
-  const updates = (await page.locator(".home-updates").boundingBox())!;
+  const recent = (await page.locator(".home-updates").boundingBox())!;
   expect(list.width).toBe(400);
-  expect(list.y).toBe(updates.y);
-  expect(list.x).toBeGreaterThan(updates.x + updates.width);
+  expect(list.y).toBe(recent.y);
+  expect(list.x).toBeGreaterThan(recent.x + recent.width);
 });
 
 test("nothing shared in setup adds Turn on sharing first, which opens the project’s sharing settings", async ({
@@ -110,11 +144,9 @@ test("nothing shared in setup adds Turn on sharing first, which opens the projec
   });
   await expect(steps(page).locator(".ob-home__title")).toHaveText([
     "Turn on sharing",
-    ...firstRun,
+    ...solo,
   ]);
-  await expect(checklist(page).locator(".ob-home__progress")).toHaveText(
-    "1 of 7",
-  );
+  await expect(progress(page)).toHaveText("1 of 5");
   await step(page, "Turn on sharing")
     .getByRole("button", { name: "Turn on" })
     .click();
@@ -122,49 +154,127 @@ test("nothing shared in setup adds Turn on sharing first, which opens the projec
   await expect(page.getByText("Sharing", { exact: true })).toBeVisible();
 });
 
-test("each step is done by real data and sinks to the bottom, and Try a teammate’s skill opens once a teammate shares one", async ({
+test("finishing the last solo step through the background sync modal closes the checklist, and it stays closed after a reload", async ({
+  page,
+}) => {
+  await home(page, { repository: true }, { activity: { read: true } });
+  await expect(progress(page)).toHaveText("3 of 4");
+  await expect(steps(page).locator(".ob-home__action")).toHaveText(["Turn on"]);
+  await turnOnBackgroundSync(page);
+  await expect(checklist(page)).toHaveCount(0);
+  await expect(updates(page)).toBeVisible();
+  await page.reload();
+  await closed(page);
+});
+
+test("the checklist waits for agent status before it can close", async ({
   page,
 }) => {
   await home(
     page,
+    { repository: true, background: true },
+    { activity: { read: true }, hold: ["agents"] },
+  );
+  await expect(progress(page)).toHaveText("2 of 4");
+  await expect(
+    step(page, "Run your first prompt").getByRole("button"),
+  ).toHaveText("Copy");
+  await release(page);
+  await expect(checklist(page)).toHaveCount(0);
+  await expect(updates(page)).toBeVisible();
+});
+
+test("Dismiss closes the checklist without recording a control, and it stays closed after a reload", async ({
+  page,
+}) => {
+  await home(page);
+  await dismiss(page).click();
+  await expect(checklist(page)).toHaveCount(0);
+  await expect(updates(page)).toBeVisible();
+  expect(
+    (await usage(page)).filter((event) =>
+      event.startsWith("onboarding_control_used:home"),
+    ),
+  ).toEqual([]);
+  await page.reload();
+  await closed(page);
+});
+
+test("a team project adds Invite a teammate, already done, and Try a teammate’s skill, which View opens and then counts as done until every step is", async ({
+  page,
+}) => {
+  await home(
+    page,
+    { ...withTeammate, repository: true },
     {
-      background: true,
-      repository: true,
-      teammates: ["maya"],
-      skillFrom: "maya",
+      activity: { read: true },
     },
-    { activity: { read: true } },
   );
-  await expect(checklist(page).locator(".ob-home__progress")).toHaveText(
-    "5 of 6",
-  );
+  await expect(progress(page)).toHaveText("4 of 6");
   await expect(steps(page).locator(".ob-home__title")).toHaveText([
+    "Turn on background sync",
     "Try a teammate’s skill",
     "Run your first prompt",
-    "Turn on background sync",
     "Invite a teammate",
     "Connect a GitHub repo",
     "Connect a second agent",
   ]);
-  await expect(steps(page).locator(".ob-home__action")).toHaveText(["View"]);
-  await expect(steps(page).getByRole("img", { name: "Done" })).toHaveCount(5);
-  await step(page, "Try a teammate’s skill").getByRole("button").click();
-  await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
-});
-
-test("an invite already sent counts Invite a teammate as done", async ({
-  page,
-}) => {
-  await home(page, {}, { team: { invited: ["maya@acme.com"] } });
   await expect(
     step(page, "Invite a teammate").getByRole("img"),
   ).toHaveAccessibleName("Done");
-  await expect(checklist(page).locator(".ob-home__progress")).toHaveText(
-    "2 of 6",
-  );
+  await expect(
+    step(page, "Try a teammate’s skill").getByRole("img"),
+  ).toHaveAccessibleName("To do");
+  await step(page, "Try a teammate’s skill")
+    .getByRole("button", { name: "View" })
+    .click();
+  await expect(page.locator(".workspace-header h1")).toHaveText("Skills");
+  await expect(
+    page.getByRole("heading", { name: "deploy-checklist" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(progress(page)).toHaveText("5 of 6");
+  await expect(
+    step(page, "Try a teammate’s skill").getByRole("img"),
+  ).toHaveAccessibleName("Done");
+  await turnOnBackgroundSync(page);
+  await expect(checklist(page)).toHaveCount(0);
+  await page.reload();
+  await closed(page);
 });
 
-test("Copy copies the first prompt and Copy link copies a fresh invite link", async ({
+test("opening a teammate’s skill from Skills also counts as trying it", async ({
+  page,
+}) => {
+  await home(page, withTeammate);
+  await page.getByRole("button", { name: /^View Skills/ }).click();
+  await page.getByText("deploy-checklist", { exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "deploy-checklist" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await expect(
+    step(page, "Try a teammate’s skill").getByRole("img"),
+  ).toHaveAccessibleName("Done");
+});
+
+test("a project dismissed while solo stays dismissed after a teammate joins", async ({
+  page,
+}) => {
+  await home(page);
+  await dismiss(page).click();
+  await expect(checklist(page)).toHaveCount(0);
+  await open(page, withTeammate);
+  await closed(page);
+  await page.getByRole("button", { name: /^View Skills/ }).click();
+  await expect(
+    page.getByText("deploy-checklist", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await closed(page);
+});
+
+test("Copy copies the first prompt and shows Copied for a moment", async ({
   page,
 }) => {
   await home(page);
@@ -174,22 +284,9 @@ test("Copy copies the first prompt and Copy link copies a fresh invite link", as
   await expect(
     step(page, "Run your first prompt").getByRole("button", { name: "Copied" }),
   ).toBeVisible();
-  await step(page, "Invite a teammate")
-    .getByRole("button", { name: "Copy link" })
-    .click();
-  await expect(
-    step(page, "Invite a teammate").getByRole("button", { name: "Copied" }),
-  ).toBeVisible();
   expect(await onboardingCopied(page)).toEqual([
     "Use Thencee to find what my teammates decided about auth, then follow it in this change.",
-    "https://thencee.com/j/8fK2mQ4v9",
   ]);
-  expect(
-    (await onboardingCalls(page, "cloud_action")).map(({ action, input }) => [
-      action,
-      input,
-    ]),
-  ).toEqual([["invite", { projectId: "acme-web" }]]);
   await page.clock.runFor(2500);
   await expect(
     step(page, "Run your first prompt").getByRole("button", { name: "Copy" }),
@@ -254,19 +351,16 @@ test("a server that can’t link GitHub repositories leaves that step out", asyn
   await page.getByRole("button", { name: /^View Skills/ }).click();
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(steps(page).locator(".ob-home__title")).toHaveText(
-    firstRun.filter((title) => title !== "Connect a GitHub repo"),
+    solo.filter((title) => title !== "Connect a GitHub repo"),
   );
 });
 
-test("the step buttons record what was pressed without names, emails or links", async ({
+test("the step buttons record what was pressed without names", async ({
   page,
 }) => {
-  await home(page, { skillFrom: "maya" });
+  await home(page, withTeammate);
   await step(page, "Run your first prompt")
     .getByRole("button", { name: "Copy" })
-    .click();
-  await step(page, "Invite a teammate")
-    .getByRole("button", { name: "Copy link" })
     .click();
   await step(page, "Try a teammate’s skill")
     .getByRole("button", { name: "View" })
@@ -279,11 +373,10 @@ test("the step buttons record what was pressed without names, emails or links", 
     )
     .toEqual([
       "onboarding_control_used:home:prompt_copy:first",
-      "onboarding_control_used:home:invite_copy_link:none",
       "onboarding_control_used:home:view:none",
     ]);
   const sent = (await usage(page)).join("\n");
-  for (const secret of ["acme", "maya", "thencee.com", "8fK2mQ4v9"])
+  for (const secret of ["acme", "maya", "deploy-checklist"])
     expect(sent).not.toContain(secret);
 });
 
