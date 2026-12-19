@@ -1744,7 +1744,7 @@
   padding: var(--button-sm-padding-y) 10px;
   gap: 6px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--surface-tertiary);
   font-size: var(--button-sm-font-size);
   line-height: var(--button-sm-line-height);

@@ -16,7 +16,7 @@ const openSharing = async (dialog: Locator) => {
   const summary = dialog.locator(".th-disclosure__summary", {
     hasText: "Sharing",
   });
-  if (!(await summary.locator("..").getAttribute("open")))
+  if ((await summary.locator("..").getAttribute("open")) === null)
     await summary.click();
 };
 
@@ -452,6 +452,7 @@ test("join carries explicit sharing choices before connecting a folder", async (
   await dialog
     .getByRole("textbox", { name: "Invite link or token" })
     .fill(`orka://join/${inviteToken}`);
+  await openSharing(dialog);
   await expect(
     dialog.getByRole("combobox", { name: "Sessions sharing", exact: true }),
   ).toContainText("Only when asked");
@@ -579,7 +580,7 @@ for (const browserInvites of [true, false]) {
         )
         .map((call) => call.args),
     ).toEqual([{ action: "invite", input: { projectId: "project" } }]);
-    await invite.getByRole("button", { name: "Done", exact: true }).click();
+    await invite.getByRole("button", { name: "Close", exact: true }).click();
     await expect(invite).toHaveCount(0);
     await expect(addMember).toBeFocused();
   });

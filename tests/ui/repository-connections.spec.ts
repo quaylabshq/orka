@@ -1019,8 +1019,9 @@ test("one authorization updates the account after a delayed status response", as
   await picker(page)
     .getByRole("button", { name: "Connect GitHub", exact: true })
     .click();
+  // A linked repository names itself once authorization lands; the account row is only shown while choosing.
   await expect(
-    picker(page).getByText("@fixture-owner", { exact: true }),
+    picker(page).getByRole("term").filter({ hasText: "Repository" }),
   ).toBeVisible({ timeout: 10000 });
   expect(
     (await calls(page)).filter((call) => call.action === "begin"),
@@ -1047,7 +1048,7 @@ test("a temporary polling failure retains the same authorization and recovers", 
   );
   await expect(picker(page).getByText("ABCD-EFGH")).toBeVisible();
   await expect(
-    picker(page).getByText("GitHub connected", { exact: true }),
+    picker(page).getByRole("term").filter({ hasText: "Repository" }),
   ).toBeVisible({ timeout: 10000 });
   expect(
     (await calls(page)).filter((call) => call.action === "begin"),

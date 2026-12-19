@@ -365,7 +365,7 @@ export function RepositoryPicker({
             </Button>
           )}
           <Button disabled={busy} onClick={close}>
-            {canConnect ? "Cancel" : "Close"}
+            {connected ? "Close" : "Cancel"}
           </Button>
           {canConnect &&
             (sourceAccess?.state === "access_unavailable" ? (

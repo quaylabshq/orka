@@ -47,6 +47,8 @@ test("a field hover deepens its fill without drawing an edge", async ({
   const field = composer.locator(".ui-field__control").filter({
     has: page.getByRole("textbox", { name: "Title" }),
   });
+  // The composer opens with focus in Title; move it so the field is at rest.
+  await composer.getByRole("button", { name: "Cancel", exact: true }).focus();
   const look = () =>
     field.evaluate((element) => {
       const context = document

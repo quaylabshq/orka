@@ -628,7 +628,7 @@ test("archiving from the picker respects the unsaved settings guard", async ({
     .getByRole("button", { name: "Save", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Archive Unsaved project name?" })
+    .getByRole("dialog", { name: "Archive project?" })
     .getByRole("button", { name: "Archive project", exact: true })
     .click();
   await expect(

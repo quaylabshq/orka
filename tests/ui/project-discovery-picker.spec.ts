@@ -377,10 +377,17 @@ for (const state of ["recent", "incomplete", "connected"] as const) {
           .violations,
       ).toEqual([]);
     }
+    // The sharing selects sit in the Sharing disclosure, which starts closed.
+    await dialog
+      .locator(".th-disclosure__summary", { hasText: "Sharing" })
+      .click();
     for (const label of ["Memories", "Sessions", "Plans", "Skills"]) {
-      await expect(
-        dialog.getByRole("combobox", { name: `${label} sharing`, exact: true }),
-      ).toBeInViewport({ ratio: 1 });
+      const choice = dialog.getByRole("combobox", {
+        name: `${label} sharing`,
+        exact: true,
+      });
+      await choice.scrollIntoViewIfNeeded();
+      await expect(choice).toBeInViewport({ ratio: 1 });
     }
     await page.screenshot({
       path: info.outputPath(`add-project-${state}-compact.png`),

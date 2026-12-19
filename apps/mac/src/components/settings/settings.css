@@ -303,7 +303,6 @@
     --field-line: 20px;
     --field-padding-x: 12px;
     --field-padding-y: 10px;
-    --field-radius: var(--radius-md);
     --field-gap: 8px;
   }
   .settings-panel .ui-field__input {
