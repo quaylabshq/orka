@@ -15,7 +15,6 @@
     "mac": "bun run --cwd apps/mac tauri build",
     "test:native-smoke": "bun scripts/native-smoke.ts",
     "test:profiles": "cargo build --manifest-path apps/mac/src-tauri/Cargo.toml && bun scripts/profile-e2e.ts",
-    "design:preview": "bun run build && bun scripts/design-system-preview.ts",
     "package:mac:test": "bun run mac -- --ci --config src-tauri/tauri.test.conf.json",
     "test:ui": "playwright test",
     "test:native-paginated": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml paginated_ -- --include-ignored",

@@ -366,11 +366,6 @@
       "count": 1
     }
   },
-  "scripts/design-system-preview.ts": {
-    "import/no-named-as-default-member": {
-      "count": 2
-    }
-  },
   "scripts/desktop-update-policy.mjs": {
     "typescript/require-array-sort-compare": {
       "count": 1
