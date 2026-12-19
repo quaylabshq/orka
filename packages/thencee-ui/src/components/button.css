@@ -145,3 +145,27 @@
 .th-button[aria-busy="true"] > .th-button__spinner {
   display: flex;
 }
+
+/* A toggle button that is on keeps the pressed fill. */
+.th-button:is([aria-pressed="true"], [data-state="on"]) {
+  background: var(--_bg-pressed);
+}
+
+/* A long label ends in an ellipsis instead of overflowing the container. Put text in .th-button__label. */
+.th-button {
+  max-width: 100%;
+}
+
+.th-button__content {
+  min-width: 0;
+}
+
+.th-button__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* An icon button keeps its square in a crowded row. */
+.th-button--icon {
+  flex-shrink: 0;
+}
