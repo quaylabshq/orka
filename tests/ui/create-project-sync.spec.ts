@@ -135,7 +135,7 @@ async function fixture(
     await dialog.getByRole("textbox", { name: "Project name" }).fill("Atlas");
     await dialog.getByRole("button", { name: "Browse folders" }).click();
   }
-  const footer = dialog.locator(".ui-modal-footer");
+  const footer = dialog.locator(".th-dialog__footer");
   const restingFooter = await footer.boundingBox();
   await dialog
     .getByRole("button", { name: `${mode} project`, exact: true })

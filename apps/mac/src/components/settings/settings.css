@@ -74,10 +74,10 @@
   .repository-job-feedback {
     @apply m-0 px-4 pb-4 text-body-xs text-muted;
   }
-  .repository-dialog .ui-modal-body {
+  .repository-dialog .th-dialog__body {
     @apply gap-4;
   }
-  .repository-dialog.modal p {
+  .repository-dialog.th-dialog p {
     @apply m-0 text-body-xs text-muted;
     overflow-wrap: anywhere;
   }
@@ -558,10 +558,10 @@
   .settings-project-row p {
     @apply mt-1 text-body-xs;
   }
-  .modal.settings-confirm {
+  .th-dialog.settings-confirm {
     @apply z-40;
   }
-  .overlay-backdrop:has(+ .settings-confirm) {
+  .th-dialog-overlay:has(+ .settings-confirm) {
     @apply z-30;
   }
   .settings-confirm-member {
@@ -571,16 +571,16 @@
   .settings-confirm-member h3 {
     @apply m-0 text-label-sm;
   }
-  .modal .settings-confirm-member p {
+  .th-dialog .settings-confirm-member p {
     @apply m-0 text-body-xs text-secondary;
   }
-  .modal.settings-migration h2 {
+  .th-dialog.settings-migration h2 {
     @apply m-0 text-heading-xs;
   }
-  .modal.settings-migration p {
+  .th-dialog.settings-migration p {
     @apply text-body-sm text-secondary;
   }
-  .modal.project-lifecycle-confirm .ui-field__support p {
+  .th-dialog.project-lifecycle-confirm .ui-field__support p {
     @apply text-body-xs text-muted;
   }
   .project-lifecycle-target {
@@ -590,7 +590,7 @@
     @apply min-w-0;
     overflow-wrap: anywhere;
   }
-  .modal.project-lifecycle-confirm .project-lifecycle-policy {
+  .th-dialog.project-lifecycle-confirm .project-lifecycle-policy {
     @apply border-l border-strong pl-3 text-muted;
   }
   .project-lifecycle-danger {
@@ -911,10 +911,10 @@
   .settings-panel .project-sharing-choice--switch .ui-switch-control {
     @apply order-1;
   }
-  .settings-migration--permissions .ui-modal-body {
+  .settings-migration--permissions .th-dialog__body {
     @apply overflow-hidden;
   }
-  .modal.settings-migration--permissions p {
+  .th-dialog.settings-migration--permissions p {
     @apply m-0 text-body-sm;
   }
   .settings-migration-body {
@@ -976,14 +976,14 @@
   .settings-roles-review .settings-migration-ack {
     @apply min-h-6;
   }
-  .modal.settings-roles-review .review-footer-note {
+  .th-dialog.settings-roles-review .review-footer-note {
     @apply text-body-xs;
     margin: 0 auto 0 0;
   }
-  .modal.settings-roles-review h3 {
+  .th-dialog.settings-roles-review h3 {
     @apply m-0 text-label-sm;
   }
-  .modal.settings-roles-review section p {
+  .th-dialog.settings-roles-review section p {
     @apply text-body-xs;
   }
   .settings-roles-review ul {
@@ -1092,7 +1092,7 @@
   .settings-panel .connection-changes-seats h3 {
     @apply mb-1;
   }
-  .modal.toast-host-modal.ui-modal.connection-changes-dialog {
+  .th-dialog.connection-changes-dialog {
     height: min(560px, calc(100vh - 48px));
   }
   .connection-changes-heading h3 {
@@ -1101,11 +1101,11 @@
   .connection-changes-heading h3:focus {
     outline: none;
   }
-  .connection-changes-dialog .ui-modal-body p {
+  .connection-changes-dialog .th-dialog__body p {
     @apply m-0 text-body-xs text-secondary;
     overflow-wrap: anywhere;
   }
-  .connection-changes-dialog .ui-modal-body p[role="alert"] {
+  .connection-changes-dialog .th-dialog__body p[role="alert"] {
     color: var(--red-text);
   }
   .connection-changes-heading p {
@@ -1128,7 +1128,7 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 48px;
   }
-  .connection-changes-dialog .ui-modal-body .connection-changes-label {
+  .connection-changes-dialog .th-dialog__body .connection-changes-label {
     @apply text-label-xs;
   }
   .connection-changes-list {

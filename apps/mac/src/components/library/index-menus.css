@@ -177,7 +177,7 @@
   line-height: 20px;
 }
 
-.index-access-dialog .ui-modal-body {
+.index-access-dialog .th-dialog__body {
   gap: 0;
 }
 

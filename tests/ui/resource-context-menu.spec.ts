@@ -488,7 +488,7 @@ test("the session launcher stays compact while checking apps and keeps its split
   });
   await expect(dialog).toBeVisible();
   const initialBounds = (await dialog.boundingBox())!;
-  expect(initialBounds.height).toBeLessThan(240);
+  expect(initialBounds.height).toBeLessThan(260);
   const open = dialog.getByRole("button", {
     name: "Open in Claude Desktop",
     exact: true,
@@ -1079,7 +1079,7 @@ test("the complete Pi snapshot needs fresh consent for every frozen preview", as
   );
   await expect(consent).not.toBeChecked();
   await expect(action).toBeDisabled();
-  expect(await dialog.boundingBox()).toMatchObject({ width: 390, height: 438 });
+  expect(await dialog.boundingBox()).toMatchObject({ width: 440, height: 438 });
   const card = (await dialog
     .locator(".share-dialog-card")
     .last()
@@ -1231,7 +1231,7 @@ for (const viewport of [
           [
             el,
             ...[
-              ".ui-modal-header",
+              ".th-dialog__header",
               ".share-dialog-preview",
               ".share-dialog-facts",
               ".share-dialog-action",

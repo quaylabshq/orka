@@ -1,13 +1,13 @@
-.modal.toast-host-modal.ui-modal.browser-handoff-dialog {
+.th-dialog.browser-handoff-dialog {
   height: min(640px, calc(100vh - 48px));
 }
 
-.browser-handoff-dialog .ui-modal-body {
+.browser-handoff-dialog .th-dialog__body {
   gap: 16px;
   overflow: hidden;
 }
 
-.modal.browser-handoff-dialog p {
+.th-dialog.browser-handoff-dialog p {
   margin: 0;
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
@@ -42,7 +42,7 @@
   gap: 3px;
 }
 
-.modal.browser-handoff-dialog .browser-handoff-session-title {
+.th-dialog.browser-handoff-dialog .browser-handoff-session-title {
   @apply truncate;
   color: var(--text-primary);
   font-size: var(--label-sm-font-size);
@@ -190,7 +190,7 @@
 }
 
 @media (max-height: 700px) {
-  .browser-handoff-dialog .ui-modal-body,
+  .browser-handoff-dialog .th-dialog__body,
   .browser-handoff-form {
     gap: 12px;
   }
@@ -417,7 +417,7 @@
   color: var(--amber-text);
 }
 
-.modal.ui-modal.browser-handoff-dialog p.browser-handoff-alert {
+.th-dialog.browser-handoff-dialog p.browser-handoff-alert {
   color: var(--red-text);
 }
 
@@ -451,7 +451,7 @@
   line-height: var(--label-xs-line-height);
 }
 
-.modal.ui-modal.browser-handoff-dialog .browser-handoff-alert--secret p {
+.th-dialog.browser-handoff-dialog .browser-handoff-alert--secret p {
   color: var(--text-primary);
 }
 

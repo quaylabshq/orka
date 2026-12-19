@@ -751,7 +751,7 @@ test("the review says why Confirm roles waits while offline", async ({
   await dialog.getByRole("checkbox").check();
   const confirm = button(dialog, "Confirm roles");
   const offline = dialog
-    .locator(".ui-modal-footer")
+    .locator(".th-dialog__footer")
     .getByRole("status")
     .filter({ hasText: "You’re offline. Reconnect to confirm roles." });
   await expect(confirm).toBeEnabled();

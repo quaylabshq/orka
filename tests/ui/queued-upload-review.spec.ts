@@ -76,7 +76,7 @@ test("a consumer reviews a queued upload but can’t queue it again", async ({
   await expect(review).toContainText(
     "This snapshot won’t be sent. Ask the project’s Owner or an Admin to make you a contributor, then open this review again and queue it.",
   );
-  const actions = review.locator(".ui-modal-footer").getByRole("button");
+  const actions = review.locator(".th-dialog__footer").getByRole("button");
   await expect(actions).toHaveText(["Close"]);
   await expect(actions).toHaveClass(/ui-button--secondary/);
   await actions.click();
@@ -112,7 +112,7 @@ test("a consumer’s plan review loads when tried again after the service failed
   await expect(review).toContainText("Queued milestone");
   await expect(review).toContainText("This snapshot won’t be sent.");
   await expect(
-    review.locator(".ui-modal-footer").getByRole("button"),
+    review.locator(".th-dialog__footer").getByRole("button"),
   ).toHaveText(["Close"]);
 });
 
@@ -135,7 +135,7 @@ test("a consumer can still keep a queued memory as a private draft", async ({
     .getByRole("button", { name: "Review Release notes", exact: true })
     .click();
   const review = page.getByRole("dialog", { name: "Review queued upload" });
-  const actions = review.locator(".ui-modal-footer").getByRole("button");
+  const actions = review.locator(".th-dialog__footer").getByRole("button");
   // An action beside it makes the dismiss Cancel, as for everyone else.
   const cancel = review.getByRole("button", { name: "Cancel", exact: true });
   await expect(review.getByRole("alert")).toHaveText(

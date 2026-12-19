@@ -319,7 +319,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.modal.ui-modal.access-request-dialog .ui-modal-body {
+.th-dialog.access-request-dialog .th-dialog__body {
   gap: 16px;
 }
 .access-request-change {

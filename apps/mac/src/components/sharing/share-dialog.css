@@ -1,4 +1,4 @@
-.modal.toast-host-modal.ui-modal.share-dialog {
+.th-dialog.share-dialog {
   height: min(438px, calc(100vh - 48px));
 }
 
@@ -47,19 +47,19 @@
   line-height: var(--body-xs-line-height);
 }
 
-.modal.share-dialog .share-dialog-card p {
+.th-dialog.share-dialog .share-dialog-card p {
   @apply truncate;
   margin: 0;
 }
 
-.modal.share-dialog .share-dialog-title {
+.th-dialog.share-dialog .share-dialog-title {
   color: var(--text-primary);
   font-size: var(--label-sm-font-size);
   font-weight: var(--label-sm-font-weight);
   line-height: var(--label-sm-line-height);
 }
 
-.modal.share-dialog .share-dialog-detail {
+.th-dialog.share-dialog .share-dialog-detail {
   color: var(--text-tertiary);
   font-size: var(--body-xs-font-size);
   line-height: var(--body-xs-line-height);
@@ -74,7 +74,7 @@
   top: 4px;
 }
 
-.modal.share-dialog .share-dialog-scope-note {
+.th-dialog.share-dialog .share-dialog-scope-note {
   margin: 0;
   color: var(--amber-text);
   font-size: var(--body-xs-font-size);

@@ -1,22 +1,22 @@
-.modal.ui-modal.live-dialog {
+.th-dialog.live-dialog {
   width: min(410px, calc(100vw - 40px));
 }
-.live-dialog .ui-modal-header {
+.live-dialog .th-dialog__header {
   flex-basis: 56px;
   border: 0;
 }
-.modal.ui-modal.live-dialog .ui-modal-header h2 {
+.th-dialog.live-dialog .th-dialog__header h2 {
   font-size: var(--heading-xs-font-size);
   font-weight: var(--font-weight-semibold);
 }
-.live-dialog .ui-modal-body {
+.live-dialog .th-dialog__body {
   padding-top: 4px;
 }
-.live-dialog .ui-modal-footer {
+.live-dialog .th-dialog__footer {
   gap: 8px;
   padding-top: 20px;
 }
-.live-dialog.live-cover .ui-modal-header {
+.live-dialog.live-cover .th-dialog__header {
   position: relative;
   isolation: isolate;
   margin: 6px 6px 8px;
@@ -27,7 +27,7 @@
   background: var(--surface-tertiary) url("/connector-consent/wave-dark.png")
     center 42% / cover;
 }
-.live-cover .ui-modal-header::before {
+.live-cover .th-dialog__header::before {
   position: absolute;
   content: "";
   inset: 0;
@@ -39,10 +39,10 @@
   );
   z-index: -1;
 }
-.modal.ui-modal.live-cover .ui-modal-header h2 {
+.th-dialog.live-cover .th-dialog__header h2 {
   margin: 0 0 10px;
 }
-.live-cover .ui-modal-header button {
+.live-cover .th-dialog__header button {
   align-self: flex-start;
   margin-top: 6px;
   background: var(--consent-dark-art-scrim);
@@ -177,7 +177,7 @@
   white-space: normal;
 }
 
-.modal.ui-modal.live-questions {
+.th-dialog.live-questions {
   width: min(470px, calc(100vw - 40px));
 }
 .live-questions .live-question {
@@ -196,10 +196,10 @@
 .live-questions .live-question > label:has(:checked) {
   border-color: var(--border-focus);
 }
-.live-preview .ui-modal-header {
+.live-preview .th-dialog__header {
   border: 0;
 }
-.live-preview .ui-modal-body {
+.live-preview .th-dialog__body {
   padding-top: 0;
 }
 

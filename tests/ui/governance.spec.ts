@@ -540,7 +540,7 @@ const draftRow = (page: Page) =>
   rowButton(section(page, "On this Mac"), "Saved learning");
 
 const dialogActions = (dialog: Locator) =>
-  dialog.locator(".ui-modal-footer").getByRole("button");
+  dialog.locator(".th-dialog__footer").getByRole("button");
 
 for (const status of ["local", "stale"] as const)
   test(`a consumer reviews a ${status} edit that stays on this Mac`, async ({
@@ -1564,7 +1564,7 @@ test("instruction previews load directly, recover from failures, and require a f
     "Your local edits will be saved privately on this Mac before installation.",
   );
   const header = await dialog
-    .locator(".ui-modal-header")
+    .locator(".th-dialog__header")
     .evaluate((element) => {
       const heading = element.querySelector("h2")!;
       const close = element.querySelector("button")!;
@@ -1575,7 +1575,7 @@ test("instruction previews load directly, recover from failures, and require a f
         offset: Math.abs(h.y + h.height / 2 - c.y - c.height / 2),
       };
     });
-  expect(header.fontSize).toBe("16px");
+  expect(header.fontSize).toBe("15px");
   expect(header.offset).toBeLessThanOrEqual(1);
   await page.evaluate(() => {
     (window as any).governanceStale = true;

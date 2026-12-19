@@ -1,13 +1,16 @@
 import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { XIcon } from "lucide-react";
-import { motion } from "motion/react";
 import { IconButton } from "./icon-button.js";
-import { useUiMotion } from "./use-ui-motion.js";
 import { ToastViewport, useToastEscape } from "./toasts.js";
-import "./modal.css";
 
 export type ModalSize = "compact" | "default" | "wide";
+
+const sizes: Record<ModalSize, string> = {
+  compact: "th-dialog th-dialog--compact",
+  default: "th-dialog",
+  wide: "th-dialog th-dialog--wide",
+};
 
 interface DialogEvents {
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
@@ -56,6 +59,7 @@ export function Modal({
         {...events}
         onClose={onClose}
         className={`modal toast-host-modal ${className}`.trim()}
+        backdropClassName={`overlay-backdrop ${events.backdropClassName ?? ""}`}
       >
         <Dialog.Title className="sr-only">{title}</Dialog.Title>
         {children}
@@ -67,12 +71,16 @@ export function Modal({
       onClose={onClose}
       accessibleLabel={heading ? title : undefined}
       onOpenAutoFocus={focusModalContent}
-      className={`modal toast-host-modal ui-modal ui-modal--${size} ${className}`.trim()}
+      className={`${sizes[size]} ${className}`.trim()}
+      backdropClassName={`th-dialog-overlay ${events.backdropClassName ?? ""}`}
     >
-      <div className="ui-modal-header">
-        <Dialog.Title title={heading ?? title}>{heading ?? title}</Dialog.Title>
+      <div className="th-dialog__header">
+        <Dialog.Title className="th-dialog__title" title={heading ?? title}>
+          {heading ?? title}
+        </Dialog.Title>
         {closeButton && (
           <IconButton
+            className="th-dialog__close"
             icon={XIcon}
             size="sm"
             variant="tertiary"
@@ -83,17 +91,18 @@ export function Modal({
           />
         )}
       </div>
-      <div className="ui-modal-body" data-has-footer={hasFooter || undefined}>
-        {children}
-      </div>
+      <div className="th-dialog__body th-dialog__body--stack">{children}</div>
       {hasFooter && (
         <footer
-          className="ui-modal-footer"
-          data-full-width-error={error && fullWidthError ? true : undefined}
+          className={
+            error && fullWidthError
+              ? "th-dialog__footer th-dialog__footer--wrap"
+              : "th-dialog__footer"
+          }
         >
           {error && (
             <p
-              className="ui-modal-error"
+              className="th-dialog__error"
               role="alert"
               title={error}
               tabIndex={fullWidthError ? 0 : undefined}
@@ -125,7 +134,7 @@ export function Drawer({
       {...events}
       onClose={onClose}
       className={`drawer ${className}`.trim()}
-      entryScale={1}
+      backdropClassName={`overlay-backdrop ${events.backdropClassName ?? ""}`}
     >
       <Dialog.Title className="sr-only">{title}</Dialog.Title>
       {children}
@@ -137,7 +146,7 @@ function focusModalContent(event: Event) {
   const frame = event.currentTarget as HTMLElement;
   event.preventDefault();
   const candidates = frame.querySelectorAll<HTMLElement>(
-    ":is(.ui-modal-body, .ui-modal-footer) :is(input, select, textarea, button, a[href], [tabindex])",
+    ":is(.th-dialog__body, .th-dialog__footer) :is(input, select, textarea, button, a[href], [tabindex])",
   );
   for (const candidate of Array.from(candidates)) {
     if (candidate.tabIndex < 0 || candidate.matches(":disabled")) continue;
@@ -157,20 +166,19 @@ function DialogFrame({
   onCloseAutoFocus,
   onKeyDownCapture,
   dismissOnBackdrop = false,
-  backdropClassName = "",
-  entryScale = 0.97,
-}: DialogEvents & {
+  backdropClassName,
+}: Omit<DialogEvents, "backdropClassName"> & {
   onClose: () => void;
   className: string;
+  backdropClassName: string;
   children: React.ReactNode;
   accessibleLabel?: string;
   onOpenAutoFocus?: (event: Event) => void;
-  entryScale?: number;
 }) {
-  const { transition, reduced } = useUiMotion("--motion-duration-200");
-  const [hostsToasts, setHostsToasts] = React.useState(
-    reduced || entryScale === 1,
-  );
+  const [hostsToasts, setHostsToasts] = React.useState(false);
+  const frame = React.useCallback((node: HTMLDivElement | null) => {
+    if (node && !node.getAnimations?.().length) setHostsToasts(true);
+  }, []);
   const dismissToastOnEscape = useToastEscape();
   const [returnFocusTo] = React.useState(() =>
     document.activeElement instanceof HTMLElement
@@ -181,7 +189,7 @@ function DialogFrame({
     <Dialog.Root open onOpenChange={(value) => !value && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay
-          asChild
+          className={backdropClassName.trim()}
           onPointerDown={
             dismissOnBackdrop
               ? (event) => {
@@ -194,16 +202,9 @@ function DialogFrame({
                 }
               : undefined
           }
-        >
-          <motion.div
-            className={`overlay-backdrop ${backdropClassName}`.trim()}
-            initial={reduced ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={transition}
-          />
-        </Dialog.Overlay>
+        />
         <Dialog.Content
-          asChild
+          ref={frame}
           className={className}
           aria-describedby={undefined}
           {...(accessibleLabel && {
@@ -212,6 +213,9 @@ function DialogFrame({
           })}
           onKeyDownCapture={onKeyDownCapture}
           onOpenAutoFocus={onOpenAutoFocus}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setHostsToasts(true);
+          }}
           onEscapeKeyDown={(event) => {
             if (!dismissToastOnEscape(event)) onEscapeKeyDown?.(event);
           }}
@@ -222,15 +226,8 @@ function DialogFrame({
             returnFocusTo?.focus();
           }}
         >
-          <motion.div
-            initial={reduced ? false : { opacity: 0, scale: entryScale }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={transition}
-            onAnimationComplete={() => setHostsToasts(true)}
-          >
-            {children}
-            {hostsToasts && <ToastViewport modal />}
-          </motion.div>
+          {children}
+          {hostsToasts && <ToastViewport modal />}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

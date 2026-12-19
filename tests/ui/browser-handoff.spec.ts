@@ -955,10 +955,10 @@ for (const viewport of [
     ).toBeInViewport({ ratio: 1 });
 
     const configureHeadingY = (await dialog
-      .locator(".ui-modal-header h2")
+      .locator(".th-dialog__header h2")
       .boundingBox())!.y;
     const configureFooterBottomY = await dialog
-      .locator(".ui-modal-footer")
+      .locator(".th-dialog__footer")
       .evaluate((el) => el.getBoundingClientRect().bottom);
 
     // Audience and expiry disclosure is pinned and completely visible within body bounds before Create
@@ -967,7 +967,7 @@ for (const viewport of [
       await expect(disclosure).toBeInViewport();
       const [bodyRect, discRect] = await Promise.all([
         dialog
-          .locator(".ui-modal-body")
+          .locator(".th-dialog__body")
           .evaluate((el) => el.getBoundingClientRect().toJSON()),
         disclosure.evaluate((el) => el.getBoundingClientRect().toJSON()),
       ]);
@@ -989,7 +989,7 @@ for (const viewport of [
     });
     await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
-    const generalAlert = dialog.locator(".ui-modal-error[role='alert']");
+    const generalAlert = dialog.locator(".th-dialog__error[role='alert']");
     await expect(generalAlert).toBeInViewport();
     await assertPinnedDisclosureVisible();
     const alertColor = await generalAlert.evaluate(
@@ -1000,10 +1000,10 @@ for (const viewport of [
       .evaluate((el) => getComputedStyle(el).color);
     expect(alertColor).not.toBe(helperColor);
     const errorHeadingY = (await dialog
-      .locator(".ui-modal-header h2")
+      .locator(".th-dialog__header h2")
       .boundingBox())!.y;
     const errorFooterBottomY = await dialog
-      .locator(".ui-modal-footer")
+      .locator(".th-dialog__footer")
       .evaluate((el) => el.getBoundingClientRect().bottom);
     expect(Math.abs(errorHeadingY - configureHeadingY)).toBeLessThanOrEqual(2);
     expect(
@@ -1045,10 +1045,10 @@ for (const viewport of [
     ).toBe(true);
 
     const readyHeadingY = (await ready
-      .locator(".ui-modal-header h2")
+      .locator(".th-dialog__header h2")
       .boundingBox())!.y;
     const readyFooterBottomY = await ready
-      .locator(".ui-modal-footer")
+      .locator(".th-dialog__footer")
       .evaluate((el) => el.getBoundingClientRect().bottom);
     expect(Math.abs(readyHeadingY - configureHeadingY)).toBeLessThanOrEqual(2);
     expect(
@@ -1099,7 +1099,7 @@ for (const viewport of [
     });
     await dialog.getByRole("radio", { name: "Anyone with the link" }).check();
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
-    const alert = dialog.locator(".ui-modal-error[role='alert']");
+    const alert = dialog.locator(".th-dialog__error[role='alert']");
     await expect(alert).toHaveText(
       "This Thencee service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
     );
