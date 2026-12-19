@@ -221,7 +221,7 @@ test("loads candidates with no attachments, toggles bulk actions, and submits a 
   const copyBtn = screen.getByRole("button", { name: "Copy link" });
   await waitFor(() => expect(document.activeElement).toBe(copyBtn));
   expect(screen.getByRole("status").textContent).toBe(
-    "Copy this link before closing. Thencee can’t show it again.",
+    "Copy this link now. Thencee can’t show it again.",
   );
 
   expect(screen.getByText("Anyone with the link")).toBeTruthy();

@@ -629,7 +629,7 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("radio", { name: "Team" })).toHaveCount(0);
   await expect(dialog.getByText(/· 12 messages$/)).toBeVisible();
-  await expect(dialog.getByText(/4 tool calls available/)).toBeVisible();
+  await expect(dialog.getByText(/^4 available\./)).toBeVisible();
   await expect(dialog.getByLabel(/Project guide/)).not.toBeChecked();
   await expect(
     dialog.getByLabel(/Long project memory title/),
@@ -691,7 +691,7 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
   expect(created.memoryIds).toEqual(["mem-notes"]);
   expect(created.skillVersions).toEqual({ "skill-0": "skill-version-0" });
   await expect(readyDialog.getByRole("status")).toHaveText(
-    "Copy this link before closing. Thencee can’t show it again.",
+    "Copy this link now. Thencee can’t show it again.",
   );
 
   await expect(
@@ -966,7 +966,7 @@ for (const viewport of [
       (el) => getComputedStyle(el).color,
     );
     const helperColor = await dialog
-      .getByText(/tool calls available/)
+      .getByText(/^\d+ available\./)
       .evaluate((el) => getComputedStyle(el).color);
     expect(alertColor).not.toBe(helperColor);
     const errorHeadingY = (await dialog

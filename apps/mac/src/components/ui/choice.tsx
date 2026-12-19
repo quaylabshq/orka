@@ -1,6 +1,7 @@
 import React, { useId } from "react";
 import { ChevronRightIcon, type LucideIcon } from "lucide-react";
 import { Switch } from "./switch.js";
+import "./choice.css";
 
 export type ChoiceOption<T extends string> = {
   value: T;
@@ -160,8 +161,19 @@ export function Disclosure({
   );
 }
 
-export function Path({ value, invalid }: { value: string; invalid?: boolean }) {
-  const cut = value.replace(/\/+$/, "").lastIndexOf("/");
+export function Path({
+  value,
+  invalid,
+  keep,
+}: {
+  value: string;
+  invalid?: boolean;
+  keep?: number;
+}) {
+  const cut =
+    keep && value.length > keep
+      ? value.length - keep
+      : value.replace(/\/+$/, "").lastIndexOf("/");
   const head = cut > 0 ? value.slice(0, cut) : "";
   const tail = cut > 0 ? value.slice(cut) : value;
   return (

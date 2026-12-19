@@ -808,7 +808,7 @@ export function BrowserHandoffDialog({
           ? copyStatus ||
             (receipt?.projectName
               ? undefined
-              : "Copy this link before closing. Thencee can’t show it again.")
+              : "Copy this link now. Thencee can’t show it again.")
           : submitting
             ? "Creating link…"
             : undefined
@@ -828,7 +828,7 @@ export function BrowserHandoffDialog({
           <div>
             <dt className="th-dl__term">Link</dt>
             <dd className="th-dl__value">
-              <Path value={receipt.url} />
+              <Path value={receipt.url} keep={16} />
             </dd>
           </div>
           <div>
@@ -938,6 +938,7 @@ export function BrowserHandoffDialog({
                     <span
                       className="th-choice__title"
                       id={`${audienceId}-project`}
+                      title={project?.name}
                     >
                       Team
                     </span>
@@ -1000,7 +1001,7 @@ export function BrowserHandoffDialog({
                 </span>
                 <span className="th-choice__hint" id={toolsHintId}>
                   {hasTools
-                    ? `${countLabel(candidates.session.toolCallCount, "tool call", "tool calls")} available. Inputs and outputs are redacted and trimmed.`
+                    ? `${candidates.session.toolCallCount} available. Inputs and outputs are redacted and trimmed.`
                     : localHandoff
                       ? "This link includes conversation text only."
                       : toolCallsRead

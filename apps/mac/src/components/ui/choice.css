@@ -1,0 +1,12 @@
+.th-choice__item {
+  margin: 0;
+}
+
+.th-choice__input[type="radio"] {
+  min-height: 0;
+  padding: 0;
+}
+
+.th-choice__item:has(> .ui-switch-control) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
