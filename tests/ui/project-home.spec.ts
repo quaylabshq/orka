@@ -242,24 +242,21 @@ test("Home and sidebar restore project counts before any collection opens", asyn
     await page.getByRole("option", { name, exact: true }).click();
   };
   await expect(totals(page).locator("strong")).toHaveText(["4", "2", "2", "2"]);
-  await expect(sidebar.locator(".project-section-total")).toHaveText([
-    "4",
-    "2",
-    "2",
-    "2",
-  ]);
+  // Counts live on the Library tabs; the sidebar's Library item shows none.
+  await expect(sidebar.locator(".project-section-total")).toHaveCount(0);
 
   await choose("Second project");
   await expect(totals(page).locator("strong")).toHaveText(["—", "0", "—", "—"]);
-  await expect(sidebar.locator(".project-section-total")).toHaveText(["0"]);
   await page.evaluate(() => window.finishProjectCatalog());
   await expect(totals(page).locator("strong")).toHaveText(["0", "0", "0", "3"]);
-  await expect(sidebar.locator(".project-section-total")).toHaveText([
-    "0",
-    "0",
-    "3",
-    "0",
+  await openLibrary(page, "Plans");
+  await expect(page.getByRole("tab")).toHaveText([
+    "Memories0",
+    "Skills0",
+    "Sessions3",
+    "Plans0",
   ]);
+  await sidebar.getByRole("button", { name: "Home", exact: true }).click();
 
   await choose("OpenWhispr");
   await expect(totals(page).locator("strong")).toHaveText(["4", "2", "2", "2"]);
