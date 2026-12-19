@@ -175,7 +175,7 @@
   "save as Only me: preview @ regular": [
     "focus does not return to what opened the dialog",
     "radius: 11px",
-    "shadow: rgb(38, 45, 44) 0px 0px 0px 1160px inset"
+    "shadow: rgba(240, 253, 252, 0.14) 0px 0px 0px 1160px inset"
   ],
   "settings: plugin removal failed @ regular": [
     "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
@@ -194,7 +194,7 @@
   ],
   "browser handoff: service needs an update @ regular": [
     "radius: 11px",
-    "shadow: rgb(38, 45, 44) 0px 0px 0px 1160px inset"
+    "shadow: rgba(240, 253, 252, 0.14) 0px 0px 0px 1160px inset"
   ],
   "save as Only me: OpenCode session @ regular": [
     "focus does not return to what opened the dialog",
@@ -205,7 +205,7 @@
   ],
   "save as Only me: save failed @ regular": [
     "radius: 11px",
-    "shadow: rgb(38, 45, 44) 0px 0px 0px 1160px inset"
+    "shadow: rgba(240, 253, 252, 0.14) 0px 0px 0px 1160px inset"
   ],
   "settings: no hosted connections @ regular": [
     "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"

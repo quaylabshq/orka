@@ -416,9 +416,15 @@ test("deletion support retry remains visible in project settings", async ({
   const feedback = settings
     .getByRole("alert")
     .filter({ hasText: "Could not check project deletion support." });
-  await expect(feedback).toHaveCSS("background-color", "rgb(6, 12, 11)");
+  await expect(feedback).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   const retry = feedback.getByRole("button", { name: "Retry", exact: true });
-  await expect(retry).toHaveCSS("background-color", "rgb(23, 29, 28)");
+  await expect(retry).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   await page.evaluate(() => {
     (window as any).settingsControls.failDeletionCapabilities = false;
   });

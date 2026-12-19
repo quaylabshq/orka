@@ -10,7 +10,7 @@
   max-width: calc(100vw - 24px);
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-surface);
-  background: var(--surface-tertiary);
+  background: var(--bg-panel);
   box-shadow: var(--shadow-workspace);
   color: var(--text-primary);
   font-size: 14px;

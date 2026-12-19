@@ -70,7 +70,7 @@
   overflow: hidden;
   padding-bottom: 8px;
   border-radius: var(--radius-overlay);
-  background: var(--surface-tertiary);
+  background: var(--bg-panel);
   box-shadow: var(--shadow-modal);
   transform-origin: var(--radix-popover-content-transform-origin);
 }

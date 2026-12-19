@@ -366,7 +366,7 @@
   overflow: hidden;
   border: 1px solid var(--border-edge);
   border-radius: var(--onboarding-radius-toast);
-  background: var(--surface-tertiary);
+  background: var(--bg-panel);
   box-shadow: var(--onboarding-shadow-toast);
   font-size: var(--onboarding-small-font-size);
   line-height: var(--onboarding-small-line-height);

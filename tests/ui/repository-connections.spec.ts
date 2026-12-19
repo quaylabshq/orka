@@ -690,10 +690,16 @@ test("account controls and unlinking are tucked into explicit menus", async ({
     .getByRole("button", { name: "Manage GitHub access" })
     .click();
   const setup = picker(page).locator(".repository-access-setup");
-  await expect(setup).toHaveCSS("background-color", "rgb(13, 19, 18)");
+  await expect(setup).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   await expect(setup).toHaveCSS("border-top-left-radius", "12px");
   const confirm = setup.getByRole("button", { name: "I’ve configured access" });
-  await expect(confirm).toHaveCSS("background-color", "rgb(23, 29, 28)");
+  await expect(confirm).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   await confirm.click();
   await expect(setup).toHaveCount(0);
 });

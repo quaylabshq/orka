@@ -26,7 +26,7 @@
   padding: 12px 14px;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-surface);
-  background: var(--surface-tertiary);
+  background: var(--bg-raised);
   text-align: left;
 }
 

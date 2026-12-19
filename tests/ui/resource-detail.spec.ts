@@ -1079,9 +1079,15 @@ test("a conflict panel sits above the session content with its actions", async (
   const incoming = conflict.getByRole("button", {
     name: "View incoming version",
   });
-  await expect(conflict).toHaveCSS("background-color", "rgb(6, 12, 11)");
+  await expect(conflict).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   await expect(conflict).toHaveCSS("border-top-left-radius", "12px");
-  await expect(incoming).toHaveCSS("background-color", "rgb(23, 29, 28)");
+  await expect(incoming).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   await expect(shared).toHaveAttribute("aria-pressed", "true");
   await incoming.click();
   await expect(incoming).toHaveAttribute("aria-pressed", "true");

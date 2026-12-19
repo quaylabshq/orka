@@ -220,7 +220,7 @@
   gap: 12px;
   box-shadow: var(--shadow-workspace);
   border-radius: var(--radius-overlay);
-  background: var(--surface-tertiary);
+  background: var(--bg-panel);
   border: 1px solid var(--border-edge);
   color: var(--text-primary);
   padding: 18px;

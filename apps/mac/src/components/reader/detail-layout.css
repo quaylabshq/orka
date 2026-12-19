@@ -300,7 +300,7 @@
   padding: 4px 8px;
   border: 1px solid var(--border-edge);
   border-radius: var(--radius-sm);
-  background: var(--surface-tertiary);
+  background: var(--bg-panel);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: var(--font-weight-medium);

@@ -99,7 +99,10 @@ test("the wide reader shows frontmatter, facts, files, and header navigation", a
   const card = info.locator(".detail-info");
   await expect(card).toHaveCSS("padding", "0px");
   await card.hover();
-  await expect(card).toHaveCSS("background-color", "rgb(23, 29, 28)");
+  await expect(card).toHaveCSS(
+    "background-color",
+    "rgba(229, 246, 245, 0.094)",
+  );
   expect(await card.boundingBox()).toEqual({
     x: 1096,
     y: 92,
@@ -108,11 +111,11 @@ test("the wide reader shows frontmatter, facts, files, and header navigation", a
   });
   await expect(info.locator('.detail-file[aria-current="true"]')).toHaveCSS(
     "background-color",
-    "rgb(30, 37, 36)",
+    "rgba(229, 246, 245, 0.094)",
   );
   await expect(
     info.getByRole("button", { name: "View changes", exact: true }),
-  ).toHaveCSS("background-color", "rgb(23, 29, 28)");
+  ).toHaveCSS("background-color", "rgba(225, 249, 248, 0.055)");
   await expect(info.getByRole("button", { name: /Review local/ })).toHaveCount(
     0,
   );

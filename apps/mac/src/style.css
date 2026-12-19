@@ -462,7 +462,7 @@
     @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
-    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-edge bg-raised shadow-2xl;
+    @apply z-30 w-[280px] overflow-hidden rounded-lg border border-edge bg-panel shadow-2xl;
     display: flex;
     flex-direction: column;
     max-width: calc(100vw - 24px);
@@ -872,7 +872,7 @@
     @apply flex items-center justify-center py-5 text-xs text-muted;
   }
   .resource-actions-popover {
-    @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-raised p-1.5 shadow-2xl;
+    @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-panel p-1.5 shadow-2xl;
   }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;

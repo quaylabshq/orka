@@ -39,10 +39,10 @@ test("matches Figma, floats bottom-center, fills for five seconds, then dismisse
   expect(main.y + main.height - box.y - box.height).toBe(24);
   expect(await page.getByRole("heading").boundingBox()).toEqual(before);
   await expect(toast(page)).toHaveCSS("border-radius", "18px");
-  await expect(toast(page)).toHaveCSS("background-color", "rgb(23, 29, 28)");
+  await expect(toast(page)).toHaveCSS("background-color", "rgb(45, 53, 51)");
   await expect(page.locator(".toast-timer")).toHaveCSS(
     "background-color",
-    "rgb(30, 37, 36)",
+    "rgba(229, 246, 245, 0.094)",
   );
   expect(await fill(page)).toBeGreaterThan(35);
   expect(await fill(page)).toBeLessThan(45);

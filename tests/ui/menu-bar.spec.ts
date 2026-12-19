@@ -184,7 +184,7 @@ test("the system tray uses an opaque sync overview and the shared actions", asyn
   });
 
   const panel = page.getByRole("main", { name: "Thencee system tray" });
-  await expect(panel).toHaveCSS("background-color", "rgb(13, 19, 18)");
+  await expect(panel).toHaveCSS("background-color", "rgb(45, 53, 51)");
   await expect(panel).toHaveCSS("border-left-width", "0px");
   await expect(panel).toHaveCSS("border-bottom-left-radius", "0px");
   await expect(panel.getByRole("status")).toHaveText(

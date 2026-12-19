@@ -769,7 +769,7 @@
     padding: 10px 12px;
     border: 1px solid var(--border-edge);
     border-radius: var(--radius-md);
-    background: var(--surface-tertiary);
+    background: var(--bg-panel);
     box-shadow: var(--shadow-tooltip);
     color: var(--text-secondary);
     font-size: var(--body-xs-font-size);

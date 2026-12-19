@@ -655,7 +655,7 @@
     @apply h-[72px] w-[72px] rounded-full object-cover;
   }
   .settings-avatar-edit {
-    @apply absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-raised;
+    @apply absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-panel;
   }
   .settings-copy-value {
     @apply flex h-10 min-w-0 items-center gap-2.5 rounded-lg bg-raised pl-3 pr-1 text-body-sm text-secondary;
