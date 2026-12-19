@@ -708,7 +708,10 @@
   .session-launcher-host {
     @apply flex items-center justify-between gap-3 px-3 py-2 text-body-xs text-secondary;
   }
-  .ui-button--primary .resume-source-icon--codex {
+  /* The Codex logo is drawn white. Flip it wherever the surface under it is light: the light theme, or a primary button on the dark theme. */
+  [data-theme="light"]
+    img[src$="source-icons/codex.svg"]:not(.ui-button--primary *),
+  [data-theme="dark"] .ui-button--primary .resume-source-icon--codex {
     filter: invert(1);
   }
   .resource-detail {
