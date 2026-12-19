@@ -11,6 +11,8 @@ import type { ItemMenuAction } from "../ui/item-menu.js";
 import { ActionPopover } from "../library/resource-actions.js";
 import { ResourceItemMenu } from "../library/resource-menu.js";
 import { useElementWidth } from "../../hooks/use-element-width.js";
+import { detailOption } from "./detail-option.js";
+import { DetailOptionLayout } from "./detail-options.js";
 
 export const COMPACT_WIDTH = 840;
 
@@ -56,36 +58,37 @@ export interface DetailLayoutProps {
   overlay?: React.ReactNode;
 }
 
-export function DetailLayout({
-  layout,
-  label,
-  infoLabel,
-  className,
-  resource,
-  file,
-  sessionSelection,
-  handoffSelection,
-  menuActions,
-  title,
-  status,
-  titleBadge,
-  summary,
-  meta,
-  facts,
-  accessRequest,
-  note,
-  infoActions,
-  primaryActions,
-  context,
-  toolbar,
-  toolbarForced,
-  toolbarUnavailable,
-  files,
-  readerRef,
-  bodyClassName = "detail-document",
-  children,
-  overlay,
-}: DetailLayoutProps) {
+export function DetailLayout(props: DetailLayoutProps) {
+  const {
+    layout,
+    label,
+    infoLabel,
+    className,
+    resource,
+    file,
+    sessionSelection,
+    handoffSelection,
+    menuActions,
+    title,
+    status,
+    titleBadge,
+    summary,
+    meta,
+    facts,
+    accessRequest,
+    note,
+    infoActions,
+    primaryActions,
+    context,
+    toolbar,
+    toolbarForced,
+    toolbarUnavailable,
+    files,
+    readerRef,
+    bodyClassName = "detail-document",
+    children,
+    overlay,
+  } = props;
   const { compact } = layout;
   const infoHeadingId = useId();
   const filesHeadingId = useId();
@@ -112,7 +115,9 @@ export function DetailLayout({
       )}
     </div>
   );
-  const shell = (
+  const shell = detailOption ? (
+    <DetailOptionLayout option={detailOption} {...props} />
+  ) : (
     <section
       ref={layout.ref}
       className={`resource-detail ${className} detail-layout`}

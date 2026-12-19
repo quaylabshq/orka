@@ -1,0 +1,194 @@
+/* Detail page layout options A, B and C, chosen with ?detail-layout= on the preview. */
+.dopt .detail-reader {
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-6) var(--space-8);
+}
+.dopt[data-panel="shown"] .detail-reader {
+  padding-inline-end: var(--space-5);
+}
+.dopt .dopt-back {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * var(--space-3));
+}
+.dopt .dopt-back + .dopt-heading,
+.dopt .dopt-bar + .dopt-heading {
+  margin-top: calc(-1 * var(--space-2));
+}
+.dopt-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.dopt-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.dopt-pills,
+.dopt .detail-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.dopt .detail-status {
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-control);
+}
+.dopt .markdown-content > h1[data-repeats-title] {
+  display: none;
+}
+
+.dopt-panel.detail-rail {
+  flex: 0 0 auto;
+  width: auto;
+  padding: var(--space-6) var(--space-6) var(--space-6) 0;
+}
+.dopt-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 296px;
+  padding: var(--space-4);
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-block);
+  background: none;
+}
+.dopt--a[data-layout="narrow"] .dopt-card {
+  width: 264px;
+}
+.dopt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 32px;
+}
+.dopt-card .detail-facts {
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-2);
+  font-size: var(--body-sm-font-size);
+  line-height: var(--body-sm-line-height);
+}
+
+.dopt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dopt-panel .dopt-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+.dopt-panel .dopt-actions > .ui-button,
+.dopt-panel .dopt-actions > .session-launcher {
+  width: 100%;
+}
+.dopt-panel .dopt-actions > .session-launcher .session-launcher-open {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dopt-actions .ui-button--tertiary {
+  background: var(--state-hover);
+}
+.dopt-actions .ui-button--tertiary:hover:not(:disabled) {
+  background: var(--state-pressed);
+}
+.dopt-actions .resource-access-request {
+  margin: 0;
+}
+
+/* Divider inside the panel card, between its facts and the skill's files. */
+.dopt-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+}
+.dopt-files-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--body-sm-font-size);
+  line-height: var(--body-sm-line-height);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+.dopt .detail-file-list {
+  gap: var(--space-half);
+}
+.dopt .detail-file {
+  height: 32px;
+  border-radius: var(--radius-control);
+}
+
+.dopt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 32px;
+}
+.dopt-bar-end {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+.dopt-bar .dopt-actions {
+  flex-wrap: nowrap;
+}
+.dopt-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.dopt-file-picker .dopt-file-picker-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dopt-file-picker .dopt-file-picker-count {
+  color: var(--text-tertiary);
+}
+
+.dopt-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.dopt-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.dopt-body[data-files] {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-6);
+}
+.dopt-filenav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.dopt-doc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}

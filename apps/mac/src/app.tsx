@@ -194,6 +194,7 @@ import {
   useToastNotice,
   useToasts,
 } from "./components/ui/toasts.js";
+import { DetailBack, detailOption } from "./components/reader/detail-option.js";
 
 const loadLive = () => import("./components/sessions/live/live-page.js");
 const LivePage = lazy(() =>
@@ -1577,7 +1578,7 @@ function WorkspaceApp({
                 >
                   <Icon icon={ArrowLeftIcon} /> Back to Projects
                 </Button>
-              ) : !settings && !inboxOpen && selected ? (
+              ) : !settings && !inboxOpen && selected && !detailOption ? (
                 <Button size="sm" variant="tertiary" onClick={closeDetail}>
                   <Icon icon={ArrowLeftIcon} /> Back to {collectionLabel}
                 </Button>
@@ -1599,6 +1600,7 @@ function WorkspaceApp({
             untitled={Boolean(
               settings ||
               libraryList ||
+              (detailOption && selected && !inboxOpen && !review) ||
               (!inboxOpen &&
                 !inactiveProject &&
                 selectedProject &&
@@ -1870,32 +1872,34 @@ function WorkspaceApp({
                     )}
                   </HomeSetup>
                 ) : selected ? (
-                  <ResourceDetail
-                    key={`${workspaceScope}:${selected.resourceId}`}
-                    scope={workspaceScope}
-                    accessRequest={accessRequest}
-                    resource={selected}
-                    displayTitle={displayTitle(selected)}
-                    project={selectedProject}
-                    user={state.user}
-                    deviceId={state.deviceId}
-                    busy={busy}
-                    conflicts={attention.items.flatMap(
-                      (item) => item.conflicts,
-                    )}
-                    view={view}
-                    act={act}
-                    state={state}
-                    offline={offline}
-                    onRefresh={refresh}
-                    onGovernance={() =>
-                      selected.local
-                        ? openManagement("requests")
-                        : setGovernance({ resource: selected.resourceId })
-                    }
-                    onNotice={setNotice}
-                    onError={setError}
-                  />
+                  <DetailBack label={collectionLabel} onBack={closeDetail}>
+                    <ResourceDetail
+                      key={`${workspaceScope}:${selected.resourceId}`}
+                      scope={workspaceScope}
+                      accessRequest={accessRequest}
+                      resource={selected}
+                      displayTitle={displayTitle(selected)}
+                      project={selectedProject}
+                      user={state.user}
+                      deviceId={state.deviceId}
+                      busy={busy}
+                      conflicts={attention.items.flatMap(
+                        (item) => item.conflicts,
+                      )}
+                      view={view}
+                      act={act}
+                      state={state}
+                      offline={offline}
+                      onRefresh={refresh}
+                      onGovernance={() =>
+                        selected.local
+                          ? openManagement("requests")
+                          : setGovernance({ resource: selected.resourceId })
+                      }
+                      onNotice={setNotice}
+                      onError={setError}
+                    />
+                  </DetailBack>
                 ) : (
                   <div
                     className="library-panel"

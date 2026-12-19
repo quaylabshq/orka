@@ -10,6 +10,7 @@
 
 @import "./components/ui/toasts.css";
 @import "./components/reader/detail-layout.css";
+@import "./components/reader/detail-options.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
