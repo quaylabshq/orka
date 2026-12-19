@@ -147,3 +147,35 @@ test("loading breathes softly, stops with reduced motion, and refresh retains re
     "Private session conversation",
   );
 });
+
+test("a first load hides the open tab's count and marks Refresh busy, and a refresh over rows keeps them", async ({
+  page,
+}) => {
+  await resourceLibraryFixture(page, { emptyShared: true, defer: true });
+  await openLibrary(page, "Sessions");
+  const tab = page.getByRole("tab", { name: /^Sessions/ });
+  const refresh = page.getByRole("button", {
+    name: "Refresh local items",
+    exact: true,
+  });
+  const item = page.getByRole("button", {
+    name: "Private session notes",
+    exact: true,
+  });
+  await expect(page.locator(".collection-skeleton")).toBeVisible();
+  await expect(tab).toHaveText(/^Sessions$/);
+  await expect(refresh).toHaveAttribute("aria-busy", "true");
+  await expect(refresh).toBeDisabled();
+  await expect(refresh).toHaveAttribute("title", "Refreshing…");
+  await page.evaluate(() =>
+    (window as unknown as LibraryWindow).library.finishCatalog?.(),
+  );
+  await expect(item).toBeVisible();
+  await expect(tab).toHaveText(/^Sessions\s*1$/);
+  await expect(refresh).toHaveAttribute("aria-busy", "false");
+  await refresh.click();
+  await expect(refresh).toHaveAttribute("aria-busy", "true");
+  await expect(refresh).toBeFocused();
+  await expect(tab).toHaveText(/^Sessions\s*1$/);
+  await expect(item).toBeVisible();
+});

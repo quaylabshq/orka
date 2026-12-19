@@ -69,7 +69,7 @@ for (const width of [1160, 900]) {
 }
 
 for (const width of [1160, 900]) {
-  test(`the index toolbar keeps refresh at its right edge while filtering and sorting at ${width}px`, async ({
+  test(`Sort ends the toolbar and Refresh ends the heading line while filtering and sorting at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -81,6 +81,12 @@ for (const width of [1160, 900]) {
       });
       const rows = page.locator("tbody tr");
       const person = personLabel(kind);
+      const sort = toolbar.getByRole("button", { name: /^Sort/ });
+      const refresh = page.getByRole("button", {
+        name: "Refresh local items",
+        exact: true,
+      });
+      const heading = page.getByRole("heading", { level: 1, name: "Library" });
       await expect(rows).toHaveCount(4);
       for (const [option, count] of [
         ["You", 3],
@@ -88,15 +94,25 @@ for (const width of [1160, 900]) {
       ] as const) {
         await pick(page, person, option);
         await expect(rows).toHaveCount(count);
-        const edges = await toolbar.evaluate((element) => ({
-          toolbar: element.getBoundingClientRect().right,
-          refresh: element
-            .querySelector('[aria-label="Refresh local items"]')!
-            .getBoundingClientRect().right,
-          overflow: element.scrollWidth - element.clientWidth,
-        }));
-        expect(Math.abs(edges.toolbar - edges.refresh)).toBeLessThanOrEqual(1);
-        expect(edges.overflow).toBeLessThanOrEqual(1);
+        const [bar, end, button, title] = await Promise.all(
+          [toolbar, sort, refresh, heading].map(
+            async (locator) => (await locator.boundingBox())!,
+          ),
+        );
+        expect(
+          Math.abs(bar.x + bar.width - (end.x + end.width)),
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(bar.x + bar.width - (button.x + button.width)),
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(button.y + button.height / 2 - (title.y + title.height / 2)),
+        ).toBeLessThanOrEqual(1);
+        expect(
+          await toolbar.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBeLessThanOrEqual(1);
         await page
           .getByRole("group", { name: "Active filters" })
           .getByRole("button", { name: `Remove ${person} filter` })
@@ -391,6 +407,20 @@ test("person, repository, agent, and search filters compose", async ({
     }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /^Filter/ })).toBeVisible();
+});
+
+test("a session with no title lists as Untitled session", async ({ page }) => {
+  await resourceLibraryFixture(page, {
+    untitledSession: true,
+    failTitles: true,
+  });
+  await openLibrary(page, "Sessions");
+  await expect(
+    page
+      .locator("tbody tr")
+      .first()
+      .getByRole("button", { name: "Untitled session", exact: true }),
+  ).toBeVisible();
 });
 
 test("an empty collection shows its empty state without tools", async ({

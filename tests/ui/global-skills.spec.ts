@@ -1145,7 +1145,7 @@ test("a stale skill stays ticked for another try while the rest are added", asyn
     .getByRole("button", { name: "Add 2 skills", exact: true })
     .click();
   await expect(rows(page)).toHaveCount(1);
-  await expect(trigger(page)).toHaveText("Add skills");
+  await expect(trigger(page)).toHaveAccessibleName("Add skills");
   await expect(dialog.getByRole("alert")).toContainText(
     "1 added. 1 couldn’t be added.",
   );
