@@ -4,10 +4,6 @@ body {
   margin: 0;
 }
 
-code {
-  font: var(--text-code);
-}
-
 .g-muted {
   color: var(--fg-muted);
 }
@@ -27,6 +23,7 @@ code {
 
 .g-header__title {
   font: var(--text-title);
+  letter-spacing: var(--text-title-tracking);
 }
 
 .g-header__nav {
@@ -519,6 +516,7 @@ code {
 
 .g-detail__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-2) 0 var(--space-6);
@@ -532,4 +530,35 @@ code {
 
 .g-detail__body :is(p, ol) {
   margin: 0 0 var(--space-3);
+}
+
+/* Mono specimens */
+
+.g-mono {
+  font: var(--text-code);
+  letter-spacing: var(--text-code-tracking);
+}
+
+.g-mono > .g-muted {
+  font: var(--text-small);
+}
+
+.g-detail__body code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+}
+
+.g-code {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.g-detail__body .g-code code {
+  padding: 0;
+  background: none;
+  font: var(--text-code);
 }

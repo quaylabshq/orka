@@ -44,16 +44,17 @@ function fixed() {
     opacity,
     focus,
     spin,
+    monoScale,
   } = foundations;
   return [
-    `--font-sans: ${font.sans};`,
-    `--font-mono: ${font.mono};`,
+    ...Object.entries(font).map(([role, stack]) => `--font-${role}: ${stack};`),
     ...Object.entries(text).flatMap(
-      ([name, [size, line, weight, tracking]]) => [
-        `--text-${name}: ${weight} ${px(size)}/${px(line)} var(--font-${name === "code" ? "mono" : "sans"});`,
+      ([name, [size, line, weight, tracking, role]]) => [
+        `--text-${name}: ${weight} ${px(size)}/${px(line)} var(--font-${role});`,
         `--text-${name}-tracking: ${tracking};`,
       ],
     ),
+    `--font-mono-scale: ${monoScale};`,
     ...Object.entries(space).map(
       ([name, value]) => `--space-${name}: ${px(value)};`,
     ),

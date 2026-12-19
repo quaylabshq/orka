@@ -14,6 +14,18 @@ import {
 
 const refLabel = ([scale, step]: Ref) => `${scale} ${step}`;
 
+const monoWeights = [
+  [400, "regular"],
+  [500, "medium"],
+  [700, "bold"],
+] as const;
+const monoSamples = [
+  "0123456789 O0 Il1 {}[]()<>=!?;:.,'\"`~@#$%&*+-/\\|_^",
+  "~/Projects/thencee-desktop/apps/mac/src/main.tsx",
+  "session ses_01JF7Q2M8XK4V9C3TZ6B5NHE0R",
+  "const synced = await queue.drain({ retries: 3 });",
+] as const;
+
 function Scales({ direction, theme }: { direction: Direction; theme: Theme }) {
   return (
     <div className="g-scales">
@@ -159,7 +171,7 @@ export function Foundations({
           <h3 className="g-subtitle">Type</h3>
           <div className="g-stack">
             {Object.entries(foundations.text).map(
-              ([name, [size, line, weight]]) => (
+              ([name, [size, line, weight, , role]]) => (
                 <div key={name} className="g-type">
                   <span
                     style={{
@@ -167,14 +179,33 @@ export function Foundations({
                       letterSpacing: `var(--text-${name}-tracking)`,
                     }}
                   >
-                    Memories follow you to every Mac
+                    {role === "mono"
+                      ? "bun run test:native-smoke"
+                      : "Memories follow you to every Mac"}
                   </span>
                   <span className="g-muted">
-                    --text-{name}, {size}/{line}, {weight}
+                    --text-{name}, {size}/{line}, {weight}, {role}
                   </span>
                 </div>
               ),
             )}
+          </div>
+          <h3 className="g-subtitle">Mono, Geist Mono</h3>
+          <div className="g-stack">
+            {monoWeights.map(([weight, label]) => (
+              <div
+                key={weight}
+                className="g-type g-mono"
+                style={{ fontWeight: weight }}
+              >
+                {monoSamples.map((sample) => (
+                  <span key={sample}>{sample}</span>
+                ))}
+                <span className="g-muted">
+                  --font-mono, {label} {weight}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
         <div>

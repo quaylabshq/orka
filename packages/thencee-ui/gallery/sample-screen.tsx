@@ -191,7 +191,8 @@ export function SampleScreen() {
               </header>
               <p className="g-detail__meta">
                 <span className="th-badge th-badge--accent">Shared</span>
-                Updated 2 hours ago by Maya · Used in 6 sessions
+                <span>Updated 2 hours ago by Maya · Used in 6 sessions</span>
+                <code>memories/release-checklist.md</code>
               </p>
               <div className="g-detail__body">
                 <p>
@@ -204,9 +205,19 @@ export function SampleScreen() {
                 </p>
                 <ol>
                   <li>Bump the version in the app and the installer.</li>
-                  <li>Run the smoke test and attach its log to the release.</li>
+                  <li>
+                    Run <code>bun run test:native-smoke</code> and attach its
+                    log to the release.
+                  </li>
                   <li>Share the build with the team for one day of testing.</li>
                 </ol>
+                <pre className="g-code">
+                  <code>
+                    {
+                      "bun run package:local\nshasum -a 256 artifacts/Thencee-local.dmg"
+                    }
+                  </code>
+                </pre>
               </div>
             </article>
           </div>

@@ -19,9 +19,17 @@ Run these from the repository root.
 
 Set `data-direction` on `<html>`. The theme follows `prefers-color-scheme`. Set `data-theme="light"` or `data-theme="dark"` to override it.
 
+## Fonts
+
+`index.css` imports `fonts.css`, which loads every face from the package's dependencies, so nothing needs installing. All three are under the SIL Open Font License.
+
+- `--font-display` is Inter Display, for titles and headings. It is Inter's variable file from `@fontsource-variable/inter` with the optical size axis set to 32, the same file the app's "Orka Display Inter" uses.
+- `--font-body` is Inter Variable.
+- `--font-mono` is Geist Mono Variable from `@fontsource-variable/geist-mono`, for identifiers, paths, counts and code, never running prose. Inline `<code>` takes the surrounding size times `--font-mono-scale`, 0.96, so a command reads the same size as the Inter around it.
+
 ## Component class names
 
-Import `@thencee/ui/index.css`, or import single files from `@thencee/ui/components/`. Each component has one file.
+Import `@thencee/ui/index.css`, or import `@thencee/ui/fonts.css`, `@thencee/ui/tokens.css` and single files from `@thencee/ui/components/`. Each component has one file.
 
 - **Block.** `th-` plus the component name: `.th-button`, `.th-sidebar`.
 - **Element.** Two underscores: `.th-button__spinner`, `.th-sidebar__item`.

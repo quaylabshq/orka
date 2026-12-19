@@ -1,5 +1,3 @@
-import "@fontsource-variable/inter";
-import "@fontsource/ibm-plex-mono/400.css";
 import "../src/index.css";
 import "./gallery.css";
 import { StrictMode, useEffect, useState } from "react";

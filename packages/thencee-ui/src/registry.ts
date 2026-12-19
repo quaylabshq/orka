@@ -66,21 +66,32 @@ export type Direction = {
 // Tier 1, fixed: identical in every direction and theme.
 
 export const foundations = {
+  /** Font roles. src/fonts.css loads all three faces from the package's dependencies. */
   font: {
-    sans: '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
-    mono: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    display:
+      '"Inter Display", "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+    body: '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+    mono: '"Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
   },
-  /** size, line height, weight, tracking. Body is 13px, the macOS default. */
+  /**
+   * Size, line height, weight, tracking, font role. Body is 13px, the macOS default.
+   * Inter Display is already set tight, so the display role needs little tracking.
+   */
   text: {
-    display: [26, 32, 600, "-0.022em"],
-    heading: [20, 26, 600, "-0.017em"],
-    title: [15, 20, 600, "-0.009em"],
-    body: [13, 20, 400, "-0.003em"],
-    label: [13, 18, 500, "-0.003em"],
-    small: [12, 16, 400, "0em"],
-    caption: [11, 14, 500, "0.01em"],
-    code: [12, 18, 400, "0em"],
+    display: [26, 32, 600, "-0.01em", "display"],
+    heading: [20, 26, 600, "-0.006em", "display"],
+    title: [15, 20, 600, "0em", "display"],
+    body: [13, 20, 400, "-0.003em", "body"],
+    label: [13, 18, 500, "-0.003em", "body"],
+    small: [12, 16, 400, "0em", "body"],
+    caption: [11, 14, 500, "0.01em", "body"],
+    code: [12, 18, 400, "0em", "mono"],
   },
+  /**
+   * Inline mono size as a share of the text around it. Geist Mono's x-height is 3% under
+   * Inter's and its letters are wider, so at 96% a command reads the same size as the prose.
+   */
+  monoScale: 0.96,
   /** 4px base. --space-half covers icon and label gaps. */
   space: {
     half: 2,
@@ -121,6 +132,7 @@ export const foundations = {
   spin: 900,
   focus: { width: 2, offset: 2 },
 } as const;
+export type FontRole = keyof typeof foundations.font;
 
 /** Elevation and scrim depend on the theme, never on the direction. */
 export const themeValues: Record<

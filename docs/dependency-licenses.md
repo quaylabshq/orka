@@ -36,6 +36,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [@floating-ui/dom](https://www.npmjs.com/package/@floating-ui/dom/v/1.8.0) | 1.8.0 | MIT |
 | [@floating-ui/react-dom](https://www.npmjs.com/package/@floating-ui/react-dom/v/2.1.9) | 2.1.9 | MIT |
 | [@floating-ui/utils](https://www.npmjs.com/package/@floating-ui/utils/v/0.2.12) | 0.2.12 | MIT |
+| [@fontsource-variable/geist-mono](https://www.npmjs.com/package/@fontsource-variable/geist-mono/v/5.3.1) | 5.3.1 | OFL-1.1 |
 | [@fontsource-variable/inter](https://www.npmjs.com/package/@fontsource-variable/inter/v/5.3.0) | 5.3.0 | OFL-1.1 |
 | [@fontsource/ibm-plex-mono](https://www.npmjs.com/package/@fontsource/ibm-plex-mono/v/5.3.0) | 5.3.0 | OFL-1.1 |
 | [@fontsource/ibm-plex-sans](https://www.npmjs.com/package/@fontsource/ibm-plex-sans/v/5.3.0) | 5.3.0 | OFL-1.1 |

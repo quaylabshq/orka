@@ -1,0 +1,14 @@
+/* The three font roles. Inter and Geist Mono ship as package dependencies under the SIL Open Font License, so nothing needs installing. */
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist-mono";
+
+/* Inter Display is Inter's optical size axis set to its display end. Same file as the app's "Orka Display Inter". */
+@font-face {
+  font-family: "Inter Display";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  font-variation-settings: "opsz" 32;
+  src: url("@fontsource-variable/inter/files/inter-latin-standard-normal.woff2")
+    format("woff2");
+}
