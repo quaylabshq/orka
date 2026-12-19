@@ -109,12 +109,13 @@ export const foundations = {
     "dialog-width": 440,
     "toast-width": 360,
   },
+  /** Menus, selects and popovers portal to the body, so they stack above the dialog that opened them. */
   z: {
     base: 0,
     sticky: 10,
+    scrim: 20,
+    dialog: 30,
     dropdown: 100,
-    scrim: 200,
-    dialog: 210,
     toast: 300,
     tooltip: 400,
   },
