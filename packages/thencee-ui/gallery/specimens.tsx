@@ -295,6 +295,49 @@ function Specimen({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** Dropdown menu: a rounded container around one-line pill items. */
+export function MemoryMenu() {
+  return (
+    <div className="th-menu" role="menu" aria-label="Memory actions">
+      <div className="th-menu__heading">Memory</div>
+      <div className="th-menu__item" role="menuitem" tabIndex={-1}>
+        <Pencil />
+        <span className="th-menu__label">Rename…</span>
+        <span className="th-menu__shortcut">⌘R</span>
+      </div>
+      <div
+        className="th-menu__item"
+        role="menuitem"
+        tabIndex={-1}
+        data-highlighted=""
+      >
+        <Copy />
+        <span className="th-menu__label">Copy link</span>
+        <span className="th-menu__shortcut">⇧⌘C</span>
+      </div>
+      <div
+        className="th-menu__item"
+        role="menuitem"
+        tabIndex={-1}
+        aria-disabled="true"
+        data-disabled=""
+      >
+        <Share />
+        <span className="th-menu__label">Share with team…</span>
+      </div>
+      <hr className="th-menu__separator" />
+      <div
+        className="th-menu__item th-menu__item--danger"
+        role="menuitem"
+        tabIndex={-1}
+      >
+        <Trash2 />
+        <span className="th-menu__label">Delete memory…</span>
+      </div>
+    </div>
+  );
+}
+
 /** One of each focus target, so the ring can be judged on neutral, selected and filled surfaces. */
 function FocusSet() {
   return (
@@ -394,43 +437,7 @@ export function Specimens() {
       <h3 className="g-subtitle">Overlays</h3>
       <div className="g-grid">
         <Specimen title="Menu">
-          <div className="th-menu" role="menu" aria-label="Memory actions">
-            <div className="th-menu__heading">Memory</div>
-            <div className="th-menu__item" role="menuitem" tabIndex={-1}>
-              <Pencil />
-              <span className="th-menu__label">Rename…</span>
-              <span className="th-menu__shortcut">⌘R</span>
-            </div>
-            <div
-              className="th-menu__item"
-              role="menuitem"
-              tabIndex={-1}
-              data-highlighted=""
-            >
-              <Copy />
-              <span className="th-menu__label">Copy link</span>
-              <span className="th-menu__shortcut">⇧⌘C</span>
-            </div>
-            <div
-              className="th-menu__item"
-              role="menuitem"
-              tabIndex={-1}
-              aria-disabled="true"
-              data-disabled=""
-            >
-              <Share />
-              <span className="th-menu__label">Share with team…</span>
-            </div>
-            <hr className="th-menu__separator" />
-            <div
-              className="th-menu__item th-menu__item--danger"
-              role="menuitem"
-              tabIndex={-1}
-            >
-              <Trash2 />
-              <span className="th-menu__label">Delete memory…</span>
-            </div>
-          </div>
+          <MemoryMenu />
         </Specimen>
 
         <Specimen title="Tooltip">

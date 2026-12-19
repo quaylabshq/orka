@@ -6,6 +6,7 @@ import { copperJob, type Theme } from "../src/registry.js";
 import { ContrastReport } from "./contrast.js";
 import { Foundations } from "./foundations.js";
 import { SampleScreen } from "./sample-screen.js";
+import { Shape } from "./shape.js";
 import { Specimens } from "./specimens.js";
 
 type ThemeChoice = Theme | "system";
@@ -70,6 +71,7 @@ function Choice<T extends string>({
 
 const sections = [
   ["foundations", "Foundations"],
+  ["shape", "Shape"],
   ["specimens", "Specimens"],
   ["sample", "Sample screen"],
   ["contrast", "Contrast"],
@@ -109,7 +111,8 @@ function Gallery() {
           <p className="g-intro__rationale">
             Cool greys tinted toward verdigris, soft hairlines and a quiet focus
             ring. Inter sets the interface, Inter Display the headings and Geist
-            Mono the code. Controls are pills and containers take large radii.
+            Mono the code. One line at control height is a pill; anything taller
+            is rounded.
           </p>
           <p className="g-intro__copper">
             <span className="th-badge th-badge--unread th-badge--dot" />
@@ -118,6 +121,7 @@ function Gallery() {
         </section>
 
         <Foundations theme={theme} />
+        <Shape />
         <Specimens />
         <SampleScreen />
         <ContrastReport />

@@ -314,6 +314,23 @@ body {
   transform: translateX(calc(var(--space-16) * 3 - var(--space-4)));
 }
 
+/* Shape */
+
+.g-shape__list {
+  padding: 0;
+}
+
+.g-shape__nested {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.g-shape__nested > p {
+  max-width: 48ch;
+  margin: 0;
+}
+
 /* Specimens */
 
 .g-matrix {
