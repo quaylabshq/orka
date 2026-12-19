@@ -85,6 +85,46 @@ export function IndexToolbar({
   ) : (
     actions
   );
+  const tools = (
+    <>
+      {showTools && (
+        <>
+          <SearchField
+            size="sm"
+            value={filters.query}
+            onValueChange={(query) => onChange({ ...filters, query })}
+            placeholder={`Search ${noun}…`}
+            aria-label={`Search ${noun}`}
+          />
+          <FilterMenu
+            categories={categories}
+            onToggle={toggle}
+            onClear={clear}
+          />
+          <SortButton
+            value={sort}
+            direction={sortDirection({ ...filters, sort })}
+            options={page.sorts}
+            onChange={(next, direction) =>
+              onChange({
+                ...filters,
+                sort: next,
+                direction:
+                  next === sort ? (direction ?? filters.direction) : undefined,
+              })
+            }
+          />
+        </>
+      )}
+      {end && (
+        <div
+          className={head ? "index-toolbar-actions" : "resource-index-action"}
+        >
+          {end}
+        </div>
+      )}
+    </>
+  );
   return (
     <div className={head ? "index-head" : undefined}>
       <div
@@ -92,44 +132,13 @@ export function IndexToolbar({
         role={head ? "group" : undefined}
         aria-label={head ? `${noun} tools` : undefined}
       >
-        {leading}
-        {showTools && (
+        {leading ? (
           <>
-            <SearchField
-              size="sm"
-              value={filters.query}
-              onValueChange={(query) => onChange({ ...filters, query })}
-              placeholder={`Search ${noun}…`}
-              aria-label={`Search ${noun}`}
-            />
-            <FilterMenu
-              categories={categories}
-              onToggle={toggle}
-              onClear={clear}
-            />
-            <SortButton
-              value={sort}
-              direction={sortDirection({ ...filters, sort })}
-              options={page.sorts}
-              onChange={(next, direction) =>
-                onChange({
-                  ...filters,
-                  sort: next,
-                  direction:
-                    next === sort
-                      ? (direction ?? filters.direction)
-                      : undefined,
-                })
-              }
-            />
+            {leading}
+            <div className="index-toolbar-group">{tools}</div>
           </>
-        )}
-        {end && (
-          <div
-            className={head ? "index-toolbar-actions" : "resource-index-action"}
-          >
-            {end}
-          </div>
+        ) : (
+          tools
         )}
       </div>
       {showTools && (

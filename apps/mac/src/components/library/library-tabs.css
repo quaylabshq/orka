@@ -1,6 +1,22 @@
 .library-tabs {
   flex-shrink: 0;
-  margin-inline-end: auto;
+}
+
+.index-toolbar-group {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: inherit;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.index-toolbar-group > .ui-field {
+  flex: 1 1 144px;
+  min-width: 0;
+  max-width: 240px;
 }
 
 .library-tabs .ui-button[aria-selected="true"] {
@@ -13,7 +29,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.index-toolbar:has(> .library-tabs) .index-toolbar-actions {
+.index-toolbar-group .index-toolbar-actions {
   margin-inline-start: 0;
 }
 
