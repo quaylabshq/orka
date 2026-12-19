@@ -620,6 +620,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [darling](https://crates.io/crates/darling/0.24.1) | 0.24.1 | MIT |
 | [darling_core](https://crates.io/crates/darling_core/0.24.1) | 0.24.1 | MIT |
 | [darling_macro](https://crates.io/crates/darling_macro/0.24.1) | 0.24.1 | MIT |
+| [data-encoding](https://crates.io/crates/data-encoding/2.11.1) | 2.11.1 | MIT |
 | [dbus](https://crates.io/crates/dbus/0.9.12) | 0.9.12 | Apache-2.0/MIT |
 | [dbus-secret-service](https://crates.io/crates/dbus-secret-service/4.1.0) | 4.1.0 | MIT OR Apache-2.0 |
 | [defmt](https://crates.io/crates/defmt/1.1.1) | 1.1.1 | MIT OR Apache-2.0 |
@@ -913,6 +914,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [serialize-to-javascript-impl](https://crates.io/crates/serialize-to-javascript-impl/0.1.2) | 0.1.2 | MIT OR Apache-2.0 |
 | [servo_arc](https://crates.io/crates/servo_arc/0.4.3) | 0.4.3 | MIT OR Apache-2.0 |
 | [sha1](https://crates.io/crates/sha1/0.10.7) | 0.10.7 | MIT OR Apache-2.0 |
+| [sha1](https://crates.io/crates/sha1/0.11.0) | 0.11.0 | MIT OR Apache-2.0 |
 | [sha1_smol](https://crates.io/crates/sha1_smol/1.0.1) | 1.0.1 | BSD-3-Clause |
 | [sha2](https://crates.io/crates/sha2/0.10.9) | 0.10.9 | MIT OR Apache-2.0 |
 | [sha2](https://crates.io/crates/sha2/0.11.0) | 0.11.0 | MIT OR Apache-2.0 |
@@ -970,6 +972,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [tokio](https://crates.io/crates/tokio/1.53.3) | 1.53.3 | MIT |
 | [tokio-macros](https://crates.io/crates/tokio-macros/2.7.2) | 2.7.2 | MIT |
 | [tokio-rustls](https://crates.io/crates/tokio-rustls/0.26.6) | 0.26.6 | MIT OR Apache-2.0 |
+| [tokio-tungstenite](https://crates.io/crates/tokio-tungstenite/0.30.0) | 0.30.0 | MIT |
 | [tokio-util](https://crates.io/crates/tokio-util/0.7.19) | 0.7.19 | MIT |
 | [toml](https://crates.io/crates/toml/0.8.2) | 0.8.2 | MIT OR Apache-2.0 |
 | [toml](https://crates.io/crates/toml/1.1.6+spec-1.1.0) | 1.1.6+spec-1.1.0 | MIT OR Apache-2.0 |
@@ -989,6 +992,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [tracing-core](https://crates.io/crates/tracing-core/0.1.36) | 0.1.36 | MIT |
 | [tray-icon](https://crates.io/crates/tray-icon/0.25.1) | 0.25.1 | MIT OR Apache-2.0 |
 | [try-lock](https://crates.io/crates/try-lock/0.2.5) | 0.2.5 | MIT |
+| [tungstenite](https://crates.io/crates/tungstenite/0.30.0) | 0.30.0 | MIT OR Apache-2.0 |
 | [typed-path](https://crates.io/crates/typed-path/0.12.3) | 0.12.3 | MIT OR Apache-2.0 |
 | [typeid](https://crates.io/crates/typeid/1.0.3) | 1.0.3 | MIT OR Apache-2.0 |
 | [typenum](https://crates.io/crates/typenum/1.20.1) | 1.20.1 | MIT OR Apache-2.0 |

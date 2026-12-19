@@ -46,35 +46,152 @@ test("a project writer can inspect sources, edit, steer and withdraw a queued pr
   await (await picker).setFiles([]);
 });
 
-test("opening paints the first transcript and accepts progress during a move", async ({
+test("opening paints the first transcript and keeps progress while connecting to the original session", async ({
   page,
 }) => {
   await openLive(page, "moving");
   await page.getByRole("button", { name: /Review the migration/ }).click();
   await expect(page.getByText(/The release job/)).toBeVisible();
-  await page.getByRole("button", { name: "Move control" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("New replies stay separate.");
+  await expect(dialog).toContainText("same conversation");
+  await expect(dialog).not.toContainText("separate");
   await expect(dialog).toContainText("checkout");
   await page.evaluate(() => window.dispatchEvent(new Event("finishTurn")));
   await dialog.getByText("Latest saved message", { exact: true }).click();
   await expect(dialog.getByText("Ready to review.")).toBeVisible();
-  await dialog.getByRole("button", { name: "Move control" }).click();
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator(".live-byline")).toContainText("Continuation");
+  await expect(page.locator(".live-byline")).toContainText("Connected");
+  await expect(page.locator(".live-byline")).not.toContainText("Fork");
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toBeFocused();
+});
+
+test("waiting for a writer to close survives confirmation and can be canceled", async ({
+  page,
+}) => {
+  await openLive(page, "waiting");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  const connect = page.getByRole("button", { name: "Connect", exact: true });
+  await connect.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Connect", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText(/close the original session/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Cancel connection" }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Fork session" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Cancel connection" }).click();
+  await expect(connect).toBeEnabled();
+  await expect(page.getByText(/close the original session/)).toHaveCount(0);
+});
+
+test("connection failure allows retry and a released writer resumes in place", async ({
+  page,
+}) => {
+  await openLive(page, "released");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const connect = dialog.getByRole("button", { name: "Connect", exact: true });
+  await connect.click();
+  await expect(dialog).toContainText("Couldn’t connect to this session.");
+  await connect.click();
+  await expect(page.locator(".live-byline")).toContainText(
+    "Waiting to connect",
+  );
+  const share = page.getByRole("button", { name: "Share live" });
+  await expect(share).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event("writerClosed")));
+  await expect(share).toBeEnabled();
   await expect(
     page.getByRole("textbox", { name: "Message", exact: true }),
   ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Cancel connection" }),
+  ).toHaveCount(0);
+  await expect(page.locator(".live-byline")).not.toContainText("Fork");
 });
 
-test("an owner reviews history, hands over control, and can veto outside Live", async ({
+test("only an explicit fork starts a separate conversation", async ({
   page,
 }) => {
   await openLive(page, "owner");
   await page.getByRole("button", { name: /Review the migration/ }).click();
-  await page.getByRole("button", { name: "Move control" }).click();
+  const menu = page.getByRole("button", { name: "Session menu" });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Fork session" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Move control" }).click();
+  await expect(dialog).toContainText("New replies stay separate.");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Connect", exact: true }),
+  ).toBeVisible();
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Fork session" }).click();
+  await dialog.getByRole("button", { name: "Fork session" }).click();
+  await expect(page.locator(".live-byline")).toContainText("Fork");
+  await expect(
+    page.getByRole("button", { name: "Connect", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("a text connection keeps reviews and unsupported controls in the original app", async ({
+  page,
+}) => {
+  await openLive(page, "peer");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText(/Text only/)).toBeVisible();
+  await expect(page.locator(".session-model, .session-permission")).toHaveCount(
+    0,
+  );
+  const prompt = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.locator(".session-editor input[type=file]").setInputFiles(photo);
+  await expect(
+    page.getByText(/Send images from the original session/),
+  ).toBeVisible();
+  await prompt.fill("Check after release");
+  await prompt.press("Enter");
+  await expect(
+    page.getByRole("article").filter({ hasText: "Check after release" }),
+  ).toHaveCount(1);
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await page.getByRole("menuitem", { name: "Edit session" }).click();
+  await expect(
+    dialog.getByRole("combobox", { name: "Session mode" }),
+  ).toBeDisabled();
+  await expect(
+    dialog.getByText("Change the mode in the original session."),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Session menu" }).click();
+  await page.getByRole("menuitem", { name: "Close session" }).click();
+  await expect(dialog).toContainText("The original session will keep running.");
+});
+
+test("an owner reviews history, connects, and can veto outside Live", async ({
+  page,
+}) => {
+  await openLive(page, "owner");
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("button", { name: "Share live" }).click();
   await expect(dialog.getByText(/release notes are missing/)).toHaveCount(0);
   await dialog.getByText("Preview conversation").click();
@@ -162,9 +279,9 @@ test("the owner reviews a specific revision before offering it in a draft", asyn
 }) => {
   await openLive(page, "owner");
   await page.getByRole("button", { name: /Review the migration/ }).click();
-  await page.getByRole("button", { name: "Move control" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Move control" }).click();
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("button", { name: "Share live" }).click();
   await expect(dialog.getByText(/without approval/)).toBeVisible();
   await expect(
@@ -305,15 +422,15 @@ test("the owner can change mode and rename a running session when the model list
   await expect(mode).toContainText("Plan mode");
 });
 
-test("moving control exposes local bypass, plan and auto modes independently of integrations", async ({
+test("resuming a released session exposes local bypass, plan and auto modes independently of integrations", async ({
   page,
 }) => {
   await openLive(page, "owner");
   await page.getByRole("button", { name: /Review the migration/ }).click();
-  await page.getByRole("button", { name: "Move control" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Move control" })
+    .getByRole("button", { name: "Connect", exact: true })
     .click();
   await page.locator(".session-permission").click();
   for (const name of ["Bypass permissions", "Plan mode", "Auto mode"])

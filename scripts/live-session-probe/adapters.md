@@ -6,13 +6,19 @@ Run this optional check from the repository root on a Mac with the desktop build
 
 ```sh
 node scripts/live-session-probe/adapters.mjs "$APP_SERVER_CLI" "$STREAM_CLI"
+node scripts/live-session-probe/shared-thread.mjs "$APP_SERVER_CLI"
+node scripts/live-session-probe/peer.mjs "$STREAM_CLI"
 ```
 
 The runner builds the native tests and starts a synthetic model on loopback. Each case gets a disposable provider home, permission settings and workspace. The test needs no signed-in account or paid inference. The regular Rust test suite skips this case because it depends on that isolation.
 
 Each provider runs once with ordinary permissions and once with full access set in its temporary owner profile. The test verifies exact prompt text, stale steer rejection, interruption and delivery of partial replies through native events. The model requests a native read and an edit to a dummy file. In ordinary mode the write waits for a local, single-use approval. In full access mode the provider handles the edit directly. The test also exercises duplicate control rejection, handover through the local catalog, and reopening the same conversation with its original mode.
 
-A second handover starts while the original is answering. Move control must create a separate session in the same folder, preserve the saved conversation and keep the reviewed permissions even if the local default changed. The test sends a prompt in each window and checks that later replies stay in their respective histories.
+Connect keeps the original session ID. If the writer has no shared endpoint, Live watches until it releases the session and then resumes it in the original folder. Cancelling the connection leaves the original window alone. Only the separate, confirmed **Fork session** action may create another conversation. The adapter tests also check the fork retains the reviewed permissions and its replies stay separate.
+
+The shared-thread test connects during a turn, sends from each surface, checks steering, attachments and file approval, then detaches while the original window keeps working. It also checks that a new local conversation can use a compatible shared server. A server with different account or tool settings is ineligible.
+
+The peer test sends plain text into a running session through its local inbox and checks the reply and native follow-up share one transcript. Attachments, approvals, settings and interruption stay in the original window. The recipient can hold or reject incoming messages. An inbox acknowledgment alone does not confirm delivery. Live waits for the matching message in the saved conversation and never automatically resends an uncertain delivery.
 
 ## Optional subscription check
 

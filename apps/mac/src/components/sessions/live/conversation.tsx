@@ -17,6 +17,7 @@ import {
   XIcon,
   FileIcon,
   FolderIcon,
+  GitForkIcon,
 } from "lucide-react";
 import { Button } from "../../ui/button.js";
 import { Icon } from "../../ui/icon.js";
@@ -46,7 +47,7 @@ import {
 const noMessages: Message[] = [];
 const readPositions = new Map<string, number>();
 type Panel =
-  "move" | "share" | "access" | "files" | "end" | "close" | "approve";
+  "move" | "fork" | "share" | "access" | "files" | "end" | "close" | "approve";
 type Run = (
   action: string,
   extra?: Record<string, unknown>,
@@ -137,6 +138,7 @@ export function Conversation({
   }, [updating, accessVersion]);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const cancelConnection = useRef<HTMLButtonElement>(null);
   const [settings, showSettings] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const savedImages = useRef<string[]>([]);
@@ -206,26 +208,31 @@ export function Conversation({
   const files = useFileReferences(messages, team.value?.evidence);
   const unread =
     lastRead?.key === seenKey ? lastRead.initial - lastRead.cursor : 0;
+  const peer = host?.connection === "peer";
+  const waiting = host?.control === "watch" && host.waitingForRelease;
   const direct = Boolean(
     host && host.control !== "watch" && (!roomId || !host.shareable),
   );
   const canSend = direct
     ? host?.state === "idle" || Boolean(host?.turnId)
-    : sharing && room?.canPrompt;
+    : host?.control !== "watch" && sharing && room?.canPrompt;
   function addToDraft(value: string) {
     write((old) => (old ? old + "\n" + value : value));
     setIntent(undefined);
     requestAnimationFrame(() => field.current?.focus());
   }
+  const resetPanel = () => {
+    show(undefined);
+    selectCitation(undefined);
+    freeze(undefined);
+    setError("");
+  };
   const closePanel = () => {
     if (panel === "move" && roomId && host?.localId)
       void live(scope, "cancel-move", { localId: host.localId, roomId }).catch(
         () => {},
       );
-    show(undefined);
-    selectCitation(undefined);
-    freeze(undefined);
-    setError("");
+    resetPanel();
   };
   function inspect(next: Panel) {
     if (next === "move" && roomId && host?.localId)
@@ -269,13 +276,14 @@ export function Conversation({
         roomId,
         ...extra,
       });
-      if (action === "move") local.replace(result);
-      closePanel();
+      if (action === "move" || action === "fork") local.replace(result);
+      resetPanel();
       if (action === "close") {
         back();
         return true;
       }
-      if (["share", "end", "move"].includes(action)) refresh();
+      if (["share", "end", "move", "fork", "cancel-move"].includes(action))
+        refresh();
       local.refresh();
       team.refresh();
       return true;
@@ -339,8 +347,8 @@ export function Conversation({
         : createRequestId();
     setIntent({ id, text, images });
     const media = images.length || editing?.images?.length ? { images } : {};
-    if (images.length && !direct && !room?.supportsImages) {
-      setError("The host needs to update before receiving images.");
+    if (images.length && (peer || (!direct && !room?.supportsImages))) {
+      setError("This session can only receive text here.");
       return false;
     }
     const ok = editing
@@ -392,8 +400,9 @@ export function Conversation({
     undefined,
   );
   const steering = "Steer";
-  const steerReason =
-    current.state === "approval"
+  const steerReason = peer
+    ? "Steer from the original session."
+    : current.state === "approval"
       ? "Steer after the owner reviews the request."
       : current.state !== "working" || !current.turnId
         ? "Steer is available while the agent is responding."
@@ -404,6 +413,19 @@ export function Conversation({
           : undefined;
   const archived = room?.state === "ended";
   const controlled = host && host.control !== "watch";
+  function readOnlyReason() {
+    if (archived)
+      return "Live has ended. The conversation remains in shared Sessions.";
+    if (host?.state === "offline") return "The local session disconnected.";
+    if (waiting)
+      return "When you’re ready, close the original session. Thencee will continue the same conversation automatically.";
+    if (room?.state === "offline")
+      return "Waiting for the host Mac to reconnect.";
+    if (host?.control === "watch")
+      return "Watching the original session. Connect to send messages here.";
+    if (room?.state === "approval") return "Waiting for the owner’s input.";
+    return "Watch only";
+  }
   const permissions = Boolean(
     room &&
     (room.members?.some((m) => m.canHide) ||
@@ -411,6 +433,7 @@ export function Conversation({
   );
   const canReview = Boolean(
     sharing &&
+    !waiting &&
     host?.messages.length &&
     host.state !== "offline" &&
     !host.commands?.length,
@@ -418,7 +441,9 @@ export function Conversation({
   const requestDialog =
     panel !== "approve" ||
     (currentRequest && !currentRequest.questions?.length);
-  function openMenuAction(action: "edit" | "end" | "close" | "access") {
+  function openMenuAction(
+    action: "edit" | "end" | "close" | "access" | "fork",
+  ) {
     menuTrigger.current?.focus();
     if (action === "edit") showSettings(true);
     else inspect(action);
@@ -429,8 +454,20 @@ export function Conversation({
       id: "edit",
       label: "Edit session",
       icon: PencilIcon,
+      disabled: waiting,
+      reason: waiting
+        ? "Finish or cancel the connection before editing."
+        : undefined,
       onSelect: () => openMenuAction("edit"),
     });
+    if (!controlled && host.running && !waiting && host.messages.length) {
+      actions.push({
+        id: "fork",
+        label: "Fork session",
+        icon: GitForkIcon,
+        onSelect: () => openMenuAction("fork"),
+      });
+    }
     if (roomId && permissions) {
       actions.push({
         id: "access",
@@ -478,7 +515,8 @@ export function Conversation({
             className="live-byline"
             data-active={!!roomId && !archived && room?.state !== "offline"}
           >
-            {sourceName(current.source)} · {status[current.state]} ·{" "}
+            {sourceName(current.source)} ·{" "}
+            {waiting ? "Waiting to connect" : status[current.state]} ·{" "}
             {roomId
               ? archived
                 ? "Saved in Sessions"
@@ -492,10 +530,21 @@ export function Conversation({
                 : automatic
                   ? "Automatic sharing"
                   : "Local"}
-            {host?.continued && " · Continuation"}
+            {host?.continued && " · Fork"}
+            {host?.connection && host.state !== "offline" && " · Connected"}
           </span>
         </div>
-        {host && !controlled && (
+        {waiting && (
+          <Button
+            ref={cancelConnection}
+            size="sm"
+            disabled={busy}
+            onClick={() => void run("cancel-move")}
+          >
+            Cancel connection
+          </Button>
+        )}
+        {host && !controlled && !waiting && (
           <Button
             size="sm"
             disabled={busy || !host.messages.length}
@@ -509,7 +558,7 @@ export function Conversation({
               inspect("move");
             }}
           >
-            Move control
+            Connect
           </Button>
         )}
         {host?.pendingShare && !roomId && (
@@ -528,13 +577,15 @@ export function Conversation({
             variant="primary"
             disabled={!canReview || busy}
             title={
-              !sharing
-                ? "Team Live is unavailable"
-                : host.commands?.length
-                  ? "Finish or remove private drafts before sharing"
-                  : !host.messages.length
-                    ? "Send a message first"
-                    : undefined
+              waiting
+                ? "Finish or cancel the connection before sharing."
+                : !sharing
+                  ? "Team Live is unavailable"
+                  : host.commands?.length
+                    ? "Finish or remove private drafts before sharing"
+                    : !host.messages.length
+                      ? "Send a message first"
+                      : undefined
             }
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
@@ -880,10 +931,13 @@ export function Conversation({
               }}
               send={submit}
               working={
-                current.state === "working" || current.state === "approval"
+                !peer &&
+                (current.state === "working" || current.state === "approval")
               }
               source={current.source}
-              allowImages={direct || !!room?.supportsImages}
+              peer={peer}
+              pendingDelivery={host?.pendingDelivery}
+              allowImages={!peer && (direct || !!room?.supportsImages)}
               images={images}
               reading={reading}
               readFiles={readFiles}
@@ -912,7 +966,7 @@ export function Conversation({
                       : "Queue"
               }
               stop={
-                controlled && host.turnId
+                controlled && !peer && host.turnId
                   ? () => void run("interrupt")
                   : undefined
               }
@@ -921,7 +975,7 @@ export function Conversation({
               files={files}
               contextCatalog={host?.catalog ?? team.value?.catalog}
               options={
-                controlled
+                controlled && !peer
                   ? (section) =>
                       live<Options>(scope, "options", {
                         ...selected,
@@ -930,7 +984,7 @@ export function Conversation({
                   : undefined
               }
               configure={
-                controlled && host.state === "idle"
+                controlled && !peer && host.state === "idle"
                   ? (setting, value) =>
                       run("setting", {
                         setting,
@@ -952,16 +1006,8 @@ export function Conversation({
               folder={host?.folder?.split("/").pop()}
             />
           ) : (
-            <p className="live-notice">
-              {archived
-                ? "Live has ended. The conversation remains in shared Sessions."
-                : room?.state === "offline"
-                  ? "Waiting for the host Mac to reconnect."
-                  : host?.control === "watch"
-                    ? "Watching the original session. Move control here to send messages."
-                    : room?.state === "approval"
-                      ? "Waiting for the owner’s input."
-                      : "Watch only"}
+            <p className="live-notice" role="status">
+              {readOnlyReason()}
             </p>
           )}
         </div>
@@ -1026,7 +1072,8 @@ export function Conversation({
             fullWidthError
             title={
               {
-                move: "Move control to this Mac?",
+                move: "Connect to this session?",
+                fork: "Fork this session?",
                 close: "Close local session?",
                 end: "End Live?",
                 approve: "Review tool request",
@@ -1036,6 +1083,13 @@ export function Conversation({
               if (!busy) closePanel();
             }}
             closeDisabled={busy}
+            onCloseAutoFocus={(event) => {
+              if (panel !== "move" && panel !== "fork") return;
+              const next = field.current ?? cancelConnection.current;
+              if (!next) return;
+              event.preventDefault();
+              next.focus({ preventScroll: true });
+            }}
             error={error}
             footer={
               <>
@@ -1061,7 +1115,6 @@ export function Conversation({
                   onClick={() =>
                     void run(panel, {
                       review: preview.review,
-                      ...(panel === "move" ? { allowContinuation: true } : {}),
                       ...(panel === "approve"
                         ? { id: preview.approval?.id, allow: true }
                         : {}),
@@ -1070,7 +1123,8 @@ export function Conversation({
                 >
                   {
                     {
-                      move: busy ? "Moving…" : "Move control",
+                      move: busy ? "Connecting…" : "Connect",
+                      fork: busy ? "Forking…" : "Fork session",
                       close: "Close session",
                       end: "End Live",
                       approve: "Allow once",
@@ -1085,13 +1139,21 @@ export function Conversation({
               {panel === "approve" && (
                 <pre>{preview.approval?.description}</pre>
               )}
-              {panel === "move" && (
+              {(panel === "move" || panel === "fork") && (
                 <>
-                  <p>
-                    If the original is still running, you’ll continue from its
-                    latest saved messages. Both sessions can edit the same
-                    files. New replies stay separate.
-                  </p>
+                  {panel === "fork" ? (
+                    <p>
+                      Start a separate conversation from the latest saved
+                      messages. New replies stay separate. Both sessions can
+                      edit the same files.
+                    </p>
+                  ) : (
+                    <p>
+                      Send messages to the same conversation from here. If the
+                      original app only allows one connection, Thencee will wait
+                      for you to close the session there.
+                    </p>
+                  )}
                   {preview.roomId && (
                     <p>Your team stays in this Live session.</p>
                   )}
@@ -1139,7 +1201,7 @@ export function Conversation({
               {panel === "close" && (
                 <>
                   <p>
-                    {controlled
+                    {controlled && !preview.connection
                       ? "This stops the local agent and any work in progress."
                       : "The original session will keep running."}
                   </p>

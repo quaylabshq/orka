@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    local_resources, native, scan_cache::FileStamp, session_presentation,
-    session_redaction::SessionRedactor, team_compact_session,
+    local_resources, native, scan_cache::FileStamp, session_redaction::SessionRedactor,
+    team_compact_session,
 };
 use std::path::Path;
 
@@ -138,10 +138,7 @@ impl Host {
                 {
                     let records = local_resources::live_session(&db, &project, entry)?;
                     let mut messages =
-                        session_presentation::conversation_messages(&records.redacted_records)
-                            .into_iter()
-                            .map(|m| json!({"role":m.role,"text":redact(&m.text)}))
-                            .collect::<Vec<_>>();
+                        mailbox::conversation(&records.redacted_records, &self.native);
                     let previous = state.history.messages.len();
                     if messages.len() < previous
                         || messages
@@ -154,6 +151,16 @@ impl Host {
                         return Err("The original conversation changed. End Live and review the new history.".into());
                     }
                     messages[..previous].clone_from_slice(&state.history.messages);
+                    let room = state.room.clone();
+                    if let Some(inbox) = state.mailbox.as_mut() {
+                        inbox.match_delivery(&mut messages[previous..], room.as_deref());
+                    } else {
+                        for message in &mut messages[previous..] {
+                            if let Some(object) = message.as_object_mut() {
+                                object.remove("delivery");
+                            }
+                        }
+                    }
                     let files = team_compact_session::touched_files(
                         &db,
                         &self.source,
@@ -170,6 +177,9 @@ impl Host {
                     state.history.tools = live_runtime::tools::observed(&records.redacted_records);
                     state.history.messages = messages;
                     state.history.stamps = records.deps;
+                }
+                if !state.history.observed && state.room.is_none() {
+                    state.mailbox = None;
                 }
             }
         }

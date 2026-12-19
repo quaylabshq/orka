@@ -118,7 +118,7 @@ pub(super) fn observed(scope: &Scope, db: &Connection, tool: &str, id: &str) -> 
     Some(hook_running(row))
 }
 
-fn writer_path(id: &str) -> Option<PathBuf> {
+pub(super) fn writer_path(id: &str) -> Option<PathBuf> {
     Uuid::parse_str(id).ok()?;
     Some(
         native::codex_home()
@@ -222,7 +222,7 @@ fn read(
             controlled.clone().unwrap_or_else(|| host.native.clone()),
         );
         let listed = active.remove(&key);
-        if controlled.is_none() {
+        if controlled.is_none() && entry["waitingForRelease"] != true {
             let running = observed(scope, db, &host.tool, &host.native)
                 .unwrap_or(listed || entry["running"] == true);
             entry["running"] = json!(running);

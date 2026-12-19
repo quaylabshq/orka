@@ -1,7 +1,8 @@
 //! While a provider is starting, the room can keep its lease and serve the
 //! frozen prefix. The original writer stays untouched on success or failure.
 use super::*;
-use crate::{local_resources, native, session_presentation};
+use crate::{local_resources, native};
+
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -10,18 +11,27 @@ enum Outcome {
     Advanced,
 }
 
-fn advanced(saved: &[Value], actual: &[session_presentation::Message]) -> Result<bool> {
+fn advanced(saved: &[Value], actual: &[Value]) -> Result<bool> {
     if actual.len() < saved.len()
-        || actual.iter().zip(saved).any(|(row, known)| {
-            row.role != known["role"] || transcript::redact(&row.text) != known["text"]
-        })
+        || actual
+            .iter()
+            .zip(saved)
+            .any(|(row, known)| row["role"] != known["role"] || row["text"] != known["text"])
     {
         return Err("Session history changed. Review the session and try again.".into());
     }
     Ok(actual.len() > saved.len())
 }
 
+#[derive(Clone)]
+pub(super) struct Waiting {
+    token: Uuid,
+    review: String,
+    room: Option<String>,
+}
+
 struct Transfer {
+    token: Option<Uuid>,
     room: Option<String>,
     paths: Vec<PathBuf>,
     mode: Option<live_runtime::InheritedMode>,
@@ -38,7 +48,16 @@ impl Host {
         }
     }
 
-    pub(super) fn takeover(&self, review: &str, allow_continuation: bool) -> Result<()> {
+    pub(super) fn takeover(&self, review: &str, fork: bool) -> Result<()> {
+        self.connect_original(review, fork, None)
+    }
+
+    pub(super) fn connect_original(
+        &self,
+        review: &str,
+        fork: bool,
+        waiting: Option<&Waiting>,
+    ) -> Result<()> {
         let entry = self.entry.as_ref().ok_or("Already controlled here.")?;
         let room = self.lock()?.room.clone();
         // If a turn landed during startup its place relative to the provider's
@@ -49,6 +68,10 @@ impl Host {
             let transfer = {
                 let mut state = self.lock()?;
                 if state.runtime.is_some()
+                    || state.mailbox.is_some()
+                    || state.waiting.as_ref().map(|pending| pending.token)
+                        != waiting.map(|pending| pending.token)
+                    || waiting.is_some_and(|pending| pending.room != room)
                     || state.transferring
                     || state.ending
                     || state.room != room
@@ -57,6 +80,7 @@ impl Host {
                 }
                 Review::check(review, &self.id, &state, &state.preview()?)?;
                 let transfer = Transfer {
+                    token: waiting.map(|w| w.token),
                     room: state.room.clone(),
                     paths: state
                         .history
@@ -69,7 +93,7 @@ impl Host {
                 state.transferring = true;
                 transfer
             };
-            let result = self.open_transfer(entry, transfer, allow_continuation);
+            let result = self.open_transfer(entry, transfer, fork, review);
             self.lock()?.transferring = false;
             self.signal();
             if result? == Outcome::Moved {
@@ -83,7 +107,8 @@ impl Host {
         &self,
         entry: &Value,
         transfer: Transfer,
-        allow_continuation: bool,
+        fork: bool,
+        review: &str,
     ) -> Result<Outcome> {
         let (db, project) = self.checked()?;
         let (current, source) = local_resources::live_entry(&db, &project, &self.resource)?;
@@ -104,42 +129,79 @@ impl Host {
                 "Confirm the original project folder before transferring permissions.".into(),
             );
         }
+        // The original process can outlive this thread. Once the writer
+        // unlocks it, a stale process hook must not keep the transfer pending.
+        let has_lock = self.tool == "codex"
+            && directory::writer_path(&self.native).is_some_and(|p| p.is_file());
         let active = live_runtime::active(&self.tool, &self.native)?
-            || native::active_for_resume(&db, &self.native, &self.tool, &transfer.paths);
-        if active && !allow_continuation {
-            return Err("Choose Move control to continue from the saved messages.".into());
-        }
+            || (!has_lock
+                && native::active_for_resume(&db, &self.native, &self.tool, &transfer.paths));
         let mode = transfer.mode.as_ref();
-        let runtime = if active {
-            Runtime::continue_from(&self.tool, &self.native, &folder.path, mode)
+        let mut mailbox = None;
+        let runtime = if fork {
+            if !active {
+                return Err("The original session has closed. Connect to resume it.".into());
+            }
+            Some(Runtime::continue_from(
+                &self.tool,
+                &self.native,
+                &folder.path,
+                mode,
+            )?)
+        } else if active {
+            if transfer.token.is_some() {
+                return Ok(Outcome::Moved);
+            }
+            let attempt = if self.tool == "claude" {
+                mailbox::Inbox::attach(&self.native, &folder.path).map(|inbox| {
+                    mailbox = Some(inbox);
+                    None
+                })
+            } else {
+                Runtime::join(&self.native, &folder.path, mode).map(Some)
+            };
+            match attempt {
+                Ok(joined) => joined,
+                Err(_) => {
+                    // A private writer has no shared endpoint. Do not open a
+                    // second writer, nor let a legacy client opt into a fork.
+                    let mut state = self.lock()?;
+                    if state.room != transfer.room || state.ending {
+                        return Err("Sharing changed during connection.".into());
+                    }
+                    state.waiting = Some(Waiting {
+                        token: Uuid::new_v4(),
+                        review: review.into(),
+                        room: transfer.room,
+                    });
+                    state.moving = None;
+                    return Ok(Outcome::Moved);
+                }
+            }
         } else {
-            Runtime::open_with_mode(
+            Some(Runtime::open_with_mode(
                 &self.tool,
                 Some(&self.native),
                 &folder.path,
                 mode.filter(|_| self.tool == "claude")
                     .map(live_runtime::InheritedMode::label),
-            )
+            )?)
         };
-        let runtime = match runtime {
-            Ok(runtime) => runtime,
-            Err(_)
-                if allow_continuation
-                    && live_runtime::active(&self.tool, &self.native)? != active =>
-            {
-                return Ok(Outcome::Advanced);
-            }
-            Err(error) => return Err(error),
-        };
-        if (runtime.native_id() == self.native) == active {
+        if runtime
+            .as_ref()
+            .is_some_and(|r| (r.native_id() == self.native) == fork)
+        {
             return Err("The provider opened an unexpected session.".into());
         }
         let (db, project) = self.checked()?;
         let restored = local_resources::live_session(&db, &project, entry)?;
-        let actual = session_presentation::conversation_messages(&restored.redacted_records);
+        let actual = mailbox::conversation(&restored.redacted_records, &self.native);
         let context = native::session_sources(&db, &self.scope.project, &self.native)?;
         let mut state = self.lock()?;
-        if state.room != transfer.room || state.ending {
+        if state.room != transfer.room
+            || state.ending
+            || state.waiting.as_ref().map(|w| w.token) != transfer.token
+        {
             return Err("Sharing changed during the move. Try again.".into());
         }
         if self.inherited_mode(&restored.redacted_records) != transfer.mode
@@ -154,7 +216,8 @@ impl Host {
         if advanced(&state.history.messages, &actual)? {
             return Ok(Outcome::Advanced);
         }
-        if active {
+        if fork {
+            let runtime = runtime.as_ref().ok_or("Missing fork.")?;
             let mut refs = state.history.context.clone();
             let parent = json!(self.resource);
             if !refs.contains(&parent)
@@ -180,8 +243,10 @@ impl Host {
         }
         state.released = false;
         state.moving = None;
-        state.history.observed = false;
-        state.runtime = Some(Arc::new(runtime));
+        state.waiting = None;
+        state.history.observed = mailbox.is_some();
+        state.mailbox = mailbox;
+        state.runtime = runtime.map(Arc::new);
         Ok(Outcome::Moved)
     }
 }
@@ -189,19 +254,58 @@ impl Host {
 #[test]
 fn a_reply_saved_during_startup_requires_a_fresh_boundary() {
     let saved = [json!({"role":"user","text":"Run the checks"})];
-    let mut rows = vec![session_presentation::Message {
-        index: 0,
-        role: "user",
-        text: "Run the checks".into(),
-    }];
+    let mut rows = saved.to_vec();
     assert_eq!(advanced(&saved, &rows), Ok(false));
-    rows.push(session_presentation::Message {
-        index: 1,
-        role: "assistant",
-        text: "All passed".into(),
-    });
+    rows.push(json!({"role":"assistant","text":"All passed"}));
     assert_eq!(advanced(&saved, &rows), Ok(true));
-    rows[0].text = "Rewritten".into();
+    rows[0]["text"] = json!("Rewritten");
     assert!(advanced(&saved, &rows).is_err());
     assert!(advanced(&saved, &[]).is_err());
+}
+
+// Called on an OS writer unlock, registry change, or once after arming to
+// cover release during the initial connection attempt. Never retry on a timer.
+pub(super) fn on_change(host: &Arc<Host>) {
+    // A watcher can be dropped under the host lock during attachment.
+    // Never block its filesystem callback on that same lock.
+    let host = host.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = blocking(move || {
+            let waiting = {
+                let state = host.lock()?;
+                if state.transferring || state.ending {
+                    return Ok(());
+                }
+                let Some(waiting) = state.waiting.clone() else {
+                    return Ok(());
+                };
+                waiting
+            };
+            if live_runtime::active(&host.tool, &host.native)? {
+                return Ok(());
+            }
+            let result = host.connect_original(&waiting.review, false, Some(&waiting));
+            let mut state = host.lock()?;
+            if state
+                .waiting
+                .as_ref()
+                .is_some_and(|w| w.token == waiting.token)
+                && !state.transferring
+                && result.is_err()
+            {
+                state.waiting = None;
+                state.warning =
+                    Some("Couldn’t reconnect. Review the original session and try again.".into());
+            }
+            let connected = result.is_ok() && state.runtime.is_some();
+            drop(state);
+            if connected {
+                events::observe(&host)?;
+            }
+            host.signal();
+            events::tell(&host.scope, "catalog");
+            Ok(())
+        })
+        .await;
+    });
 }

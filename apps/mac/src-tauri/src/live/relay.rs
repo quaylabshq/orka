@@ -205,6 +205,12 @@ impl Room {
         state.ending = false;
         state.released = false;
         state.moving = None;
+        state.waiting = None;
+        if !state.history.observed {
+            state.mailbox = None;
+        } else if let Some(inbox) = &mut state.mailbox {
+            inbox.claim = None;
+        }
         drop(state);
         self.host.signal();
         events::tell(&self.host.scope, "alerts");
@@ -235,7 +241,8 @@ impl Room {
             .and_then(|m| m.get(cursor..))
             .ok_or("The shared history changed.")?
             .to_vec();
-        if review.is_some() || control == "watch" {
+        let final_inbox = state.released && state.mailbox.is_some();
+        if review.is_some() || (control == "watch" && !final_inbox) {
             for row in &mut rows {
                 if let Some(fields) = row.as_object_mut() {
                     fields.remove("commandId");
@@ -245,7 +252,7 @@ impl Room {
         let mut frame = json!({"messages":rows,"state":view["state"],"control":control,"contextSources":state.history.context});
         let scope = &self.host.scope;
         if crate::agent_sessions::live_images_enabled(&db, &scope.account, &scope.origin)? {
-            frame["supportsImages"] = json!(true);
+            frame["supportsImages"] = json!(state.mailbox.is_none());
         }
         frame["timeline"] = view["timeline"].clone();
         if let Some(name) = view["modelName"]
@@ -340,6 +347,16 @@ impl Room {
         if self.active()?.ending {
             return Ok(());
         }
+        // Inbox acceptance can precede native approval. Confirm only the
+        // exact delivered text and ID, including a late echo after a timeout.
+        if let Some((id, status)) = self.inbox_receipt(snapshot)? {
+            if let Some(status) = status {
+                self.post("receipt", json!({"id":id,"status":status}))
+                    .await?;
+                self.host.signal();
+            }
+            return Ok(());
+        }
         // Dispatch is serialized. A claim still present on the next snapshot
         // lost its acknowledgment. Never send it twice, even after reconnect.
         if let Some(command) = snapshot["commands"]
@@ -377,7 +394,22 @@ impl Room {
         let receipt_id = id.clone();
         let status = blocking(move || {
             room.host.checked()?;
-            let state = room.active()?;
+            let mut state = room.active()?;
+            if state.mailbox.is_some() {
+                if state.ending
+                    || started.elapsed() > Duration::from_secs(5)
+                    || target.is_some()
+                    || images.size() > 0
+                    || !state.shareable()
+                {
+                    return Ok("failed");
+                }
+                return Ok(if state.deliver_to_inbox(&id, &text, &json!({})).is_ok() {
+                    "pending"
+                } else {
+                    "unknown"
+                });
+            }
             let runtime = state.runtime.as_ref().ok_or("Local control unavailable.")?;
             if state.ending || started.elapsed() > Duration::from_secs(5) || !runtime.shareable() {
                 return Ok("failed");
@@ -401,6 +433,10 @@ impl Room {
             )
         })
         .await?;
+        if status == "pending" {
+            self.host.signal();
+            return Ok(());
+        }
         self.post("receipt", json!({"id":receipt_id,"status":status}))
             .await?;
         Ok(())
@@ -428,8 +464,47 @@ impl Room {
         }
     }
 
+    fn inbox_receipt(&self, snapshot: &Value) -> Result<Option<(String, Option<&'static str>)>> {
+        let mut state = self.active()?;
+        let Some((id, deadline)) = state.mailbox.as_ref().and_then(|m| m.claim.clone()) else {
+            return Ok(None);
+        };
+        let commands = snapshot["commands"].as_array().ok_or("Missing queue.")?;
+        let status = commands
+            .iter()
+            .find(|c| c["id"] == id)
+            .and_then(|c| c["status"].as_str());
+        if !matches!(status, Some("claimed" | "unknown")) {
+            if let Some(inbox) = state.mailbox.as_mut() {
+                inbox.claim = None
+            }
+            return Ok(None);
+        }
+        if status == Some("unknown") {
+            if let Some(inbox) = state.mailbox.as_mut() {
+                inbox.claim = Some((id.clone(), None))
+            }
+        }
+        let delivered = state
+            .history
+            .messages
+            .iter()
+            .any(|row| row["commandId"] == id);
+        let next = if delivered {
+            Some("sent")
+        } else if status == Some("claimed") && deadline.is_some_and(|at| Instant::now() >= at) {
+            Some("unknown")
+        } else {
+            None
+        };
+        Ok(Some((id, next)))
+    }
+
     fn deadline(&self) -> Option<Instant> {
         let state = self.active().ok()?;
+        if let Some((_, time)) = state.mailbox.as_ref().and_then(|m| m.claim.as_ref()) {
+            return *time;
+        }
         if state.notices.is_empty() {
             return None;
         }
@@ -536,10 +611,15 @@ impl Room {
                 if self.active().is_ok_and(|s| {
                     s.released
                         && s.moving.is_none()
+                        && s.waiting.is_none()
                         && !s.transferring
                         && !s.ending
                         && cursor == s.history.messages.len()
                 }) {
+                    if let Some((id, Some("sent"))) = self.inbox_receipt(&snapshot)? {
+                        self.post("receipt", json!({"id":id,"status":"sent"}))
+                            .await?;
+                    }
                     self.finish(None).await;
                     return Ok(());
                 }
@@ -609,7 +689,7 @@ async fn begin(host: Arc<Host>, request: Option<Value>) -> Result<Value> {
     let automatic = request.is_none();
     let input = {
         let mut state = room.host.lock()?;
-        if state.transferring {
+        if state.transferring || state.waiting.is_some() {
             return Err("Wait for control to move before sharing.".into());
         }
         if state.room.is_some() {
@@ -777,13 +857,7 @@ pub(super) async fn manage(host: Arc<Host>, action: &str, input: &Value) -> Resu
             room.post("evidence", preview).await
         }
         "configure" => {
-            if input["collaborate"] == true
-                && !room
-                    .active()?
-                    .runtime
-                    .as_ref()
-                    .is_some_and(|r| r.shareable())
-            {
+            if input["collaborate"] == true && !room.active()?.shareable() {
                 return Err("This local connection supports watching only.".into());
             }
             room.post(

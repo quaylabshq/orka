@@ -391,6 +391,8 @@ type Props = {
   source: Provider;
   images: string[];
   allowImages: boolean;
+  peer?: boolean;
+  pendingDelivery?: boolean;
   reading: boolean;
   readFiles: (preparing: boolean) => void;
   setImages: (images: string[]) => void;
@@ -426,6 +428,8 @@ export function Composer({
   source,
   images,
   allowImages,
+  peer,
+  pendingDelivery,
   reading,
   readFiles,
   setImages,
@@ -557,7 +561,9 @@ export function Composer({
       );
       if (photos.length && !allowImages)
         throw new Error(
-          "The host needs to update before this session can receive images.",
+          peer
+            ? "Send images from the original session."
+            : "This session can only receive text here.",
         );
       if (
         documents.length > 8 ||
@@ -967,11 +973,19 @@ export function Composer({
           </div>
         )}
       </form>
-      {folder && (
-        <div className="session-foot">
-          <FolderIcon size={13} />
-          <span>{folder}</span>
+      {peer ? (
+        <div className="session-foot" role="status">
+          {pendingDelivery
+            ? "Waiting for delivery. Check the original session for a request."
+            : "Text only · Review requests and change settings in the original session."}
         </div>
+      ) : (
+        folder && (
+          <div className="session-foot">
+            <FolderIcon size={13} />
+            <span>{folder}</span>
+          </div>
+        )
       )}
     </>
   );

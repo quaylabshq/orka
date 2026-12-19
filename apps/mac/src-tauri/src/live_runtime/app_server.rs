@@ -5,6 +5,9 @@ use super::{
 use crate::native;
 use std::{fs::OpenOptions, io::ErrorKind, path::Path};
 
+mod shared;
+pub(super) use shared::join;
+
 // Native commands and file edits stay under the provider's own policy.
 // Unrelated desktop integrations do not join a shared conversation.
 const DISABLED: &[&str] = &["hooks", "plugins", "apps", "computer_use"];
@@ -119,7 +122,7 @@ pub(crate) fn recorded_sandbox(
     }))
 }
 
-fn fork_safe(result: &Value, expected: &str) -> bool {
+fn within_review(result: &Value, expected: &str) -> bool {
     // Compare the complete reviewed access, approval policy and reviewer.
     // An inherited workspace may not add other writable roots or networking.
     if mode(result).as_deref() != Ok(expected) {
@@ -171,7 +174,10 @@ fn policy(settings: &Value, sandbox: &Value) -> Value {
 }
 
 fn mode(settings: &Value) -> Result<String> {
-    let access = match settings["sandbox"]["type"].as_str() {
+    let sandbox = settings
+        .get("sandbox")
+        .unwrap_or(&settings["sandboxPolicy"]);
+    let access = match sandbox["type"].as_str() {
         Some("readOnly") => "Read only",
         Some("workspaceWrite")
             if matches!(
@@ -201,21 +207,8 @@ fn mode(settings: &Value) -> Result<String> {
     Ok(format!("{access} · {approval}{reviewer}"))
 }
 
-pub(super) fn open(
-    session: Session,
-    parent: Option<(&str, Option<&Access>)>,
-) -> Result<Connection> {
-    let home = native::codex_home()?;
-    let mut cmd = pipe::command("codex", &session.root)?;
-    cmd.env("CODEX_HOME", &home)
-        .args(["app-server", "--stdio", "-c", "notify=[]"]);
-    for feature in DISABLED {
-        cmd.args(["--disable", feature]);
-    }
-    let mut c = Connection {
-        pipe: Pipe::start(&mut cmd)?,
-        session,
-    };
+fn initialize(session: Session, pipe: Pipe, home: &Path) -> Result<Connection> {
+    let mut c = Connection { pipe, session };
     let init = rpc(
         &mut c,
         "initialize",
@@ -224,7 +217,7 @@ pub(super) fn open(
             "capabilities":{"experimentalApi":true}
         }),
     )?;
-    if !same_path(&init["codexHome"], &home) {
+    if !same_path(&init["codexHome"], home) {
         return Err(MISMATCH.into());
     }
     c.write(json!({"method":"initialized"}))?;
@@ -236,8 +229,31 @@ pub(super) fn open(
     {
         c.session.model_request = Some(id);
     }
-    let cwd = c.session.root.clone();
-    let effective = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
+    Ok(c)
+}
+
+fn read_account(c: &mut Connection) -> Result<Value> {
+    let account = rpc(c, "account/read", json!({"refreshToken":false}))?;
+    if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
+        return Err("Sign in to the local agent before starting a session.".into());
+    }
+    Ok(account)
+}
+
+fn bind_settings(session: &mut Session, result: &Value, account: &Value) -> Result<()> {
+    session.model = result["model"].as_str().unwrap_or_default().into();
+    session.effort = result["reasoningEffort"]
+        .as_str()
+        .unwrap_or_default()
+        .into();
+    session.permission_mode = mode(result)?;
+    session.policy = policy(result, &result["sandbox"]);
+    session.account_mode = account_mode(account);
+    session.auth = auth_fingerprint(account);
+    Ok(())
+}
+
+fn checked_servers(session: &Session, effective: &Value) -> Result<Value> {
     let config = &effective["config"];
     // A repository file can be modified during a turn. It must never select
     // a broader permission profile for the next hosted conversation.
@@ -265,21 +281,36 @@ pub(super) fn open(
     // Config merges maps. An empty map does not disable inherited servers.
     let mut servers = json!({});
     if let Some(installed) = config["mcp_servers"].as_object() {
-        if c.session.integrations
+        if session.integrations
             && origins.iter().any(|(key, origin)| {
                 key.split('.').next() == Some("mcp_servers") && origin["name"]["type"] == "project"
             })
         {
             return Err("Only user-configured integrations are available in Live.".into());
         }
-        for name in installed.keys().filter(|_| !c.session.integrations) {
+        for name in installed.keys().filter(|_| !session.integrations) {
             servers[name] = json!({"enabled":false});
         }
     }
-    let account = rpc(&mut c, "account/read", json!({"refreshToken":false}))?;
-    if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
-        return Err("Sign in to the local agent before starting a session.".into());
+    Ok(servers)
+}
+
+pub(super) fn open(
+    session: Session,
+    parent: Option<(&str, Option<&Access>)>,
+) -> Result<Connection> {
+    let home = native::codex_home()?;
+    let mut cmd = pipe::command("codex", &session.root)?;
+    cmd.env("CODEX_HOME", &home)
+        .args(["app-server", "--stdio", "-c", "notify=[]"]);
+    for feature in DISABLED {
+        cmd.args(["--disable", feature]);
     }
+    let mut c = initialize(session, Pipe::start(&mut cmd)?, &home)?;
+    let cwd = c.session.root.clone();
+    let effective = rpc(&mut c, "config/read", json!({"cwd":cwd}))?;
+    let servers = checked_servers(&c.session, &effective)?;
+    let account = read_account(&mut c)?;
     // Resume restores the original one-off policy. For a continuation pin
     // the reviewed sandbox and defer all model work until explicit input.
     let mut params = json!({"cwd":cwd, "config":{"mcp_servers":servers}});
@@ -313,6 +344,15 @@ pub(super) fn open(
             json!(reviewed.map_or("user", |access| access.reviewer.as_str()));
         "thread/fork"
     } else if c.session.id.is_empty() {
+        // Only probe a second connection before starting a new thread. An
+        // ambiguous start response must never trigger a second start.
+        if let Ok(shared) = shared::compatible(&c.session, &home, &effective, &account) {
+            c = shared;
+            params["config"]["notify"] = json!([]);
+            for name in DISABLED {
+                params["config"]["features"][name] = json!(false);
+            }
+        }
         "thread/start"
     } else {
         params["threadId"] = json!(c.session.id);
@@ -327,7 +367,7 @@ pub(super) fn open(
         if thread["forkedFromId"] != original
             || id == original
             || source_provider.is_some_and(|provider| result["modelProvider"] != provider)
-            || !fork_safe(
+            || !within_review(
                 &result,
                 reviewed.map_or("Read only · Ask when needed", |access| {
                     access.label.as_str()
@@ -345,15 +385,12 @@ pub(super) fn open(
         return Err(MISMATCH.into());
     }
     c.session.id = id.into();
-    c.session.model = result["model"].as_str().unwrap_or_default().into();
-    c.session.effort = result["reasoningEffort"]
-        .as_str()
-        .unwrap_or_default()
-        .into();
-    c.session.permission_mode = mode(&result)?;
-    c.session.policy = policy(&result, &result["sandbox"]);
-    c.session.account_mode = account_mode(&account);
-    c.session.auth = auth_fingerprint(&account);
+    bind_settings(&mut c.session, &result, &account)?;
+    if c.session.joined {
+        super::valid_id(id)?;
+        shared::check_start(&c.session, &result)?;
+        verify(&mut c)?;
+    }
     Ok(c)
 }
 
@@ -371,7 +408,7 @@ pub(super) fn verify(c: &mut Connection) -> Result<()> {
     if !active(&c.session.id)? {
         return Err(MISMATCH.into());
     }
-    let account = rpc(c, "account/read", json!({"refreshToken":false}))?;
+    let account = read_account(c)?;
     if auth_fingerprint(&account) != c.session.auth {
         return Err(MISMATCH.into());
     }
@@ -391,6 +428,16 @@ pub(super) fn send(
     if let Some(turn) = target {
         input["expectedTurnId"] = json!(turn);
         if rpc(c, "turn/steer", input)?["turnId"] != turn {
+            return Err(MISMATCH.into());
+        }
+    } else if c.session.joined {
+        // turn/start can implicitly steer if another client wins the race.
+        // The native queue starts immediately when idle and otherwise waits.
+        let reply = rpc(c, "thread/queue/add", input)?;
+        let queued = &reply["queuedSubmission"];
+        if queued["clientUserMessageId"] != id
+            || !images.matches(Protocol::Server, text, &queued["input"])
+        {
             return Err(MISMATCH.into());
         }
     } else {
@@ -475,7 +522,13 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         p["threadId"] == s.id && s.turn.as_deref().is_some_and(|turn| p["turnId"] == turn);
     if !v["id"].is_null() {
         if in_turn {
-            return Ok(approvals::server(s, method, &v["id"], p));
+            let automatic = approvals::server(s, method, &v["id"], p);
+            // On a shared connection another client can handle requests we
+            // cannot present safely. Never decline on behalf of that client.
+            return Ok(automatic.filter(|_| !s.joined));
+        }
+        if s.joined {
+            return Ok(None);
         }
         return Ok(Some(
             json!({"id":v["id"],"error":{"code":-32601,"message":"Unknown turn"}}),
@@ -487,7 +540,8 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
     match method {
         "turn/started" => {
             let turn = p["turn"]["id"].as_str().ok_or(MISMATCH)?;
-            if s.pending.is_none() || s.turn.as_deref().is_some_and(|id| id != turn) {
+            if (!s.joined && s.pending.is_none()) || s.turn.as_deref().is_some_and(|id| id != turn)
+            {
                 return Err(MISMATCH.into());
             }
             s.turn = Some(turn.into());
@@ -495,12 +549,16 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         "thread/settings/updated" => {
             let settings = &p["threadSettings"];
             if !same_path(&settings["cwd"], &s.root)
+                || (s.joined && !shared::local_environment(settings, &s.root))
                 || (s.awaiting_policy
                     && settings["collaborationMode"]["mode"]
                         != if s.plan { "plan" } else { "default" })
                 || policy(settings, &settings["sandboxPolicy"]) != s.policy
             {
                 return Err(MISMATCH.into());
+            }
+            if s.joined {
+                shared::sync_plan(s, settings)?;
             }
             s.awaiting_policy = false;
             s.resolve_model(&settings["model"], None);
@@ -546,7 +604,12 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
             let item = &p["item"];
             match item["type"].as_str() {
                 Some("userMessage") => {
-                    s.record_input(item["clientId"].as_str().ok_or(MISMATCH)?, &item["content"])?
+                    let id = item["clientId"].as_str();
+                    if s.joined && s.pending.as_ref().is_none_or(|p| Some(p.id.as_str()) != id) {
+                        shared::native_input(s, item);
+                    } else {
+                        s.record_input(id.ok_or(MISMATCH)?, &item["content"])?;
+                    }
                 }
                 Some("agentMessage" | "plan") => {
                     s.assistant(item["text"].as_str().unwrap_or_default())
@@ -559,6 +622,9 @@ pub(super) fn event(s: &mut Session, v: &Value) -> Result<Option<Value>> {
         }
         "serverRequest/resolved" => s.withdraw(&p["requestId"]),
         "mcpServer/startupStatus/updated" if s.integrations => (),
+        "thread/status/changed" if s.joined && p["status"]["type"] == "notLoaded" => {
+            return Err(MISMATCH.into())
+        }
         "thread/closed" | "mcpServer/startupStatus/updated" => return Err(MISMATCH.into()),
         _ => (),
     }

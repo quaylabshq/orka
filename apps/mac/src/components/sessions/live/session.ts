@@ -100,6 +100,9 @@ export type Local = Connection & {
   running?: boolean;
   folder?: string;
   continued?: boolean;
+  connection?: "shared" | "peer" | null;
+  pendingDelivery?: boolean;
+  waitingForRelease?: boolean;
   roomId?: string;
   shareable: boolean;
   review: string;

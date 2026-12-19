@@ -18,6 +18,8 @@ default = ["desktop"]
 desktop = [
   "dep:core-foundation",
   "dep:gtk",
+  "dep:futures-util",
+  "dep:tokio-tungstenite",
   "dep:keyring",
   "dep:rand",
   "dep:security-framework",
@@ -67,6 +69,10 @@ icu_normalizer = { version = "2.3", default-features = false, features = ["compi
 notify = "8.2"
 orka-core = { path = "crates/orka-core" }
 orka-sync = { path = "crates/orka-sync" }
+
+[target.'cfg(unix)'.dependencies]
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
+futures-util = { version = "0.3", features = ["sink"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2", features = ["macos-private-api"], optional = true }

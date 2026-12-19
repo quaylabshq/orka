@@ -129,12 +129,7 @@ fn withhold_private_and_incomplete_streams() {
 
 // Called by the isolated installed-provider test. Exercise the real project
 // catalog and handover instead of reopening by trusting a supplied native ID.
-pub(crate) fn reopen(
-    tool: &str,
-    session: &str,
-    cwd: &std::path::Path,
-    original: Runtime,
-) -> (Arc<Runtime>, impl FnOnce() -> Arc<Runtime>) {
+fn watched(tool: &str, session: &str, cwd: &std::path::Path) -> Host {
     let user = Uuid::new_v4().to_string();
     let project = Uuid::new_v4().to_string();
     let origin = "http://127.0.0.1:1";
@@ -166,29 +161,151 @@ pub(crate) fn reopen(
     assert_eq!(item["observed"], true);
     let host = transcript::external(scope, item["resourceId"].as_str().unwrap()).expect("watch");
     assert_eq!(host.native, session);
+    host
+}
+
+pub(crate) fn join_shared(session: &str, cwd: &std::path::Path) -> Arc<Runtime> {
+    let host = watched("codex", session, cwd);
+    let before = host.view().unwrap();
+    let after = host
+        .local_action(
+            "move",
+            &json!({"review":before["review"],"allowContinuation":true}),
+        )
+        .unwrap();
+    assert_eq!(after["continued"], false);
+    assert_eq!(after["connection"], "shared");
+    assert_eq!(after["localId"], before["localId"]);
+    assert_eq!(after["messages"], before["messages"]);
+    let runtime = host.lock().unwrap().runtime.clone().unwrap();
+    assert_eq!(runtime.native_id(), session);
+    runtime
+}
+
+pub(crate) fn send_peer(
+    session: &str,
+    cwd: &std::path::Path,
+    text: &str,
+    command: &str,
+) -> impl FnOnce() {
+    let host = watched("claude", session, cwd);
+    let before = host.view().unwrap();
+    let after = host
+        .local_action(
+            "move",
+            &json!({"review":before["review"],"allowContinuation":true}),
+        )
+        .unwrap();
+    assert_eq!(after["connection"], "peer");
+    assert_eq!(after["continued"], false);
+    assert_eq!(after["localId"], before["localId"]);
+    assert_eq!(after["messages"], before["messages"]);
+    let text = text.to_owned();
+    let id = command.to_owned();
+    let room = Uuid::new_v4().to_string();
+    {
+        let mut state = host.lock().unwrap();
+        state.room = Some(room.clone());
+        assert!(state
+            .deliver_to_inbox(&id, &text, &json!({"turnId":"stale"}))
+            .is_err());
+        assert!(state
+            .deliver_to_inbox(&id, &text, &json!({"images":[live_runtime::images::PIXEL]}))
+            .is_err());
+        state
+            .deliver_to_inbox(&id, &text, &json!({}))
+            .expect("deliver in original session");
+        assert!(state.deliver_to_inbox(&id, &text, &json!({})).is_err());
+    }
+    move || {
+        host.refresh(true).unwrap();
+        let view = host.view().unwrap();
+        assert_eq!(view["roomId"], room);
+        let rows = view["messages"].as_array().unwrap();
+        let found = rows
+            .iter()
+            .filter(|m| m["commandId"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "rows: {rows:?}");
+        assert_eq!(found[0]["text"], text);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["text"] == "probe-return")
+                .count(),
+            1
+        );
+        assert!(!view.to_string().contains("live-delivery-"));
+    }
+}
+
+pub(crate) fn reopen(
+    tool: &str,
+    session: &str,
+    cwd: &std::path::Path,
+    original: Runtime,
+) -> (Arc<Runtime>, impl FnOnce() -> Arc<Runtime>) {
+    let host = watched(tool, session, cwd);
     let preview = host.view().unwrap();
     assert_eq!(preview["control"], "watch");
     assert!(preview["messages"].to_string().contains("probe-one"));
     assert!(!preview["messages"].to_string().contains("data:image/"));
     assert!(!preview["messages"].to_string().contains("[Image: source:"));
-    assert!(host
-        .takeover(preview["review"].as_str().unwrap(), false)
-        .is_err());
-    drop(original);
-    assert!(!live_runtime::active(tool, session).unwrap());
-    assert!(host.takeover("stale-review", true).is_err());
-    host.takeover(preview["review"].as_str().unwrap(), false)
-        .expect("move");
+    let pending = host
+        .local_action(
+            "move",
+            &json!({"review":preview["review"],"allowContinuation":true}),
+        )
+        .unwrap();
+    assert_eq!(pending["continued"], false);
+    let host = if pending["connection"] == "peer" {
+        assert_eq!(tool, "claude");
+        assert_eq!(pending["localId"], preview["localId"]);
+        assert_eq!(host.native, session);
+        drop(original);
+        assert!(!live_runtime::active(tool, session).unwrap());
+        let released = Arc::new(transcript::external(host.scope.clone(), &host.resource).unwrap());
+        let before = released.view().unwrap();
+        released
+            .takeover(before["review"].as_str().unwrap(), false)
+            .expect("resume original");
+        released
+    } else {
+        assert_eq!(pending["waitingForRelease"], true);
+        assert!(host.lock().unwrap().runtime.is_none());
+        let stale = host.lock().unwrap().waiting.clone().unwrap();
+        host.cancel_connection().unwrap();
+        assert_eq!(host.summary().unwrap()["waitingForRelease"], false);
+        assert!(host
+            .connect_original(preview["review"].as_str().unwrap(), false, Some(&stale))
+            .is_err());
+        assert!(host.takeover("stale-review", true).is_err());
+        let host = Arc::new(host);
+        events::observe(&host).unwrap();
+        host.takeover(preview["review"].as_str().unwrap(), false)
+            .unwrap();
+        assert!(host.lock().unwrap().waiting.is_some());
+        drop(original);
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(14), async {
+                while host.lock().unwrap().runtime.is_none() {
+                    host.changed.notified().await;
+                }
+            })
+            .await
+            .expect("release did not reconnect");
+        });
+        host
+    };
     let controlled = host.lock().unwrap().runtime.clone().unwrap();
     assert_eq!(host.summary().unwrap()["continued"], false);
-    let watch = transcript::external(host.scope, &host.resource).unwrap();
+    let watch = transcript::external(host.scope.clone(), &host.resource).unwrap();
     let before = watch.view().unwrap();
     let continue_running = move || {
         let moved = watch
             .local_action(
-                "move",
+                "fork",
                 &json!({
-                    "review": before["review"], "allowContinuation":true,
+                    "review": before["review"],
                 }),
             )
             .expect("move during an active turn");

@@ -7,6 +7,9 @@ export async function openLive(
     | "team"
     | "owner"
     | "moving"
+    | "peer"
+    | "waiting"
+    | "released"
     | "disabled"
     | "questions"
     | "formatted"
@@ -73,6 +76,9 @@ export async function openLive(
       review: "baseline",
       folder: "/workspace/checkout",
       continued: false,
+      running: true,
+      waitingForRelease: false,
+      connection: "",
       pendingShare: false,
       timeline: {
         model: "local",
@@ -88,6 +94,11 @@ export async function openLive(
       roomId: "",
       messages,
     };
+    if (mode === "waiting") local.roomId = "ours";
+    if (mode === "moving") {
+      local.source = "codex";
+      local.permissionMode = "Full access";
+    }
     if (mode === "shared") {
       local.shareable = true;
       local.control = "redirect";
@@ -258,7 +269,7 @@ export async function openLive(
                   ownerId: "user",
                   ownerName: "Alex",
                   roomId: "ours",
-                  canPrompt: true,
+                  canPrompt: local.control !== "watch",
                   collaborate: writerAccess,
                   blocked: [],
                   members: [
@@ -375,7 +386,7 @@ export async function openLive(
           if (
             mode === "moving" &&
             params?.action === "local" &&
-            !local.continued
+            local.control === "watch"
           ) {
             await new Promise<void>((resolve) =>
               window.addEventListener("finishTurn", () => resolve(), {
@@ -388,6 +399,16 @@ export async function openLive(
               files: [],
             });
             return { ...local, review: "appended" };
+          }
+          if (mode === "released" && local.waitingForRelease) {
+            await new Promise<void>((resolve) =>
+              window.addEventListener("writerClosed", () => resolve(), {
+                once: true,
+              }),
+            );
+            local.control = "redirect";
+            local.waitingForRelease = false;
+            local.shareable = true;
           }
           if (mode === "approval")
             return {
@@ -438,13 +459,41 @@ export async function openLive(
             throw new Error("Expected denial");
           requests.shift();
           return {};
+        case "prepare-move":
+          if (!mine) throw new Error("Wrong room");
+          return {};
+        case "cancel-move":
+          local.waitingForRelease = false;
+          return {};
         case "move":
-          if (input.review !== "baseline" || !input.allowContinuation)
-            throw new Error("Missing review");
-          local.continued = true;
-          local.control = "redirect";
+        case "fork":
+          if (input.review !== "baseline" || "allowContinuation" in input)
+            throw new Error("Missing review or implicit fork");
+          if (mode === "released" && !failedOnce) {
+            failedOnce = true;
+            throw new Error("Couldn’t connect to this session.");
+          }
+          if (mode === "waiting" || mode === "released") {
+            local.waitingForRelease = true;
+            return { ...local };
+          }
+          local.continued = params.action === "fork";
+          if (!local.continued) {
+            if (mode === "peer") local.connection = "peer";
+            if (mode === "moving") local.connection = "shared";
+          }
+          local.control = local.source === "codex" ? "steer" : "redirect";
           local.shareable = true;
           return local;
+        case "send":
+          if (mode !== "peer" || input.images || input.turnId)
+            throw new Error("Expected plain text");
+          local.messages.push({
+            role: "user",
+            text: input.text,
+            authorName: "Alex",
+          });
+          return {};
         case "share":
           if (
             !input.collaborate ||

@@ -1,10 +1,11 @@
-//! One private, local stdio child per controlled session. A new child never
-//! attaches to another process. External sessions require an explicit handover.
+//! Private agents own their child process. Joined agents only own a local
+//! subscription and leave the existing writer running when it closes.
 
 mod app_server;
 mod approvals;
 mod catalog;
 pub(crate) mod images;
+pub(crate) mod peer;
 mod pipe;
 mod preferences;
 mod questions;
@@ -127,6 +128,7 @@ struct Session {
     auth: String,
     tools: tools::Tools,
     integrations: bool,
+    joined: bool,
     catalog: catalog::Catalog,
     models: Vec<Value>,
     model_request: Option<String>,
@@ -159,6 +161,7 @@ impl Session {
             plan: false,
             tools: Default::default(),
             integrations: false,
+            joined: false,
             catalog: catalog::Catalog::default(),
             models: vec![],
             model_request: None,
@@ -266,7 +269,7 @@ impl Session {
             "idle"
         };
         let mut snapshot = json!({
-            "state":state, "turnId":self.turn, "messages":self.messages,
+            "state":state, "connection":self.joined.then_some("shared"), "turnId":self.turn, "messages":self.messages,
             "control":if self.protocol == Protocol::Server { "steer" } else { "redirect" },
             "integrations":self.integrations,"tools":self.tools.rows(),"model":self.model,"modelName":self.model_name(),"effort":self.effective_effort(),"activity":self.activity, "permissionMode":self.permission_mode,
             "accountMode":self.account_mode,
@@ -324,6 +327,23 @@ impl Runtime {
         Self::connect(session, mode.as_ref(), None)
     }
 
+    pub(crate) fn join(original: &str, cwd: &Path, mode: Option<&InheritedMode>) -> Result<Self> {
+        valid_id(original)?;
+        let access = match mode {
+            Some(InheritedMode::Server(access)) => Some(access),
+            None => None,
+            _ => return Err(MISMATCH.into()),
+        };
+        let mut session = Session::new(Protocol::Server, workspace(cwd)?, Some(original));
+        session.joined = true;
+        session.integrations = true;
+        let connection = app_server::join(session, access)?;
+        if connection.session.id != original {
+            return Err(MISMATCH.into());
+        }
+        Self::connected(connection)
+    }
+
     /// Keep the original writer and its turn untouched. Only the new session
     /// accepts commands from Live, and only after the provider proves its ID.
     pub(crate) fn continue_from(
@@ -357,6 +377,10 @@ impl Runtime {
         if parent == Some(&connection.session.id) {
             return Err(MISMATCH.into());
         }
+        Self::connected(connection)
+    }
+
+    fn connected(connection: Connection) -> Result<Self> {
         Ok(Self {
             native_id: connection.session.id.clone(),
             updates: connection.pipe.updates.clone(),
