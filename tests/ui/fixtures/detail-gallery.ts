@@ -40,6 +40,7 @@ export type DetailGalleryOptions = {
   resumeError?: boolean;
   launch?: "slow" | "error" | "none";
   longTitle?: boolean;
+  untitled?: boolean;
   editorFailure?: boolean;
   viewOnly?: boolean;
   consumer?: boolean;
@@ -96,9 +97,11 @@ const collections = {
 } as const;
 
 const displayTitle = (options: DetailGalleryOptions) =>
-  options.longTitle
-    ? `${titles[options.kind]} across memories, plans, sessions, and skills so every reader finds the same things in the same place`
-    : titles[options.kind];
+  options.untitled
+    ? ""
+    : options.longTitle
+      ? `${titles[options.kind]} across memories, plans, sessions, and skills so every reader finds the same things in the same place`
+      : titles[options.kind];
 
 export async function detailGalleryFixture(
   page: Page,
@@ -366,7 +369,12 @@ export async function detailGalleryFixture(
   await page.goto("/");
   await openLibrary(page, collections[options.kind]);
   await page
-    .getByRole("button", { name: displayTitle(options), exact: true })
+    .getByRole("button", {
+      name: options.untitled
+        ? `Untitled ${options.kind}`
+        : displayTitle(options),
+      exact: true,
+    })
     .click();
   const label =
     options.kind === "memory"
