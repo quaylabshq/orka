@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { createRequestId } from "../../../lib/request-id.js";
 import { invoke } from "../../platform/product-command.js";
@@ -265,8 +266,20 @@ export function useFeed<T>(
       dirty = false;
       loading = true;
       try {
-        last = await read(last);
-        if (active) set({ key: currentKey, value: last });
+        const next = await read(last);
+        last = next;
+        if (active)
+          set((previous) => {
+            const value =
+              previous?.key === currentKey
+                ? replaceEqualDeep(previous.value, next)
+                : next;
+            return previous?.key === currentKey &&
+              previous.value === value &&
+              previous.error === undefined
+              ? previous
+              : { key: currentKey, value };
+          });
       } catch (error) {
         last = undefined;
         if (active) set({ key: currentKey, error: String(error) });
@@ -302,12 +315,17 @@ export function useFeed<T>(
       window.clearTimeout(timer);
     };
   }, [key, kind, projectId, revision]);
-  return {
-    ...(result?.key === key ? result : undefined),
-    refresh: () => bump((i) => i + 1),
-    replace: (value: T) => {
+  const refresh = useCallback(() => bump((i) => i + 1), []);
+  const replace = useCallback(
+    (value: T) => {
       if (key) set({ key, value });
     },
+    [key],
+  );
+  return {
+    ...(result?.key === key ? result : undefined),
+    refresh,
+    replace,
   };
 }
 

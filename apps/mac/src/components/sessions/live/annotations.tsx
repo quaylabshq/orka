@@ -17,17 +17,24 @@ import {
 
 type Preview = Evidence & { review: string; id: string };
 type Common = { scope: Scope; snapshot: Snapshot; refresh: () => void };
+const noNotes: NonNullable<Snapshot["notes"]> = [];
 
 export function Notes({
   children,
   files,
   scope,
-  snapshot,
+  roomId,
+  canNote,
+  notes = noNotes,
   refresh,
   position,
   addToDraft,
-}: Omit<Common, "snapshot"> & {
-  snapshot?: Snapshot;
+}: {
+  scope: Scope;
+  refresh: () => void;
+  roomId?: string;
+  canNote?: boolean;
+  notes?: Snapshot["notes"];
   position: number;
   addToDraft?: (text: string) => void;
   children: React.ReactNode;
@@ -36,8 +43,6 @@ export function Notes({
   const [draft, edit] = useState<{ text: string; id: string }>();
   const [busy, save] = useState(false);
   const [error, warn] = useState("");
-  const notes =
-    snapshot?.notes?.filter((note) => note.position === position) ?? [];
   const contextTarget = React.useRef<EventTarget | null>(null);
   const input = React.useRef<HTMLTextAreaElement>(null);
   function startNote() {
@@ -45,11 +50,11 @@ export function Notes({
     requestAnimationFrame(() => input.current?.focus());
   }
   async function pin() {
-    if (!snapshot?.canNote || !draft || busy || !draft.text.trim()) return;
+    if (!canNote || !roomId || !draft || busy || !draft.text.trim()) return;
     save(true);
     try {
       await live(scope, "note", {
-        roomId: snapshot.room.roomId,
+        roomId,
         position,
         ...draft,
       });
@@ -66,7 +71,7 @@ export function Notes({
     <ItemContextMenu
       label="Message actions"
       actions={
-        snapshot?.canNote && !draft
+        canNote && !draft
           ? [
               {
                 id: "note",
@@ -89,11 +94,7 @@ export function Notes({
               : null;
         }}
         onContextMenuCapture={(event) => {
-          if (
-            snapshot?.canNote &&
-            !draft &&
-            contextTarget.current === event.target
-          ) {
+          if (canNote && !draft && contextTarget.current === event.target) {
             window.getSelection()?.removeAllRanges();
           }
           contextTarget.current = null;
@@ -102,7 +103,7 @@ export function Notes({
         {children}
         <div className="live-turn-tools">
           {files}
-          {snapshot?.canNote && !draft && (
+          {canNote && !draft && (
             <IconButton
               size="sm"
               className="live-add-note"
@@ -130,7 +131,7 @@ export function Notes({
                 )}
               </div>
             ))}
-            {snapshot?.canNote && draft && (
+            {canNote && draft && (
               <div className="live-form">
                 <Textarea
                   ref={input}

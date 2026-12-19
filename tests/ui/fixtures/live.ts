@@ -219,7 +219,10 @@ export async function openLive(
         text: "--- a/scripts/release.ts\n+++ b/scripts/release.ts\n@@ -1 +1,2 @@\n-release()\n+release(checks)\n+verify()",
       });
     }
-    bridge.invoke = async (cmd, params) => {
+    const invokeLive = async (
+      cmd: string,
+      params?: Record<string, unknown>,
+    ) => {
       if (cmd !== "live_command") return invoke(cmd, params);
       const input = params?.input as Record<string, string>;
       const mine = input.roomId === "ours";
@@ -633,6 +636,11 @@ export async function openLive(
         default:
           throw new Error("Unknown live action");
       }
+    };
+    bridge.invoke = async (cmd, params) => {
+      const result = await invokeLive(cmd, params);
+      // The native bridge returns a fresh snapshot on every read.
+      return cmd === "live_command" ? structuredClone(result) : result;
     };
   }, mode);
   await page.getByRole("button", { name: "Live", exact: true }).click();

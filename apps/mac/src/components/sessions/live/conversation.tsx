@@ -1,13 +1,24 @@
 import { PlanQuestions } from "./plan-questions.js";
-import { Sender } from "./sender.js";
 import { EditSession } from "./session-settings.js";
 import { LiveMarkdown } from "./live-markdown.js";
 import { SessionAccess } from "./live-sharing.js";
 import { SessionSources, useFileReferences } from "./session-sources.js";
-import { Notes } from "./annotations.js";
+import {
+  Bubble,
+  groupByPosition,
+  TranscriptHistory,
+} from "./live-transcript.js";
 import { sourceAccessMessage } from "../../../lib/source-access.js";
 import { createRequestId } from "../../../lib/request-id.js";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -17,7 +28,6 @@ import {
   UsersIcon,
   RadioIcon,
   XIcon,
-  FileIcon,
   FolderIcon,
   GitForkIcon,
 } from "lucide-react";
@@ -29,7 +39,6 @@ import { Modal } from "../../ui/modal.js";
 import {
   Composer,
   QueueLine,
-  PromptImages,
   ToolRows,
   type Options,
 } from "./live-controls.js";
@@ -206,6 +215,19 @@ export function Conversation({
   const messages = team.value?.messages ?? host?.messages ?? noMessages;
   const timeline = host?.timeline ?? team.value?.timeline;
   const partial = host?.partial ?? team.value?.partial;
+  const deferredPartial = useDeferredValue(partial);
+  const visiblePartial =
+    partial && deferredPartial && partial.startsWith(deferredPartial)
+      ? deferredPartial
+      : partial;
+  const toolsByPosition = useMemo(
+    () => groupByPosition(timeline?.tools),
+    [timeline?.tools],
+  );
+  const notesByPosition = useMemo(
+    () => groupByPosition(team.value?.notes),
+    [team.value?.notes],
+  );
   const queue =
     (team.value?.commands ?? host?.commands)?.filter(
       (c) => !["sent", "canceled"].includes(c.status),
@@ -241,11 +263,20 @@ export function Conversation({
       focusMove.current = !!waiting;
     } else focusMove.current = false;
   }, [changing, waiting, canSend, host?.control]);
-  function addToDraft(value: string) {
-    write((old) => (old ? old + "\n" + value : value));
-    setIntent(undefined);
-    requestAnimationFrame(() => field.current?.focus());
-  }
+  const addToDraft = useCallback(
+    (value: string) => {
+      write((old) => (old ? old + "\n" + value : value));
+      setIntent(undefined);
+      requestAnimationFrame(() => field.current?.focus());
+    },
+    [write, setIntent],
+  );
+  const inspectFiles = useCallback((position: number) => {
+    selectCitation(position);
+    freeze(undefined);
+    show("files");
+    setError("");
+  }, []);
   const closePanel = () => {
     show(undefined);
     selectCitation(undefined);
@@ -275,7 +306,7 @@ export function Conversation({
   }, [
     messages.length,
     timeline,
-    partial,
+    visiblePartial,
     queue.length,
     host?.approval?.id,
     team.value?.notes?.length,
@@ -738,67 +769,30 @@ export function Conversation({
             </p>
           </div>
         )}
-        {messages.slice(-limit).map((m, index) => {
-          const position = index + Math.max(0, messages.length - limit);
-          const byTeammate = room && m.authorId && m.authorId !== room.ownerId;
-          return (
-            <Notes
-              key={position}
-              scope={scope}
-              snapshot={team.value}
-              position={position}
-              addToDraft={canSend && !editing && !busy ? addToDraft : undefined}
-              refresh={team.refresh}
-              files={
-                m.files?.length ? (
-                  <Button
-                    size="sm"
-                    variant="tertiary"
-                    onClick={() => {
-                      selectCitation(position);
-                      inspect("files");
-                    }}
-                  >
-                    <FileIcon size={13} />
-                    {m.files.length === 1
-                      ? "1 file"
-                      : m.files.length + " files"}
-                  </Button>
-                ) : null
-              }
-            >
-              <ToolRows
-                timeline={timeline}
-                position={position}
-                ended={archived}
-              />
-              <Bubble
-                message={m}
-                position={position}
-                ownerId={room?.ownerId || scope.accountId}
-                name={
-                  m.role === "assistant"
-                    ? sourceName(current.source)
-                    : m.authorName?.trim() ||
-                      (byTeammate
-                        ? "Teammate"
-                        : room
-                          ? room.ownerName.trim() || "Session host"
-                          : "You")
-                }
-              />
-            </Notes>
-          );
-        })}
+        <TranscriptHistory
+          messages={messages}
+          limit={limit}
+          tools={toolsByPosition}
+          notes={notesByPosition}
+          scope={scope}
+          roomId={team.value?.room.roomId}
+          canNote={team.value?.canNote}
+          addToDraft={canSend && !editing && !busy ? addToDraft : undefined}
+          refresh={team.refresh}
+          inspectFiles={inspectFiles}
+          assistantName={sourceName(current.source)}
+          ownerId={room?.ownerId || scope.accountId}
+          roomOwnerName={room?.ownerName}
+          archived={archived}
+        />
         <ToolRows
-          timeline={timeline}
-          position={messages.length}
+          rows={toolsByPosition.get(messages.length)}
           ended={archived}
         />
-        {partial && (
+        {visiblePartial && (
           <Bubble
             name={sourceName(current.source)}
-            message={{ role: "assistant", text: partial }}
+            message={{ role: "assistant", text: visiblePartial }}
           />
         )}
       </div>
@@ -1302,34 +1296,5 @@ function Recap({ snapshot, from }: { snapshot?: Snapshot; from: number }) {
         <p>The agent needs the owner’s input.</p>
       )}
     </div>
-  );
-}
-
-function Bubble({
-  message,
-  name,
-  position,
-  ownerId,
-}: {
-  message: Message;
-  name: string;
-  position?: number;
-  ownerId?: string;
-}) {
-  return (
-    <article
-      tabIndex={-1}
-      data-position={position}
-      className="live-message"
-      data-role={message.role}
-    >
-      {message.role === "user" ? (
-        <Sender name={name} memberId={message.authorId || ownerId || ""} />
-      ) : (
-        <strong>{name}</strong>
-      )}
-      <PromptImages images={message.images} />
-      <LiveMarkdown text={message.text} streaming={position === undefined} />
-    </article>
   );
 }

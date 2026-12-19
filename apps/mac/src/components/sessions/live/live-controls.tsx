@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -70,18 +71,13 @@ export type Options = {
 };
 type Setting = "model" | "effort" | "permission";
 
-export function ToolRows({
-  timeline,
-  position,
+export const ToolRows = memo(function ToolRows({
+  rows,
   ended = false,
 }: {
-  timeline?: Timeline;
-  position?: number;
+  rows?: Timeline["tools"];
   ended?: boolean;
 }) {
-  const rows = timeline?.tools.filter(
-    (t) => position === undefined || t.position === position,
-  );
   if (!rows?.length) return null;
   const running = !ended && rows.some((row) => row.status === "running");
   const failed = rows.filter((row) => row.status === "failed").length;
@@ -178,7 +174,7 @@ export function ToolRows({
       </div>
     </details>
   );
-}
+});
 
 export function PromptImages({
   images,

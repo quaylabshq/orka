@@ -1,5 +1,141 @@
 import { expect, test } from "./support/test.js";
 import { openLive, photo } from "./fixtures/live.js";
+import type { LibraryWindow } from "./fixtures/resource-library.js";
+import type {
+  Local,
+  Message,
+} from "../../apps/mac/src/components/sessions/live/session.js";
+
+type TypingWindow = LibraryWindow & {
+  __TAURI_INTERNALS__: {
+    invoke: (
+      command: string,
+      args?: Record<string, unknown>,
+    ) => Promise<unknown>;
+  };
+  typingProbe: {
+    reads: number;
+    renderReads: number;
+    revision: number;
+  };
+};
+
+test("typing in a long Live conversation leaves its transcript alone while agent updates arrive", async ({
+  page,
+}) => {
+  await openLive(page, "queue");
+  await page.evaluate(() => {
+    const win = window as unknown as TypingWindow;
+    const probe = { reads: 0, renderReads: 0, revision: 0 };
+    win.typingProbe = probe;
+    const invoke = win.__TAURI_INTERNALS__.invoke;
+    const messages: Message[] = Array.from({ length: 80 }, (_, index) => ({
+      role: index % 2 ? "assistant" : "user",
+      text: `Conversation message ${index + 1}`,
+    }));
+    win.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      const result = await invoke(command, args);
+      if (
+        command !== "live_command" ||
+        (args?.action !== "open" && args?.action !== "local")
+      )
+        return result;
+      if (args.action === "local") probe.reads++;
+      const tools = Array.from({ length: 128 }, (_, index) => ({
+        id: `tool-${index}`,
+        name: "Shell",
+        position: Math.floor((index * messages.length) / 128),
+        get input() {
+          probe.renderReads++;
+          return `Inspect step ${index}`;
+        },
+        output:
+          index === 127 ? `Tool output ${probe.revision}` : "Previous output",
+        status: index === 127 ? "running" : "completed",
+      }));
+      return {
+        ...(result as Local),
+        source: "codex",
+        state: "working",
+        turnId: "typing-turn",
+        control: "redirect",
+        connection: undefined,
+        shareable: false,
+        roomId: "",
+        messages: messages.map((message) => ({ ...message })),
+        timeline: { model: "local", effort: "high", tools },
+        partial: `Incoming update ${probe.revision}`,
+      } satisfies Local;
+    };
+  });
+  await page.getByRole("button", { name: /Review the migration/ }).click();
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(field).toBeVisible();
+  await expect(page.locator(".live-message")).toHaveCount(81);
+  await expect(page.locator(".session-call")).toHaveCount(128);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as TypingWindow).typingProbe.reads,
+      ),
+    )
+    .toBeGreaterThan(0);
+
+  const running = page.locator('.session-call[data-state="running"]');
+  await page
+    .locator(".session-calls")
+    .filter({ has: running })
+    .locator("summary")
+    .first()
+    .click();
+  await running.locator("summary").click();
+  await expect(running).toHaveAttribute("open", "");
+  await expect(
+    running.getByText("Tool output 0", { exact: false }),
+  ).toBeVisible();
+  await field.focus();
+  await page.evaluate(() => {
+    (window as unknown as TypingWindow).typingProbe.renderReads = 0;
+  });
+  const draft = "A draft in a long session";
+  await field.pressSequentially(draft);
+  await expect(field).toHaveValue(draft);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as TypingWindow).typingProbe.renderReads,
+    ),
+  ).toBe(0);
+
+  const timer = await page.evaluate(() => {
+    const win = window as unknown as TypingWindow;
+    return window.setInterval(() => {
+      win.typingProbe.revision++;
+      win.library.emitLiveChange();
+    }, 65);
+  });
+  const appended = " while the agent is working";
+  try {
+    await field.pressSequentially(appended, { delay: 35 });
+    await expect(field).toHaveValue(draft + appended);
+    await expect(field).toBeFocused();
+  } finally {
+    await page.evaluate((id) => window.clearInterval(id), timer);
+  }
+  const latest = await page.evaluate(() => {
+    const win = window as unknown as TypingWindow;
+    win.library.emitLiveChange();
+    return win.typingProbe.revision;
+  });
+  expect(latest).toBeGreaterThan(0);
+  await expect(
+    page.getByText(`Incoming update ${latest}`, { exact: true }),
+  ).toBeVisible();
+  await expect(running).toHaveAttribute("open", "");
+  await expect(
+    running.getByText(`Tool output ${latest}`, { exact: false }),
+  ).toBeVisible();
+  await expect(field).toHaveValue(draft + appended);
+});
 
 test("shared sessions appear once above private sessions and keep host controls", async ({
   page,

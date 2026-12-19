@@ -265,7 +265,7 @@ export function SessionAccess({
               </summary>
               {preview && (
                 <div className="live-review">
-                  {shareDetails && <ToolRows timeline={host.timeline} />}
+                  {shareDetails && <ToolRows rows={host.timeline?.tools} />}
                   {Array.from(
                     host.messages.entries(),
                     ([position, message]) => (
