@@ -175,7 +175,7 @@ function Gallery() {
         </section>
 
         <Foundations direction={direction} theme={theme} />
-        <Specimens />
+        <Specimens direction={direction} theme={theme} />
         <SampleScreen />
         <ContrastReport />
       </main>

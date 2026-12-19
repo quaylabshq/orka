@@ -537,7 +537,7 @@ body {
   margin: 0 0 var(--space-3);
 }
 
-/* Mono specimens */
+/* Mono and focus specimens */
 
 .g-mono {
   font: var(--text-code);
@@ -550,6 +550,23 @@ body {
 
 .g-pairs--roles {
   margin-top: var(--space-4);
+}
+
+.g-focus {
+  display: grid;
+  gap: var(--space-4);
+  justify-self: stretch;
+  padding: var(--space-4);
+}
+
+.g-island {
+  justify-self: stretch;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.g-focus__list {
+  padding: 0;
 }
 
 .g-detail__body code {
